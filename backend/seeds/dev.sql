@@ -28,8 +28,8 @@ INSERT INTO club_member_binding (club_id,user_id,source_invite_code,club_nicknam
 INSERT INTO club_staff (staff_id,club_id,user_id,staff_name,work_duty_status) VALUES
 (201,2,102,'听潮','ON_DUTY'),(202,2,104,'晚星','ON_DUTY');
 INSERT INTO club_role (role_id,club_id,role_code,role_name,permissions_json,push_event_scopes_json) VALUES
-(301,2,'CS','客服',JSON_ARRAY('staff.read','cs.lock'),JSON_ARRAY()),
-(302,2,'OPS','运营',JSON_ARRAY('catalog.read'),JSON_ARRAY());
+(301,2,'CS','客服',JSON_ARRAY('staff.read','cs.lock','refund.review','refund.approve'),JSON_ARRAY()),
+(302,2,'OPS','运营',JSON_ARRAY('catalog.read','catalog.write','refund.approve'),JSON_ARRAY());
 INSERT INTO club_staff_role_rel (club_id,staff_id,role_id) VALUES (2,201,301),(2,201,302),(2,202,302);
 
 -- 自制 PNG 测试样本，二进制保存在各自店内。
@@ -82,3 +82,17 @@ INSERT INTO order_player (club_id,order_id,player_profile_id,share_bps,state)
 SELECT club_id,order_id,primary_player_profile_id,10000,'COMPLETED' FROM trd_order;
 INSERT INTO player_review (club_id,order_id,player_profile_id,customer_user_id,stars,body,published_at)
 SELECT club_id,order_id,primary_player_profile_id,customer_user_id,5,'讲解清楚',UTC_TIMESTAMP(3) FROM trd_order;
+
+-- 本地资质样本仅含逻辑引用，绝无外部渠道凭据。模拟仍须单独开关。
+UPDATE club_tenant SET wechat_pay_enabled=1;
+INSERT INTO club_payment_sub_merchant(club_id,sub_mchid,settlement_account_name,profit_sharing_authorized,
+  max_profit_sharing_bps,last_ps_check_at,applyment_status)
+SELECT club_id,CONCAT('LOCAL-',club_id),company_name,1,1000,UTC_TIMESTAMP(3),'ACTIVE' FROM club_tenant;
+INSERT INTO pay_config_version(club_id,channel,config_version,receiver_ref,app_ref,credential_ref,operator_id,
+  reviewer_id,evidence_ref,state,is_verified)
+SELECT club_id,channel,1,sub_mchid,'local-app','local-only',102,104,'local-test','ACTIVE',1 FROM club_payment_sub_merchant;
+INSERT INTO plat_promoter_level(level_id,level_code,level_name,share_of_platform_fee_bps) VALUES(1,'START','推广员',2000);
+INSERT INTO plat_promoter(promoter_id,user_id,entity_type,entity_name,tax_id_or_idcard_hash,level_id,
+  promo_code_display,promo_code_norm,promoter_status)
+VALUES(91,105,'NATURAL_PERSON','本地推广员',SHA2('local',256),1,'LOCAL91','LOCAL91','ACTIVE');
+UPDATE club_tenant SET promoter_id=91,promoter_bind_is_lifetime=1 WHERE club_id=2;

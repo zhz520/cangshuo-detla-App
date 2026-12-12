@@ -10,3 +10,5 @@
 - POST /api/v1/clubs/resolve-invite、/api/v1/my-clubs/join（inviteCode：潮汐Ab8、山岚66），加入时不带旧店头；GET /api/v1/my-clubs，PATCH /api/v1/my-clubs/{id}/preferences，GET /api/v1/my-clubs/{id}/leave-check，DELETE /api/v1/my-clubs/{id}。
 - GET /api/v1/club/ 下的 home、categories、banners、products、products/{id}、price-sheet、announcements、announcements/{id}、players、players/{id}、rankings、media/{club}/{id}。用相同鉴权头加载同源媒体。POST /api/v1/media 上传私有 PNG、JPEG 或单声道 PCM WAV；门店公共素材使用 MERCHANT_MODE 下的 /merchant-api/v1/media（catalog.write）。
 - 开发库回退：停止服务后切回原有连接或新建空库重跑迁移，不在生产库执行清库。
+
+本地支付联调需同时启用 local（不能含 prod）及 DELTA_LOCAL_PAY=true。仅在此模式下，预支付会返回 localConfirmation，并允许原买家通过 POST /api/v1/local/pay/{paymentAttemptId}/confirm 确认实付分与结果。生产未安装 wechatpay-java 通道适配器时拒绝发起支付，不返回模拟成功。不得用本地种子配置开通真实商户。

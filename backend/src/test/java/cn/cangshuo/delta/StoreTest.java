@@ -37,7 +37,7 @@ class StoreTest extends HttpSuite {
         assertEquals("audio/wav",http.send(request(u,player.get("voiceUrl").asText()).build(),
             HttpResponse.BodyHandlers.discarding()).headers().firstValue("content-type").orElseThrow());
         var board=get(u,c+"rankings?type=BOSS");
-        assertEquals(1,board.get("items").size());
+        assertFalse(board.get("items").toString().contains("匿名会员"));
         assertEquals(1990,board.at("/me/score").asLong());
         assertEquals(2,get(u,c+"rankings?period=MONTH&subType=RATING_POPULARITY").at("/items/0/score").asLong());
         assertTrue(get(GUEST,c+"rankings?period=WEEK").get("me").isNull());

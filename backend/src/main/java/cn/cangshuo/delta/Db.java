@@ -21,6 +21,7 @@ class Db {
         return row;
     }
     long number(String sql,Object... args) { return jdbc.queryForObject(sql,Long.class,args); }
+    java.time.LocalDateTime jdbcTime() { return jdbc.queryForObject("SELECT UTC_TIMESTAMP(3)",java.time.LocalDateTime.class); }
     static long num(Map<String,Object> row,String key) { return ((Number)row.get(key)).longValue(); }
     static boolean flag(Map<String,Object> row,String key) {
         return Boolean.TRUE.equals(row.get(key)) || row.get(key) instanceof Number n && n.longValue()!=0;

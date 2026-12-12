@@ -20,6 +20,7 @@ final class LocalMysql {
         r.add("spring.datasource.username",()->"root");
         r.add("spring.datasource.password",()->PASSWORD);
         r.add("delta.seed-password",()->PASSWORD);
+        r.add("delta.local-pay",()->"true");
         String secret=UUID.randomUUID().toString();
         r.add("delta.jwt-key",()->secret);
     }

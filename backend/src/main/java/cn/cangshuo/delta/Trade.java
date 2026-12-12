@@ -1,0 +1,180 @@
+package cn.cangshuo.delta;
+
+import java.time.LocalDateTime;
+import java.util.*;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import static cn.cangshuo.delta.Api.*;
+import static cn.cangshuo.delta.Db.*;
+import static cn.cangshuo.delta.TradeController.Item;
+
+@Service
+class Trade {
+    private final Db db;
+    private final Session s;
+    private final Optional<WeChatIsv> gateway;
+    Trade(Db db,Session s,Optional<WeChatIsv> gateway) { this.db=db; this.s=s; this.gateway=gateway; }
+
+    record Quote(long skuId,long productId,String title,String skuName,long unitPriceCents,int quantity,
+                 long payAmountCents,long feeRateBps,long configVersion,String receiver) {}
+    private void checkAge() {
+        require(db.find("SELECT 1 FROM usr_account WHERE user_id=? AND age_status='MINOR'",s.user())==null,40319);
+    }
+    @Transactional
+    public Quote quote(Item item) {
+        checkAge();
+        var row=db.find("""
+            SELECT sk.product_id,sk.name,sk.price_cents,p.title,p.game
+            FROM product_sku sk JOIN product p USING(club_id,product_id)
+            JOIN product_category c USING(club_id,category_id) JOIN sku_admission a USING(club_id,sku_id)
+            WHERE sk.club_id=? AND sk.sku_id=? AND a.client_type=? AND a.approved_at<=UTC_TIMESTAMP(3)
+             AND a.revoked_at IS NULL AND p.on_sale=1 AND sk.on_sale=1 AND c.active=1 FOR SHARE
+            """,s.club(),item.skuId(),s.client());
+        require(row!=null,40320);
+        if(item.playerId()!=null) {
+            require(db.find("""
+                SELECT 1 FROM club_player_profile p JOIN usr_account u USING(user_id)
+                WHERE p.club_id=? AND p.player_profile_id=? AND p.game=? AND p.audit_status='APPROVED'
+                AND u.age_status='ADULT_VERIFIED' AND u.account_status='ACTIVE' AND p.user_id<>? FOR SHARE
+                """,s.club(),item.playerId(),row.get("game"),s.user())!=null,40000);
+        }
+        var config=db.find("""
+            SELECT cfg.config_version,cfg.receiver_ref,m.max_profit_sharing_bps,
+                COALESCE(t.custom_fee_rate_bps,CAST(d.config_value AS UNSIGNED)) bps
+            FROM club_tenant t JOIN club_payment_sub_merchant m USING(club_id)
+            JOIN pay_config_version cfg ON cfg.club_id=t.club_id AND cfg.channel=m.channel AND cfg.receiver_ref=m.sub_mchid
+            JOIN plat_system_config d ON d.config_key='default_fee_bps'
+            WHERE t.club_id=? AND t.club_status='ACTIVE' AND t.wechat_pay_enabled=1 AND m.applyment_status='ACTIVE'
+              AND m.profit_sharing_authorized=1 AND m.ps_circuit_broken=0 AND cfg.state='ACTIVE' AND cfg.is_verified=1
+              AND m.last_ps_check_at>=UTC_TIMESTAMP(3)-INTERVAL 1 DAY AND d.config_value REGEXP '^[0-9]{1,5}$' FOR SHARE
+            """,s.club());
+        require(config!=null && num(config,"max_profit_sharing_bps")>=num(config,"bps"),40203);
+        long price=num(row,"price_cents");
+        require(price>0 && price<=Integer.MAX_VALUE/item.quantity(),40000);
+        return new Quote(item.skuId(),num(row,"product_id"),row.get("title").toString(),row.get("name").toString(),
+            price,item.quantity(),price*item.quantity(),num(config,"bps"),num(config,"config_version"),config.get("receiver_ref").toString());
+    }
+    Object create(Item item) {
+        Quote q=quote(item);
+        long oid=id();
+        db.update("""
+            INSERT INTO trd_order(order_id,club_id,order_no,customer_user_id,order_mode,is_urgent,product_id,sku_id,
+              product_snapshot_json,primary_player_profile_id,total_amount_cents,pay_amount_cents,sub_mchid,
+              platform_fee_rate_bps,platform_fee_expected_cents)
+            VALUES(?,?,?,?,?,?,?,?,JSON_OBJECT('title',?,'name',?,'unitPriceCents',?,'quantity',?),?,?,?,?,?,?)
+            """,oid,s.club(),"O"+oid,s.user(),item.playerId()==null?"SELF_DISPATCH":"DESIGNATED",item.urgent(),
+            q.productId(),q.skuId(),q.title(),q.skuName(),q.unitPriceCents(),q.quantity(),item.playerId(),
+            q.payAmountCents(),q.payAmountCents(),q.receiver(),q.feeRateBps(),Money.fee(q.payAmountCents(),q.feeRateBps()));
+        db.update("""
+            INSERT INTO order_contract(club_id,order_id,client_type,quantity,config_version,receiver_ref)
+            VALUES(?,?,?,?,?,?)
+            """,s.club(),oid,s.client(),item.quantity(),q.configVersion(),q.receiver());
+        return Map.of("orderId",oid,"orderStatus","WAIT_PAY","payAmountCents",q.payAmountCents());
+    }
+
+    Map<String,Object> order(long id,boolean buyer) {
+        return db.one("""
+            SELECT o.*,c.config_version,c.receiver_ref,c.quantity,c.client_type FROM trd_order o
+            JOIN order_contract c USING(club_id,order_id) WHERE o.club_id=? AND o.order_id=?
+            AND (?=0 OR o.customer_user_id=?) FOR UPDATE
+            """,s.club(),id,buyer?1:0,s.user());
+    }
+    WeChatIsv channel() { return gateway.orElseThrow(()->fail(50300)); }
+    long action(Map<String,Object> order,String kind,String business,String parent,long cents,boolean internal) {
+        long aid=id();
+        var instruction=new WeChatIsv.Instruction(kind,business,cents,num(order,"config_version"),
+            order.get("receiver_ref").toString(),parent);
+        boolean confirmed=internal || channel().confirmsLocally(instruction);
+        db.update("""
+            INSERT INTO fin_action(action_id,club_id,order_id,kind,biz_no,parent_no,channel,config_version,receiver_ref,
+                 cfg_verified,amount_cents,request_digest,state)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,UNHEX(SHA2(?,256)),?)
+            """,aid,s.club(),num(order,"order_id"),kind,business,parent,internal?"INTERNAL":"WECHAT_ISV_PS",
+            internal?null:instruction.version(),internal?null:instruction.receiver(),internal?null:1,cents,instruction.toString(),
+            confirmed?"SUCCESS":"READY");
+        return aid;
+    }
+
+    Object prepay(long oid) {
+        checkAge();
+        var o=order(oid,true);
+        require("WAIT_PAY".equals(o.get("order_status")),40907);
+        var active=db.find("SELECT attempt_no FROM payment_attempt WHERE club_id=? AND order_id=? AND occupied=1 FOR UPDATE",s.club(),oid);
+        String attempt;
+        if(active!=null) attempt=active.get("attempt_no").toString();
+        else {
+            Quote q=quote(new Item(num(o,"sku_id"),Math.toIntExact(num(o,"quantity")),null,false));
+            require(q.configVersion()==num(o,"config_version") && q.receiver().equals(o.get("receiver_ref"))
+                && db.number("SELECT max_profit_sharing_bps FROM club_payment_sub_merchant WHERE club_id=?",s.club())
+                  >=num(o,"platform_fee_rate_bps"),40203);
+            require(s.client().equals(o.get("client_type")) && q.payAmountCents()==num(o,"pay_amount_cents"),40907);
+            attempt="P"+id();
+            long action=action(o,"PAY",attempt,null,q.payAmountCents(),false);
+            db.update("""
+                INSERT INTO payment_attempt(club_id,order_id,action_id,attempt_no,amount_cents,state)
+                VALUES(?,?,?,?,?,'PENDING_CONFIRM')
+                """,s.club(),oid,action,attempt,q.payAmountCents());
+        }
+        var data=status(attempt,null);
+        data.putAll(channel().launch(new WeChatIsv.Instruction("PAY",attempt,num(o,"pay_amount_cents"),
+            num(o,"config_version"),o.get("receiver_ref").toString(),null)));
+        return data;
+    }
+    Map<String,Object> status(String attempt,Long orderId) {
+        var data=db.one("""
+            SELECT a.order_id orderId,a.attempt_no paymentAttemptId,a.state attemptState,o.order_status orderStatus,a.amount_cents amountCents,
+              (a.state IN ('CLOSED_UNPAID','FAILED_PRE_SEND') AND o.order_status='WAIT_PAY' AND NOT EXISTS(
+                SELECT 1 FROM payment_attempt b WHERE b.club_id=a.club_id AND b.order_id=a.order_id AND b.occupied=1)) canRetryPay
+            FROM payment_attempt a JOIN trd_order o USING(club_id,order_id)
+            WHERE a.club_id=? AND o.customer_user_id=? AND (? IS NULL OR a.attempt_no=?) AND (? IS NULL OR a.order_id=?)
+            ORDER BY a.occupied DESC,a.created_at DESC,a.attempt_no DESC LIMIT 1
+            """,s.club(),s.user(),attempt,attempt,orderId,orderId);
+        data.put("canRetryPay",flag(data,"canRetryPay"));
+        data.put("nextPollAfterMs","PENDING_CONFIRM".equals(data.get("attemptState"))?2000:0);
+        return data;
+    }
+
+    Object confirm(String attempt,String state,long amount) {
+        var info=status(attempt,null);
+        long oid=num(info,"orderId");
+        var o=order(oid,true);
+        var a=db.one("""
+            SELECT a.state,a.amount_cents,a.action_id,f.config_version,f.receiver_ref FROM payment_attempt a
+            JOIN fin_action f USING(club_id,order_id,action_id) WHERE a.club_id=? AND a.order_id=? AND a.attempt_no=? FOR UPDATE
+            """,s.club(),oid,attempt);
+        require(amount==num(a,"amount_cents") && amount==num(o,"pay_amount_cents") &&
+            num(a,"config_version")==num(o,"config_version") && o.get("receiver_ref").equals(a.get("receiver_ref")),40907);
+        if(state.equals(a.get("state"))) return info;
+        require("PENDING_CONFIRM".equals(a.get("state")) && "WAIT_PAY".equals(o.get("order_status")),40907);
+        boolean paid=state.equals("PAID_CONFIRMED");
+        if(paid) checkAge();
+        db.update("UPDATE payment_attempt SET state=? WHERE club_id=? AND attempt_no=?",state,s.club(),attempt);
+        db.update("UPDATE fin_action SET state=?,channel_no=? WHERE club_id=? AND action_id=?",
+            paid?"SUCCESS":"CLOSED",paid?"LOCAL"+attempt:null,s.club(),a.get("action_id"));
+        if(paid) {
+            LocalDateTime time=db.jdbcTime();
+            var lock=db.find("""
+                SELECT lock_id,cs_staff_id FROM cs_boss_lock_record WHERE club_id=? AND boss_user_id=?
+                 AND locked_at<=? AND expire_at>? AND lock_status IN ('ACTIVE','EXPIRED')
+                 ORDER BY locked_at DESC LIMIT 1 FOR UPDATE
+                """,s.club(),s.user(),time,time);
+            db.update("""
+                UPDATE trd_order SET paid_at=?,paid_attempt_no=?,paid_config_version=?,channel_trade_no=?,
+                  attribution_cs_staff_id=?,attribution_lock_id=?,order_status='WAIT_GRAB' WHERE club_id=? AND order_id=?
+                """,time,attempt,a.get("config_version"),"LOCAL"+attempt,lock==null?null:lock.get("cs_staff_id"),
+                lock==null?null:lock.get("lock_id"),s.club(),oid);
+            if(lock!=null) {
+                db.update("UPDATE cs_boss_lock_record SET matched_order_count=matched_order_count+1,matched_pay_cents=matched_pay_cents+? WHERE club_id=? AND lock_id=?",
+                    amount,s.club(),lock.get("lock_id"));
+                performance(oid,lock.get("cs_staff_id"),lock.get("lock_id"),amount,0);
+            }
+        }
+        return status(attempt,null);
+    }
+    void performance(long oid,Object staff,Object lock,long cents,long refund) {
+        db.update("""
+            INSERT INTO cs_performance_ledger(perf_id,club_id,cs_staff_id,order_id,refund_id,lock_id,event_type,amount_delta_cents,idempotency_key)
+            VALUES(?,?,?,?,?,?,?,?,?)
+            """,id(),s.club(),staff,oid,refund,lock,refund==0?"ORDER_PAID":"REFUND_DEDUCT",cents,oid+":"+refund);
+    }
+}

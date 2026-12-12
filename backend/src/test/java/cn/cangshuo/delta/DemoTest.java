@@ -29,13 +29,15 @@ class DemoTest extends HttpSuite {
         var refund=post(buyer,path+id+"/refunds",input);
         call(buyer,"POST",path+id+"/refunds",input,key(),40905);
         String review=DemoController.REVIEWS+"/"+refund.path("refundId").asText();
-        db.update("INSERT INTO club_staff(staff_id,club_id,user_id,staff_name) VALUES(801,1,102,'甲'),(802,1,104,'乙'),(803,1,106,'履约人')");
+        db.update("INSERT INTO club_staff(staff_id,club_id,user_id,staff_name) VALUES(801,1,102,'甲'),(802,1,104,'乙'),(803,1,106,'履约人'),(804,1,105,'购买人')");
         db.update("INSERT INTO club_role(role_id,club_id,role_code,role_name,permissions_json,push_event_scopes_json) VALUES(801,1,'AUDIT','审核',JSON_ARRAY('demo.review','demo.approve','demo.read'),JSON_ARRAY())");
-        db.update("INSERT INTO club_staff_role_rel(club_id,staff_id,role_id) VALUES(1,801,801),(1,802,801),(1,803,801)");
+        db.update("INSERT INTO club_staff_role_rel(club_id,staff_id,role_id) VALUES(1,801,801),(1,802,801),(1,803,801),(1,804,801)");
         try {
             var yes=Map.of("approve",true);
+            call(buyer.merchant(1),"POST",review+"/cs-review",yes,key(),40905);
             call(pro.merchant(1),"POST",review+"/cs-review",yes,key(),40905);
             post(a.merchant(1),review+"/cs-review",yes);
+            call(buyer.merchant(1),"POST",review+"/approve-online",yes,key(),40905);
             call(pro.merchant(1),"POST",review+"/approve-online",yes,key(),40905);
             call(a.merchant(1),"POST",review+"/approve-online",yes,key(),40905);
             post(b.merchant(1),review+"/approve-online",yes);
@@ -43,7 +45,7 @@ class DemoTest extends HttpSuite {
         } finally {
             db.update("DELETE FROM club_staff_role_rel WHERE club_id=1 AND role_id=801");
             db.update("DELETE FROM club_role WHERE club_id=1 AND role_id=801");
-            db.update("DELETE FROM club_staff WHERE club_id=1 AND staff_id IN(801,802,803)");
+            db.update("DELETE FROM club_staff WHERE club_id=1 AND staff_id IN(801,802,803,804)");
         }
     }
 }

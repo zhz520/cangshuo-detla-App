@@ -102,7 +102,7 @@ fun UnifiedProfileScreen(
 ) {
     val u = store.userProfile
     val talent=if(isTalent)store.talents.find{it.id==store.currentTalentId} ?: return
-        else TalentItem("",u.nick,u.avatar,"","",false,"","","",0,"",0L,"","","",u.bio,0)
+        else TalentItem("",u.nick,u.avatar,"","",false,"","","",0,"",0L,"","","",u.bio)
     val liked = isTalent && store.likedTalents.contains(talent.id)
     var showVisibilitySheet by remember { mutableStateOf(false) }
     var showAssignServiceSheet by remember { mutableStateOf(false) }
@@ -212,14 +212,14 @@ fun UnifiedProfileScreen(
                                 ) {
                                     if (isTalent) {
                                         SoftTag(
-                                            text = if (talent.status == "在线") "⚡ 在线可约" else "接单忙碌",
-                                            bg = if (talent.status == "在线") AppColors.TintGreen else AppColors.TintAmber,
-                                            fg = if (talent.status == "在线") AppColors.EmeraldText else AppColors.AmberText
+                                            text = if (talent.assignable) "⚡ 在线可约" else talent.status,
+                                            bg = if (talent.assignable) AppColors.TintGreen else AppColors.TintAmber,
+                                            fg = if (talent.assignable) AppColors.EmeraldText else AppColors.AmberText
                                         )
                                         SoftTag(
-                                            text = if (talent.priceIncreaseRate > 0) "指定 +${talent.priceIncreaseRate}%" else "免指定费",
-                                            bg = if (talent.priceIncreaseRate > 0) AppColors.TintGold else AppColors.BgSoftField,
-                                            fg = if (talent.priceIncreaseRate > 0) AppColors.GoldText else AppColors.InkSecondary
+                                            text = talent.designationLabel,
+                                            bg = if (talent.designationBps > 0) AppColors.TintGold else AppColors.BgSoftField,
+                                            fg = if (talent.designationBps > 0) AppColors.GoldText else AppColors.InkSecondary
                                         )
                                     } else {
                                         PrettyIdBadge(
@@ -460,6 +460,9 @@ fun UnifiedProfileScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             when {
+                                isTalent && activeTab == "服务" && !talent.assignable -> {
+                                    Text("${talent.status}，暂不可指定", color = AppColors.InkMuted)
+                                }
                                 isTalent && activeTab == "服务" -> {
                                     val assignable = remember(store.services.toList()) { store.services.take(8) }
                                     assignable.forEachIndexed { idx, s ->
@@ -478,8 +481,7 @@ fun UnifiedProfileScreen(
                                                         skuId=s.skuId,playerId=talent.id.toLong(),
                                                         talentName = talent.name,
                                                         note = "指定打手：${talent.name}",
-                                                        imageUrl = s.imageUrl,
-                                                        talentSurchargeRate = talent.priceIncreaseRate
+                                                        imageUrl = s.imageUrl
                                                     )
                                                     onNavigate(AppRoutes.P13)
                                                 }
@@ -494,8 +496,8 @@ fun UnifiedProfileScreen(
                                             }
                                             Column(horizontalAlignment = Alignment.End) {
                                                 Text("¥${finalP.toYuan()}", fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.Crimson)
-                                                if (talent.priceIncreaseRate > 0) {
-                                                    Text("含指定+${talent.priceIncreaseRate}%", fontSize = 10.sp, color = AppColors.GoldText)
+                                                if (talent.designationBps > 0) {
+                                                    Text(talent.designationLabel, fontSize = 10.sp, color = AppColors.GoldText)
                                                 }
                                             }
                                         }
@@ -644,7 +646,7 @@ fun UnifiedProfileScreen(
                         Spacer(Modifier.width(5.dp))
                         Text("私聊", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = AppColors.InkPrimary)
                     }
-                    Box(
+                    if (talent.assignable) Box(
                         modifier = Modifier
                             .weight(1.45f)
                             .height(44.dp)
@@ -659,7 +661,7 @@ fun UnifiedProfileScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (talent.priceIncreaseRate > 0) "指定 TA · 选商品 (+${talent.priceIncreaseRate}%)" else "指定 TA · 选择商品下单",
+                            text = "指定 TA · 选择商品下单",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (AppColors.darkMode) AppColors.ObsidianOnDark else Color(0xFFF7E4B8)
@@ -715,7 +717,7 @@ fun UnifiedProfileScreen(
             }
         }
 
-        if (showAssignServiceSheet && isTalent) {
+        if (showAssignServiceSheet && isTalent && talent.assignable) {
             AssignTalentServicePickerSheet(
                 talent = talent,
                 services = store.services,
@@ -732,8 +734,7 @@ fun UnifiedProfileScreen(
                         skuId=s.skuId,playerId=talent.id.toLong(),
                         talentName = talent.name,
                         note = "指定打手：${talent.name}",
-                        imageUrl = s.imageUrl,
-                        talentSurchargeRate = talent.priceIncreaseRate
+                        imageUrl = s.imageUrl
                     )
                     onNavigate(AppRoutes.P13)
                 }
@@ -851,9 +852,9 @@ fun AssignTalentServicePickerSheet(
                 Text("${talent.badgeTier} · ${talent.specialty}", fontSize = 11.5.sp, color = AppColors.InkMuted, maxLines = 1)
             }
             SoftTag(
-                text = if (talent.priceIncreaseRate > 0) "指定 +${talent.priceIncreaseRate}%" else "免指定费",
-                bg = if (talent.priceIncreaseRate > 0) AppColors.TintGold else AppColors.TintGreen,
-                fg = if (talent.priceIncreaseRate > 0) AppColors.GoldText else AppColors.EmeraldText
+                text = talent.designationLabel,
+                bg = if (talent.designationBps > 0) AppColors.TintGold else AppColors.TintGreen,
+                fg = if (talent.designationBps > 0) AppColors.GoldText else AppColors.EmeraldText
             )
         }
 

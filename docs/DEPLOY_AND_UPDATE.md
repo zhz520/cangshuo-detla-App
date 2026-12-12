@@ -3,18 +3,20 @@
 ## 当前部署（2026-12-12）
 
 - 154.201.90.33，Ubuntu 24.04；https://club.idcgov.cn → 宝塔 Nginx → 127.0.0.1:31867。只开放域名入口，不开放应用端口。
-- 服务 cangshuo-club-api.service，以 clubapi 运行；独立 Temurin /www/server/java/jdk-21.0.13.1，虚拟线程。/www/wwwroot/club-api/ 下 app.jar、releases/、config/.env（root:root 600）、media/、logs/application.log。prod 禁用本地支付；未开通微信服务商分账，报价/建单返回 40203，严禁拿开发种子冒充授权。
-- 宝塔 MySQL 8.0.46，库/账号 cangshuo_club，仅本机、仅该库增删改查。Flyway V001–V007，25 个触发器。媒体二进制在 media_file，media/ 预留，不能单独备份该目录代替备库。初始压缩库备份 /www/backup/club-deploy/20261212T142539Z/cangshuo_club.sql.gz。
+- 服务 cangshuo-club-api.service，以 clubapi 运行；独立 Temurin /www/server/java/jdk-21.0.13.1，虚拟线程。/www/wwwroot/club-api/ 下 app.jar、releases/、config/.env（root:root 600）、media/、logs/application.log。prod 禁用本地支付；未开通微信服务商分账的真实交易返回 40203，官方体验模拟单独立运行。
+- 宝塔 MySQL 8.0.46，库/账号 cangshuo_club，仅本机、仅该库增删改查。**正式库已从 V007 迁至 V009**，Flyway 9 条成功、validate 通过，26 个触发器。备份必须同时包含全库（含私域 BLOB 与媒体索引）、media/、JAR、环境配置、服务单元和 Nginx 配置。
 - 站点 ID 7，静态根目录 /www/wwwroot/club.idcgov.cn。宝塔「网站 → 设置」查看域名、配置、SSL、访问/错误日志；「数据库」按库名查找、备份、维护。勿重置 root、直接写面板数据库或将业务账号放开远程访问。不要在日志中记录 Authorization、口令、Cookie 或请求体。
-- 主配置 /www/server/panel/vhost/nginx/club.idcgov.cn.conf 保持面板生成结构。extension/club.idcgov.cn/club-api.conf 引用 proxy/club.idcgov.cn/*.conf；独立 club-api.conf 转发 /api/、/merchant-api/、/media/，包含 WebSocket 升级，上传请求 6 MB、文件 5 MB。媒体访问仍需店头和权限。不要在面板新建同路径代理；保留 SSL、PROXY、PHP、REWRITE、CERT-APPLY-CHECK 起止标记、include 及 .well-known。修改前完整备份，校验失败只还原本站文件，不覆盖其他站点。
+- 主配置 /www/server/panel/vhost/nginx/club.idcgov.cn.conf 保持面板生成结构。extension/club.idcgov.cn/club-api.conf 引用 proxy/club.idcgov.cn/*.conf；独立 club-api.conf 转发 /api/、/merchant-api/、/media/，包含 WebSocket 升级，上传请求 6 MB、文件 5 MB。除公开哈希资源外，媒体访问仍需店头和权限。不要在面板新建同路径代理；保留 SSL、PROXY、PHP、REWRITE、CERT-APPLY-CHECK 起止标记、include 及 .well-known。修改前完整备份，校验失败只还原本站文件，不覆盖其他站点。
 - 首张证书到期 2027-03-12 UTC。Certbot webroot + certbot.timer，面板证书路径软链接到 /etc/letsencrypt/live/club.idcgov.cn；续期后 51-club-nginx 钩子校验再重载。不要同时开启宝塔自动续签或覆盖软链接；更换签发方前先备份并确认唯一续期来源。
 
 ## HTTP/2 与官方体验数据（2026-12-12）
 
 - 本站已启用 HTTP/2、JSON gzip（256 B 起）、TLS 会话缓存 20 MB / 1 天。其他站点仍使用 10 MB 的 SSL 共享区，本站用独立 ClubSSL，不能以相同区名声明不同大小。静态映射在 extension/club.idcgov.cn/club-api.conf，保留面板的 SSL、PROXY 及证书标记。只允许 GET/HEAD 访问 /media/public/<sha256>.<jpg|png|m4a|wav>；ETag、30 天 immutable，更新需换哈希，不覆盖原 URL。私聊与举证不放公开目录。
-- Nginx 变更前备份：/www/backup/club-deploy/20261212T151732Z/；服务切换前备份（含公开媒体）：/www/backup/club-deploy/20261212T154235Z/。V008、V009 已通过隔离副本试迁移，**正式库仍为 V007**；正式切换未执行。新 JAR 已在 releases/ 下校验，SHA-256 为 `5c3bb99edf5f6405de76353327925d64e87ca0aabca8076d4381554e1726bd14`。先停写、复核备份后由 DBA 迁移并验证，再设置 MEDIA_PUBLIC_DIR=/www/wwwroot/club-api/media/public，切换相同摘要制品。应用用户须能写此目录，Nginx 只读；切勿开放 config/ 和 releases/。
-- 此次演示数据包 bundle.tar.gz 放在 20261212T151732Z 备份目录（SHA-256 `39eded5bca0d187dd5449d7e52bd9db87165a1d663685525338637a7dee6bf22`），含 catalog.json 和 236 个哈希文件，不含账号。更新只在校验 club_id=1 且 is_official_demo=1 后进行。按文件摘要、类型、字节数验收后先发布文件，再事务导入媒体索引、分类、商品与基础规格、Android 准入、海报、公告和展示卡；验证数量分别为 11 个分类、107 件、2 张、2 条、94 人。旧公开 BLOB 须逐个核验导出文件摘要后再清空 content。私域不变，不能用开发库覆盖。数据入库尚未上线。
-- 体验接口 /api/v1/demo/orders、/api/v1/player/demo/、/merchant-api/v1/demo/refunds 独立于真实交易，DEMO_SIMULATED 不进支付或结算账本；复核使用 demo.read、demo.review、demo.approve，待配置：体验运营初审、黎明终审，仅模拟权限，不能审核本人购买或履约订单，终审人不能与初审人相同。未配微信分账的私域维持 40203。发布后验收首页、媒体 200/304、隔离拒绝和模拟下单、履约、双审；如已转存媒体，旧 JAR 不可单独回切。
+- 2026-12-12 16:44 UTC 正式切换。切换前 V007 全库及配置备份：`/www/backup/club-deploy/20261212T164403Z/`，`gzip -t` 与 `SHA256SUMS` 通过。旧版 `releases/previous.jar` 与备份一致。**运行中的 app.jar** 与 releases 制品 SHA-256 均为 `5c3bb99edf5f6405de76353327925d64e87ca0aabca8076d4381554e1726bd14`。已配置 `MEDIA_PUBLIC_DIR=/www/wwwroot/club-api/media/public`，clubapi 可写、Nginx 的 www 用户只读，config/ 和 releases/ 不开放。
+- Nginx 变更前备份及数据包：`/www/backup/club-deploy/20261212T151732Z/bundle.tar.gz`，SHA-256 `39eded5bca0d187dd5449d7e52bd9db87165a1d663685525338637a7dee6bf22`。官方演示目录已入库，仅限 `club_id=1 AND is_official_demo=1`。发布顺序：先逐文件核验 SHA-256、类型和字节数，再事务导入 catalog.json。包内 236 个文件与索引、磁盘一致；另有 11 个原公开 BLOB 已转存并清空 content，逐个与备份原文核对通过。V008 仅对 4 条私域媒体回填 sha256、bytes_count，原文与备份一致、无公开路径。
+- 有效目录：11 个分类（4 父、7 子）、107 件在售商品及安卓准入规格、2 张海报、2 条公告、94 张达人展示卡（不授予履约身份）。`/api/v1/club/home` 返回 7 个直接挂商品的子类、20 件首屏商品和两张海报；`/api/v1/club/products?pageSize=100` 分两页取全，`/api/v1/club/players?pageSize=100` 返回 94 人。两张海报及语音实测 HTTP/2 200、If-None-Match 304，ETag、2592000 秒 immutable 与内容摘要通过。本机 bootstrap code=200，宝塔站点 7、库登记、bt status、nginx -t 正常。
+- `/api/v1/demo/orders`、`/api/v1/player/demo/`、`/merchant-api/v1/demo/refunds` 仅处理 DEMO_SIMULATED。现有体验运营追加 DEMO_FIRST（demo.read、demo.review），黎明追加 DEMO_FINAL（demo.read、demo.approve）；不增登录账号或真实退款权限。禁止购买人、履约人审核，初终审不得同人。仅模拟审核不需要 staff.read。
+- HTTPS 分两单验收：5990 分单由黎明履约、会员验收 COMPLETED，忙碌锁已释放并恢复下班；6000 分待接单未分配，体验运营初审、黎明终审，RETURNED / REFUNDED，剩余占额 0。重复建单同键返回原单，重复占额 40905、越级审核 40302、跨店 40301，私域真实和模拟报价均为 40203。未产生真实交易、退款、分账、达人收益或资金流水。
 
 ## Windows PowerShell 5.1 公共初始化
 
@@ -107,7 +109,7 @@ echo "$b"
 Remote $backup
 ~~~
 
-确认备份路径及容量。仅在维护窗口单人执行，禁止并发更新。以下函数同时提供一键回滚，上一版保留在 releases/previous.jar；首次上线无前一版。
+确认备份路径及容量。仅在维护窗口单人执行，禁止并发更新。**本次 previous.jar 是 V007，公开媒体已转存，严禁单独回切。** 如需恢复，先停写、备份现状、对账，在隔离环境验证同一时间点的数据库、媒体、配置与 JAR，再经确认恢复本站；不能直接覆盖生产库或整套宝塔配置。以下回滚函数仅适用于后续同库且媒体兼容的版本。
 
 ~~~powershell
 function Switch-Club([string]$file) {
@@ -121,9 +123,17 @@ flock -n 9
 file=VERSION
 if [ "$file" = previous ]; then
     test -s releases/previous.jar
-    cp -a app.jar releases/before-rollback.jar
 else
     echo "$file  releases/$file.jar" | sha256sum -c -
+fi
+candidate=$(sha256sum "releases/$file.jar")
+if [ "${candidate%% *}" = 14094b6093ab635db5311897c1d42cf229e88d6da3f89721afe2d8e33f948754 ]; then
+    echo 'Blocked: V007 cannot read V009 public media' >&2
+    exit 1
+fi
+if [ "$file" = previous ]; then
+    cp -a app.jar releases/before-rollback.jar
+else
     cp -a app.jar releases/previous.jar
 fi
 install -o root -g clubapi -m 640 "releases/$file.jar" app.jar.next

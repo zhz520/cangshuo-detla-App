@@ -963,11 +963,15 @@ fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
 /* ==================== T3 达人（真实打手名录 · 原创墨玉声线胶囊 · 去掉按小时计价与地区 · 指定打手可选商品） ==================== */
 @Composable
 fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
+    val filters = remember(store.talents.toList()) {
+        listOf("全部") + store.talents.map { it.group }.filter { it.isNotBlank() }.distinct() + "仅看在线"
+    }
+    LaunchedEffect(filters) { if (store.t3Filter !in filters) store.t3Filter = "全部" }
     val list = remember(store.talents.toList(), store.t3Filter) {
         store.talents.filter {
             when (store.t3Filter) {
                 "全部" -> true
-                "仅看在线" -> it.status == "在线"
+                "仅看在线" -> it.assignable
                 else -> it.group == store.t3Filter
             }
         }
@@ -997,7 +1001,7 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
             )
             Box(modifier = Modifier.background(AppColors.BgCanvas)) {
                 SlidingUnderlineTabs(
-                    tabs = listOf("全部", "九转仙蛊", "仙蛊", "凡蛊", "凡蛊初成", "仅看在线"),
+                    tabs = filters,
                     selectedTab = store.t3Filter,
                     onSelect = { store.t3Filter = it },
                     showBottomDivider = true
@@ -1052,7 +1056,8 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
             }
         }
 
-        assigningTalent?.let { target ->
+        assigningTalent?.let { selected ->
+            val target = store.talents.find { it.id == selected.id && it.assignable } ?: return@let
             AssignTalentServicePickerSheet(
                 talent = target,
                 services = store.services,
@@ -1060,7 +1065,6 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                 onSelectService = { s ->
                     assigningTalent = null
                     store.checkout=CheckoutDraft(s.title,s.platform,s.image,s.price,talentName=target.name,imageUrl=s.imageUrl,skuId=s.skuId,playerId=target.id.toLong())
-                    onNavigate(AppRoutes.P13)
                     onNavigate(AppRoutes.P13)
                 }
             )
@@ -1173,14 +1177,14 @@ private fun TalentFeedRow(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (t.status == "在线") {
+                    if (t.assignable) {
                         Icon(Icons.Rounded.Bolt, null, tint = AppColors.Emerald, modifier = Modifier.size(13.dp))
                     }
                     Text(
-                        text = if (t.status == "在线") "在线可约" else t.status,
+                        text = if (t.assignable) "在线可约" else t.status,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (t.status == "在线") AppColors.EmeraldText else AppColors.AmberText,
+                        color = if (t.assignable) AppColors.EmeraldText else AppColors.AmberText,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -1248,9 +1252,9 @@ private fun TalentFeedRow(
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     SoftTag(
-                        text = if (t.priceIncreaseRate > 0) "指定+${t.priceIncreaseRate}%" else "免指定费",
-                        bg = if (t.priceIncreaseRate > 0) AppColors.TintGold else AppColors.BgSoftField,
-                        fg = if (t.priceIncreaseRate > 0) AppColors.GoldText else AppColors.InkSecondary
+                        text = t.designationLabel,
+                        bg = if (t.designationBps > 0) AppColors.TintGold else AppColors.BgSoftField,
+                        fg = if (t.designationBps > 0) AppColors.GoldText else AppColors.InkSecondary
                     )
                     Text(
                         text = t.orders,
@@ -1264,7 +1268,7 @@ private fun TalentFeedRow(
 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     HeartParticleBurstButton(liked = liked, iconSize = 18.dp, onToggle = onToggleLike)
-                    Box(
+                    if (t.assignable) Box(
                         modifier = Modifier
                             .height(27.dp)
                             .widthIn(min = 58.dp)

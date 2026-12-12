@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 
 // All prices, totals and balances are integer RMB cents, including presentation models.
 fun Long.toYuan():String = java.math.BigDecimal.valueOf(this,2).stripTrailingZeros().toPlainString()
+fun Int.bpsText(): String = java.math.BigDecimal.valueOf(toLong(), 2).stripTrailingZeros().toPlainString() + "%"
 
 enum class AccountRole(val label: String) {
     PLAYER("普通玩家"),
@@ -145,7 +146,7 @@ data class TalentItem(
     val id: String,
     val name: String,
     val avatar: ImageKey,
-    val status: String,
+    val availability: String,
     val group: String,
     val star: Boolean,
     val game: String,
@@ -158,21 +159,28 @@ data class TalentItem(
     val winRate: String,
     val orders: String,
     val bio: String,
-    val sharePercent: Int,
     val city: String = "",
     val gender: String = "",
     val verified: Boolean = false,
-    val instantAccept: Boolean = true,
     val badgeTier: String = "",
     val specialty: String = "",
     val promoTag: String? = null,
     val originalPrice: Long? = null,
     val unit: String = "",
-    val priceIncreaseRate: Int = 0,
+    val designationBps: Int = 0,
     val avatarUrl: String = "",
     val coverImageUrl: String = "",
     val serviceTypes: String = "", val voiceUrl:String=""
-)
+) {
+    val assignable get() = availability == "IDLE"
+    val status get() = when (availability) {
+        "IDLE" -> "在线"
+        "BUSY" -> "忙碌"
+        "OFF_DUTY" -> "离线"
+        else -> "暂不可约"
+    }
+    val designationLabel get() = if (designationBps > 0) "指定 +${designationBps.bpsText()}" else "免指定费"
+}
 
 @Immutable
 data class ConversationPreview(
@@ -219,7 +227,7 @@ data class CheckoutDraft(
     val talentName: String = "",
     val note: String = "",
     val imageUrl: String = "",
-    val talentSurchargeRate: Int = 0, val skuId:Long=0, val playerId:Long?=null, val qty:Int=1, val cart:Boolean=false, val extras:List<Long> = emptyList()
+    val skuId:Long=0, val playerId:Long?=null, val qty:Int=1, val cart:Boolean=false, val extras:List<Long> = emptyList()
 )
 
 @Immutable
@@ -249,15 +257,14 @@ data class HallOrder(
     val urgent: Boolean,
     val assigned: Boolean,
     val title: String,
-    val price: Long,
-    val earn: Long
+    val price: Long
 )
 
 @Immutable
 data class TalentOrder(
     val id: String,
     val title: String,
-    val earn: Long,
+    val amountCents: Long,
     val started: Boolean,
     val proofs: List<ImageKey>,
     val status: String,
@@ -278,10 +285,12 @@ data class CoopInvite(
 data class RefundRequest(
     val id: String,
     val title: String,
-    val bossId: String,
+    val orderId: String,
     val amount: Long,
     val reason: String, val state:String=""
-)
+) {
+    val firstReview get() = state == "PENDING_FIRST" || state == "WAIT_CS_REVIEW"
+}
 
 @Immutable
 data class CsQueueItem(
@@ -315,13 +324,6 @@ data class LoginDevice(
     val name: String,
     val meta: String,
     val current: Boolean
-)
-
-@Immutable
-data class WithdrawRequest(
-    val id: String,
-    val name: String,
-    val amountText: String
 )
 
 data class LiveBanner(val title:String,val imageUrl:String,val productId:String)

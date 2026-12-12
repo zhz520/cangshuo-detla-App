@@ -85,11 +85,11 @@ fun MerchantOnboardingScreen(onBack: () -> Unit, onNavigate: (String) -> Unit) {
         AppTopBar("商家入驻", onBack = onBack, grayBg = true)
         Column(modifier = Modifier.padding(14.dp)) {
             SurfaceCard {
-                SettingRowItem("营业执照 OCR", showChevron = false, trailingContent = { SoftTag("已通过", bg = AppColors.TintGreen, fg = AppColors.EmeraldText) })
+                SettingRowItem("营业执照 OCR", showChevron = false)
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("腾讯电子签", showChevron = false, trailingContent = { SoftTag("已签署", bg = AppColors.TintGreen, fg = AppColors.EmeraldText) })
+                SettingRowItem("腾讯电子签", showChevron = false)
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("微信服务商分账", showChevron = false, trailingContent = { SoftTag("已激活", bg = AppColors.TintBlue, fg = AppColors.VoiceBlue) })
+                SettingRowItem("微信服务商分账", showChevron = false)
                 Spacer(Modifier.height(14.dp))
                 PrimaryButton("进入商家工作台", onClick = { onNavigate(AppRoutes.M1) })
             }
@@ -108,9 +108,9 @@ fun MerchantDashboardScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
             trailing = {
                 RoleSwitchCapsule(currentRole = store.accountRole, onClick = { store.showRoleSwitcherSheet = true })
                 Spacer(Modifier.width(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(if (store.staffDutyOnline) "在线" else "离线", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                    PrecisionSwitch(store.staffDutyOnline, { store.duty(it,true) })
+                store.staffDutyOnline?.let { online ->
+                    Text(if (online) "在线" else "离线", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    PrecisionSwitch(online, { store.duty(it,true) })
                 }
             }
         )
@@ -118,7 +118,7 @@ fun MerchantDashboardScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
             SurfaceCard {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(store.clubProfile.name, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-                    SoftTag("分账正常", bg = AppColors.TintGreen, fg = AppColors.EmeraldText)
+                    if (store.demo) SoftTag("模拟单不结算", bg = AppColors.TintBlue, fg = AppColors.VoiceBlue)
                 }
                 HorizontalDivider(thickness = 0.8.dp, color = AppColors.BorderHairline, modifier = Modifier.padding(vertical = 11.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -165,7 +165,7 @@ fun MerchantDashboardScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                 }
             }
             SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
-                SettingRowItem("${store.merchantRefunds.size} 笔原路退待终审", showChevron = false, trailingContent = { SoftTag("处理 ›", bg = AppColors.TintRed, fg = AppColors.Crimson) }, onClick = { store.m2Tab = "原路退款"; onNavigate(AppRoutes.M2) })
+                SettingRowItem("${store.merchantRefunds.size} 笔${if(store.demo) "模拟退回" else "原路退款"}待审", showChevron = false, trailingContent = { SoftTag("处理 ›", bg = AppColors.TintRed, fg = AppColors.Crimson) }, onClick = { store.m2Tab = "原路退款"; onNavigate(AppRoutes.M2) })
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("${store.csQueue.size} 位老板待接待", showChevron = false, trailingContent = { SoftTag("接待 ›", bg = AppColors.TintBlue, fg = AppColors.VoiceBlue) }, onClick = { store.m3Tab = "接待队列"; onNavigate(AppRoutes.M3) })
             }
@@ -299,10 +299,10 @@ fun MerchantOrdersScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar("订单与售后", largeTitle = true, bordered = true, trailing = {
-            PrimaryButton("+ 代客建单", compact = true, onClick = { onNavigate(AppRoutes.M2_NEW) })
+        AppTopBar(if(store.demo) "模拟退款审核" else "订单与售后", largeTitle = true, bordered = true, trailing = {
+            if (!store.demo) PrimaryButton("+ 代客建单", compact = true, onClick = { onNavigate(AppRoutes.M2_NEW) })
         })
-        Box(modifier = Modifier.background(AppColors.BgSurface)) {
+        if (!store.demo) Box(modifier = Modifier.background(AppColors.BgSurface)) {
             SlidingUnderlineTabs(listOf("原路退款", "全部订单"), store.m2Tab, { store.m2Tab = it }, showBottomDivider = true)
         }
         OnDemandRefreshBox(
@@ -311,23 +311,23 @@ fun MerchantOrdersScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
             modifier = Modifier.weight(1f)
         ) {
             LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (store.m2Tab == "原路退款") {
+                if (store.demo || store.m2Tab == "原路退款") {
                 items(store.merchantRefunds, key = { it.id }) { r ->
                     SurfaceCard {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            SoftTag(if(r.state=="PENDING_FIRST") "待初审" else "待异人终审", bg = AppColors.TintRed, fg = AppColors.Crimson)
+                            SoftTag(if(r.firstReview) "待初审" else "待异人终审", bg = AppColors.TintRed, fg = AppColors.Crimson)
                             Text("¥${r.amount.toYuan()}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AppColors.Crimson)
                         }
                         Text(r.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
-                        Text("ID ${r.bossId} · ${r.reason}", fontSize = 11.5.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 3.dp, bottom = 10.dp))
+                        Text("订单 ${r.orderId} · ${r.reason}", fontSize = 11.5.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 3.dp, bottom = 10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlineButton("驳回", compact = true, modifier = Modifier.weight(1f), onClick = {
                                 store.showConfirm("确认驳回退款申请？", "驳回后订单将继续保持履约状态，并通知老板审核结果。", "确认驳回", danger = true, onConfirm = {
                                         store.review(r,false)
                                 })
                             })
-                            PrimaryButton("同意原路退", compact = true, modifier = Modifier.weight(1.2f), onClick = {
-                                store.showConfirm("确认同意原路退款？", if(store.demo)store.simulation else "确认后将通过微信服务商通道原路退回 ¥${r.amount.toYuan()} 至老板账户，不可撤回。", "确认原路退", onConfirm = {
+                            PrimaryButton(if(store.demo) "同意模拟退回" else "同意原路退", compact = true, modifier = Modifier.weight(1.2f), onClick = {
+                                store.showConfirm(if(store.demo) "同意模拟退回 ¥${r.amount.toYuan()}？" else "确认同意原路退款？", if(store.demo)store.simulation else "终审通过后将通过微信服务商通道原路退回 ¥${r.amount.toYuan()} 至老板账户。", "确认", onConfirm = {
                                         store.review(r,true)
                                 })
                             })
@@ -546,12 +546,7 @@ fun MerchantCatalogScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                     SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
                         store.talents.forEachIndexed { idx, t ->
                             if (idx > 0) HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                            SettingRowItem(t.name, subtitle = "分账 ${t.sharePercent}%", leading = { AppImage(t.avatar, t.name, modifier = Modifier.size(32.dp).clip(CircleShape)) }, showChevron = false, trailingContent = {
-                                OutlineButton("调比例", compact = true, onClick = {
-                                    val next = if (t.sharePercent >= 86) 76 else t.sharePercent + 2
-                                    store.unavailable()
-                                })
-                            })
+                            SettingRowItem(t.name, subtitle = t.status, leading = { AppImage(t.avatar, t.name, imageUrl = t.avatarUrl.ifBlank { null }, modifier = Modifier.size(32.dp).clip(CircleShape)) }, showChevron = false)
                         }
                     }
                 }
@@ -632,16 +627,7 @@ fun MerchantFinanceScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
             SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
                 SettingRowItem("商业折扣抵扣金", trailingText = "—", trailingColor = AppColors.InkPrimary, onClick = { showBizLedger = true })
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("达人提现待审 (${store.pendingWithdraws.size})", showChevron = false, trailingContent = {
-                    if (store.pendingWithdraws.isNotEmpty()) {
-                        val wd = store.pendingWithdraws.first()
-                        PrimaryButton("核验打款", compact = true, onClick = {
-                            store.showConfirm("确认核验并向达人放款？", "即将核验放款 ¥${wd.amountText} 至达人「${wd.name}」实名微信零钱。", "确认打款", onConfirm = {
-                                store.pendingWithdraws.removeAt(0); store.showToast("已核验打款", ToastTone.SUCCESS)
-                            })
-                        })
-                    } else SoftTag("已结清", bg = AppColors.TintGreen, fg = AppColors.EmeraldText)
-                })
+                SettingRowItem("达人提现待审", trailingText = if (store.demo) "模拟单不结算" else "—", showChevron = false)
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("月度开票申请", onClick = { store.unavailable() })
             }

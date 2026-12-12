@@ -616,33 +616,33 @@ fun CheckoutScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
 
                 SettingRowItem("实付金额", showChevron = false, trailingContent = {
-                    ElasticNumberTicker("¥${finalPrice.toYuan()}", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.Crimson)
+                    ElasticNumberTicker(finalPrice?.let { "¥${it.toYuan()}" } ?: "—", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.Crimson)
                 })
             }
             if(store.demo) Text(store.simulation,color=AppColors.Crimson)
         }
         Box(modifier = Modifier.fillMaxWidth().background(AppColors.BgCanvas).navigationBarsPadding().padding(16.dp)) {
-            PrimaryButton("提交订单 ¥${finalPrice.toYuan()}", pill = true, onClick = {
-                store.create { onNavigate(AppRoutes.P14) }
+            PrimaryButton(finalPrice?.let { "提交订单 ¥${it.toYuan()}" } ?: "重新报价", pill = true, onClick = {
+                if (finalPrice == null) store.quote(c) else store.create { onNavigate(AppRoutes.P14) }
             })
         }
     }
 
     if (showTalentSheet) {
         AppBottomSheet("选择指定达人", onDismiss = { showTalentSheet = false }) {
-            SettingRowItem("系统秒派（最快 30s 接单）", trailingText = if (c.talentName == "系统秒派") "已选" else null, showChevron = false, onClick = {
+            SettingRowItem("系统派单", trailingText = if (c.playerId == null) "已选" else null, showChevron = false, onClick = {
                 store.checkout = c.copy(talentName = "系统秒派",playerId=null); showTalentSheet = false
             })
-            store.talents.forEach { t ->
+            store.talents.filter { it.assignable }.forEach { t ->
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
                 SettingRowItem(
                     title = t.name,
-                    subtitle = "${t.badgeTier} · ${if (t.priceIncreaseRate > 0) "指定 +${t.priceIncreaseRate}%" else "免指定费"}",
+                    subtitle = "${t.badgeTier} · ${t.designationLabel}",
                     leading = { UserAvatar(t.avatar, size = 34.dp, imageUrl = t.avatarUrl.ifBlank { null }) },
-                    trailingText = if (c.talentName == t.name) "已选" else null,
+                    trailingText = if (c.playerId == t.id.toLong()) "已选" else null,
                     trailingColor = AppColors.EmeraldText,
                     showChevron = false,
-                    onClick = { store.checkout = c.copy(talentName = t.name,playerId=t.id.toLong(), talentSurchargeRate = t.priceIncreaseRate); showTalentSheet = false }
+                    onClick = { store.checkout = c.copy(talentName = t.name,playerId=t.id.toLong()); showTalentSheet = false }
                 )
             }
         }
@@ -744,7 +744,7 @@ fun MyOrdersScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                             AppImage(o.image, o.title, imageUrl = o.imageUrl.ifBlank { null }, modifier = Modifier.size(64.dp).clip(IosRoundedShape(8.dp)))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(o.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary)
-                                Text("达人 ${o.talent} · ${o.progress}", fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 4.dp))
+                                Text(if (o.talent.isBlank()) o.progress else "指定 ${o.talent} · ${o.progress}", fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 4.dp))
                             }
                             Text("¥${o.amount.toYuan()}", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.Crimson)
                         }
@@ -754,7 +754,7 @@ fun MyOrdersScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                                 OutlineButton("取消",compact=true,onClick={store.action(o.id,"cancel")})
                                 PrimaryButton("去支付",compact=true,onClick={store.lastOrderNo=o.id;store.lastPayAmount=o.amount;onNavigate(AppRoutes.P14)})
                             } else if(o.refundable) {
-                                OutlineButton("申请原路退", compact = true, onClick = {
+                                OutlineButton(if(store.demo) "申请模拟退回" else "申请原路退", compact = true, onClick = {
                                     store.showConfirm(
                                         title = if(store.demo)"申请模拟原路退款？" else "申请微信原路退款？",
                                         description = if(store.demo)store.simulation else "提交后将进入商家异人审核，通过后 ¥${o.amount.toYuan()} 原路退回至您的微信支付账户。",

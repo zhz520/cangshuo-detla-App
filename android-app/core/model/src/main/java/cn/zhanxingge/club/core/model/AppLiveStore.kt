@@ -80,7 +80,7 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     var lastPayAmount by mutableLongStateOf(0L)
     var lastOrderNo by mutableStateOf("")
     var chatTarget by mutableStateOf("")
-    var talentOnline by mutableStateOf(true)
+    var talentOnline by mutableStateOf<Boolean?>(null)
     var w1Filter by mutableStateOf("全部")
     var w2Tab by mutableStateOf("进行中")
     var w13Voice by mutableStateOf(true)
@@ -88,7 +88,7 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     var w13MinPrice by mutableIntStateOf(20)
     var talentBalance by mutableLongStateOf(0L)
     var currentW3Id by mutableStateOf("")
-    var staffDutyOnline by mutableStateOf(true)
+    var staffDutyOnline by mutableStateOf<Boolean?>(null)
     var m15Mode by mutableStateOf("tiered")
     var m15T0 by mutableStateOf(true)
     var m15T30 by mutableStateOf(true)
@@ -127,7 +127,6 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     val csQueue = mutableStateListOf<CsQueueItem>()
     val m32Messages = mutableStateListOf<ChatMessage>()
     val lockedBosses = mutableStateListOf<LockedBoss>()
-    val pendingWithdraws = mutableStateListOf<WithdrawRequest>()
     val staffList = mutableStateListOf<StaffMember>()
     val sysPerms = mutableStateMapOf<String,Boolean>()
     val bossPushModes = mutableStateMapOf<String,String>()
@@ -179,14 +178,18 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     var detail by mutableStateOf<Detail?>(null)
     var rankings by mutableStateOf<List<Triple<String,ImageKey,String>>>(emptyList())
     var myRank by mutableStateOf("")
-    var quoteCents by mutableLongStateOf(0L)
-    private var priced: CheckoutDraft? = null
+    private var priced by mutableStateOf<CheckoutDraft?>(null)
+    private var priceCents by mutableLongStateOf(0L)
+    val quoteCents get() = priceCents.takeIf { priced == checkout && it > 0 }
     private var submission = UUID.randomUUID().toString()
     private var player: android.media.MediaPlayer? = null
     private var voiceJob:Job?=null
     private var previewCode = ""
     private var chatId = ""
     var boosterName by mutableStateOf("")
+    var boosterId by mutableStateOf("")
+    var boosterShare by mutableStateOf("")
+    val boosterCard get() = if (demo) null else talents.find { it.id == boosterId }
     private val image = ImageKey.AVATAR_DOODLE
     private fun <T> MutableList<T>.replaceAllWith(data: List<T>) {
         if (this != data) { clear(); addAll(data) }
@@ -273,11 +276,11 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
             talents.replaceAllWith(data.rows().map {
                 val group=it.str("groupName").ifBlank { it.str("title") }
                 TalentItem(it.str("playerId"),it.str("name"),image,
-                    when(it.str("status")){"IDLE"->"在线";"BUSY"->"忙碌";else->"离线"},group,false,
+                    it.str("status"),group,false,
                     it.str("game"),it.str("title"),it.str("specialty"),it.num("voiceSec").toInt(),"",
-                    it.num("priceCents"),it.str("rating"),it.str("positiveBps").takeIf(String::isNotEmpty)?.let { v->"${v.toLong()/100}%" }.orEmpty(),
-                    it.str("orderCount"),it.str("bio"),0,verified=!it.flag("displayOnly"),instantAccept=it.str("status")=="IDLE",
-                    badgeTier=group,specialty=it.str("specialty"),priceIncreaseRate=(it.num("designationBps")/100).toInt(),
+                    it.num("priceCents"),it.str("rating"),it.str("positiveBps").toIntOrNull()?.bpsText().orEmpty(),
+                    it.str("orderCount"),it.str("bio"),verified=!it.flag("displayOnly"),
+                    badgeTier=group,specialty=it.str("specialty"),designationBps=it.num("designationBps").toInt(),
                     avatarUrl=it.str("avatarUrl"),coverImageUrl=it.str("coverUrl"),voiceUrl=it.str("voiceUrl"),serviceTypes=it.str("game"))
             })
         }
@@ -401,21 +404,22 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         "addonIds" to if(demo)JsonArray(c.extras.map{JsonPrimitive(it)}) else null)
     private var quoteJob:Job?=null
     fun quote(c:CheckoutDraft) {
-        quoteJob?.cancel();priced=null;quoteCents=0
+        quoteJob?.cancel();priced=null
         quoteJob=scope.launch {
             try {
                 val price=api.write("$path/quote",item(c))
                 if(checkout==c) {
-                    quoteCents=price.num("payAmountCents"); priced=c;submission=UUID.randomUUID().toString()
+                    priceCents=price.num("payAmountCents"); priced=c;submission=UUID.randomUUID().toString()
                 }
             } catch(e:CancellationException){throw e}
               catch(e:Exception){showToast((e as? Rejected)?.message ?: "报价失败")}
         }
     }
     fun create(done:()->Unit)=run("create") {
-        if(priced!=checkout || quoteCents<=0) return@run quote(checkout)
-        val result=api.write(path,item(checkout,quoteCents),key=submission)
-        lastOrderNo=result.str("orderId");lastPayAmount=quoteCents
+        val expected=quoteCents ?: return@run quote(checkout)
+        val result=api.write(path,item(checkout,expected),key=submission)
+        lastOrderNo=result.str("orderId")
+        lastPayAmount=result.num(if(demo) "amountCents" else "payAmountCents")
         priced=null;loadCart();loadOrders();done()
     }
     fun confirm(done:()->Unit)=run("confirm") {
@@ -429,7 +433,7 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     fun loadOrders()=read(path){ data->
         orders.replaceAllWith(data.rows().map { o->
             val status=when(o.str("status")) {
-                "WAIT_PAY"->"待支付";"WAIT_GRAB","SERVING"->"进行中";"WAIT_ACCEPT"->"待验收";"COMPLETED"->"已完成"
+                "WAIT_PAY"->"待支付";"WAIT_GRAB","SERVING"->"进行中";"WAIT_ACCEPT","WAIT_CONFIRM"->"待验收";"COMPLETED"->"已完成"
                 "REFUNDED"->"已退款";"CANCELLED"->"已取消";else->o.str("status")
             }
             OrderItem(o.str("orderId"),o.str("title"),o.str("skuName"),talents.find { it.id==o.str("playerId") }?.name.orEmpty(),
@@ -443,23 +447,31 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         loadOrders();showToast("已提交")
     }
     fun work() {
-        read(BOOSTER+"me",booster) { boosterName=it.str("name");talentOnline=it.str("status")=="ON_DUTY";talentBalance=it.num("availableCents") }
+        read(BOOSTER+"me",booster) {
+            boosterId=it.str("playerId"); boosterName=it.str("name")
+            boosterShare=it.str("shareBps").toIntOrNull()?.bpsText().orEmpty()
+            talentOnline=it.str("status")=="ON_DUTY";talentBalance=it.num("availableCents")
+        }
         read(BOOSTER+trade+"hall/orders",booster){ data->
             hallOrders.replaceAllWith(data.rows().map {
-                HallOrder(it.str("orderId"),it.str("skuName"),it.flag("urgent"),it.num("playerId")>0,it.str("title"),it.num("amountCents"),0L)
+                HallOrder(it.str("orderId"),it.str("skuName"),it.flag("urgent"),it.num("playerId")>0,it.str("title"),it.num("amountCents"))
             })
         }
         read(BOOSTER+trade+"orders",booster){ data->
             myTalentOrders.replaceAllWith(data.rows().map {
-                TalentOrder(it.str("orderId"),it.str("title"),0L,true,emptyList(),when(it.str("status")){
-                    "SERVING"->"履约中"; "WAIT_ACCEPT"->"已提验收";"COMPLETED"->"已完成";else->it.str("status")
+                TalentOrder(it.str("orderId"),it.str("title"),it.num("amountCents"),true,emptyList(),when(it.str("status")){
+                    "SERVING"->"履约中"; "WAIT_ACCEPT","WAIT_CONFIRM"->"已提验收";"COMPLETED"->"已完成";else->it.str("status")
                 })
             })
         }
     }
     fun duty(on:Boolean,staff:Boolean=false)=run("duty") {
         val client=if(staff)merchant else booster
-        client.write(client.root+(if(staff)"staff/me/" else "")+"duty-status",body("status" to if(on)"ON_DUTY" else "OFF_DUTY"),"PUT")
+        val result=client.write(client.root+(if(staff)"staff/me/" else "")+"duty-status",body("status" to if(on)"ON_DUTY" else "OFF_DUTY"),"PUT")
+        if (!staff) {
+            talentOnline=result.str("status")=="ON_DUTY"
+            responses.remove("${booster.club}:${booster.mode}:${BOOSTER}me")
+        }
         if(staff)reviews() else work()
     }
     fun grab(id:String,done:()->Unit)=run("grab") {
@@ -472,8 +484,10 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     }
     val csRanking=mutableStateListOf<Triple<String,ImageKey,String>>()
     fun reviews() {
-        read(MERCHANT+"me",merchant) { staffDutyOnline=it.str("status")=="ON_DUTY"
+        // 模拟审核人仅有 demo.*；/me 需要独立的 staff.read，不能据此阻断审核。
+        if(!demo) read(MERCHANT+"me",merchant) {
             val perms=(it.jsonObject["permissions"] as? JsonArray)?.map { p->p.jsonPrimitive.content }.orEmpty()
+            staffDutyOnline=(it.str("status")=="ON_DUTY").takeIf { "staff.duty" in perms }
             if("cs.rank" in perms) read(MERCHANT+"rankings/cs-performance",merchant) { rows->
                 csRanking.replaceAllWith(rows.rows().map { r->Triple(r.str("name"),image,(r.num("netCents")).toYuan()) })
             }
@@ -482,13 +496,14 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
             }
         }
         read(MERCHANT+trade+"refunds",merchant){ data->
-            merchantRefunds.replaceAllWith(data.rows().filter { it.str("status") !in setOf("REJECTED","RETURNED") }.map {
+            val pending=if(demo) setOf("PENDING_FIRST","PENDING_FINAL") else setOf("WAIT_CS_REVIEW","WAIT_MANAGER_APPROVE")
+            merchantRefunds.replaceAllWith(data.rows().filter { it.str("status") in pending }.map {
                 RefundRequest(it.str("refundId"),it.str("title"),it.str("orderId"),it.num("amountCents"),it.str("reason"),it.str("status"))
             })
         }
     }
     fun review(r:RefundRequest,approve:Boolean)=run("review") {
-        val step=if(r.state in setOf("PENDING_FIRST","PENDING_CS"))"cs-review" else "approve-online"
+        val step=if(r.firstReview)"cs-review" else "approve-online"
         merchant.write(MERCHANT+trade+"refunds/"+r.id+"/"+step,body("approve" to approve)); reviews()
     }
     fun lockBossId(bid:String,name:String)=run("lock") {

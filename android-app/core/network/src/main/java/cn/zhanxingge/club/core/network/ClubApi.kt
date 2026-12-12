@@ -98,10 +98,22 @@ class ClubApi(
         private var cacheDir: java.io.File? = null
         fun configure(parent: java.io.File) { cacheDir = java.io.File(parent, "media_cache") }
         private val http by lazy {
-            OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-                .protocols(listOf(Protocol.HTTP_2,Protocol.HTTP_1_1))
-                .cache(cacheDir?.let { Cache(it,50L*1024*1024) })
-                .callTimeout(25,TimeUnit.SECONDS).pingInterval(25,TimeUnit.SECONDS).build()
+            val dispatcher = Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 24
+            }
+            OkHttpClient.Builder()
+                .dispatcher(dispatcher)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .retryOnConnectionFailure(true)
+                .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+                .cache(cacheDir?.let { Cache(it, 60L * 1024 * 1024) })
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .pingInterval(25, TimeUnit.SECONDS)
+                .build()
         }
         fun clearDisk() = http.cache?.evictAll()
     }
@@ -148,10 +160,18 @@ class ClubApi(
             require(url.matches(Regex("/api/v1/club/media/$club/[0-9]+")))
             signed(Request.Builder().url(origin.dropLast(1)+url).build())
         }
-        http.newCall(req).execute().use {
-            if (!it.isSuccessful) throw IOException("Media")
-            it.body!!.bytes()
+        var lastErr: IOException? = null
+        repeat(2) {
+            try {
+                return@withContext http.newCall(req).execute().use {
+                    if (!it.isSuccessful) throw IOException("Media HTTP ${it.code}")
+                    it.body!!.bytes()
+                }
+            } catch (e: IOException) {
+                lastErr = e
+            }
         }
+        throw lastErr ?: IOException("Media")
     }
     fun messages() = callbackFlow<Long> {
         val socket = http.newWebSocket(signed(Request.Builder().url(origin.dropLast(1) + API + "ws/chat").build()),

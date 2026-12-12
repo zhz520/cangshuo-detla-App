@@ -26,6 +26,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
             buildConfigField("String", "API_BASE_URL", "\"$endpoint\"")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

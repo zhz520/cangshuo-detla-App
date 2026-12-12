@@ -177,25 +177,51 @@ fun XingGeAppRoot(
         val client=remember { ClubApi.configure(context.cacheDir);ClubApi(BuildConfig.API_BASE_URL,BuildConfig.VERSION_NAME,token) }
         val scope=rememberCoroutineScope()
         var store by remember { mutableStateOf<AppLiveStore?>(null) }
-        var error by remember { mutableStateOf(false) }
-        DisposableEffect(Unit){onDispose { store?.close();AppImageCache.bind(null) }}
+        var errorMsg by remember { mutableStateOf<String?>(null) }
+        DisposableEffect(Unit) { onDispose { store?.close(); AppImageCache.bind(null) } }
         LaunchedEffect(Unit) {
-            try {
-                val init=client.get(API+"bootstrap")
-                val api=client.at(init.num("lastActiveClubId"))
-                val modes=init.rows("identities").filter{it.num("clubId")==api.club}.map{it.str("mode")}.toSet()
-                AppImageCache.bind(api)
-                store=AppLiveStore(context.applicationContext,api,scope,{ next->
-                    if(next!=null){ vault.save(next);token=next }
-                    generation++
-                },api.club==init.num("officialExperienceClubId"),modes).also { it.start(init) }
-            } catch(e:Rejected) {
-                if(e.code==40100 && token.isNotBlank()){ vault.save("");token="";generation++ } else error=true
-            } catch(e:java.io.IOException) { error=true }
+            var attempt = 0
+            while (attempt < 2) {
+                attempt++
+                try {
+                    val init = client.get(API + "bootstrap")
+                    val api = client.at(init.num("lastActiveClubId"))
+                    val modes = init.rows("identities").filter { it.num("clubId") == api.club }.map { it.str("mode") }.toSet()
+                    AppImageCache.bind(api)
+                    store = AppLiveStore(context.applicationContext, api, scope, { next ->
+                        if (next != null) { vault.save(next); token = next }
+                        generation++
+                    }, api.club == init.num("officialExperienceClubId"), modes).also { it.start(init) }
+                    return@LaunchedEffect
+                } catch (e: Rejected) {
+                    if (e.code == 40100 && token.isNotBlank()) {
+                        vault.save(""); token = ""; generation++
+                        return@LaunchedEffect
+                    }
+                    errorMsg = e.message ?: "服务响应异常 (${e.code})"
+                    return@LaunchedEffect
+                } catch (e: java.io.IOException) {
+                    if (attempt >= 2) {
+                        errorMsg = "网络连接失败（${e.javaClass.simpleName}），请检查网络后重试"
+                    } else {
+                        delay(450)
+                    }
+                }
+            }
         }
-        store?.let { LiveRoot(it,onUpdateStatusBarLightContent) } ?: Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
-            if(error) androidx.compose.material3.TextButton(onClick={generation++}) { Text("重新连接") }
-            else androidx.compose.material3.CircularProgressIndicator()
+        store?.let { LiveRoot(it, onUpdateStatusBarLightContent) } ?: Box(
+            Modifier.fillMaxSize().background(AppColors.BgCanvas),
+            contentAlignment = Alignment.Center
+        ) {
+            val err = errorMsg
+            if (err != null) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(24.dp)) {
+                    Text(err, fontSize = 13.sp, color = AppColors.InkSecondary)
+                    androidx.compose.material3.TextButton(onClick = { generation++ }) { Text("重新连接") }
+                }
+            } else {
+                androidx.compose.material3.CircularProgressIndicator()
+            }
         }
     }
 }
@@ -242,8 +268,6 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
             if(staff)store.reviews()
             if(route==AppRoutes.P17)store.loadOrders()
             if(route==AppRoutes.P12)store.loadCart()
-            if(route==AppRoutes.T4 && store.api.signedIn)store.inbox()
-            if(route==AppRoutes.T5 && store.api.signedIn)store.loadOrders()
             val curRoute = navController.currentBackStackEntry?.destination?.route ?: SHELL_PLAYER
             when (route) {
                 in AppRoutes.PLAYER_TABS -> {

@@ -46,41 +46,61 @@ import androidx.compose.foundation.layout.fillMaxSize
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+import java.util.concurrent.ConcurrentHashMap
+
 object AppImageCache {
-    private val memory=LruCache<String,ImageBitmap>(160)
-    private val slots=Semaphore(8)
-    private val locks=Array(32){Mutex()}
-    private var api:ClubApi?=null
+    private val memory = LruCache<String, ImageBitmap>(180)
+    private val failedUntil = ConcurrentHashMap<String, Long>()
+    private val slots = Semaphore(12)
+    private val locks = Array(32) { Mutex() }
+    private var api: ClubApi? = null
     var remoteRevision by mutableIntStateOf(0)
         private set
-    fun bind(client:ClubApi?) {
-        api=client
+    fun bind(client: ClubApi?) {
+        api = client
         memory.evictAll()
+        failedUntil.clear()
         remoteRevision++
     }
-    fun getRemoteOrNull(url:String?,size:Int=360):ImageBitmap? =
-        memory.get("$size:$url") ?: memory.get("960:$url")
-    suspend fun loadRemote(url:String?,maxDimPx:Int):ImageBitmap? {
-        if(url.isNullOrBlank())return null
-        val client=api ?: return null
-        val size=if(maxDimPx>480)960 else 360
+    fun getRemoteOrNull(url: String?, size: Int = 360): ImageBitmap? =
+        if (url.isNullOrBlank()) null else (memory.get("$size:$url") ?: memory.get("960:$url") ?: memory.get("360:$url"))
+    suspend fun loadRemote(url: String?, maxDimPx: Int): ImageBitmap? {
+        if (url.isNullOrBlank()) return null
+        val client = api ?: return null
+        val size = if (maxDimPx > 480) 960 else 360
+        memory.get("$size:$url")?.let { return it }
+        if (size <= 360) memory.get("960:$url")?.let { return it }
+        val failKey = "$size:$url"
+        val now = System.currentTimeMillis()
+        val cooldown = failedUntil[failKey]
+        if (cooldown != null && now < cooldown) return null
         return locks[url.hashCode() and 31].withLock {
-            getRemoteOrNull(url,size)?.let{return@withLock it}
+            memory.get(failKey)?.let { return@withLock it }
+            if (size <= 360) memory.get("960:$url")?.let { return@withLock it }
             slots.withPermit {
-                val result=try {
-                    val data=client.media(url)
-                    withContext(Dispatchers.Default){
-                        val opt=BitmapFactory.Options().apply{inJustDecodeBounds=true}
-                        BitmapFactory.decodeByteArray(data,0,data.size,opt)
-                        while(maxOf(opt.outWidth,opt.outHeight)/opt.inSampleSize>size*3/2)opt.inSampleSize*=2
-                        opt.inJustDecodeBounds=false
-                        opt.inPreferredConfig=Bitmap.Config.RGB_565
-                        BitmapFactory.decodeByteArray(data,0,data.size,opt)?.asImageBitmap()
+                val result = try {
+                    val data = client.media(url)
+                    withContext(Dispatchers.Default) {
+                        val opt = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(data, 0, data.size, opt)
+                        while (maxOf(opt.outWidth, opt.outHeight) / opt.inSampleSize > size * 3 / 2) opt.inSampleSize *= 2
+                        opt.inJustDecodeBounds = false
+                        opt.inPreferredConfig = Bitmap.Config.RGB_565
+                        BitmapFactory.decodeByteArray(data, 0, data.size, opt)?.asImageBitmap()
                     }
-                }catch(e:kotlinx.coroutines.CancellationException){throw e}
-                 catch(e:Exception){null}
-                if(client!==api)return@withPermit null
-                if(result!=null){memory.put("$size:$url",result);remoteRevision++}
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                if (client !== api) return@withPermit null
+                if (result != null) {
+                    failedUntil.remove(failKey)
+                    memory.put(failKey, result)
+                    remoteRevision++
+                } else {
+                    failedUntil[failKey] = System.currentTimeMillis() + 15_000L
+                }
                 result
             }
         }
@@ -123,15 +143,21 @@ fun AppImage(
     contentScale: ContentScale = ContentScale.Crop,
     imageUrl: String? = null
 ) {
-    var size by remember { mutableIntStateOf(0) }
-    var bitmap by remember(imageUrl) { mutableStateOf(AppImageCache.getRemoteOrNull(imageUrl)) }
-    LaunchedEffect(imageUrl,size) {
-        if(size>0) bitmap=AppImageCache.loadRemote(imageUrl,size)
+    // Start loading immediately on frame 0 (default 360px, upgrade to 960px only if measured wide hero banner)
+    var targetSize by remember(imageUrl) { mutableIntStateOf(360) }
+    var bitmap by remember(imageUrl) { mutableStateOf(AppImageCache.getRemoteOrNull(imageUrl, 360)) }
+    LaunchedEffect(imageUrl, targetSize) {
+        if (imageUrl.isNullOrBlank()) return@LaunchedEffect
+        val loaded = AppImageCache.loadRemote(imageUrl, targetSize)
+        if (loaded != null) bitmap = loaded
     }
-    Box(modifier.onSizeChanged { size=if(maxOf(it.width,it.height)>480)960 else 360 }) {
-        val bmp=bitmap
-        if(bmp!=null)Image(bmp,contentDescription,Modifier.fillMaxSize(),contentScale=contentScale)
-        else if(!imageUrl.isNullOrBlank())ShimmerImagePlaceholder(Modifier.fillMaxSize())
+    Box(modifier.onSizeChanged {
+        val desired = if (maxOf(it.width, it.height) > 520) 960 else 360
+        if (desired > targetSize) targetSize = desired
+    }) {
+        val bmp = bitmap
+        if (bmp != null) Image(bmp, contentDescription, Modifier.fillMaxSize(), contentScale = contentScale)
+        else if (!imageUrl.isNullOrBlank()) ShimmerImagePlaceholder(Modifier.fillMaxSize())
     }
 }
 

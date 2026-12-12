@@ -1301,29 +1301,16 @@ fun GridToListMorphStage(
         val resolvedUrls = remember(itemIdsKey) {
             items.map { it.imageUrl }
         }
-        // 后台全量渐进预加载所有商品远端海报（限流并发），未加载完成时以骨架扫光平滑占位
+        // 限流异步预加载当前分页内的商品封面（绝不读 remoteRevision 触发全舞台重组，仅在 Canvas 绘制阶段刷新！）
         LaunchedEffect(itemIdsKey) {
             resolvedUrls.forEach { u ->
-                if (AppImageCache.getRemoteOrNull(u) == null) {
-                    launch { AppImageCache.loadRemote(u, maxDimPx = 420) }
+                if (u.isNotBlank() && AppImageCache.getRemoteOrNull(u, 360) == null) {
+                    launch { AppImageCache.loadRemote(u, maxDimPx = 360) }
                 }
             }
         }
-        // 仅当存在未加载封面时运行轻量骨架扫光相位，全部到位后零开销静止
-        val hasPendingCovers = remember(itemIdsKey, AppImageCache.remoteRevision) {
-            resolvedUrls.any { AppImageCache.getRemoteOrNull(it) == null }
-        }
-        val skelShiftState = if (hasPendingCovers) {
-            val inf = rememberInfiniteTransition(label = "morphCoverShimmer")
-            inf.animateFloat(
-                initialValue = -0.6f,
-                targetValue = 1.6f,
-                animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
-                label = "skelX"
-            )
-        } else null
         val skelBaseColor = if (isDark) Color(0xFF1F2430) else Color(0xFFF1F3F6)
-        val skelHiColor = if (isDark) Color(0xFF2D3546) else Color(0xFFFFFFFF)
+        val skelHiColor = if (isDark) Color(0xFF2D3546) else Color(0xFFF8FAFC)
         val clipPathObj = remember { Path() }
         val chevPathObj = remember { Path() }
 
@@ -1538,13 +1525,11 @@ fun GridToListMorphStage(
                                             filterQuality = FilterQuality.Low
                                         )
                                     } else {
-                                        val sh = skelShiftState?.value ?: 0.5f
-                                        val sx = -fw / 2f + fw * sh
                                         drawRect(
                                             brush = Brush.linearGradient(
                                                 colors = listOf(skelBaseColor, skelHiColor, skelBaseColor),
-                                                start = Offset(sx - fw * 0.45f, -fh / 2f),
-                                                end = Offset(sx + fw * 0.45f, fh / 2f)
+                                                start = Offset(-fw / 2f, -fh / 2f),
+                                                end = Offset(fw / 2f, fh / 2f)
                                             ),
                                             topLeft = Offset(-fw / 2f, -fh / 2f),
                                             size = Size(fw, fh)
@@ -1694,7 +1679,7 @@ private fun MorphStageText(
 }
 
 /**
- * 业务商品便捷包装：将 ServiceItem 列表无缝接入 GridToListMorphStage
+ * 业务商品便捷包装：分页按需渲染（首屏 20 条秒出不卡顿，点击底部按钮平滑展开更多），无缝接入 GridToListMorphStage
  */
 @Composable
 fun ServiceGridListMorphStage(
@@ -1704,8 +1689,11 @@ fun ServiceGridListMorphStage(
     modifier: Modifier = Modifier,
     onSwipeToggle: ((Boolean) -> Unit)? = null
 ) {
-    val morphItems = remember(services) {
-        services.map { s ->
+    val resetKey = remember(services.size, services.firstOrNull()?.id) { "${services.size}:${services.firstOrNull()?.id}" }
+    var visibleCount by remember(resetKey) { mutableIntStateOf(20) }
+    val slice = remember(services, visibleCount) { services.take(visibleCount) }
+    val morphItems = remember(slice) {
+        slice.map { s ->
             MorphStageItem(
                 id = s.id,
                 title = s.title,
@@ -1717,14 +1705,36 @@ fun ServiceGridListMorphStage(
             )
         }
     }
-    val byId = remember(services) { services.associateBy { it.id } }
-    GridToListMorphStage(
-        items = morphItems,
-        isGrid = isGrid,
-        onItemClick = { clicked -> byId[clicked.id]?.let(onServiceClick) },
-        modifier = modifier,
-        onSwipeToggle = onSwipeToggle
-    )
+    val byId = remember(slice) { slice.associateBy { it.id } }
+    Column(modifier = modifier.fillMaxWidth()) {
+        GridToListMorphStage(
+            items = morphItems,
+            isGrid = isGrid,
+            onItemClick = { clicked -> byId[clicked.id]?.let(onServiceClick) },
+            onSwipeToggle = onSwipeToggle
+        )
+        if (visibleCount < services.size) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 14.dp, bottom = 6.dp)
+                    .height(40.dp)
+                    .clip(IosShapes.Pill)
+                    .background(AppColors.BgSoftField)
+                    .tactileClickable(shape = IosShapes.Pill) {
+                        visibleCount = (visibleCount + 24).coerceAtMost(services.size)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "加载更多商品（${slice.size}/${services.size}）",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.InkSecondary
+                )
+            }
+        }
+    }
 }
 
 /* ============================================================================

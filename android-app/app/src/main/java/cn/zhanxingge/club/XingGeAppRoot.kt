@@ -33,9 +33,7 @@ fun XingGeAppRoot(onUpdateStatusBarLightContent: (Boolean) -> Unit) {
     LaunchedEffect(dark) { onUpdateStatusBarLightContent(dark) }
     XingGeTheme(dark) {
         Surface(Modifier.fillMaxSize()) {
-            if (BuildConfig.API_BASE_URL.isBlank()) {
-                Box(contentAlignment = Alignment.Center) { Text("未配置服务地址，请联系管理员") }
-            } else SessionHost(dark)
+            SessionHost(dark)
         }
     }
 }
@@ -80,7 +78,7 @@ private fun SessionHost(dark: Boolean) {
                 target?.let { base.at(it.first,it.second) } ?: base.at(boot.num("lastActiveClubId"))
             }
             val work = remember {
-                Workspace(api,boot,BuildConfig.DEBUG,scope,::enter) { club, mode ->
+                Workspace(api,boot,BuildConfig.DEBUG && BuildConfig.API_BASE_URL.startsWith("http://127.0.0.1:"),scope,::enter) { club, mode ->
                     target = if (mode == Mode.PLAYER_MODE) null else club to mode
                     generation++
                 }.apply {

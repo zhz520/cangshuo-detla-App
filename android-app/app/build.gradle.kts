@@ -3,12 +3,8 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val endpoint = providers.gradleProperty("API_BASE_URL").orElse(providers.environmentVariable("API_BASE_URL")).orElse("").get()
-if (endpoint.isNotEmpty()) {
-    require(endpoint.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/"))) {
-        "API_BASE_URL must be an HTTPS origin ending with /"
-    }
-}
+val endpoint = "https://club.idcgov.cn/"
+val localDebug = providers.gradleProperty("LOCAL_DEBUG").orNull == "true"
 
 android {
     namespace = "cn.zhanxingge.club"
@@ -31,16 +27,15 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             buildConfigField("String", "API_BASE_URL", "\"$endpoint\"")
-            if (endpoint.isEmpty()) logger.warn("No HTTPS API_BASE_URL: Release is build verification only.")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
         debug {
-            val debugEndpoint = endpoint.ifEmpty { "http://127.0.0.1:31867/" }
+            val debugEndpoint = if (localDebug) "http://127.0.0.1:31867/" else endpoint
             buildConfigField("String", "API_BASE_URL", "\"$debugEndpoint\"")
-            applicationIdSuffix = ".debug"
+            applicationIdSuffix = if (localDebug) ".local" else ".debug"
             versionNameSuffix = "-debug"
         }
     }

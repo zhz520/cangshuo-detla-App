@@ -35,8 +35,6 @@ Set-Location android-app
 if ($LASTEXITCODE -eq 0) { .\gradlew.bat :app:assembleRelease --no-parallel --console=plain }
 ```
 
-Debug 默认连接本机回环地址的 31867 端口。启动后端后，用 USB 调试执行 `adb reverse tcp:31867 tcp:31867`。仅本地开发库可启用联调支付；真实支付不使用该入口。
-
-上线构建前把自有 HTTPS 根地址（末尾含斜杠）传入 `API_BASE_URL` 环境变量或同名 Gradle 属性。未配置时 Release 只用于编译验证，不会回退到本地或第三方服务。Release 默认未签名，须由发布方签名。
+Debug 和 Release 默认直连 `https://club.idcgov.cn/`；Release 默认未签名，须由发布方签名。仅本地隔离联调时给 Debug 命令加 `-PLOCAL_DEBUG=true`（独立应用 ID）并运行 `adb reverse tcp:31867 tcp:31867`。生产禁用模拟支付。详见[部署与更新](docs/DEPLOY_AND_UPDATE.md)。
 
 仅在全新隔离种子库运行跨端契约测试：设置 `DELTA_TEST_PORT` 为本地后端端口、`DELTA_TEST_SEED` 为该库的种子口令，打开本地支付开关后执行 `.\gradlew.bat :core:network:testDebugUnitTest --tests '*ContractTest*' --no-parallel --no-configuration-cache --rerun-tasks`。测试会写入锁客、订单、退款和聊天记录。

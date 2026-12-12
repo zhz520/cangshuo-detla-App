@@ -52,6 +52,7 @@ class IdentityController {
     @GetMapping("/api/v1/bootstrap") @Access(PUBLIC)
     Api<?> bootstrap() {
         var data=memberships(s.viewer());
+        if(s.viewer()>0)data.put("identities",identities(s.viewer()));
         data.put("privacyVersion",db.one("SELECT config_value FROM plat_system_config WHERE config_key='privacy_version'").get("config_value"));
         return ok(data);
     }
@@ -64,17 +65,20 @@ class IdentityController {
             user==null?dummy:user.get("password_hash").toString()) && user!=null,40100);
         long uid=num(user,"user_id");
         var data=memberships(uid);
-        var identities=db.list("""
+        var identities=identities(uid);
+        data.put("accessToken",tokens.issue(uid,input.bossShortId(),identities));
+        data.put("identities",identities);
+        data.put("bossShortId",input.bossShortId());
+        return ok(data);
+    }
+    private List<Map<String,Object>> identities(long uid) {
+        return db.list("""
             SELECT t.club_id clubId,t.club_name clubName,'MERCHANT_MODE' mode FROM club_staff st JOIN club_tenant t USING(club_id)
             WHERE st.user_id=? AND st.staff_status='ACTIVE' AND t.club_status='ACTIVE'
             UNION ALL SELECT t.club_id,t.club_name,'BOOSTER_MODE' FROM club_player_profile p JOIN club_tenant t USING(club_id)
             JOIN usr_account u USING(user_id) WHERE p.user_id=? AND p.audit_status='APPROVED'
             AND t.club_status='ACTIVE' AND u.age_status='ADULT_VERIFIED'
             """,uid,uid);
-        data.put("accessToken",tokens.issue(uid,input.bossShortId(),identities));
-        data.put("identities",identities);
-        data.put("bossShortId",input.bossShortId());
-        return ok(data);
     }
     @GetMapping("/merchant-api/v1/me") @Access(value=MERCHANT,permission="staff.read")
     Api<?> staff() {

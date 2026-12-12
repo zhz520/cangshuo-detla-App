@@ -110,7 +110,11 @@ class WorkbenchTest extends HttpSuite {
         assertEquals(2,get(u,A+"cart").at("/0/quantity").asInt());
         assertTrue(get(peer,A+"cart").isEmpty());
         call(u,"DELETE",A+"cart/2101",null,key(),200);
-        long oid=post(u,A+"orders",Map.of("quantity",2,"skuId",2101)).get("orderId").asLong();
+        call(u,"PUT",A+"cart/2101",Map.of("quantity",2),key(),200);
+        call(u,"POST",A+"orders",Map.of("quantity",2,"skuId",2101,"fromCart",true,"expectedCents",1),key(),40907);
+        assertEquals(1,get(u,A+"cart").size());
+        long oid=post(u,A+"orders",Map.of("quantity",2,"skuId",2101,"fromCart",true,"expectedCents",3980)).get("orderId").asLong();
+        assertTrue(get(u,A+"cart").isEmpty());
         post(u,A+"orders/"+oid+"/cancel",null);
         assertEquals("CANCELLED",get(u,A+"orders/"+oid).get("status").asText());
         long cid=post(u,A+"conversations",Map.of("playerId",210)).get("conversationId").asLong();

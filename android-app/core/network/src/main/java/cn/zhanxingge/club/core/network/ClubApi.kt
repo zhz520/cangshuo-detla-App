@@ -1,0 +1,157 @@
+package cn.zhanxingge.club.core.network
+
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.*
+import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import retrofit2.http.Body
+import retrofit2.http.DELETE
+import retrofit2.http.GET
+import retrofit2.http.Header
+import retrofit2.http.Multipart
+import retrofit2.http.PATCH
+import retrofit2.http.POST
+import retrofit2.http.PUT
+import retrofit2.http.Part
+import retrofit2.http.Url
+
+const val API = "/api/v1/"
+const val STORE = API + "club/"
+const val BOOSTER = API + "player/"
+const val MERCHANT = "/merchant-api/v1/"
+enum class Mode(val prefix: String) { PLAYER_MODE(API), BOOSTER_MODE(BOOSTER), MERCHANT_MODE(MERCHANT) }
+
+fun JsonElement.str(key: String): String = (this as? JsonObject)?.get(key)?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+fun JsonElement.num(key: String) = str(key).toLongOrNull() ?: 0L
+fun JsonElement.flag(key: String) = str(key) in setOf("true", "1")
+fun JsonElement.rows(key: String? = null): List<JsonObject> =
+    ((if (key == null) this else (this as? JsonObject)?.get(key)) as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
+fun JsonElement.child(key: String) = ((this as? JsonObject)?.get(key) as? JsonObject) ?: body()
+fun body(vararg values: Pair<String, Any?>) = buildJsonObject {
+    values.forEach { (key, v) ->
+        when (v) {
+            null -> Unit
+            is JsonElement -> put(key, v)
+            is Boolean -> put(key, v)
+            is Number -> put(key, v)
+            is String -> put(key, v)
+            else -> error("Unsupported field $key")
+        }
+    }
+}
+
+class Rejected(val code: Int) : IOException(when (code) {
+    40000 -> "请检查输入内容"
+    40001 -> "请重新选择工作台"
+    40100 -> "请重新登录或核对账号和密码"
+    40203 -> "本店微信分账授权暂不可用"
+    40301 -> "请重新选择已加入的俱乐部"
+    40302 -> "当前身份无权操作"
+    40318 -> "需要完成成年人认证"
+    40319 -> "未成年人不能消费"
+    40320 -> "该规格未获准销售或已下架"
+    40400 -> "未找到对应记录"
+    40900 -> "提交内容已变化，请刷新"
+    40901 -> "正在其他店服务"
+    40902 -> "该老板已在锁客期内"
+    40903 -> "上次未成交，仍在冷却期内"
+    40905 -> "请检查可退额度及双人复核要求"
+    40906 -> "余额不足或仍有未结事项"
+    40907 -> "状态已变化，请刷新"
+    41300 -> "文件过大"
+    42900 -> "操作过于频繁，请稍后重试"
+    50300 -> "渠道暂未开通"
+    else -> "服务异常 ($code)"
+})
+
+private interface Endpoints {
+    @GET suspend fun get(@Url url: String): retrofit2.Response<JsonObject>
+    @POST suspend fun post(@Url url: String, @Header("Idempotency-Key") key: String, @Body data: JsonObject): retrofit2.Response<JsonObject>
+    @PUT suspend fun put(@Url url: String, @Header("Idempotency-Key") key: String, @Body data: JsonObject): retrofit2.Response<JsonObject>
+    @PATCH suspend fun patch(@Url url: String, @Header("Idempotency-Key") key: String, @Body data: JsonObject): retrofit2.Response<JsonObject>
+    @DELETE suspend fun delete(@Url url: String, @Header("Idempotency-Key") key: String): retrofit2.Response<JsonObject>
+    @Multipart @POST suspend fun upload(@Url url: String, @Header("Idempotency-Key") key: String,
+        @Part part: MultipartBody.Part): retrofit2.Response<JsonObject>
+}
+
+// 每个账号、工作台和店铺使用不可变的请求上下文；切换时销毁旧连接和状态。
+class ClubApi(
+    private val origin: String,
+    private val version: String,
+    private val token: String = "",
+    val club: Long = 0,
+    val mode: Mode = Mode.PLAYER_MODE
+) {
+    val signedIn get() = token.isNotEmpty()
+    val root get() = mode.prefix
+    fun at(id: Long, workspace: Mode = Mode.PLAYER_MODE) = ClubApi(origin, version, token, id, workspace)
+    private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        .callTimeout(25, TimeUnit.SECONDS).pingInterval(25, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val req = chain.request()
+            if (!req.url.toString().startsWith(origin)) throw IOException("Invalid origin")
+            val builder = req.newBuilder()
+                .header("X-Client-Type", "APP_ANDROID").header("X-App-Version", version)
+                .header("X-Workspace-Mode", mode.name)
+            if (signedIn) builder.header("Authorization", "Bearer $token")
+            if (club > 0) builder.header("X-Club-Id", club.toString())
+            chain.proceed(builder.build())
+        }.build()
+    private val service = Retrofit.Builder().baseUrl(origin).client(http)
+        .addConverterFactory(Json.asConverterFactory("application/json".toMediaType())).build().create(Endpoints::class.java)
+
+    private fun unpack(result: retrofit2.Response<JsonObject>): JsonElement {
+        val envelope = result.body() ?: result.errorBody()?.use { Json.parseToJsonElement(it.string()).jsonObject }
+            ?: throw Rejected(50000)
+        val code = envelope.num("code").toInt()
+        if (!result.isSuccessful || code != 200) throw Rejected(code)
+        return envelope.getValue("data")
+    }
+    suspend fun get(path: String) = unpack(service.get(path))
+    suspend fun write(path: String, data: JsonObject = body(), method: String = "POST",
+                      key: String = UUID.randomUUID().toString()): JsonElement {
+        return unpack(when (method) {
+            "POST" -> service.post(path, key, data)
+            "PUT" -> service.put(path, key, data)
+            "PATCH" -> service.patch(path, key, data)
+            "DELETE" -> service.delete(path, key)
+            else -> error(method)
+        })
+    }
+    suspend fun upload(bytes: ByteArray, mime: String, avatar: Boolean = false): JsonElement {
+        val url = root + "media" + if (avatar) "?scope=AVATAR" else ""
+        return unpack(service.upload(url, UUID.randomUUID().toString(),
+            MultipartBody.Part.createFormData("file","asset",bytes.toRequestBody(mime.toMediaType()))))
+    }
+    suspend fun media(url: String): ByteArray = withContext(Dispatchers.IO) {
+        require(url.matches(Regex("/api/v1/club/media/$club/[0-9]+")))
+        http.newCall(Request.Builder().url(origin.dropLast(1) + url).build()).execute().use {
+            if (!it.isSuccessful) throw IOException("Media")
+            it.body!!.bytes()
+        }
+    }
+    fun messages() = callbackFlow<Long> {
+        val socket = http.newWebSocket(Request.Builder().url(origin.dropLast(1) + API + "ws/chat").build(),
+            object : WebSocketListener() {
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (text != "PONG") trySend(Json.parseToJsonElement(text).num("conversationId"))
+                }
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { close() }
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { close() }
+            })
+        awaitClose { socket.cancel() }
+    }
+    fun close() {
+        http.dispatcher.cancelAll()
+        http.connectionPool.evictAll()
+    }
+}

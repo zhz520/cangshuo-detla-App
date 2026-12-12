@@ -30,7 +30,7 @@ cangshuo-detla-App/
    - `docs/00` ~ `docs/07` 与 `android-app/` 现有 Compose 页面展示了前期沉淀的业务思路和交互风格，但**不是不可改动的死规定**。
    - 发现文档与实际工程冲突、字段遗漏、流程断点、过度复杂或无用装饰文案时，应直接按更合理的 MVP 方案修正并说明。
 2. **100% 替换为我们自己的线上数据**：
-   - 目前 `android-app/core/model/Chuan742CatalogData.kt` 和 `AppMockStore.kt` 属于原型演示数据，其中外部图片地址（`chuan742.idcgov.cn`）严禁进入正式上线代码。
+   - 原型演示目录、本地假数据和外部图片地址严禁进入正式上线代码。
    - 必须建设自有 MySQL 数据库表、自有初始化种子数据与自有媒体上传/访问接口（本地开发可走后端静态媒体路由，线上无缝切对象存储/CDN）。
 3. **不留历史兼容包袱**：
    - 当前处于开发阶段，发现表结构或 DTO 设计不合理可直接重构迁移并清库重灌测试数据，禁止为了旧原型写兼容分支。
@@ -66,8 +66,8 @@ cangshuo-detla-App/
 
 ### Phase 3：安卓 App 去 Mock 接入自有线上后端（`android-app/`）
 - 在 `android-app/core/` 新增网络与持久化基础设施（如 `core:network`：OkHttp + Retrofit + Kotlinx Serialization，统一注入 `Authorization`、`X-Club-Id`、`X-Workspace-Mode`、`Idempotency-Key` 与标准错误码处理；`BuildConfig.API_BASE_URL` 环境配置）。
-- 将 `feature:invite-gate`、`feature:player-store`、`feature:booster-workbench`、`feature:merchant-workbench`、`feature:push-settings` 逐步从 `AppMockStore` 切换至真实 Repository / ViewModel + 后端 API。
-- 清理 `Chuan742CatalogData.kt`、所有 `chuan742.idcgov.cn` 硬编码 URL 及无用本地 Mock 状态；图片/语音全部从自有后端返回 URL 加载并保留骨架加载动效。
+- 将 `feature:invite-gate`、`feature:player-store`、`feature:booster-workbench`、`feature:merchant-workbench`、`feature:push-settings` 从原型数据切换至真实 Repository / ViewModel + 后端 API。
+- 清理原型商品目录、所有第三方硬编码 URL 及无用本地 Mock 状态；图片/语音全部从自有后端返回 URL 加载并保留骨架加载动效。
 - 保持 UI 简洁（遵循无灰底小图标、无整页/图标放大动效、无底部上浮入场动画、分离式下拉刷新、零切页闪白）。
 
 ### Phase 4：联调自检与交付

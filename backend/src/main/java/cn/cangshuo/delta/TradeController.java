@@ -18,7 +18,8 @@ class TradeController {
     TradeController(Trade trade,Writes writes,Settlement settlement) {
         this.trade=trade; this.writes=writes; this.settlement=settlement;
     }
-    record Item(@Positive long skuId,@Min(1) @Max(99) int quantity, @Positive Long playerId, boolean urgent) {}
+    record Item(@Positive long skuId,@Min(1) @Max(99) int quantity, @Positive Long playerId, boolean urgent,
+                @Positive Long expectedCents,boolean fromCart) {}
     record Prepay(@Positive long orderId) {}
     record Refund(@Positive long amountCents,@NotBlank @Size(max=500) String reason) {}
     record Review(@NotNull Boolean approve) {}

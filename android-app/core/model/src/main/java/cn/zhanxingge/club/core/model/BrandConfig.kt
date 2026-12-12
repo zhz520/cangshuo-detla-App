@@ -10,5 +10,4 @@ object BrandConfig {
     const val BUILD_CODE = "20260418"
     const val COMPANY_NAME = "成都星阁互动科技有限公司"
     const val ICP_FILING = "蜀ICP备2026018420号-1A"
-    const val DEFAULT_CLUB_NAME = "星阁电竞俱乐部"
 }

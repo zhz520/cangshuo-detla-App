@@ -20,8 +20,8 @@
   - [05_多俱乐部私域电竞App_全量产品功能文档_PRD清单.md](./docs/05_多俱乐部私域电竞App_全量产品功能文档_PRD清单.md)
   - [06_全端页面结构与点击跳转地图.md](./docs/06_全端页面结构与点击跳转地图.md)
   - [07_资金安全与业务闭环审查.md](./docs/07_资金安全与业务闭环审查.md)
-- `android-app/` — 原生 Android（Kotlin + Jetpack Compose）多模块工程（当前含 UI 交互参考原型，正切换为自有后端线上数据）
-- `backend/` — 后端 API 服务与 MySQL 8 数据库迁移工程（一期开发落地目录）
+- `android-app/` — Kotlin + Jetpack Compose，五个业务模块共用 `core:network`。
+- [backend/](./backend/README.md) — Java 21 服务、MySQL 8.4 迁移、开发账号和启动配置。
 
 ---
 
@@ -34,3 +34,9 @@ Set-Location android-app
 .\gradlew.bat :app:assembleDebug --no-parallel --console=plain
 if ($LASTEXITCODE -eq 0) { .\gradlew.bat :app:assembleRelease --no-parallel --console=plain }
 ```
+
+Debug 默认连接本机回环地址的 31867 端口。启动后端后，用 USB 调试执行 `adb reverse tcp:31867 tcp:31867`。仅本地开发库可启用联调支付；真实支付不使用该入口。
+
+上线构建前把自有 HTTPS 根地址（末尾含斜杠）传入 `API_BASE_URL` 环境变量或同名 Gradle 属性。未配置时 Release 只用于编译验证，不会回退到本地或第三方服务。Release 默认未签名，须由发布方签名。
+
+仅在全新隔离种子库运行跨端契约测试：设置 `DELTA_TEST_PORT` 为本地后端端口、`DELTA_TEST_SEED` 为该库的种子口令，打开本地支付开关后执行 `.\gradlew.bat :core:network:testDebugUnitTest --tests '*ContractTest*' --no-parallel --no-configuration-cache --rerun-tasks`。测试会写入锁客、订单、退款和聊天记录。

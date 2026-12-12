@@ -56,6 +56,9 @@ class Trade {
     }
     Object create(Item item) {
         Quote q=quote(item);
+        require(item.expectedCents()==null || q.payAmountCents()==item.expectedCents(),40907);
+        if(item.fromCart()) require(db.update("DELETE FROM cart_item WHERE club_id=? AND user_id=? AND sku_id=? AND quantity=?",
+            s.club(),s.user(),item.skuId(),item.quantity())==1,40907);
         long oid=id();
         db.update("""
             INSERT INTO trd_order(order_id,club_id,order_no,customer_user_id,order_mode,is_urgent,product_id,sku_id,
@@ -103,7 +106,7 @@ class Trade {
         String attempt;
         if(active!=null) attempt=active.get("attempt_no").toString();
         else {
-            Quote q=quote(new Item(num(o,"sku_id"),Math.toIntExact(num(o,"quantity")),null,false));
+            Quote q=quote(new Item(num(o,"sku_id"),Math.toIntExact(num(o,"quantity")),null,false,null,false));
             require(q.configVersion()==num(o,"config_version") && q.receiver().equals(o.get("receiver_ref"))
                 && db.number("SELECT max_profit_sharing_bps FROM club_payment_sub_merchant WHERE club_id=?",s.club())
                   >=num(o,"platform_fee_rate_bps"),40203);
@@ -130,6 +133,7 @@ class Trade {
             ORDER BY a.occupied DESC,a.created_at DESC,a.attempt_no DESC LIMIT 1
             """,s.club(),s.user(),attempt,attempt,orderId,orderId);
         data.put("canRetryPay",flag(data,"canRetryPay"));
+        data.put("localConfirmation",gateway.orElse(null) instanceof LocalIsv);
         data.put("nextPollAfterMs","PENDING_CONFIRM".equals(data.get("attemptState"))?2000:0);
         return data;
     }

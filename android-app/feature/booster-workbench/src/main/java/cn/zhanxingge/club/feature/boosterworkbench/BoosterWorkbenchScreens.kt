@@ -20,9 +20,9 @@ import kotlinx.coroutines.*
 fun Workspace.BoosterDesk() {
     Load(BOOSTER+"me") { me ->
         val working = me.str("status") == "ON_DUTY"
-        Panel {
-            Heading(me.str("name")+" · "+me.str("status").status())
-            Text("可提现 "+me.num("availableCents").yuan()+" · 冻结 "+me.num("frozenCents").yuan())
+        DeskHeader(me.str("name"),me.str("status").status(),
+            "可提现 "+me.num("availableCents").yuan()+" · 冻结 "+me.num("frozenCents").yuan(),Client3DIconType.CROWN)
+        Column {
             if (me.num("recoveryCents") > 0) Note("待追回 "+me.num("recoveryCents").yuan())
             Actions {
                 Action(if (working) "下班" else "上班") {
@@ -47,10 +47,7 @@ fun Workspace.BoosterDesk() {
         }
         else -> {
             var hall by remember { mutableStateOf(true) }
-            Actions {
-                FilterChip(hall,{ hall = true },{ Text("抢单大厅") })
-                FilterChip(!hall,{ hall = false },{ Text("我的订单") })
-            }
+            SlidingUnderlineTabs(listOf("抢单大厅","我的订单"),if (hall) "抢单大厅" else "我的订单",{ hall = it == "抢单大厅" })
             Load(BOOSTER+if (hall) "hall/orders" else "orders") { list ->
                 Rows(list.rows()) { v ->
                     val id = v.num("orderId")

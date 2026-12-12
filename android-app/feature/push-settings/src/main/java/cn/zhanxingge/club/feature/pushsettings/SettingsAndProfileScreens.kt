@@ -26,7 +26,14 @@ fun Workspace.Settings() {
             var stealth by remember(p) { mutableStateOf(p.flag("wealthStealth")) }
             var media by remember { mutableStateOf<Long?>(null) }
             Panel {
-                Photo(p.str("avatarUrl"),p.str("nickname"))
+                Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Photo(p.str("avatarUrl"),p.str("nickname"))
+                    Column(Modifier.weight(1f)) {
+                        Heading(p.str("nickname"))
+                        if (p.flag("prettyId")) PrettyIdBadge(p.str("bossShortId"))
+                        else AccountIdBadge("ID "+p.str("bossShortId"))
+                    }
+                }
                 Upload(if (media == null) "更换头像" else "已上传，保存后生效",avatar = true) { media = it }
                 Field("店内昵称",nickname) { nickname = it }
                 Toggle("隐藏老板榜身份",stealth) { stealth = it }
@@ -96,7 +103,14 @@ private fun Workspace.Push() {
                 else -> Unit
             }
             mapOf("ORDER" to "订单","CHAT" to "私聊","REFUND" to "退款").forEach { (group,title) ->
-                Heading(title)
+                Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Client3DIcon(when (group) {
+                        "CHAT" -> Client3DIconType.TAB_MSG
+                        "ORDER" -> Client3DIconType.ORDER
+                        else -> Client3DIconType.AFTERSALE
+                    },22.dp)
+                    Heading(title)
+                }
                 Actions {
                     mapOf("VOICE_TTS" to "播报","SOUND_VIBRATE" to "响铃","SILENT_BANNER" to "静默","OFF" to "关闭").forEach { (id,name) ->
                         FilterChip(categories.str(group) == id,{ categories = JsonObject(categories + body(group to id)) },{ Text(name) })

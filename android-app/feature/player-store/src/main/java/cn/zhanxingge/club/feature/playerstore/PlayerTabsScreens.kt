@@ -17,6 +17,15 @@ import kotlinx.serialization.json.*
 import kotlinx.coroutines.*
 
 import android.net.Uri
+import androidx.compose.foundation.pager.*
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.animation.core.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.style.TextOverflow
+import cn.zhanxingge.club.core.designsystem.theme.*
 import cn.zhanxingge.club.core.designsystem.theme.AppColors
 
 private fun Workspace.product(row: JsonElement) = open("product","商品详情",body("productId" to row.num("productId")))
@@ -27,18 +36,35 @@ private fun Workspace.personal(route: String, title: String) = member { open(rou
 fun Workspace.Store() {
     when (page.route) {
         "home" -> Home()
-        "catalog" -> Catalog()
+        "catalog","search" -> Catalog()
+        "vip" -> VipPrivilegesScreen()
+        "profileView","player" -> UnifiedProfileScreen()
+        "settings" -> SettingsMenu()
         "sheet" -> Load(STORE+"price-sheet") { list ->
-            Rows(list.rows()) { v -> Panel({ product(v) }) {
-                Heading(v.str("title")); Text(v.str("name")+"  "+v.num("priceCents").yuan()+"/"+v.str("unit"))
-            } }
+            list.rows().groupBy { it.num("productId") }.values.forEach { group ->
+                Panel({ product(group.first()) }) {
+                    Heading(group.first().str("title"))
+                    group.forEach { sku ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(sku.str("name"), Modifier.weight(1f))
+                            Price(sku.num("priceCents").yuan()+"/"+sku.str("unit"))
+                        }
+                    }
+                }
+            }
         }
         "news" -> Load(STORE+"announcements") { list -> Rows(list.rows()) { Article(it) } }
         "article" -> Load(STORE+"announcements/"+args.num("announcementId")) {
-            Panel { Heading(it.str("title")); Note(it.str("publishedAt")); Text(it.str("body")) }
+            Text(it.str("title"), fontSize = 24.sp, fontWeight = FontWeight.Black, lineHeight = 34.sp)
+            Note(it.str("publishedAt").replace("T"," ").take(16))
+            if (it.str("highlight").isNotBlank()) SurfaceCard(accentTint = Color(0xFF009986)) {
+                Text(it.str("highlight"),color = Color(0xFF08786B),lineHeight = 24.sp)
+            }
+            it.jsonObject["paragraphs"]?.jsonArray?.forEach { line ->
+                Text(line.jsonPrimitive.content, fontSize = 16.sp, lineHeight = 28.sp)
+            }
         }
         "talent" -> Talents()
-        "player" -> Player()
         "board" -> Rankings()
         "favorites" -> Load(API+"favorites") { list ->
             Rows(list.rows()) { v -> Panel({ talent(v) }) {
@@ -54,10 +80,60 @@ fun Workspace.Store() {
 }
 
 @Composable
+internal fun Price(value: String) {
+    Text(value,fontSize = 16.sp,fontWeight = FontWeight.Bold,color = AppColors.Crimson)
+}
+
+@Composable
 private fun Workspace.Article(v: JsonObject) {
-    Panel({ open("article","公告详情",v) }) {
-        Text(v.str("title"),fontWeight = FontWeight.SemiBold)
-        Note(v.str("summary"))
+    SurfaceCard(accentTint = AppColors.FocusBlue, onClick = { open("article","公告详情",v) }) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Client3DIcon(Client3DIconType.MSG_NOTICE,20.dp)
+            Text(v.str("title"),Modifier.weight(1f),fontSize = 16.sp,lineHeight = 23.sp,fontWeight = FontWeight.Bold)
+            if (v.flag("pinned")) SoftTag("置顶")
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(v.str("summary"),color = AppColors.InkSecondary,fontSize = 14.sp,lineHeight = 22.sp)
+        Note(v.str("publishedAt").replace("T"," ").take(16))
+    }
+}
+
+@Composable
+private fun Workspace.Poster(banners: List<JsonObject>) {
+    if (banners.isEmpty()) return
+    val bannerVirtualCount = if (banners.size == 1) 1 else Int.MAX_VALUE
+    val bannerStartPage = remember(banners.size) { (bannerVirtualCount / 2 / banners.size) * banners.size }
+    val bannerPagerState = rememberPagerState(initialPage = bannerStartPage, pageCount = { bannerVirtualCount })
+    val isBannerDragged by bannerPagerState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(bannerPagerState, isBannerDragged, banners.size) {
+        if (isBannerDragged || banners.size <= 1) return@LaunchedEffect
+        while (currentCoroutineContext().isActive) {
+            delay(4000)
+            if (!bannerPagerState.isScrollInProgress) {
+                try {
+                    val target = (bannerPagerState.currentPage + 1).coerceAtMost(bannerVirtualCount - 1)
+                    bannerPagerState.animateScrollToPage(
+                        page = target,
+                        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+                    )
+                } catch (e: CancellationException) {
+                    if (!currentCoroutineContext().isActive) throw e
+                }
+            }
+        }
+    }
+    HorizontalPager(bannerPagerState,modifier = Modifier.fillMaxWidth().aspectRatio(2.35f)
+        .clip(IosRoundedShape(18.dp)),pageSpacing = 8.dp) { page ->
+        val v = banners[page % banners.size]
+        Photo(v.str("imageUrl"),v.str("title"),Modifier.fillMaxSize().pagerParallax(bannerPagerState,page)
+            .clickable { product(v) })
+    }
+    if (banners.size > 1) Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.Center) {
+        repeat(banners.size) { i ->
+            val active = bannerPagerState.currentPage % banners.size == i
+            Box(Modifier.padding(horizontal = 2.dp).size(if (active) 14.dp else 4.dp,4.dp)
+                .background(if (active) AppColors.InkPrimary else AppColors.DividerSubtle,IosShapes.Pill))
+        }
     }
 }
 
@@ -65,49 +141,63 @@ private fun Workspace.Article(v: JsonObject) {
 private fun Workspace.Home() {
     Load(STORE+"home") { data ->
         val shop = data.child("club")
-        Heading(shop.str("clubName"))
-        Note(shop.str("notice"))
-        val banners = data.rows("banners")
-        if (banners.isNotEmpty()) {
-            val pager = androidx.compose.foundation.pager.rememberPagerState { banners.size }
-            LaunchedEffect(banners) {
-                if (banners.size > 1) while (isActive) {
-                    delay(5500)
-                    if (!pager.isScrollInProgress) pager.animateScrollToPage((pager.currentPage + 1) % banners.size)
-                }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(shop.str("clubName"),fontWeight = FontWeight.Black,fontSize = 21.sp)
+                Note(shop.str("notice"))
             }
-            androidx.compose.foundation.pager.HorizontalPager(pager,pageSpacing = 10.dp) { i ->
-                val v = banners[i]
-                Box(Modifier.fillMaxWidth().height(158.dp).clickable { product(v) }) {
-                    Photo(v.str("imageUrl"),v.str("title"),Modifier.fillMaxSize())
-                    Text(v.str("title"),Modifier.align(Alignment.BottomStart).padding(16.dp),
-                        color = Color.White,fontSize = 21.sp,fontWeight = FontWeight.Bold)
-                }
-            }
+            Link(if (api.signedIn) "切换俱乐部" else "登录") { personal("clubs","俱乐部与身份") }
         }
-        Panel {
-            Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceAround) {
-                val links = listOf(Triple("sheet","价目表",Client3DIconType.PRICE),Triple("orders","订单",Client3DIconType.ORDER),
-                    Triple("board","榜单",Client3DIconType.RANK),Triple("cart","购物车",Client3DIconType.CART),
-                    Triple("news","公告",Client3DIconType.BELL))
-                links.forEach { (route,title,icon) ->
-                    Column(Modifier.clickable {
-                        if (route == "orders" || route == "cart") personal(route,title) else open(route,title)
-                    }.padding(vertical = 5.dp),horizontalAlignment = Alignment.CenterHorizontally) {
-                        Client3DIcon(icon)
-                        Text(title,fontSize = 12.sp)
-                    }
+        Poster(data.rows("banners"))
+        Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceAround) {
+            val links = listOf(Triple("sheet","价目表",Client3DIconType.PRICE),Triple("catalog","自助下单",Client3DIconType.ORDER),
+                Triple("board","排行榜",Client3DIconType.RANK),Triple("chat","在线咨询",Client3DIconType.PRESALE),
+                Triple("orders","售后订单",Client3DIconType.AFTERSALE))
+            links.forEach { (route,title,icon) ->
+                Column(Modifier.weight(1f).tactileClickable(showHighlight = false) {
+                    if (route == "orders" || route == "chat") personal(route,title) else open(route,title)
+                }.padding(vertical = 6.dp),horizontalAlignment = Alignment.CenterHorizontally) {
+                    Client3DIcon(icon,28.dp)
+                    Spacer(Modifier.height(6.dp))
+                    Text(title,fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
         data.rows("announcements").firstOrNull()?.let { Article(it) }
-        Actions {
-            data.rows("categories").forEach { c ->
-                Link(c.str("name")) { open("catalog",c.str("name"),c) }
+        val products = data.rows("products")
+        val hot = products.filter { it.flag("hot") }
+        if (hot.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("爆火单",fontSize = 16.sp,fontWeight = FontWeight.ExtraBold)
+                Client3DIcon(Client3DIconType.FIRE,16.dp)
+                Spacer(Modifier.weight(1f))
+                Link("全部 ›") { open("catalog","分类") }
+            }
+            hot.take(3).forEach { v ->
+                Row(Modifier.fillMaxWidth().tactileClickable { product(v) },verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Photo(v.str("imageUrl"),v.str("title"),Modifier.size(56.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(v.str("title"),fontWeight = FontWeight.Bold)
+                        Note("已售 "+v.num("salesCount")+" 单")
+                        Price(v.num("priceCents").yuan())
+                    }
+                    CompactOrderButton(onClick = { product(v) })
+                }
             }
         }
-        Products(data.rows("products"))
+        var category by remember { mutableLongStateOf(0) }
+        Categories(data.rows("categories"),category) { category = it }
+        Products(products.filter { category == 0L || it.num("categoryId") == category })
     }
+}
+
+@Composable
+private fun Categories(items: List<JsonObject>, category: Long, select: (Long) -> Unit) {
+    val tabs = listOf("全部") + items.map { it.str("name") }
+    SlidingUnderlineTabs(tabs,items.firstOrNull { it.num("categoryId") == category }?.str("name") ?: tabs.first(),{
+        select(if (it == tabs.first()) 0L else items[tabs.indexOf(it)-1].num("categoryId"))
+    })
 }
 
 @Composable
@@ -117,21 +207,19 @@ private fun Workspace.Catalog() {
     var sort by remember { mutableStateOf("RECOMMEND") }
     var category by remember { mutableLongStateOf(args.num("categoryId")) }
     var index by remember { mutableIntStateOf(1) }
-    Field("搜索商品或游戏",query) { query = it }
-    Actions {
-        Action("搜索") { search = query; index = 1; refresh() }
-        Link("销量") { sort = "SALES"; index = 1 }
-        Link(if (sort == "PRICE_ASC") "价格 ↑" else "价格 ↓") {
-            sort = if (sort == "PRICE_ASC") "PRICE_DESC" else "PRICE_ASC"; index = 1
-        }
-        Link("最新") { sort = "NEWEST"; index = 1 }
+    SearchPillField(query,{ query = it.take(100) },"搜索商品或游戏") {
+        Link("搜索") { search = query.trim(); index = 1 }
     }
+    if (page.route != "search") Load(STORE+"banners") { Poster(it.rows()) }
     Load(STORE+"categories") { list ->
-        Actions {
-            Link("全部") { category = 0; index = 1 }
-            list.rows().forEach { v ->
-                FilterChip(category == v.num("categoryId"), { category = v.num("categoryId"); index = 1 },{ Text(v.str("name")) })
-            }
+        Categories(list.rows(),category) { category = it; index = 1 }
+    }
+    val sorts = mapOf("推荐" to "RECOMMEND","销量" to "SALES","价格 ↑" to "PRICE_ASC","价格 ↓" to "PRICE_DESC","最新" to "NEWEST")
+    Actions {
+        sorts.forEach { (label,id) ->
+            Text(label,Modifier.clickable { sort = id; index = 1 }.padding(7.dp),fontSize = 13.sp,
+                color = if (sort == id) AppColors.InkPrimary else AppColors.InkMuted,
+                fontWeight = if (sort == id) FontWeight.Bold else FontWeight.Normal)
         }
     }
     val filter = if (category == 0L) "" else "&categoryId=$category"
@@ -147,87 +235,96 @@ private fun Workspace.Catalog() {
 
 @Composable
 private fun Workspace.Products(rows: List<JsonObject>) {
-    Rows(rows) { row ->
-        Panel({ product(row) }) {
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Photo(row.str("imageUrl"),row.str("title"),Modifier.size(92.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(row.str("title"),fontWeight = FontWeight.Bold,fontSize = 17.sp)
-                    Note(row.str("game")+" · "+row.str("platform")+" · 已售 "+row.num("salesCount"))
-                    Text(row.num("priceCents").yuan()+" 起",color = AppColors.Crimson,fontWeight = FontWeight.Bold)
-                }
-            }
-        }
+    var grid by remember { mutableStateOf(true) }
+    Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
+        Heading(if (page.route == "home") "精选服务" else "服务列表")
+        Spacer(Modifier.weight(1f))
+        GridListMorphToggle(grid,{ grid = it })
     }
+    if (rows.isEmpty()) Note("暂无商品")
+    val items = remember(rows) { rows.map { row ->
+        MorphStageItem(row.str("productId"),row.str("title"),row.str("game")+" · 已售 "+row.num("salesCount"),
+            row.num("priceCents").yuan()+" 起",imageUrl = row.str("imageUrl"))
+    } }
+    GridToListMorphStage(items,grid,{ item -> rows.find { it.str("productId") == item.id }?.let { product(it) } },
+        onSwipeToggle = { grid = it })
 }
 
 @Composable
 private fun Workspace.Talents() {
     var keyword by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
-    var idle by remember { mutableStateOf(false) }
-    Field("搜索达人",keyword) { keyword = it }
-    Actions {
-        Action("搜索") { query = keyword }
-        FilterChip(idle,{ idle = !idle },{ Text("仅空闲") })
-        Link("排行榜") { open("board","排行榜") }
+    var status by remember { mutableStateOf("全部") }
+    SearchPillField(keyword,{ keyword = it.take(100) },"搜索达人、游戏或专长") {
+        Link("搜索") { query = keyword.trim() }
     }
-    val filter = if (idle) "&status=IDLE" else ""
+    val filters = mapOf("全部" to "", "空闲" to "IDLE", "服务中" to "BUSY", "休息中" to "OFF_DUTY")
+    SlidingUnderlineTabs(filters.keys.toList(),status,{ status = it })
+    val filter = filters.getValue(status).let { if (it.isEmpty()) "" else "&status=$it" }
     Load(STORE+"players?keyword="+Uri.encode(query)+filter) { result ->
-        Rows(result.rows()) { v ->
-            Panel({ talent(v) }) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Photo(v.str("avatarUrl"),v.str("name"))
-                    Column {
-                        Heading(v.str("name")+" · "+v.str("status").status())
-                        Note(v.str("game")+" · "+v.str("specialty"))
-                        Text(v.num("priceCents").yuan()+" 起")
-                    }
-                }
-                Voice(v.str("voiceUrl"))
-            }
-        }
+        Rows(result.rows()) { v -> TalentFeedRow(v) }
     }
 }
 
 @Composable
-private fun Workspace.Player() {
-    val id = args.num("playerId")
-    Load(STORE+"players/$id") { v ->
-        Panel {
-            Photo(v.str("avatarUrl"),v.str("name"),Modifier.size(112.dp))
-            Heading(v.str("name")+" · "+v.str("game"))
-            Note(v.str("specialty")+"  "+v.str("bio"))
-            Note("评分 "+v.str("rating")+" · 已服务 "+v.num("orderCount")+" 单")
-            Voice(v.str("voiceUrl"))
-            Actions {
-                Link("收藏") { member { send(API+"favorites/$id",method = "PUT") { show("已收藏") } } }
-                Link("私聊") { member { direct(body("playerId" to id),v.str("name")) } }
+private fun Workspace.TalentFeedRow(v: JsonObject) {
+    val isDark = AppColors.darkMode
+    val onAssign: () -> Unit = { open("player",v.str("name"),body("playerId" to v.num("playerId"),"assign" to true)) }
+    Row(Modifier.fillMaxWidth().tactileClickable { talent(v) }.padding(vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Photo(v.str("avatarUrl"),v.str("name"),Modifier.size(96.dp))
+        Column(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(v.str("name"),Modifier.weight(1f,false),fontSize = 16.sp,fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,overflow = TextOverflow.Ellipsis)
+                TwitterBlueVerifiedBadge()
+                Note(v.str("status").status())
             }
-        }
-        Heading("指定下单")
-        Load(STORE+"products?game="+Uri.encode(v.str("game"))) { result ->
-            Rows(result.rows("items")) { p ->
-                Panel({ open("product",p.str("title"),body("productId" to p.num("productId"),"playerId" to id)) }) {
-                    Text(p.str("title")+" · "+p.num("priceCents").yuan()+" 起")
+            Note(v.str("game")+"  ·  "+v.str("title")+"  ·  "+v.str("rating")+" 分")
+            Voice(v.str("voiceUrl"),v.num("voiceSec").toInt())
+            Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Price(v.num("priceCents").yuan()+" 起") }
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 32.dp)
+                        .widthIn(min = 58.dp)
+                        .background(
+                            if (isDark) Brush.horizontalGradient(listOf(Color(0xFFE5C07B), Color(0xFFD4A44D)))
+                            else Brush.horizontalGradient(listOf(Color(0xFF232734), Color(0xFF11141C))),
+                            IosShapes.Pill
+                        )
+                        .tactileClickable(shape = IosShapes.Pill, showHighlight = false, onClick = onAssign)
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "去指定",
+                        style = TextStyle(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isDark) AppColors.ObsidianOnDark else Color(0xFFF7E4B8),
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
-        Heading("评价")
-        Rows(v.rows("reviews")) { review -> Panel { Text("★".repeat(review.num("stars").toInt())+" "+review.str("body")) } }
     }
+    HorizontalDivider(thickness = .5.dp,color = AppColors.DividerSubtle)
 }
 
 @Composable
 private fun Workspace.Rankings() {
-    var board by remember { mutableStateOf("PLAYER") }
+    var board by remember { mutableStateOf(if (args.flag("boss")) "BOSS" else "PLAYER") }
     var period by remember { mutableStateOf("ALL") }
     var praise by remember { mutableStateOf(false) }
-    Actions {
-        Link("老板榜") { board = "BOSS"; praise = false }
-        Link("达人接单榜") { board = "PLAYER"; praise = false }
-        Link("好评榜") { board = "PLAYER"; praise = true }
-    }
+    val tabs = listOf("老板榜","达人接单榜","好评榜")
+    SlidingUnderlineTabs(tabs, if (board == "BOSS") tabs[0] else if (praise) tabs[2] else tabs[1], {
+        board = if (it == tabs.first()) "BOSS" else "PLAYER"
+        praise = it == tabs.last()
+    })
     Actions {
         mapOf("DAY" to "日","WEEK" to "周","MONTH" to "月","ALL" to "总").forEach { (id,title) ->
             FilterChip(period == id,{ period = id },{ Text(title+"榜") })
@@ -238,10 +335,14 @@ private fun Workspace.Rankings() {
         val me = result.child("me")
         if (me.isNotEmpty()) Note("我的排名 "+me.num("positionNo"))
         Rows(result.rows("items")) { row ->
-            Panel(if (board == "PLAYER") ({ talent(row) }) else null) {
-                Row {
-                    Text(row.num("positionNo").toString()+"   "+row.str("name"),Modifier.weight(1f))
-                    Text(if (board == "BOSS") row.num("score").yuan() else row.str("score"))
+            val rank = row.num("positionNo")
+            val tint = when (rank) { 1L -> Color(0xFFCC873C); 2L -> Color(0xFF6685A1); 3L -> Color(0xFFB26651); else -> AppColors.InkMuted }
+            SurfaceCard(accentTint = tint, onClick = if (board == "PLAYER") ({ talent(row) }) else null) {
+                Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (rank == 1L) Client3DIcon(Client3DIconType.CROWN,22.dp)
+                    Text(rank.toString().padStart(2,'0'),fontSize = 20.sp,fontWeight = FontWeight.Black,color = tint)
+                    Text(row.str("name"),Modifier.weight(1f),fontWeight = FontWeight.Bold)
+                    Text(if (board == "BOSS") row.num("score").yuan() else row.str("score") + if (praise) " 好评" else " 单",color = tint)
                 }
             }
         }
@@ -250,20 +351,44 @@ private fun Workspace.Rankings() {
 
 @Composable
 private fun Workspace.Mine() {
-    if (api.signedIn) {
-        Load(API+"profile") { profile ->
-            Panel({ open("profile","个人资料") }) {
-                Photo(profile.str("avatarUrl"),profile.str("nickname"))
-                Heading(profile.str("nickname"))
-                Note("ID "+profile.str("bossShortId")+" · "+profile.str("memberLevel")+" · "+profile.num("points")+" 积分")
+    if (api.signedIn) Load(API+"profile") { profile ->
+        Row(Modifier.fillMaxWidth().tactileClickable { open("profileView","个人主页") }.padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Photo(profile.str("avatarUrl"),profile.str("nickname"),Modifier.size(76.dp).clip(androidx.compose.foundation.shape.CircleShape))
+            Column(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(profile.str("nickname"),fontWeight = FontWeight.Black,fontSize = 22.sp)
+                Identity(profile)
+            }
+            Text("›",fontSize = 24.sp,color = AppColors.InkMuted)
+        }
+        MembershipLink(profile)
+    } else PrimaryButton("登录",{ open("login","登录") },Modifier.fillMaxWidth(),pill = true)
+    SettingRowItem("我的订单",trailingText = "全部") { personal("orders","我的订单") }
+    Row(Modifier.fillMaxWidth()) {
+        val statuses = listOf("WAIT_PAY" to Client3DIconType.ORD_PAY,"SERVING" to Client3DIconType.ORD_RUN,
+            "WAIT_CONFIRM" to Client3DIconType.ORD_CHECK,"COMPLETED" to Client3DIconType.ORD_RATE,"REFUNDED" to Client3DIconType.ORD_REFUND)
+        statuses.forEach { (id,icon) ->
+            Column(Modifier.weight(1f).clickable { member { open("orders","我的订单",body("filter" to id)) } },
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Client3DIcon(icon,26.dp)
+                Text(id.status(),fontSize = 12.sp,modifier = Modifier.padding(vertical = 6.dp))
             }
         }
-    } else Action("登录") { open("login","登录") }
-    Panel {
-        mapOf("orders" to "我的订单","cart" to "购物车","favorites" to "收藏达人","cards" to "游戏名片",
-            "push" to "推送偏好","clubs" to "俱乐部与工作台").forEach { (route,title) ->
-            Link(title) { personal(route,title) }
-        }
     }
-    if (api.signedIn) Confirm("退出登录","确认退出当前账号？") { enter("") }
+    HorizontalDivider(thickness = .5.dp,color = AppColors.DividerSubtle)
+    val menu = listOf(Triple("cart","购物车",Client3DIconType.CART),Triple("favorites","收藏达人",Client3DIconType.FAV),
+        Triple("cards","游戏名片",Client3DIconType.GAME_CARD),Triple("clubs","俱乐部与工作台",Client3DIconType.CLUB),
+        Triple("settings","设置",Client3DIconType.SETTINGS))
+    Column { menu.forEach { (route,title,icon) ->
+        SettingRowItem(title,leading = { Client3DIcon(icon,22.dp) }) { personal(route,title) }
+    } }
+}
+
+@Composable
+private fun Workspace.SettingsMenu() {
+    SettingRowItem("个人资料",leading = { Client3DIcon(Client3DIconType.TAB_ME,22.dp) }) { open("profile","个人资料") }
+    SettingRowItem("推送偏好",leading = { Client3DIcon(Client3DIconType.BELL,22.dp) }) { open("push","推送偏好") }
+    SettingRowItem("游戏名片",leading = { Client3DIcon(Client3DIconType.GAME_CARD,22.dp) }) { open("cards","游戏名片") }
+    HorizontalDivider(thickness = .5.dp,color = AppColors.DividerSubtle)
+    Confirm("退出登录","确认退出当前账号？") { enter("") }
 }

@@ -31,12 +31,15 @@ class Trade {
              AND a.revoked_at IS NULL AND p.on_sale=1 AND sk.on_sale=1 AND c.active=1 FOR SHARE
             """,s.club(),item.skuId(),s.client());
         require(row!=null,40320);
+        long rate=0;
         if(item.playerId()!=null) {
-            require(db.find("""
-                SELECT 1 FROM club_player_profile p JOIN usr_account u USING(user_id)
+            var player=db.find("""
+                SELECT p.designation_bps FROM club_player_profile p JOIN usr_account u USING(user_id)
                 WHERE p.club_id=? AND p.player_profile_id=? AND p.game=? AND p.audit_status='APPROVED'
                 AND u.age_status='ADULT_VERIFIED' AND u.account_status='ACTIVE' AND p.user_id<>? FOR SHARE
-                """,s.club(),item.playerId(),row.get("game"),s.user())!=null,40000);
+                """,s.club(),item.playerId(),row.get("game"),s.user());
+            require(player!=null,40000);
+            rate=num(player,"designation_bps");
         }
         var config=db.find("""
             SELECT cfg.config_version,cfg.receiver_ref,m.max_profit_sharing_bps,
@@ -49,7 +52,8 @@ class Trade {
               AND m.last_ps_check_at>=UTC_TIMESTAMP(3)-INTERVAL 1 DAY AND d.config_value REGEXP '^[0-9]{1,5}$' FOR SHARE
             """,s.club());
         require(config!=null && num(config,"max_profit_sharing_bps")>=num(config,"bps"),40203);
-        long price=num(row,"price_cents");
+        long base=num(row,"price_cents");
+        long price=Math.addExact(base,Money.fee(base,rate));
         require(price>0 && price<=Integer.MAX_VALUE/item.quantity(),40000);
         return new Quote(item.skuId(),num(row,"product_id"),row.get("title").toString(),row.get("name").toString(),
             price,item.quantity(),price*item.quantity(),num(config,"bps"),num(config,"config_version"),config.get("receiver_ref").toString());
@@ -106,7 +110,8 @@ class Trade {
         String attempt;
         if(active!=null) attempt=active.get("attempt_no").toString();
         else {
-            Quote q=quote(new Item(num(o,"sku_id"),Math.toIntExact(num(o,"quantity")),null,false,null,false));
+            Quote q=quote(new Item(num(o,"sku_id"),Math.toIntExact(num(o,"quantity")),
+                o.get("primary_player_profile_id")==null?null:num(o,"primary_player_profile_id"),false,null,false));
             require(q.configVersion()==num(o,"config_version") && q.receiver().equals(o.get("receiver_ref"))
                 && db.number("SELECT max_profit_sharing_bps FROM club_payment_sub_merchant WHERE club_id=?",s.club())
                   >=num(o,"platform_fee_rate_bps"),40203);

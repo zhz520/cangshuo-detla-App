@@ -17,6 +17,14 @@ INSERT INTO club_tenant
 
 INSERT INTO club_membership_level (club_id,level_no,level_name,min_points)
 SELECT club_id,0,'普通会员',0 FROM club_tenant;
+INSERT INTO club_membership_level (club_id,level_no,level_name,min_points,english_tag,emblem_name)
+SELECT club_id,1,'骑士',1,'BRONZE KNIGHT','青铜星盾徽' FROM club_tenant
+UNION ALL SELECT club_id,2,'男爵',800,'STERLING BARON','白银双剑徽' FROM club_tenant
+UNION ALL SELECT club_id,3,'子爵',2000,'GOLDEN VISCOUNT','流金桂冠徽' FROM club_tenant
+UNION ALL SELECT club_id,4,'伯爵',3000,'EMERALD EARL','翡翠金翼盾' FROM club_tenant
+UNION ALL SELECT club_id,5,'侯爵',6000,'SAPPHIRE MARQUIS','苍穹蓝钻翼' FROM club_tenant
+UNION ALL SELECT club_id,6,'公爵',12000,'AMETHYST DUKE','紫晶星皇冕' FROM club_tenant
+UNION ALL SELECT club_id,7,'帝皇',25000,'OBSIDIAN SOVEREIGN','黑金红宝龙冕' FROM club_tenant;
 INSERT INTO club_fee_rebate_account (club_id) SELECT club_id FROM club_tenant;
 INSERT INTO club_invite_code (club_id,invite_code_display,invite_code_norm,created_by) VALUES
 (2,'潮汐Ab8','潮汐AB8',102),(3,'山岚66','山岚66',108);
@@ -98,3 +106,13 @@ INSERT INTO plat_promoter(promoter_id,user_id,entity_type,entity_name,tax_id_or_
 VALUES(91,105,'NATURAL_PERSON','本地推广员',SHA2('local',256),1,'LOCAL91','LOCAL91','ACTIVE');
 UPDATE club_tenant SET promoter_id=91,promoter_bind_is_lifetime=1 WHERE club_id=2;
 INSERT INTO club_dispatch_push_policy(club_id,updated_by) SELECT club_id,owner_user_id FROM club_tenant;
+
+UPDATE product SET is_hot=1 WHERE product_id IN (111,211,311);
+INSERT INTO club_banner (club_id,banner_id,title,media_id,product_id) VALUES (2,22,'战术复盘',21,212);
+UPDATE club_announcement SET highlight=summary,
+ body=CONCAT(body,CHAR(10),CHAR(10),'如需调整时间，可在消息页联系本店客服。');
+UPDATE club_player_profile SET title_badge=specialty_badge,
+ honor_slogan=CONCAT('专注',game,' · ',specialty_badge),designation_bps=IF(player_profile_id=110,500,0);
+UPDATE club_member_binding SET avatar_media_id=club_id*10+1;
+UPDATE club_member_binding SET glory_points=2400,wealth_level=3,pretty_id=1 WHERE club_id=2 AND user_id=102;
+UPDATE club_member_binding SET glory_points=850,wealth_level=2 WHERE club_id=1 AND user_id=105;

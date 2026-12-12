@@ -35,13 +35,15 @@ fun Workspace.Chat() {
     }
     if (page.route == "chat") {
         var id by remember { mutableStateOf("") }
+        SettingRowItem("公告箱",leading = { Client3DIcon(Client3DIconType.MSG_NOTICE,28.dp) }) { open("news","公告箱") }
         Panel {
             Field("对方短 ID",id) { id = it.filter(Char::isDigit).take(8) }
             Action("发起会话",id.length in 7..8) { direct(body("bossShortId" to id),id) }
         }
         Load(path) { list ->
             Rows(list.rows()) { v ->
-                Panel({ open("messages",v.str("name"),v) }) { Heading(v.str("name")); Note(v.str("lastAt")) }
+                SettingRowItem(v.str("name"),subtitle = v.str("lastAt").replace("T"," ").take(16),
+                    leading = { Client3DIcon(Client3DIconType.TAB_MSG,30.dp) }) { open("messages",v.str("name"),v) }
             }
         }
         return
@@ -74,11 +76,17 @@ fun Workspace.Chat() {
         }
     }
     Rows(items.asReversed()) { v ->
-        Panel {
-            Note((if (v.flag("mine")) "我" else page.title)+" · "+v.str("sentAt"))
-            if (v.str("body").isNotBlank()) Text(v.str("body"))
-            if (v.str("mime").startsWith("audio")) Voice(v.str("url"))
-            else Photo(v.str("url"),"图片",Modifier.fillMaxWidth().height(180.dp))
+        val mine = v.flag("mine")
+        Column(Modifier.fillMaxWidth(),horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+            Note((if (mine) "我" else page.title)+" · "+v.str("sentAt").replace("T"," ").take(16))
+            Surface(shape = RoundedCornerShape(18.dp,18.dp,if (mine) 4.dp else 18.dp,if (mine) 18.dp else 4.dp),
+                color = if (mine) Color(0xFFDCF8F2) else Color(0xFFF3F6FA)) {
+                Column(Modifier.widthIn(max = 272.dp).padding(13.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (v.str("body").isNotBlank()) Text(v.str("body"),lineHeight = 22.sp)
+                    if (v.str("mime").startsWith("audio")) Voice(v.str("url"))
+                    else Photo(v.str("url"),"图片",Modifier.fillMaxWidth().height(180.dp))
+                }
+            }
         }
     }
 }

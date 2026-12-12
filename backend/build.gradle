@@ -18,7 +18,10 @@ dependencies {
     implementation 'com.baomidou:mybatis-plus-jsqlparser:3.5.14'
     implementation 'org.flywaydb:flyway-mysql'
     runtimeOnly 'com.mysql:mysql-connector-j:8.4.0'
-    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testImplementation('org.springframework.boot:spring-boot-starter-test') {
+        // All suites use real HTTP and MySQL; no dynamic JVM agent required.
+        exclude group: 'org.mockito'
+    }
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 processResources {

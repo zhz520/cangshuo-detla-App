@@ -1,0 +1,947 @@
+package cn.zhanxingge.club.core.designsystem.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.onSizeChanged
+import cn.zhanxingge.club.core.designsystem.theme.IosRoundedShape
+import cn.zhanxingge.club.core.designsystem.theme.IosShapes
+import kotlin.math.PI
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import cn.zhanxingge.club.core.designsystem.theme.AppColors
+
+/* ============================================================================
+   1. Native Flagship Top App Bar (Generous Status Bar Breathing Room!)
+   ============================================================================ */
+
+@Composable
+fun AppTopBar(
+    title: String,
+    onBack: (() -> Unit)? = null,
+    grayBg: Boolean = false,
+    bordered: Boolean = false,
+    largeTitle: Boolean = false,
+    trailing: @Composable RowScope.() -> Unit = {}
+) {
+    val bg = AppColors.BgCanvas
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(bg)
+
+            .padding(top = 6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .padding(horizontal = 12.dp)
+        ) {
+            if (onBack != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .size(40.dp)
+                        .tactileClickable(shape = CircleShape, pressedScale = 0.92f, onClick = onBack),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = "返回",
+                        tint = AppColors.InkPrimary,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            }
+
+            if (largeTitle || onBack == null) {
+                Text(
+                    text = title,
+                    fontSize = if (largeTitle) 21.sp else 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = AppColors.InkPrimary,
+                    letterSpacing = (-0.4).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = if (onBack != null) 44.dp else 4.dp, end = 96.dp)
+                )
+            } else {
+                Text(
+                    text = title,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppColors.InkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 56.dp)
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                content = trailing
+            )
+        }
+        if (bordered) {
+            HorizontalDivider(thickness = 0.6.dp, color = AppColors.BorderHairline)
+        }
+    }
+}
+
+/* ============================================================================
+   2. Native Tactile Buttons (Thumb-Friendly Sizes + Haptics + Crisp Ripple)
+   ============================================================================ */
+
+@Composable
+fun PrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    pill: Boolean = false,
+    compact: Boolean = false,
+    bgColor: Color = AppColors.Obsidian,
+    contentColor: Color = if (AppColors.darkMode && bgColor == AppColors.Obsidian) AppColors.ObsidianOnDark else Color.White
+) {
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val shape = if (pill || compact) IosShapes.Pill else IosShapes.Control
+    Box(
+        modifier = modifier
+            .height(if (compact) 34.dp else 48.dp)
+            .clip(shape)
+            .background(bgColor)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = Color.White.copy(alpha = 0.2f)),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
+            )
+            .padding(horizontal = if (compact) 15.dp else 20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = TextStyle(
+                color = contentColor,
+                fontSize = if (compact) 12.5.sp else 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun OutlineButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    textColor: Color = AppColors.InkPrimary,
+    borderColor: Color = Color(0x1C14161A)
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val shape = if (compact) IosShapes.Pill else IosShapes.Control
+    Box(
+        modifier = modifier
+            .height(if (compact) 34.dp else 46.dp)
+            .clip(shape)
+            .background(AppColors.BgSurface)
+            .border(0.8.dp, if (AppColors.darkMode) AppColors.BorderHairline else borderColor, shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(),
+                onClick = onClick
+            )
+            .padding(horizontal = if (compact) 14.dp else 18.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            color = textColor,
+            fontSize = if (compact) 12.5.sp else 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun HotActionButton(
+    text: String = "立即抢 ›",
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val shape = IosShapes.Pill
+    val bgBrush = if (AppColors.darkMode) {
+        Brush.horizontalGradient(listOf(Color(0xFFE5C07B), Color(0xFFD4A44D)))
+    } else {
+        Brush.horizontalGradient(listOf(Color(0xFF232734), Color(0xFF11141C)))
+    }
+    Box(
+        modifier = modifier
+            .height(32.dp)
+            .clip(shape)
+            .background(bgBrush)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = Color.White.copy(alpha = 0.2f)),
+                onClick = onClick
+            )
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            color = if (AppColors.darkMode) AppColors.ObsidianOnDark else Color(0xFFF7E4B8),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun CompactOrderButton(
+    text: String = "去下单",
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    Box(
+        modifier = modifier
+            .heightIn(min = 32.dp)
+            .clip(IosShapes.Pill)
+            .background(AppColors.Obsidian)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = Color.White.copy(alpha = 0.2f)),
+                onClick = onClick
+            )
+            .padding(horizontal = 13.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = TextStyle(
+                color = if (AppColors.darkMode) AppColors.ObsidianOnDark else Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
+            maxLines = 1
+        )
+    }
+}
+
+/* ============================================================================
+   3. Borderless Native Tonal Surface Cards (Eliminates "Web Border Box" Feel!)
+   ============================================================================ */
+
+@Composable
+fun SurfaceCard(
+    modifier: Modifier = Modifier,
+    padding: PaddingValues = PaddingValues(16.dp),
+    accentTint: Color? = null,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = IosShapes.Card
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .then(
+                if (onClick != null) Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = ripple(),
+                    onClick = onClick
+                ) else Modifier
+            ),
+        shape = shape,
+        color = AppColors.BgSurface,
+        shadowElevation = 0.dp
+    ) {
+        Box(
+            modifier = if (accentTint != null) {
+                Modifier.background(
+                    Brush.linearGradient(
+                        0f to AppColors.BgSurface,
+                        0.62f to AppColors.BgSurface,
+                        1f to accentTint.copy(alpha = if (AppColors.darkMode) 0.12f else 0.10f)
+                    )
+                )
+            } else Modifier
+        ) {
+            Column(modifier = Modifier.padding(padding), content = content)
+        }
+    }
+}
+
+@Composable
+fun SettingRowItem(
+    title: String,
+    subtitle: String? = null,
+    trailingText: String? = null,
+    trailingColor: Color = AppColors.InkSecondary,
+    showChevron: Boolean = true,
+    titleColor: Color = AppColors.InkPrimary,
+    leading: (@Composable () -> Unit)? = null,
+    trailingContent: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .then(
+                if (onClick != null) Modifier.tactileClickable(
+                    shape = IosRoundedShape(10.dp),
+                    pressedScale = 0.985f,
+                    onClick = onClick
+                ) else Modifier
+            )
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = titleColor)
+            if (!subtitle.isNullOrBlank()) {
+                Text(text = subtitle, fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 3.dp))
+            }
+        }
+        if (trailingContent != null) {
+            trailingContent()
+        } else {
+            if (!trailingText.isNullOrBlank()) {
+                Text(
+                    text = trailingText,
+                    fontSize = 13.5.sp,
+                    color = trailingColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (showChevron) {
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = AppColors.InkMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+/* ============================================================================
+   4. Borderless Native Form Fields (Zero Harsh Black Outlines!)
+   ============================================================================ */
+
+@Composable
+fun UnderlineTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    var focused by remember { mutableStateOf(false) }
+    val lineColor = if (focused) AppColors.FocusBlue else Color(0x1814161A)
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (leading != null) {
+                leading()
+                Spacer(Modifier.width(10.dp))
+            }
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) {
+                    Text(placeholder, fontSize = 15.sp, color = Color(0xFFA1A8B5))
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 15.5.sp, color = AppColors.InkPrimary),
+                    cursorBrush = SolidColor(AppColors.FocusBlue),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { focused = it.isFocused }
+                )
+            }
+            if (trailing != null) {
+                Spacer(Modifier.width(8.dp))
+                trailing()
+            }
+        }
+        HorizontalDivider(thickness = if (focused) 1.5.dp else 0.8.dp, color = lineColor)
+    }
+}
+
+@Composable
+fun SoftTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    var focused by remember { mutableStateOf(false) }
+    val fieldShape = IosShapes.Control
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(fieldShape)
+            .background(if (focused) Color.White else AppColors.BgSoftField)
+            .then(
+                if (focused) Modifier.border(1.dp, AppColors.FocusBlue.copy(alpha = 0.35f), fieldShape)
+                else Modifier
+            )
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(8.dp))
+        }
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (value.isEmpty()) {
+                Text(placeholder, fontSize = 14.sp, color = Color(0xFFA1A8B5))
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = TextStyle(fontSize = 14.5.sp, color = AppColors.InkPrimary),
+                cursorBrush = SolidColor(AppColors.FocusBlue),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { focused = it.isFocused }
+            )
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            trailing()
+        }
+    }
+}
+
+@Composable
+fun SearchPillField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .clip(IosShapes.Pill)
+            .background(AppColors.BgInput)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Rounded.Search, contentDescription = null, tint = AppColors.InkMuted, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (value.isEmpty()) {
+                Text(placeholder, fontSize = 14.sp, color = Color(0xFF9CA3AF))
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = TextStyle(fontSize = 14.sp, color = AppColors.InkPrimary),
+                cursorBrush = SolidColor(AppColors.FocusBlue),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        if (trailing != null) trailing()
+    }
+}
+
+@Composable
+fun SoftTextArea(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    minHeight: Dp = 104.dp
+) {
+    var focused by remember { mutableStateOf(false) }
+    val areaShape = IosRoundedShape(16.dp)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = minHeight)
+            .clip(areaShape)
+            .background(if (focused) Color.White else AppColors.BgSoftField)
+            .then(
+                if (focused) Modifier.border(1.dp, AppColors.FocusBlue.copy(alpha = 0.35f), areaShape)
+                else Modifier
+            )
+            .padding(14.dp)
+    ) {
+        if (value.isEmpty()) {
+            Text(placeholder, fontSize = 14.sp, color = Color(0xFFA1A8B5))
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            textStyle = TextStyle(fontSize = 14.5.sp, color = AppColors.InkPrimary, lineHeight = 22.sp),
+            cursorBrush = SolidColor(AppColors.FocusBlue),
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { focused = it.isFocused }
+        )
+    }
+}
+
+/* ============================================================================
+   5. Minimalist Precision Pill Switch (With Haptic Feedback)
+   ============================================================================ */
+
+@Composable
+fun PrecisionSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 20.dp else 2.dp,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "switchThumb"
+    )
+    Box(
+        modifier = modifier
+            .width(42.dp)
+            .height(24.dp)
+            .clip(IosShapes.Pill)
+            .background(if (checked) AppColors.Obsidian else Color(0xFFD9DEE8))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCheckedChange(!checked)
+            },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = thumbOffset)
+                .size(20.dp)
+                .shadow(2.dp, CircleShape)
+                .clip(CircleShape)
+                .background(Color.White)
+        )
+    }
+}
+
+/* ============================================================================
+   6. Big-Tech Sliding Underline Tab Bar (Smooth Gliding Indicator!)
+   ============================================================================ */
+
+@Composable
+fun SlidingUnderlineTabs(
+    tabs: List<String>,
+    selectedTab: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    goldGradient: Boolean = false,
+    showBottomDivider: Boolean = false,
+    trailingFadeColor: Color? = null
+) {
+    val density = LocalDensity.current
+    val scrollState = rememberScrollState()
+    var viewportWidth by remember { mutableIntStateOf(0) }
+    val positions = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
+    val selectedPos = positions[selectedTab]
+    val indicatorWidth by animateDpAsState(
+        targetValue = with(density) { ((selectedPos?.second ?: 44f) * 0.54f).toDp().coerceAtLeast(20.dp) },
+        animationSpec = tween(240, easing = FastOutSlowInEasing),
+        label = "inkW"
+    )
+    val indicatorOffset by animateDpAsState(
+        targetValue = with(density) {
+            val left = selectedPos?.first ?: 0f
+            val w = selectedPos?.second ?: 44f
+            val barPx = (w * 0.54f).coerceAtLeast(with(density) { 20.dp.toPx() })
+            (left + (w - barPx) / 2f).toDp()
+        },
+        animationSpec = tween(260, easing = FastOutSlowInEasing),
+        label = "inkX"
+    )
+
+    // Auto-scroll tapped/selected tab smoothly to horizontal center
+    LaunchedEffect(selectedTab, viewportWidth, selectedPos) {
+        val pos = selectedPos ?: return@LaunchedEffect
+        if (viewportWidth <= 0) return@LaunchedEffect
+        val padPx = with(density) { 16.dp.toPx() }
+        val tabCenter = padPx + pos.first + pos.second / 2f
+        val target = (tabCenter - viewportWidth / 2f).roundToInt().coerceIn(0, scrollState.maxValue)
+        scrollState.animateScrollTo(target, tween(320, easing = FastOutSlowInEasing))
+    }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onSizeChanged { viewportWidth = it.width }
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(scrollState)
+                    .padding(start = 16.dp, end = if (trailingFadeColor != null) 28.dp else 16.dp)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.height(44.dp)
+                ) {
+                    tabs.forEach { tab ->
+                        val active = tab == selectedTab
+                        Text(
+                            text = tab,
+                            fontSize = if (active) 15.5.sp else 14.sp,
+                            fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
+                            color = if (active) AppColors.InkPrimary else AppColors.InkMuted,
+                            modifier = Modifier
+                                .onGloballyPositioned { coords ->
+                                    positions[tab] = coords.positionInParent().x to coords.size.width.toFloat()
+                                }
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { onSelect(tab) }
+                                .padding(vertical = 8.dp)
+                        )
+                    }
+                }
+                if (selectedPos != null) {
+                    val inkModifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .offset(x = indicatorOffset, y = (-3).dp)
+                        .width(indicatorWidth)
+                        .height(3.dp)
+                        .clip(IosShapes.Pill)
+                    if (goldGradient) {
+                        Box(inkModifier.background(Brush.horizontalGradient(listOf(AppColors.Obsidian, Color(0xFFC89D4C)))))
+                    } else {
+                        Box(inkModifier.background(AppColors.Obsidian))
+                    }
+                }
+            }
+            if (trailingFadeColor != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .width(26.dp)
+                        .height(44.dp)
+                        .background(Brush.horizontalGradient(listOf(Color.Transparent, trailingFadeColor)))
+                )
+            }
+        }
+        if (showBottomDivider) {
+            HorizontalDivider(thickness = 0.6.dp, color = AppColors.BorderHairline)
+        }
+    }
+}
+
+/* ============================================================================
+   7. Bespoke Acoustic Waveform Voice Player (Mint-Obsidian Equalizer + Live Sweep)
+   ============================================================================ */
+
+@Composable
+fun NaturalVoiceBar(
+    seconds: Int,
+    playing: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    large: Boolean = false,
+    compact: Boolean = false,
+    label: String? = null
+) {
+    val heights = remember(compact, large) {
+        when {
+            compact -> floatArrayOf(0.32f, 0.65f, 0.92f, 0.54f, 1.0f, 0.48f, 0.78f, 0.60f, 0.36f)
+            large -> floatArrayOf(0.28f, 0.55f, 0.84f, 0.62f, 0.96f, 0.45f, 0.72f, 1.0f, 0.68f, 0.42f, 0.88f, 0.58f, 0.76f, 0.48f, 0.92f, 0.64f, 0.38f, 0.52f)
+            else -> floatArrayOf(0.32f, 0.58f, 0.88f, 0.64f, 1.0f, 0.46f, 0.74f, 0.92f, 0.54f, 0.78f, 0.42f, 0.62f)
+        }
+    }
+    val inf = if (playing) rememberInfiniteTransition(label = "voiceEq") else null
+    val wavePhase = inf?.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(920, easing = LinearEasing), RepeatMode.Restart),
+        label = "eqPhase"
+    )
+    val sweepProgress = inf?.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween((seconds.coerceAtLeast(4)) * 1000, easing = LinearEasing), RepeatMode.Restart),
+        label = "eqSweep"
+    )
+
+    val barH = when {
+        large -> 48.dp
+        compact -> 28.dp
+        else -> 36.dp
+    }
+    val shape = if (large) IosRoundedShape(14.dp) else IosShapes.Pill
+    val activeBg = Color(0xFF141923)
+    val idleBg = if (AppColors.darkMode) Color(0xFF1E2330) else Color(0xFFF3F6F8)
+    val accentMint = Color(0xFF2DD4BF)
+
+    Box(
+        modifier = modifier
+            .height(barH)
+            .clip(shape)
+            .background(if (playing) activeBg else idleBg)
+            .tactileClickable(shape = shape, showHighlight = false, onClick = onClick)
+    ) {
+        // Subtle animated playback wash when playing
+        if (playing) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val p = sweepProgress?.value ?: 0f
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        listOf(Color(0x242DD4BF), Color(0x102DD4BF), Color.Transparent)
+                    ),
+                    size = Size(size.width * p, size.height)
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    start = if (large) 10.dp else if (compact) 5.dp else 7.dp,
+                    end = if (large) 14.dp else if (compact) 8.dp else 11.dp
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (large) 11.dp else if (compact) 6.dp else 8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(if (large) 30.dp else if (compact) 18.dp else 22.dp)
+                    .clip(CircleShape)
+                    .background(if (playing) accentMint else Color(0xFF161B26)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (playing) "暂停语音" else "播放语音",
+                    tint = if (playing) Color(0xFF0B1416) else Color.White,
+                    modifier = Modifier.size(if (large) 17.dp else if (compact) 11.dp else 13.dp)
+                )
+            }
+
+            if (!label.isNullOrBlank() && large) {
+                Text(
+                    text = label,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (playing) Color.White else AppColors.InkPrimary,
+                    maxLines = 1
+                )
+            }
+
+            // Smooth GPU Canvas acoustic spectrum
+            Canvas(
+                modifier = (if (large) Modifier.weight(1f) else Modifier.width(if (compact) 42.dp else 68.dp))
+                    .height(if (large) 22.dp else if (compact) 12.dp else 16.dp)
+            ) {
+                val count = heights.size
+                val barW = (if (large) 2.6.dp else 2.dp).toPx()
+                val totalGap = (size.width - barW * count).coerceAtLeast(0f)
+                val step = if (count > 1) barW + totalGap / (count - 1) else barW
+                val ph = (wavePhase?.value ?: 0f) * 2.0 * PI
+                val sw = sweepProgress?.value ?: 0f
+                val activeIdleCol = if (AppColors.darkMode) Color(0xFF6B778D) else Color(0xFF94A3B8)
+
+                for (i in 0 until count) {
+                    val base = heights[i]
+                    val mod = if (playing) {
+                        (0.45f + 0.55f * (0.5f + 0.5f * sin(ph + i * 0.72).toFloat())).coerceIn(0.28f, 1.0f)
+                    } else 1f
+                    val h = (size.height * base * mod).coerceAtLeast(3.dp.toPx())
+                    val x = i * step
+                    val y = (size.height - h) * 0.5f
+                    val played = playing && (i.toFloat() / count.toFloat()) <= sw
+                    val col = when {
+                        played -> accentMint
+                        playing -> Color.White.copy(alpha = 0.42f)
+                        else -> activeIdleCol.copy(alpha = if (i % 3 == 0) 0.75f else 0.46f)
+                    }
+                    drawRoundRect(
+                        color = col,
+                        topLeft = Offset(x, y),
+                        size = Size(barW, h),
+                        cornerRadius = CornerRadius(barW * 0.5f, barW * 0.5f)
+                    )
+                }
+            }
+
+            Text(
+                text = if (playing) "播放中 ${seconds}\"" else "${seconds}\"",
+                fontSize = if (compact) 10.5.sp else 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (playing) accentMint else AppColors.InkSecondary,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+/* ============================================================================
+   8. Subtle Status Tag
+   ============================================================================ */
+
+@Composable
+fun SoftTag(
+    text: String,
+    bg: Color = Color(0xFFF2F4F8),
+    fg: Color = Color(0xFF545B68),
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(IosShapes.Chip)
+            .background(bg)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text = text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1)
+    }
+}

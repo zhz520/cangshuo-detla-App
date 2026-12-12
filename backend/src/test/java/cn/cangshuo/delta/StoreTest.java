@@ -33,6 +33,11 @@ class StoreTest extends HttpSuite {
         assertEquals(21,get(u,c+"announcements/21").get("announcementId").asLong());
         assertEquals(1,get(u,c+"players?status=IDLE").size());
         var player=get(u,c+"players/210");
+        assertEquals(7,get(u,"/api/v1/profile").path("tiers").size());
+        assertEquals(2,get(u,c+"announcements/21").path("paragraphs").size());
+        assertEquals(2080,post(login("6942803"),"/api/v1/orders/quote",
+            Map.of("skuId",1101,"quantity",2,"playerId",110)).path("payAmountCents").asLong());
+        assertEquals(500,get(GUEST,c+"players/110").path("designationBps").asInt());
         assertEquals(2,player.get("reviews").size());
         assertEquals("audio/wav",http.send(request(u,player.get("voiceUrl").asText()).build(),
             HttpResponse.BodyHandlers.discarding()).headers().firstValue("content-type").orElseThrow());

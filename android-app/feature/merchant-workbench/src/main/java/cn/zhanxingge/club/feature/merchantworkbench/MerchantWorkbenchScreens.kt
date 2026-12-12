@@ -24,8 +24,8 @@ fun Workspace.MerchantDesk() {
         when (page.route) {
             "work" -> {
                 val working = me.str("status") == "ON_DUTY"
-                Panel {
-                    Heading(me.str("name")+" · "+me.str("status").status())
+                DeskHeader(me.str("name"),me.str("status").status(),"已授权 "+grants.size+" 项权限",Client3DIconType.CLUB)
+                Row {
                     if ("staff.duty" in grants) Action(if (working) "下班" else "上班") {
                         send(MERCHANT+"staff/me/duty-status",body("status" to if (working) "OFF_DUTY" else "ON_DUTY"),"PUT")
                     }
@@ -35,9 +35,20 @@ fun Workspace.MerchantDesk() {
                     Triple("cs.lock","cs","客服锁客"),Triple("cs.rank","performance","客服业绩"),
                     Triple("withdraw.approve","withdraws","提现审批"),Triple("catalog.read","catalog","商品与内容"),
                     Triple("dispatch.write","policy","派单策略"),Triple("rbac.manage","staff","员工与角色"))
-                Panel {
-                    menu.filter { it.first in grants }.forEach { (_,route,title) ->
-                        Link(title) { open(route,title) }
+                Heading("常用功能")
+                val icons = listOf(Client3DIconType.ORDER,Client3DIconType.AFTERSALE,Client3DIconType.MSG_CS,
+                    Client3DIconType.RANK,Client3DIconType.SHIELD,Client3DIconType.PRICING_TAG,
+                    Client3DIconType.BELL,Client3DIconType.SETTINGS)
+                menu.zip(icons).filter { it.first.first in grants }.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        pair.forEach { (item,icon) ->
+                            SurfaceCard(Modifier.weight(1f),accentTint = Color(0xFF5FA9CB),
+                                onClick = { open(item.second,item.third) }) {
+                                Client3DIcon(icon,30.dp)
+                                Heading(item.third)
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }

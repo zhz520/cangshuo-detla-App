@@ -82,14 +82,19 @@ class MemberController {
 
     @GetMapping("/profile")
     Api<?> profile() {
-        return ok(db.one("""
+        var profile=db.one("""
             SELECT u.boss_short_id bossShortId,COALESCE(b.club_nickname,u.boss_short_id) nickname,u.age_status ageStatus,
-             l.level_name memberLevel,COALESCE(b.glory_points,0) points,COALESCE(b.switch_wealth_stealth,0) wealthStealth,
+             l.level_no level,COALESCE(b.pretty_id,0) prettyId,l.level_name memberLevel,COALESCE(b.glory_points,0) points,COALESCE(b.switch_wealth_stealth,0) wealthStealth,
              CONCAT('/api/v1/club/media/',b.club_id,'/',b.avatar_media_id) avatarUrl
             FROM usr_account u LEFT JOIN club_member_binding b ON b.user_id=u.user_id AND b.club_id=?
             JOIN club_membership_level l ON l.club_id=? AND l.level_no=COALESCE(b.wealth_level,0)
             WHERE u.user_id=?
-            """,s.club(),s.club(),s.user()));
+            """,s.club(),s.club(),s.user());
+        profile.put("tiers",db.list("""
+            SELECT level_no level,level_name title,english_tag englishTag,emblem_name emblemName,min_points requiredExp
+            FROM club_membership_level WHERE club_id=? AND level_no BETWEEN 1 AND 7 ORDER BY level_no
+            """,s.club()));
+        return ok(profile);
     }
     @PutMapping("/profile") @Access(value=MEMBER,write=true)
     Api<?> profile(@Valid @RequestBody Profile body) {

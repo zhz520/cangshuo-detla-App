@@ -49,7 +49,7 @@ class StoreController {
                                               Sort sort,int size,int start) {
         require(keyword.length()<=100,40000);
         return db.list("""
-            SELECT p.product_id productId,p.category_id categoryId,p.title,p.description,p.game,p.platform,
+            SELECT p.product_id productId,p.category_id categoryId,p.title,p.is_hot hot,p.description,p.game,p.platform,
               CONCAT('/api/v1/club/media/',p.club_id,'/',p.cover_media_id) imageUrl,
               MIN(sk.price_cents) priceCents,
               (SELECT COUNT(*) FROM trd_order o WHERE o.club_id=p.club_id AND o.product_id=p.product_id
@@ -93,6 +93,7 @@ class StoreController {
     Api<?> announcement(@PathVariable long id) {
         var result=mapper.announcement(id);
         require(result!=null,40400);
+        result.put("paragraphs",result.get("body").toString().lines().filter(line->!line.isBlank()).toList());
         return ok(result);
     }
     @GetMapping("/players")

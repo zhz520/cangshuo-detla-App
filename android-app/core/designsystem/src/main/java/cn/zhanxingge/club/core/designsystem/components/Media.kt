@@ -40,6 +40,20 @@ fun Shimmer(modifier: Modifier) {
     }
 }
 
+val LocalWorkspace = staticCompositionLocalOf<Workspace> { error("Session missing") }
+
+internal suspend fun Workspace.bitmap(url: String, maxSize: Int): androidx.compose.ui.graphics.ImageBitmap {
+    val bytes = api.media(url)
+    return withContext(Dispatchers.Default) {
+        val opt = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes,0,bytes.size,opt)
+        opt.inJustDecodeBounds = false
+        while (maxOf(opt.outWidth,opt.outHeight) / opt.inSampleSize.coerceAtLeast(1) > maxSize)
+            opt.inSampleSize = opt.inSampleSize.coerceAtLeast(1) * 2
+        BitmapFactory.decodeByteArray(bytes,0,bytes.size,opt).asImageBitmap()
+    }
+}
+
 @Composable
 fun Workspace.Photo(url: String, label: String, modifier: Modifier = Modifier.size(72.dp)) {
     if (url.isBlank()) return
@@ -47,15 +61,7 @@ fun Workspace.Photo(url: String, label: String, modifier: Modifier = Modifier.si
     var error by remember(api,url) { mutableStateOf(false) }
     LaunchedEffect(api,url,revision) {
         if (bitmap == null) try {
-            val bytes = api.media(url)
-            bitmap = withContext(Dispatchers.Default) {
-                val opt = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes,0,bytes.size,opt)
-                opt.inJustDecodeBounds = false
-                while (maxOf(opt.outWidth,opt.outHeight) / opt.inSampleSize.coerceAtLeast(1) > 1200)
-                    opt.inSampleSize = opt.inSampleSize.coerceAtLeast(1) * 2
-                BitmapFactory.decodeByteArray(bytes,0,bytes.size,opt).asImageBitmap()
-            }
+            bitmap = this@Photo.bitmap(url, 1200)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             error = true
@@ -81,14 +87,15 @@ private class Audio(private val bytes: ByteArray) : MediaDataSource() {
 }
 
 @Composable
-fun Workspace.Voice(url: String) {
+fun Workspace.Voice(url: String, seconds: Int = 0) {
     if (url.isBlank()) return
     val scope = rememberCoroutineScope()
     val player = remember(api,url) { MediaPlayer() }
     var playing by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     DisposableEffect(player) { onDispose { player.release() } }
-    if (loading) Shimmer(Modifier.size(96.dp,38.dp)) else Link(if (playing) "停止" else "▷ 播放语音") {
+    if (loading) Shimmer(Modifier.size(96.dp,38.dp)) else NaturalVoiceBar(seconds, playing, compact = true,
+        label = if (seconds == 0) (if (playing) "停止" else "语音") else null, onClick = {
         if (playing) { player.stop(); playing = false }
         else scope.launch {
             loading = true
@@ -102,7 +109,7 @@ fun Workspace.Voice(url: String) {
                 player.prepareAsync()
             } catch (e: Exception) { loading = false; failure(e) }
         }
-    }
+    })
 }
 
 @Composable

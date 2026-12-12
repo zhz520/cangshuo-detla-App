@@ -15,30 +15,39 @@ import cn.zhanxingge.club.core.designsystem.components.*
 import cn.zhanxingge.club.core.network.*
 import kotlinx.serialization.json.*
 import kotlinx.coroutines.*
+import cn.zhanxingge.club.core.designsystem.theme.*
 
 
 @Composable
 fun Workspace.Trade() {
     when (page.route) {
         "product" -> Load(STORE+"products/"+args.num("productId")) { product ->
-            Panel {
-                Photo(product.str("imageUrl"),product.str("title"),Modifier.fillMaxWidth().height(180.dp))
-                Heading(product.str("title"))
-                Text(product.str("description"))
-                Note(product.str("game")+" · "+product.str("platform"))
+            Photo(product.str("imageUrl"),product.str("title"),Modifier.fillMaxWidth().aspectRatio(1.65f))
+            Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
+                Text(product.str("title"),Modifier.weight(1f),fontSize = 23.sp,fontWeight = FontWeight.Black)
+                Note("已售 "+product.num("salesCount")+" 单")
+            }
+            Actions { SoftTag(product.str("game")); SoftTag(product.str("platform")) }
+            Text(product.str("description"),fontSize = 15.sp,lineHeight = 25.sp)
+            if ("playerId" in args) SurfaceCard(accentTint = AppColors.FocusBlue) {
+                Heading("指定达人 · "+args.str("playerName"))
+                Note("指定加价 "+java.math.BigDecimal.valueOf(args.num("bps"),2).toPlainString()+"% · 结算页确认最终金额")
             }
             var count by remember { mutableIntStateOf(1) }
             var urgent by remember { mutableStateOf(false) }
-            Actions {
-                Link("−") { count = maxOf(1,count - 1) }
-                Text(count.toString())
-                Link("+") { count = minOf(99,count + 1) }
-                FilterChip(urgent,{ urgent = !urgent },{ Text("加急") })
+            Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
+                Text("购买数量",Modifier.weight(1f),fontWeight = FontWeight.Bold)
+                ElasticQuantityStepper(count,{ count = maxOf(1,count-1) },{ count = minOf(99,count+1) })
             }
+            Toggle("加急",urgent) { urgent = it }
+            Heading("选择规格")
             Rows(product.rows("skus")) { sku ->
                 val id = sku.num("skuId")
                 Panel {
-                    Heading(sku.str("name")+" · "+sku.num("priceCents").yuan()+"/"+sku.str("unit"))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(sku.str("name"),Modifier.weight(1f),fontWeight = FontWeight.Bold)
+                        Price(sku.num("priceCents").yuan()+"/"+sku.str("unit"))
+                    }
                     Actions {
                         Action("立即下单") {
                             member {
@@ -58,16 +67,29 @@ fun Workspace.Trade() {
             }
         }
         "cart" -> Load(API+"cart") { list ->
+            val available = list.rows().filter { it.flag("available") }
+            if (available.isNotEmpty()) SurfaceCard(accentTint = AppColors.Crimson) {
+                Note("在售商品合计 · 按规格分别结算")
+                Price(available.sumOf { it.num("priceCents") * it.num("quantity") }.yuan())
+            }
             Rows(list.rows()) { item ->
                 val id = item.num("skuId")
                 val qty = item.num("quantity")
                 Panel {
-                    Heading(item.str("title")+" · "+item.str("name"))
-                    Text((item.num("priceCents")*qty).yuan())
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Photo(item.str("imageUrl"),item.str("title"),Modifier.size(82.dp))
+                        Column(Modifier.weight(1f)) {
+                            Heading(item.str("title"))
+                            Note(item.str("name")+" × "+qty)
+                            Price((item.num("priceCents")*qty).yuan())
+                        }
+                    }
                     Actions {
-                        if (qty > 1) Link("−") { send(API+"cart/$id",body("quantity" to qty-1),"PUT") }
-                        Text(qty.toString())
-                        if (qty < 99) Link("+") { send(API+"cart/$id",body("quantity" to qty+1),"PUT") }
+                        ElasticQuantityStepper(qty.toInt(),{
+                            if (qty > 1) send(API+"cart/$id",body("quantity" to qty-1),"PUT")
+                        },{
+                            if (qty < 99) send(API+"cart/$id",body("quantity" to qty+1),"PUT")
+                        })
                         Link("移除") { send(API+"cart/$id",method = "DELETE") }
                         if (item.flag("available")) Action("结算") {
                             open("quote","确认订单",body("skuId" to id,"quantity" to qty,"fromCart" to true))
@@ -78,7 +100,11 @@ fun Workspace.Trade() {
         }
         "quote" -> Quote()
         "orders" -> Load(API+"orders") { result ->
-            Rows(result.rows()) { v -> Panel({ open("order","订单详情",v) }) { OrderSummary(v) } }
+            val filters = listOf("", "WAIT_PAY","WAIT_GRAB","SERVING","WAIT_CONFIRM","COMPLETED","REFUNDED","CANCELLED")
+            val titles = filters.map { it.status().ifEmpty { "全部" } }
+            var filter by remember { mutableStateOf(args.str("filter")) }
+            SlidingUnderlineTabs(titles,filter.status().ifEmpty { "全部" },{ filter = filters[titles.indexOf(it)] })
+            Rows(result.rows().filter { filter.isEmpty() || it.str("status") == filter }) { v -> Panel({ open("order","订单详情",v) }) { OrderSummary(v) } }
         }
         "order" -> Order()
         "payment" -> Payment()
@@ -115,7 +141,11 @@ private fun Workspace.Quote() {
     Panel {
         Heading(q.str("title"))
         Text(q.str("skuName")+" × "+q.num("quantity"))
-        Text("应付 "+q.num("payAmountCents").yuan(),fontWeight = FontWeight.Bold)
+        Note("单价 "+q.num("unitPriceCents").yuan())
+        HorizontalDivider(color = AppColors.DividerSubtle)
+        SettingRowItem("支付方式",trailingText = "微信支付",showChevron = false,
+            leading = { Client3DIcon(Client3DIconType.SHIELD,22.dp) })
+        Price("应付 "+q.num("payAmountCents").yuan())
         Action("提交订单",!busy) {
             perform {
                 val order = submit(API+"orders",JsonObject(input + body("expectedCents" to q.num("payAmountCents"),
@@ -176,8 +206,13 @@ private fun Workspace.Payment() {
     val id = args.str("paymentAttemptId")
     Load(API+"pay/attempts/$id") { attempt ->
         Panel {
-            Heading(attempt.num("amountCents").yuan())
-            Text(attempt.str("attemptState").status())
+            Column(Modifier.fillMaxWidth().padding(vertical = 18.dp),horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Client3DIcon(Client3DIconType.SHIELD,38.dp)
+                Note("微信支付")
+                Text(attempt.num("amountCents").yuan(),fontSize = 32.sp,fontWeight = FontWeight.Black)
+                Text(attempt.str("attemptState").status())
+            }
             if (attempt.str("attemptState") == "PENDING_CONFIRM") {
                 LaunchedEffect(revision) { delay(attempt.num("nextPollAfterMs").coerceAtLeast(2000)); refresh() }
                 if (local && attempt.flag("localConfirmation")) {

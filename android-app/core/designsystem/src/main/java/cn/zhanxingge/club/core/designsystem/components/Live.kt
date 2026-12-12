@@ -18,6 +18,9 @@ import kotlinx.coroutines.*
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import java.util.UUID
+import cn.zhanxingge.club.core.designsystem.theme.*
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
 
 data class Page(val route: String, val title: String, val args: JsonObject = body())
 
@@ -109,20 +112,32 @@ fun Workspace.Load(path: String, content: @Composable (JsonElement) -> Unit) {
 
 @Composable
 fun Heading(title: String) {
-    Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
+    Text(title, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.InkPrimary, modifier = Modifier.padding(top = 6.dp))
 }
 
 @Composable
 fun Note(text: String) {
-    if (text.isNotBlank()) Text(text,style = MaterialTheme.typography.bodySmall)
+    if (text.isNotBlank()) Text(text,fontSize = 12.sp,lineHeight = 18.sp,color = AppColors.InkSecondary)
 }
 
 @Composable
 fun Panel(onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    Surface(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()
-        .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)),
-        color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.padding(16.dp),verticalArrangement = Arrangement.spacedBy(7.dp),content = content)
+    SurfaceCard(Modifier.border(0.6.dp, AppColors.DividerSubtle, IosShapes.Card), onClick = onClick) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp), content = content)
+    }
+}
+
+@Composable
+fun DeskHeader(name: String, status: String, detail: String, icon: Client3DIconType) {
+    Box(Modifier.fillMaxWidth().clip(IosShapes.Card)
+        .background(Brush.linearGradient(listOf(Color(0xFF121725), Color(0xFF283A57), Color(0xFF23515B))))
+        .padding(20.dp)) {
+        Column(Modifier.fillMaxWidth().padding(end = 58.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(name, fontSize = 23.sp, fontWeight = FontWeight.Black, color = Color.White)
+            Text(status, color = Color(0xFF84EDC5), fontSize = 13.sp)
+            Text(detail, color = Color.White, fontWeight = FontWeight.SemiBold, lineHeight = 24.sp)
+        }
+        Box(Modifier.align(Alignment.CenterEnd)) { Client3DIcon(icon, 48.dp) }
     }
 }
 
@@ -139,7 +154,8 @@ fun Link(text: String, onClick: () -> Unit) {
 
 @Composable
 fun Action(text: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Button(onClick = onClick,enabled = enabled,shape = RoundedCornerShape(14.dp)) { Text(text) }
+    if (enabled) PrimaryButton(text, onClick, compact = true)
+    else OutlinedButton(onClick = {},enabled = false) { Text(text) }
 }
 
 @Composable
@@ -153,7 +169,8 @@ fun Confirm(text: String, question: String, onClick: () -> Unit) {
 
 @Composable
 fun Field(label: String, value: String, secret: Boolean = false, change: (String) -> Unit) {
-    OutlinedTextField(value,change,Modifier.fillMaxWidth(),singleLine = true,label = { Text(label) },
+    if (!secret) SoftTextField(value,change,label)
+    else OutlinedTextField(value,change,Modifier.fillMaxWidth(),singleLine = true,label = { Text(label) },
         shape = RoundedCornerShape(14.dp),
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None)
 }
@@ -162,7 +179,7 @@ fun Field(label: String, value: String, secret: Boolean = false, change: (String
 fun Toggle(label: String, value: Boolean, change: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
         Text(label,Modifier.weight(1f))
-        Switch(value,change)
+        PrecisionSwitch(value,change)
     }
 }
 
@@ -197,9 +214,12 @@ fun String.status() = when (this) {
 
 @Composable
 fun OrderSummary(item: JsonElement) {
+    Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceBetween) {
+        Note(item.str("orderNo"))
+        SoftTag(item.str("status").status(),Color(0xFFE7F8F6),Color(0xFF0B796F))
+    }
     Text(item.str("title") + " · " + item.str("skuName"),fontWeight = FontWeight.SemiBold)
-    Note(item.str("orderNo"))
-    Text(item.num("amountCents").yuan() + "  " + item.str("status").status(),color = MaterialTheme.colorScheme.secondary)
+    Text(item.num("amountCents").yuan(),color = AppColors.Crimson,fontSize = 19.sp,fontWeight = FontWeight.Bold)
 }
 
 @Composable

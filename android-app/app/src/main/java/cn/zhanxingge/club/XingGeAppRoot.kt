@@ -29,7 +29,7 @@ import cn.zhanxingge.club.feature.pushsettings.*
 
 @Composable
 fun XingGeAppRoot(onUpdateStatusBarLightContent: (Boolean) -> Unit) {
-    val dark = isSystemInDarkTheme()
+    val dark = false
     LaunchedEffect(dark) { onUpdateStatusBarLightContent(dark) }
     XingGeTheme(dark) {
         Surface(Modifier.fillMaxSize()) {
@@ -89,7 +89,7 @@ private fun SessionHost(dark: Boolean) {
                 }
             }
             DisposableEffect(api) { onDispose { api.close() } }
-            work.Shell(dark)
+            CompositionLocalProvider(LocalWorkspace provides work) { work.Shell(dark) }
         }
     }
 }
@@ -104,15 +104,16 @@ private fun Workspace.Shell(dark: Boolean) {
         if (nested) back() else if (!player) enter(null) else tab("home","首页")
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 12.dp),verticalAlignment = Alignment.CenterVertically) {
-            if (nested) Link("返回") { if (!busy) back() }
-            Text(title,Modifier.weight(1f).padding(start = 6.dp),style = MaterialTheme.typography.titleLarge,
-                maxLines = 1,overflow = TextOverflow.Ellipsis)
-            if (!player) {
-                if (current.route != "push") Link("推送") { if (!busy) open("push","推送偏好") }
+        val immersive = current.route in setOf("player","profileView","vip")
+        if (!immersive) AppTopBar(title, onBack = if (nested) ({ if (!busy) back() }) else null, largeTitle = !nested) {
+            if (!player && !nested) {
+                Link("推送") { if (!busy) open("push","推送偏好") }
                 Link("玩家端") { if (!busy) enter(null) }
-            } else if (current.route != "clubs" && current.route != "login") {
-                Link(if (api.signedIn) "切换身份" else "登录") { if (!busy) member { open("clubs","俱乐部与身份") } }
+            } else if (player && !nested && current.route != "clubs") {
+                if (current.route == "home") {
+                    Box(Modifier.clickable { open("search","搜索") }.padding(8.dp)) { Client3DIcon(Client3DIconType.SEARCH,21.dp) }
+                    Box(Modifier.clickable { open("news","公告箱") }.padding(8.dp)) { Client3DIcon(Client3DIconType.BELL,21.dp) }
+                } else Link(if (api.signedIn) "切换身份" else "登录") { if (!busy) member { open("clubs","俱乐部与身份") } }
             }
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -122,7 +123,8 @@ private fun Workspace.Shell(dark: Boolean) {
         }
         key(current) {
             OnDemandRefreshBox(refreshing,{ refresh() },Modifier.weight(1f)) {
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                if (immersive) Column(Modifier.fillMaxSize().background(Color.White)) { Store() }
+                else Column(Modifier.fillMaxSize().background(Color.White).verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when (current.route) {
                         "login","clubs" -> InviteGate()
@@ -138,6 +140,7 @@ private fun Workspace.Shell(dark: Boolean) {
             }
         }
         if (!nested && player && api.club != 0L) {
+            HorizontalDivider(thickness = .5.dp,color = Color(0xFFF1F2F5))
             Row(Modifier.fillMaxWidth()) {
                 val tabs = listOf("home" to "首页","catalog" to "分类","talent" to "达人","chat" to "消息","mine" to "我的")
                 tabs.forEachIndexed { index,(route,label) ->

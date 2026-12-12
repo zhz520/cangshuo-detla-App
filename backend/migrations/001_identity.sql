@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS media_file (
     media_id BIGINT UNSIGNED NOT NULL,
     owner_user_id BIGINT UNSIGNED NOT NULL,
     scope ENUM('STORE','CHAT','EVIDENCE') NOT NULL,
-    mime_type ENUM('image/png','image/jpeg','image/webp','audio/mpeg','audio/mp4') NOT NULL,
+    mime_type ENUM('image/png','image/jpeg','audio/wav') NOT NULL,
     content MEDIUMBLOB NOT NULL,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     PRIMARY KEY (club_id,media_id),

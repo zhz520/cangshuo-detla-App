@@ -1,4 +1,4 @@
--- 仅由 npm run seed 在独立空开发库内执行；不创建支付凭据、真实手机号或外部链接。
+-- 仅在独立空开发库内执行；不创建支付凭据、真实手机号或外部链接。
 INSERT INTO plat_system_config (config_key,config_value) VALUES
 ('local_seed_v1','1'),('privacy_version','1'),('default_fee_bps','600');
 

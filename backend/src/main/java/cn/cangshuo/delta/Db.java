@@ -1,0 +1,28 @@
+package cn.cangshuo.delta;
+
+import java.util.*;
+import java.security.SecureRandom;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+import static cn.cangshuo.delta.Api.*;
+
+@Component
+class Db {
+    private final JdbcTemplate jdbc;
+    private static final SecureRandom RANDOM = new SecureRandom();
+    Db(JdbcTemplate jdbc) { this.jdbc=jdbc; }
+    static long id() { return RANDOM.nextLong(1, Long.MAX_VALUE); }
+    int update(String sql, Object... args) { return jdbc.update(sql,args); }
+    List<Map<String,Object>> list(String sql,Object... args) { return jdbc.queryForList(sql,args); }
+    Map<String,Object> find(String sql,Object... args) { return list(sql,args).stream().findFirst().orElse(null); }
+    Map<String,Object> one(String sql,Object... args) {
+        var row=find(sql,args);
+        if(row==null) throw fail(40400);
+        return row;
+    }
+    long number(String sql,Object... args) { return jdbc.queryForObject(sql,Long.class,args); }
+    static long num(Map<String,Object> row,String key) { return ((Number)row.get(key)).longValue(); }
+    static boolean flag(Map<String,Object> row,String key) {
+        return Boolean.TRUE.equals(row.get(key)) || row.get(key) instanceof Number n && n.longValue()!=0;
+    }
+}

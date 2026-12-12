@@ -1,0 +1,91 @@
+package cn.cangshuo.delta;
+
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.*;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.config.annotation.*;
+import static cn.cangshuo.delta.Api.*;
+import static cn.cangshuo.delta.Access.Scope.*;
+
+@Configuration
+class Gateway implements WebMvcConfigurer,HandlerInterceptor {
+    private final Db db;
+    private final Session session;
+    private final Tokens tokens;
+    private final ObjectMapper json;
+    private final Map<String,AtomicInteger> limits=new ConcurrentHashMap<>();
+    private volatile long minute;
+
+    Gateway(Db db,Session session,Tokens tokens,ObjectMapper json) {
+        this.db=db; this.session=session; this.tokens=tokens; this.json=json;
+    }
+    public void addInterceptors(InterceptorRegistry registry) { registry.addInterceptor(this); }
+    private synchronized void limit(String ip) {
+        long now=System.currentTimeMillis()/60000;
+        if(minute!=now){ limits.clear(); minute=now; }
+        require(limits.computeIfAbsent(ip,k->new AtomicInteger()).incrementAndGet()<=45,42900);
+    }
+    @Override
+    public boolean preHandle(HttpServletRequest req,HttpServletResponse res,Object handler) throws Exception {
+        res.setHeader("Cache-Control","private, no-store");
+        if(!(handler instanceof HandlerMethod method)) return true;
+        Access a=method.getMethodAnnotation(Access.class);
+        if(a==null) a=method.getBeanType().getAnnotation(Access.class);
+        if(a==null) throw fail(40400);
+        boolean merchant=req.getRequestURI().startsWith("/merchant-api/");
+        require(merchant==(a.value()==MERCHANT) && (!merchant || !a.permission().isBlank()),40302);
+        String expected=merchant?"MERCHANT_MODE":a.value()==BOOSTER?"BOOSTER_MODE":"PLAYER_MODE";
+        require(expected.equals(req.getHeader("X-Workspace-Mode")),40001);
+        String client=req.getHeader("X-Client-Type");
+        require(client!=null && Set.of("APP_ANDROID","APP_IOS","APP_HARMONY","H5_BROWSER","H5_WECHAT").contains(client),40000);
+        require(req.getHeader("X-App-Version")!=null && req.getHeader("X-App-Version").matches("[0-9A-Za-z][0-9A-Za-z._-]{0,31}"),40000);
+        if(a.value()==PUBLIC && "POST".equals(req.getMethod()) || method.getMethod().getName().equals("lookupBoss"))
+            limit(req.getRemoteAddr());
+        String header=req.getHeader("Authorization");
+        long uid=header==null?0:tokens.verify(header);
+        if(uid!=0) require(db.find("SELECT 1 FROM usr_account WHERE user_id=? AND account_status='ACTIVE'",uid)!=null,40100);
+        else require(a.value()==PUBLIC || a.value()==STORE,40100);
+        session.init(uid,client,method.getBeanType().getSimpleName()+"."+method.getMethod().getName());
+        if(a.write()) session.writeKey(req.getHeader("Idempotency-Key"));
+        if(a.value()==PUBLIC || a.value()==ACCOUNT) return true;
+        long club;
+        try { club=Long.parseLong(req.getHeader("X-Club-Id")); } catch(NumberFormatException e) { throw fail(40000); }
+        require(club>0,40000);
+        session.bind(club);
+        if(merchant) {
+            var roles=db.list("""
+                SELECT s.staff_id,r.permissions_json FROM club_staff s JOIN club_tenant t USING(club_id)
+                JOIN club_staff_role_rel sr USING(club_id,staff_id) JOIN club_role r USING(club_id,role_id)
+                WHERE s.club_id=? AND s.user_id=? AND s.staff_status='ACTIVE' AND t.club_status='ACTIVE'
+                """,club,uid);
+            Set<String> grants=new TreeSet<>();
+            for(var role:roles) grants.addAll(Arrays.asList(json.readValue(role.get("permissions_json").toString(),String[].class)));
+            require(grants.contains(a.permission()),40302);
+            session.merchant(Db.num(roles.getFirst(),"staff_id"),grants);
+        } else if(a.value()==BOOSTER) {
+            var p=db.find("""
+                SELECT p.player_profile_id,u.age_status FROM club_player_profile p
+                JOIN club_tenant t USING(club_id) JOIN usr_account u USING(user_id)
+                WHERE p.club_id=? AND p.user_id=? AND p.audit_status='APPROVED' AND t.club_status='ACTIVE'
+                """,club,uid);
+            require(p!=null,40301);
+            require("ADULT_VERIFIED".equals(p.get("age_status")),40318);
+            session.booster(Db.num(p,"player_profile_id"));
+        } else {
+            require(db.find("""
+                SELECT 1 FROM club_tenant t LEFT JOIN usr_account u ON u.user_id=?
+                LEFT JOIN club_member_binding b ON b.club_id=t.club_id AND b.user_id=u.user_id
+                WHERE t.club_id=? AND t.club_status='ACTIVE' AND COALESCE(b.member_status,'')<>'BLOCKED' AND (
+                  (t.is_official_demo=1 AND NOT EXISTS (SELECT 1 FROM club_member_binding x
+                   JOIN club_tenant c USING(club_id) WHERE x.user_id=u.user_id AND x.member_status='JOINED' AND c.is_official_demo=0))
+                  OR (t.is_official_demo=0 AND b.member_status='JOINED' AND u.last_active_club_id=t.club_id))
+                """,uid,club)!=null,40301);
+        }
+        return true;
+    }
+}

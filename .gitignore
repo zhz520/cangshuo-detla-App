@@ -48,6 +48,8 @@ coverage/
 .cache/
 
 # Java / Spring / Maven
+backend/.gradle/
+backend/build/
 target/
 out/
 

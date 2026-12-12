@@ -1,0 +1,12 @@
+# Delta Java 服务
+
+在 backend 目录设置 PowerShell 环境变量 JAVA_HOME 指向 D:\Android\Android Studio\jbr，GRADLE_USER_HOME、TEMP、TMP 和 TMPDIR 指向 D 盘开发缓存。运行 `.\gradlew.bat test`（需要本机 MYSQL_HOME 指向 MySQL 8.4 根目录）。测试自动创建随机端口的独立 MySQL 与 HTTP 服务，结束后关闭并删除实例。不读取现有数据库。
+
+启动：设置 DB_URL（MySQL JDBC URL）、DB_USER、DB_PASSWORD、JWT_SECRET（独立随机至少 32 字节），执行 `.\gradlew.bat bootRun`，默认 127.0.0.1:31867。Flyway 自动应用 migrations。仅本机全新 *_dev 或 *_test 库可启用 SPRING_PROFILES_ACTIVE=local 加载种子；须设置 SEED_PASSWORD（12～72 字节）。非本地部署不要设置此 profile 或种子口令。
+
+请求头 X-Client-Type: APP_ANDROID、X-Workspace-Mode: PLAYER_MODE、X-App-Version；店内另传 X-Club-Id，登录后 Authorization: Bearer 加令牌，写请求用 Idempotency-Key。响应为 code/message/data；成功码 200，ID 与人民币分用 Long。详见 src/test 的真实 HTTP 调用。
+
+- GET /api/v1/bootstrap → 官方空间；POST /api/v1/auth/password-login（bossShortId、password）。种子 7281946 未绑店、3902785 双角色、5371692 达人兼运营、8629041 未成年。
+- POST /api/v1/clubs/resolve-invite、/api/v1/my-clubs/join（inviteCode：潮汐Ab8、山岚66），加入时不带旧店头；GET /api/v1/my-clubs，PATCH /api/v1/my-clubs/{id}/preferences，GET /api/v1/my-clubs/{id}/leave-check，DELETE /api/v1/my-clubs/{id}。
+- GET /api/v1/club/ 下的 home、categories、banners、products、products/{id}、price-sheet、announcements、announcements/{id}、players、players/{id}、rankings、media/{club}/{id}。用相同鉴权头加载同源媒体。POST /api/v1/media 上传私有 PNG、JPEG 或单声道 PCM WAV；门店公共素材使用 MERCHANT_MODE 下的 /merchant-api/v1/media（catalog.write）。
+- 开发库回退：停止服务后切回原有连接或新建空库重跑迁移，不在生产库执行清库。

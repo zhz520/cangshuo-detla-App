@@ -77,7 +77,12 @@ class IdentityController {
         return ok(data);
     }
     @GetMapping("/merchant-api/v1/me") @Access(value=MERCHANT,permission="staff.read")
-    Api<?> staff() { return ok(Map.of("staffId",s.staff(),"clubId",s.club(),"permissions",s.permissions())); }
+    Api<?> staff() {
+        var row=db.one("SELECT staff_id staffId,club_id clubId,work_duty_status status,staff_name name FROM club_staff WHERE club_id=? AND staff_id=?",
+            s.club(),s.staff());
+        row.put("permissions",s.permissions());
+        return ok(row);
+    }
 
     record Invite(@NotBlank @Size(max=100) String inviteCode) {
         String code() {

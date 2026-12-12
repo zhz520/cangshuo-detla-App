@@ -22,14 +22,15 @@ INSERT INTO club_invite_code (club_id,invite_code_display,invite_code_norm,creat
 (2,'潮汐Ab8','潮汐AB8',102),(3,'山岚66','山岚66',108);
 
 INSERT INTO club_member_binding (club_id,user_id,source_invite_code,club_nickname,switch_wealth_stealth) VALUES
-(1,105,'','向晴',0),(2,102,'','听潮',0),(2,104,'','晚星',0),
+(1,106,'','黎明',0),(1,105,'','向晴',0),(2,102,'','听潮',0),(2,104,'','晚星',0),
 (2,107,'','匿名会员',1),(3,108,'','云山',0);
 
 INSERT INTO club_staff (staff_id,club_id,user_id,staff_name,work_duty_status) VALUES
 (201,2,102,'听潮','ON_DUTY'),(202,2,104,'晚星','ON_DUTY');
 INSERT INTO club_role (role_id,club_id,role_code,role_name,permissions_json,push_event_scopes_json) VALUES
-(301,2,'CS','客服',JSON_ARRAY('staff.read','cs.lock','refund.review','refund.approve'),JSON_ARRAY()),
-(302,2,'OPS','运营',JSON_ARRAY('catalog.read','catalog.write','refund.approve'),JSON_ARRAY());
+(301,2,'CS','客服',JSON_ARRAY('staff.read','staff.duty','cs.lock','cs.rank','refund.review','refund.approve','orders.read',
+ 'rbac.manage','dispatch.write','withdraw.approve'),JSON_ARRAY()),
+(302,2,'OPS','运营',JSON_ARRAY('staff.read','staff.duty','cs.lock','catalog.read','catalog.write','refund.approve','orders.read'),JSON_ARRAY());
 INSERT INTO club_staff_role_rel (club_id,staff_id,role_id) VALUES (2,201,301),(2,201,302),(2,202,302);
 
 -- 自制 PNG 测试样本，二进制保存在各自店内。
@@ -73,7 +74,7 @@ INSERT INTO trd_order
  primary_player_profile_id,total_amount_cents,pay_amount_cents,platform_fee_rate_bps,
  order_status,settled_status,paid_at,completed_at)
 SELECT d.id,s.club_id,CONCAT('LOCAL-',d.id),d.buyer,'DESIGNATED',s.product_id,s.sku_id,
- JSON_OBJECT('name',s.name,'priceCents',s.price_cents),d.player,s.price_cents,s.price_cents,600,
+ JSON_OBJECT('title',(SELECT title FROM product p WHERE p.club_id=s.club_id AND p.product_id=s.product_id),'name',s.name,'priceCents',s.price_cents),d.player,s.price_cents,s.price_cents,600,
  'COMPLETED','SETTLED',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3)
 FROM (SELECT 501 id,1 club_id,1101 sku,105 buyer,110 player
  UNION ALL SELECT 502,2,2101,102,210 UNION ALL SELECT 503,2,2102,107,210) d
@@ -96,3 +97,4 @@ INSERT INTO plat_promoter(promoter_id,user_id,entity_type,entity_name,tax_id_or_
   promo_code_display,promo_code_norm,promoter_status)
 VALUES(91,105,'NATURAL_PERSON','本地推广员',SHA2('local',256),1,'LOCAL91','LOCAL91','ACTIVE');
 UPDATE club_tenant SET promoter_id=91,promoter_bind_is_lifetime=1 WHERE club_id=2;
+INSERT INTO club_dispatch_push_policy(club_id,updated_by) SELECT club_id,owner_user_id FROM club_tenant;

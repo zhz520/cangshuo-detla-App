@@ -57,7 +57,12 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
         try { club=Long.parseLong(req.getHeader("X-Club-Id")); } catch(NumberFormatException e) { throw fail(40000); }
         require(club>0,40000);
         session.bind(club);
-        if(merchant) {
+        session.access(a);
+        authorize(a,club,uid);
+        return true;
+    }
+    void authorize(Access a,long club,long uid) throws Exception {
+        if(a.value()==MERCHANT) {
             var roles=db.list("""
                 SELECT s.staff_id,r.permissions_json FROM club_staff s JOIN club_tenant t USING(club_id)
                 JOIN club_staff_role_rel sr USING(club_id,staff_id) JOIN club_role r USING(club_id,role_id)
@@ -77,15 +82,17 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
             require("ADULT_VERIFIED".equals(p.get("age_status")),40318);
             session.booster(Db.num(p,"player_profile_id"));
         } else {
-            require(db.find("""
+            require(canVisit(uid,club),40301);
+        }
+    }
+    boolean canVisit(long uid,long club) {
+        return db.find("""
                 SELECT 1 FROM club_tenant t LEFT JOIN usr_account u ON u.user_id=?
                 LEFT JOIN club_member_binding b ON b.club_id=t.club_id AND b.user_id=u.user_id
-                WHERE t.club_id=? AND t.club_status='ACTIVE' AND COALESCE(b.member_status,'')<>'BLOCKED' AND (
+                WHERE t.club_id=? AND (?=0 OR u.account_status='ACTIVE') AND t.club_status='ACTIVE' AND COALESCE(b.member_status,'')<>'BLOCKED' AND (
                   (t.is_official_demo=1 AND NOT EXISTS (SELECT 1 FROM club_member_binding x
                    JOIN club_tenant c USING(club_id) WHERE x.user_id=u.user_id AND x.member_status='JOINED' AND c.is_official_demo=0))
                   OR (t.is_official_demo=0 AND b.member_status='JOINED' AND u.last_active_club_id=t.club_id))
-                """,uid,club)!=null,40301);
-        }
-        return true;
+                """,uid,club,uid)!=null;
     }
 }

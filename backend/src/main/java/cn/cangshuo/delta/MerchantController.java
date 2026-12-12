@@ -1,0 +1,239 @@
+package cn.cangshuo.delta;
+
+import java.util.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.*;
+import org.springframework.web.bind.annotation.*;
+import static cn.cangshuo.delta.Access.Scope.*;
+import static cn.cangshuo.delta.Api.*;
+import static cn.cangshuo.delta.Db.*;
+
+@RestController
+@RequestMapping("/merchant-api/v1")
+class MerchantController {
+    private final Session s;
+    private final Db db;
+    private final Writes writes;
+    private final ObjectMapper json;
+    MerchantController(Session s,Db db,Writes writes,ObjectMapper json) {
+        this.s=s;this.db=db;this.writes=writes;this.json=json;
+    }
+    record Boss(@NotNull @Pattern(regexp="[0-9]{7,8}") String bossShortId) {}
+    record Role(@NotBlank @Size(max=64) String name,@NotEmpty Set<@NotBlank String> permissions) {}
+    record Grant(@NotEmpty Set<@Positive Long> roleIds) {}
+    record Hire(@NotNull @Pattern(regexp="[0-9]{7,8}") String bossShortId,@NotBlank @Size(max=64) String name,
+                @NotEmpty Set<@Positive Long> roleIds) {}
+    record Policy(@NotNull @Pattern(regexp="ALL_INSTANT|TIERED_PRIORITY") String mode,
+        @Min(5) @Max(3600) int escalateSeconds,@PositiveOrZero long highValueCents,boolean urgent,boolean highValue,
+        @NotBlank @Size(max=255) String voiceTemplate,List<@Positive Long> tiers) {}
+
+    @GetMapping("/orders") @Access(value=MERCHANT,permission="orders.read")
+    Api<?> orders() {
+        return ok(db.list(BoosterController.SUMMARY+" WHERE o.club_id=? ORDER BY o.created_at DESC LIMIT 100",s.club()));
+    }
+    @GetMapping("/refunds") @Access(value=MERCHANT,permission="orders.read")
+    Api<?> refunds(){
+        return ok(db.list("""
+            SELECT refund_id refundId,order_id orderId,refund_status status,refund_amount_cents amountCents,
+             reason_detail reason,cs_reviewer_staff_id reviewerId FROM trd_order_refund WHERE club_id=? ORDER BY created_at DESC LIMIT 100
+            """,s.club()));
+    }
+    @GetMapping("/withdraws") @Access(value=MERCHANT,permission="withdraw.approve")
+    Api<?> withdrawals(){
+        return ok(db.list("""
+            SELECT withdraw_id withdrawId,apply_amount_cents amountCents,withdraw_status status,player_profile_id playerId
+            FROM fin_player_withdraw WHERE club_id=? ORDER BY created_at DESC LIMIT 100
+            """,s.club()));
+    }
+    @PostMapping("/withdraws/{id}/approve") @Access(value=MERCHANT,permission="withdraw.approve",write=true)
+    Api<?> approve(@PathVariable long id,@Valid @RequestBody TradeController.Review body) {
+        return writes.run(List.of(id,body),()->{
+            var w=db.one("SELECT * FROM fin_player_withdraw WHERE club_id=? AND withdraw_id=? FOR UPDATE",s.club(),id);
+            require(num(w,"player_user_id")!=s.user(),40302);
+            require("PENDING_AUDIT".equals(w.get("withdraw_status")) && "AUTO".equals(w.get("payout_method")),40907);
+            String status=body.approve()?"AUTO_PENDING":"REJECTED";
+            long amount=num(w,"apply_amount_cents");
+            if(!body.approve()) {
+                require(db.update("""
+                    UPDATE club_player_profile SET frozen_withdraw_cents=frozen_withdraw_cents-?,withdrawable_cents=withdrawable_cents+?
+                    WHERE club_id=? AND player_profile_id=? AND frozen_withdraw_cents>=?
+                    """,amount,amount,s.club(),w.get("player_profile_id"),amount)==1,40906);
+            } else {
+                db.one("SELECT 1 FROM club_player_profile WHERE club_id=? AND player_profile_id=? FOR UPDATE",
+                    s.club(),w.get("player_profile_id"));
+                require(db.number("SELECT COALESCE(SUM(recovery_due_cents),0) FROM player_earning WHERE club_id=? AND player_profile_id=?",
+                    s.club(),w.get("player_profile_id"))==0,40906);
+                require(db.update("""
+                    INSERT INTO fin_action(action_id,club_id,order_id,kind,biz_no,channel,config_version,receiver_ref,cfg_verified,
+                        amount_cents,request_digest,state)
+                    SELECT ?,club_id,?,'WITHDRAW',?,channel,config_version,receiver_ref,1,?,UNHEX(SHA2(?,256)),'READY'
+                    FROM pay_config_version WHERE club_id=? AND state='ACTIVE' AND is_verified=1
+                    """,id(),id,w.get("withdraw_no"),amount,id+":"+amount,s.club())==1,40203);
+            }
+            db.update("UPDATE fin_player_withdraw SET withdraw_status=?,audit_manager_staff_id=? WHERE club_id=? AND withdraw_id=?",
+                status,s.staff(),s.club(),id);
+            return Map.of("withdrawId",id,"status",status);
+        });
+    }
+    @PutMapping("/staff/me/duty-status") @Access(value=MERCHANT,permission="staff.duty",write=true)
+    Api<?> duty(@Valid @RequestBody BoosterController.Shift body) {
+        return writes.run(body,()->{
+            db.update("UPDATE club_staff SET work_duty_status=? WHERE club_id=? AND staff_id=?",body.status().name(),s.club(),s.staff());
+            return body;
+        });
+    }
+
+    private Map<String,Object> boss(String shortId,boolean lock) {
+        require(shortId.matches("[0-9]{7,8}"),40000);
+        return db.one("""
+            SELECT b.user_id uid,u.boss_short_id bossShortId,b.club_nickname nickname,
+              CONCAT('/api/v1/club/media/',b.club_id,'/',b.avatar_media_id) avatarUrl
+            FROM club_member_binding b JOIN usr_account u USING(user_id) WHERE b.club_id=? AND u.boss_short_id=?
+            AND b.member_status='JOINED' AND u.account_status='ACTIVE'
+            """+(lock?" FOR UPDATE":""),s.club(),shortId);
+    }
+    @GetMapping("/cs-locks/lookup-boss") @Access(value=MERCHANT,permission="cs.lock")
+    Api<?> lookupBoss(@RequestParam String bossShortId) {
+        var row=boss(bossShortId,false);row.remove("uid");return ok(row);
+    }
+    @PostMapping("/cs-locks") @Access(value=MERCHANT,permission="cs.lock",write=true)
+    Api<?> lockBoss(@Valid @RequestBody Boss body) {
+        return writes.run(body,()->{
+            var staff=db.one("""
+                SELECT st.work_duty_status,t.cs_max_active_locks FROM club_staff st JOIN club_tenant t USING(club_id)
+                WHERE st.club_id=? AND st.staff_id=? AND st.staff_status='ACTIVE' FOR UPDATE
+                """,s.club(),s.staff());
+            require("ON_DUTY".equals(staff.get("work_duty_status")),40302);
+            long uid=num(boss(body.bossShortId(),true),"uid");
+            require(uid!=s.user(),40302);
+            var now=db.jdbcTime();
+            db.update("""
+                UPDATE cs_boss_lock_record SET lock_status='EXPIRED'
+                WHERE club_id=? AND boss_user_id=? AND lock_status='ACTIVE' AND expire_at<=?
+                """,s.club(),uid,now);
+            var prior=db.find("SELECT * FROM cs_boss_lock_record WHERE club_id=? AND boss_user_id=? AND lock_status='ACTIVE' FOR UPDATE",s.club(),uid);
+            require(prior==null,40902);
+            require(db.number("SELECT COUNT(*) FROM cs_boss_lock_record WHERE club_id=? AND cs_staff_id=? AND lock_status='ACTIVE' AND expire_at>?",
+                s.club(),s.staff(),now)<num(staff,"cs_max_active_locks"),40907);
+            long lid=id();
+            db.update("""
+                INSERT INTO cs_boss_lock_record(lock_id,club_id,cs_staff_id,boss_user_id,boss_short_id,locked_at)
+                VALUES(?,?,?,?,?,?)
+                """,lid,s.club(),s.staff(),uid,body.bossShortId(),now);
+            return Map.of("lockId",lid,"lockedAt",now,"expireAt",now.plusHours(5),"durationMinutes",300);
+        });
+    }
+    @GetMapping("/cs-locks/my-active") @Access(value=MERCHANT,permission="cs.lock")
+    Api<?> active() {
+        return ok(db.list("""
+            SELECT lock_id lockId,boss_short_id bossShortId,expire_at expireAt,matched_order_count orders,
+              matched_pay_cents netCents,GREATEST(TIMESTAMPDIFF(SECOND,UTC_TIMESTAMP(3),expire_at),0) remainingSeconds
+            FROM cs_boss_lock_record WHERE club_id=? AND cs_staff_id=? AND lock_status='ACTIVE' AND expire_at>UTC_TIMESTAMP(3)
+            ORDER BY expire_at
+            """,s.club(),s.staff()));
+    }
+    @GetMapping("/rankings/cs-performance") @Access(value=MERCHANT,permission="cs.rank")
+    Api<?> performance(@RequestParam(defaultValue="ALL") StoreController.Period period) {
+        String during=switch(period) {
+            case ALL->"";
+            case DAY->" AND DATE(occurred_at+INTERVAL 8 HOUR)=DATE(UTC_TIMESTAMP()+INTERVAL 8 HOUR)";
+            case WEEK->" AND YEARWEEK(occurred_at+INTERVAL 8 HOUR,3)=YEARWEEK(UTC_TIMESTAMP()+INTERVAL 8 HOUR,3)";
+            case MONTH->" AND EXTRACT(YEAR_MONTH FROM occurred_at+INTERVAL 8 HOUR)=EXTRACT(YEAR_MONTH FROM UTC_TIMESTAMP()+INTERVAL 8 HOUR)";
+        };
+        return ok(db.list("""
+            SELECT st.staff_id staffId,st.staff_name name,SUM(l.amount_delta_cents) netCents,
+              SUM(l.event_type='ORDER_PAID') orders FROM cs_performance_ledger l JOIN club_staff st
+              ON st.club_id=l.club_id AND st.staff_id=l.cs_staff_id WHERE l.club_id=?
+            """+during+" GROUP BY st.staff_id,st.staff_name ORDER BY netCents DESC,st.staff_id",s.club()));
+    }
+
+    @GetMapping("/dispatch-push-policy") @Access(value=MERCHANT,permission="dispatch.write")
+    Api<?> policy(){
+        return ok(db.one("""
+            SELECT dispatch_mode mode,ungrabbed_escalate_sec escalateSeconds,high_value_threshold_cents highValueCents,
+              urgent_remind_enabled urgent,high_value_remind_enabled highValue,voice_template voiceTemplate,tiers_json tiers
+            FROM club_dispatch_push_policy WHERE club_id=?
+            """,s.club()));
+    }
+    @PutMapping("/dispatch-push-policy") @Access(value=MERCHANT,permission="dispatch.write",write=true)
+    Api<?> policy(@Valid @RequestBody Policy body) throws Exception {
+        String tiers=json.writeValueAsString(body.tiers()==null?List.of():body.tiers());
+        require(!body.mode().equals("TIERED_PRIORITY") || body.tiers()!=null && !body.tiers().isEmpty(),40000);
+        return writes.run(body,()->{
+            db.update("""
+                UPDATE club_dispatch_push_policy SET dispatch_mode=?,ungrabbed_escalate_sec=?,high_value_threshold_cents=?,
+                 urgent_remind_enabled=?,high_value_remind_enabled=?,voice_template=?,tiers_json=?,updated_by=? WHERE club_id=?
+                """,body.mode(),body.escalateSeconds(),body.highValueCents(),body.urgent(),body.highValue(),
+                body.voiceTemplate(),tiers,s.staff(),s.club());
+            return body;
+        });
+    }
+
+    @GetMapping("/rbac/roles") @Access(value=MERCHANT,permission="rbac.manage")
+    Api<?> roles() {
+        return ok(db.list("SELECT role_id roleId,role_name name,permissions_json permissions FROM club_role WHERE club_id=?",s.club()));
+    }
+    @PostMapping("/rbac/roles") @Access(value=MERCHANT,permission="rbac.manage",write=true)
+    Api<?> createRole(@RequestBody @Valid Role body)throws Exception {return role(null,body);}
+    @PutMapping("/rbac/roles/{id}") @Access(value=MERCHANT,permission="rbac.manage",write=true)
+    Api<?> editRole(@PathVariable long id,@RequestBody @Valid Role body)throws Exception {return role(id,body);}
+    private Api<?> role(Long roleId,Role body)throws Exception {
+        String permissions=json.writeValueAsString(new TreeSet<>(body.permissions()));
+        require(s.permissions().containsAll(body.permissions()),40302);
+        return writes.run(List.of(roleId==null?0:roleId,body.name(),permissions),()->{
+            long id=roleId==null?id():roleId;
+            if(roleId==null) db.update("""
+                INSERT INTO club_role(role_id,club_id,role_code,role_name,permissions_json,push_event_scopes_json,created_by)
+                VALUES(?,?,?,?,?,JSON_ARRAY(),?)
+                """,id,s.club(),"CUSTOM_"+id,body.name(),permissions,s.staff());
+            else {
+                require(db.find("SELECT 1 FROM club_staff_role_rel WHERE club_id=? AND role_id=? AND staff_id=?",s.club(),id,s.staff())==null,40302);
+                require(db.update("UPDATE club_role SET role_name=?,permissions_json=? WHERE club_id=? AND role_id=? AND is_system_preset=0",
+                    body.name(),permissions,s.club(),id)==1,40400);
+            }
+            return Map.of("roleId",id);
+        });
+    }
+    @GetMapping("/staff") @Access(value=MERCHANT,permission="rbac.manage")
+    Api<?> staff(){return ok(db.list("""
+        SELECT st.staff_id staffId,st.staff_name name,st.staff_status status,st.work_duty_status dutyStatus,
+          GROUP_CONCAT(sr.role_id ORDER BY sr.role_id) roleIds FROM club_staff st LEFT JOIN club_staff_role_rel sr USING(club_id,staff_id)
+        WHERE st.club_id=? GROUP BY st.staff_id ORDER BY st.staff_id
+        """,s.club()));}
+    private void assign(long staff,Set<Long> roles) {
+        require(staff!=s.staff(),40302);
+        db.one("SELECT 1 FROM club_staff WHERE club_id=? AND staff_id=? AND staff_status='ACTIVE' FOR UPDATE",s.club(),staff);
+        db.update("DELETE FROM club_staff_role_rel WHERE club_id=? AND staff_id=?",s.club(),staff);
+        for(long role:roles) {
+            var r=db.one("SELECT permissions_json FROM club_role WHERE club_id=? AND role_id=? FOR SHARE",s.club(),role);
+            try { require(s.permissions().containsAll(Arrays.asList(json.readValue(r.get("permissions_json").toString(),String[].class))),40302); }
+            catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}
+            db.update("INSERT INTO club_staff_role_rel(club_id,staff_id,role_id,assigned_by) VALUES(?,?,?,?)",s.club(),staff,role,s.staff());
+        }
+    }
+    @PostMapping("/staff") @Access(value=MERCHANT,permission="rbac.manage",write=true)
+    Api<?> addStaff(@Valid @RequestBody Hire body){
+        return writes.run(body,()->{
+            long uid=num(boss(body.bossShortId(),true),"uid"),staff=id();
+            require(uid!=s.user(),40302);
+            db.update("INSERT INTO club_staff(staff_id,club_id,user_id,staff_name,created_by) VALUES(?,?,?,?,?)",
+                staff,s.club(),uid,body.name(),s.staff());
+            assign(staff,body.roleIds());
+            return Map.of("staffId",staff);
+        });
+    }
+    @PutMapping("/staff/{id}/roles") @Access(value=MERCHANT,permission="rbac.manage",write=true)
+    Api<?> roles(@PathVariable long id,@Valid @RequestBody Grant grant){
+        return writes.run(List.of(id,new TreeSet<>(grant.roleIds())),()->{assign(id,grant.roleIds());return Map.of("staffId",id);});
+    }
+    @DeleteMapping("/staff/{id}") @Access(value=MERCHANT,permission="rbac.manage",write=true)
+    Api<?> remove(@PathVariable long id) {
+        return writes.run(id,()->{
+            require(id!=s.staff(),40302);
+            require(db.update("UPDATE club_staff SET staff_status='INACTIVE',work_duty_status='OFF_DUTY' WHERE club_id=? AND staff_id=?",
+                s.club(),id)==1,40400);
+            return Map.of("staffId",id);
+        });
+    }
+}

@@ -1,0 +1,154 @@
+package cn.cangshuo.delta;
+
+import java.util.*;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.*;
+import org.springframework.web.bind.annotation.*;
+import static cn.cangshuo.delta.Access.Scope.*;
+import static cn.cangshuo.delta.Api.*;
+import static cn.cangshuo.delta.Db.*;
+
+@RestController
+@RequestMapping("/api/v1")
+@Access(MEMBER)
+class MemberController {
+    private final Db db;
+    private final Session s;
+    private final Writes writes;
+    MemberController(Db db,Session s,Writes writes){this.db=db;this.s=s;this.writes=writes;}
+
+    record Quantity(@Min(1) @Max(99) int quantity) {}
+    record Profile(@NotBlank @Size(max=64) String nickname,Boolean wealthStealth,@Positive Long avatarMediaId) {}
+    record Game(@NotBlank @Size(max=64) String game,@NotBlank @Size(max=64) String nickname,
+                @NotBlank @Size(max=32) String tier) {}
+
+    @GetMapping("/cart")
+    Api<?> cart() {
+        return ok(db.list("""
+            SELECT i.sku_id skuId,i.quantity,p.title,sk.name,sk.price_cents priceCents,
+             CONCAT('/api/v1/club/media/',p.club_id,'/',p.cover_media_id) imageUrl,
+             (sk.on_sale AND p.on_sale AND c.active AND a.approved_at<=UTC_TIMESTAMP(3) AND a.revoked_at IS NULL) available
+            FROM cart_item i JOIN product_sku sk USING(club_id,sku_id) JOIN product p USING(club_id,product_id)
+            JOIN product_category c USING(club_id,category_id)
+            LEFT JOIN sku_admission a ON a.club_id=i.club_id AND a.sku_id=i.sku_id AND a.client_type=?
+            WHERE i.club_id=? AND i.user_id=? ORDER BY i.sku_id
+            """,s.client(),s.club(),s.user()));
+    }
+    @PutMapping("/cart/{sku}") @Access(value=MEMBER,write=true)
+    Api<?> put(@PathVariable long sku,@Valid @RequestBody Quantity body) {
+        return writes.run(List.of(sku,body),()->{
+            require(db.find("SELECT 1 "+StoreController.ADMITTED+" AND sk.sku_id=? FOR SHARE",s.club(),s.client(),sku)!=null,40320);
+            db.update("""
+                INSERT INTO cart_item(club_id,user_id,sku_id,quantity) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE quantity=?
+                """,s.club(),s.user(),sku,body.quantity(),body.quantity());
+            return body;
+        });
+    }
+    @DeleteMapping("/cart/{sku}") @Access(value=MEMBER,write=true)
+    Api<?> delete(@PathVariable long sku) {
+        return writes.run(sku,()->db.update("DELETE FROM cart_item WHERE club_id=? AND user_id=? AND sku_id=?",s.club(),s.user(),sku));
+    }
+    @GetMapping("/orders")
+    Api<?> orders(){
+        return ok(db.list(BoosterController.SUMMARY+" WHERE o.club_id=? AND o.customer_user_id=? ORDER BY o.created_at DESC LIMIT 100",s.club(),s.user()));
+    }
+    @GetMapping("/orders/{id}")
+    Api<?> order(@PathVariable long id) {
+        var o=db.one(BoosterController.SUMMARY+" WHERE o.club_id=? AND o.customer_user_id=? AND o.order_id=?",s.club(),s.user(),id);
+        o.put("progress",db.list("""
+            SELECT event_type type,detail,created_at createdAt FROM order_progress WHERE club_id=? AND order_id=? ORDER BY created_at
+            """,s.club(),id));
+        o.put("refunds",db.list("""
+            SELECT refund_id refundId,refund_amount_cents amountCents,refund_status status FROM trd_order_refund
+            WHERE club_id=? AND order_id=? ORDER BY created_at DESC
+            """,s.club(),id));
+        o.put("attempt",db.find("""
+            SELECT attempt_no paymentAttemptId,state FROM payment_attempt WHERE club_id=? AND order_id=?
+            ORDER BY occupied DESC,created_at DESC LIMIT 1
+            """,s.club(),id));
+        return ok(o);
+    }
+    @PostMapping("/orders/{id}/cancel") @Access(value=MEMBER,write=true)
+    Api<?> cancel(@PathVariable long id) {
+        return writes.run(id,()->{
+            require(db.update("""
+                UPDATE trd_order SET order_status='CANCELLED' WHERE club_id=? AND customer_user_id=? AND order_id=?
+                AND order_status='WAIT_PAY' AND NOT EXISTS(
+                    SELECT 1 FROM payment_attempt WHERE club_id=? AND order_id=? AND occupied=1)
+                """,s.club(),s.user(),id,s.club(),id)==1,40907);
+            return Map.of("orderId",id,"status","CANCELLED");
+        });
+    }
+
+    @GetMapping("/profile")
+    Api<?> profile() {
+        return ok(db.one("""
+            SELECT u.boss_short_id bossShortId,COALESCE(b.club_nickname,u.boss_short_id) nickname,u.age_status ageStatus,
+             l.level_name memberLevel,COALESCE(b.glory_points,0) points,COALESCE(b.switch_wealth_stealth,0) wealthStealth,
+             CONCAT('/api/v1/club/media/',b.club_id,'/',b.avatar_media_id) avatarUrl
+            FROM usr_account u LEFT JOIN club_member_binding b ON b.user_id=u.user_id AND b.club_id=?
+            JOIN club_membership_level l ON l.club_id=? AND l.level_no=COALESCE(b.wealth_level,0)
+            WHERE u.user_id=?
+            """,s.club(),s.club(),s.user()));
+    }
+    @PutMapping("/profile") @Access(value=MEMBER,write=true)
+    Api<?> profile(@Valid @RequestBody Profile body) {
+        return writes.run(body,()->{
+            if(body.avatarMediaId()!=null) db.one("""
+                SELECT 1 FROM media_file WHERE club_id=? AND media_id=? AND scope='STORE' AND owner_user_id=? AND mime_type LIKE 'image/%'
+                """,s.club(),body.avatarMediaId(),s.user());
+            db.update("""
+                INSERT INTO club_member_binding(club_id,user_id,source_invite_code,club_nickname,switch_wealth_stealth,avatar_media_id)
+                VALUES(?,?,'',?,COALESCE(?,0),?) ON DUPLICATE KEY UPDATE club_nickname=?,
+                switch_wealth_stealth=COALESCE(?,switch_wealth_stealth),avatar_media_id=COALESCE(?,avatar_media_id)
+                """,s.club(),s.user(),body.nickname(),body.wealthStealth(),body.avatarMediaId(),
+                body.nickname(),body.wealthStealth(),body.avatarMediaId());
+            return body;
+        });
+    }
+    @GetMapping("/game-cards")
+    Api<?> games() {
+        return ok(db.list("SELECT game,nickname,tier FROM game_card WHERE club_id=? AND user_id=?",s.club(),s.user()));
+    }
+    @PutMapping("/game-cards") @Access(value=MEMBER,write=true)
+    Api<?> card(@Valid @RequestBody Game body) {
+        return writes.run(body,()->{
+            db.update("""
+                INSERT INTO game_card(club_id,user_id,game,nickname,tier) VALUES(?,?,?,?,?)
+                ON DUPLICATE KEY UPDATE nickname=?,tier=?
+                """,s.club(),s.user(),body.game(),body.nickname(),body.tier(),body.nickname(),body.tier());
+            return body;
+        });
+    }
+    @DeleteMapping("/game-cards") @Access(value=MEMBER,write=true)
+    Api<?> deleteGame(@RequestParam String game) {
+        return writes.run(game,()->db.update("DELETE FROM game_card WHERE club_id=? AND user_id=? AND game=?",s.club(),s.user(),game));
+    }
+    @GetMapping("/favorites")
+    Api<?> favorites() {
+        return ok(db.list("""
+            SELECT p.player_profile_id playerId,p.stage_nickname name,p.game,
+             CONCAT('/api/v1/club/media/',p.club_id,'/',p.avatar_media_id) avatarUrl
+            FROM player_favorite f JOIN club_player_profile p USING(club_id,player_profile_id)
+            JOIN usr_account u ON u.user_id=p.user_id
+            WHERE f.club_id=? AND f.user_id=? AND p.audit_status='APPROVED' AND u.account_status='ACTIVE'
+             AND u.age_status='ADULT_VERIFIED' ORDER BY f.created_at DESC
+            """,s.club(),s.user()));
+    }
+    @PutMapping("/favorites/{id}") @Access(value=MEMBER,write=true)
+    Api<?> favorite(@PathVariable long id) {
+        return writes.run(id,()->{
+            db.one("SELECT 1 FROM club_player_profile WHERE club_id=? AND player_profile_id=? AND audit_status='APPROVED'",s.club(),id);
+            db.update("""
+                INSERT INTO player_favorite(club_id,user_id,player_profile_id) VALUES(?,?,?)
+                ON DUPLICATE KEY UPDATE created_at=UTC_TIMESTAMP(3)
+                """,s.club(),s.user(),id);
+            return Map.of("playerId",id);
+        });
+    }
+    @DeleteMapping("/favorites/{id}") @Access(value=MEMBER,write=true)
+    Api<?> unfavorite(@PathVariable long id){
+        return writes.run(id,()->db.update("DELETE FROM player_favorite WHERE club_id=? AND user_id=? AND player_profile_id=?",
+            s.club(),s.user(),id));
+    }
+}

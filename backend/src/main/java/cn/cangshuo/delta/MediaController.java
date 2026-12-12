@@ -56,6 +56,10 @@ class MediaController {
     }
     @PostMapping("/api/v1/media") @Access(value=MEMBER,write=true)
     Api<?> upload(@RequestPart MultipartFile file,@RequestParam(defaultValue="CHAT") String scope) throws Exception {
+        if("AVATAR".equals(scope)) {
+            require(Set.of("image/png","image/jpeg").contains(Objects.toString(file.getContentType(),"")),40000);
+            return save(file,"STORE");
+        }
         require(Set.of("CHAT","EVIDENCE").contains(scope),40000);
         return save(file,scope);
     }

@@ -8,6 +8,9 @@ import static cn.cangshuo.delta.Api.*;
 @Component
 @RequestScope
 class Session {
+    private Access scope;
+    Access access(){return scope;}
+    void access(Access scope){this.scope=scope;}
     private long uid,club,staff,player;
     private String key, client, operation;
     private Set<String> grants=Set.of();

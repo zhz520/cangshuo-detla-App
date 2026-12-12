@@ -14,7 +14,7 @@ class StoreController {
     private final Session s;
     StoreController(StoreMapper mapper,Db db,Session s) { this.mapper=mapper; this.db=db; this.s=s; }
 
-    private static final String ADMITTED="""
+    static final String ADMITTED="""
         FROM product p JOIN product_category c USING(club_id,category_id)
         JOIN product_sku sk USING(club_id,product_id) JOIN sku_admission a USING(club_id,sku_id)
         WHERE p.club_id=? AND a.client_type=? AND a.approved_at<=UTC_TIMESTAMP(3) AND a.revoked_at IS NULL

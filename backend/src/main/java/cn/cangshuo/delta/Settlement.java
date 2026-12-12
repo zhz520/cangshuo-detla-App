@@ -59,6 +59,19 @@ class Settlement {
         if(done) {
             if(rebate>0) discount(oid,0,"SPLIT_CONFIRM_USE",0,-rebate);
             promotion(oid,0,cash);
+            for(var assignment:db.list("""
+                 SELECT player_profile_id,share_bps FROM order_player WHERE club_id=? AND order_id=? AND state='SERVING' FOR UPDATE
+                 """,s.club(),oid)) {
+                long player=num(assignment,"player_profile_id"),rateBps=num(assignment,"share_bps");
+                long earned=Money.fee(base,rateBps);
+                db.update("INSERT INTO player_earning(club_id,order_id,player_profile_id,rate_bps,earned_cents) VALUES(?,?,?,?,?)",
+                    s.club(),oid,player,rateBps,earned);
+                db.update("""
+                    UPDATE club_player_profile SET withdrawable_cents=withdrawable_cents+?,paid_order_count=paid_order_count+1
+                    WHERE club_id=? AND player_profile_id=?
+                    """,earned,s.club(),player);
+            }
+            db.update("UPDATE order_player SET state='COMPLETED' WHERE club_id=? AND order_id=? AND state='SERVING'",s.club(),oid);
         }
         db.update("""
             UPDATE trd_order SET order_status='COMPLETED',completed_at=UTC_TIMESTAMP(3),settled_status=?
@@ -157,6 +170,19 @@ class Settlement {
         if(net==0) {
             db.update("UPDATE order_player SET state='REPLACED' WHERE club_id=? AND order_id=? AND state='SERVING'",s.club(),oid);
             db.update("UPDATE trd_order SET order_status='REFUNDED' WHERE club_id=? AND order_id=?",s.club(),oid);
+        }
+        for(var e:db.list("SELECT * FROM player_earning WHERE club_id=? AND order_id=? FOR UPDATE",s.club(),oid)) {
+            long player=num(e,"player_profile_id");
+            long due=num(e,"earned_cents")-Money.fee(net,num(e,"rate_bps"))-num(e,"recovered_cents");
+            long available=db.number("SELECT withdrawable_cents FROM club_player_profile WHERE club_id=? AND player_profile_id=? FOR UPDATE",
+                s.club(),player);
+            long recovery=Math.min(available,due);
+            db.update("UPDATE club_player_profile SET withdrawable_cents=withdrawable_cents-? WHERE club_id=? AND player_profile_id=?",
+                recovery,s.club(),player);
+            db.update("""
+                UPDATE player_earning SET recovered_cents=recovered_cents+?,recovery_due_cents=?
+                WHERE club_id=? AND order_id=? AND player_profile_id=?
+                """,recovery,due-recovery,s.club(),oid,player);
         }
         if(o.get("attribution_cs_staff_id")!=null) {
             trade.performance(oid,o.get("attribution_cs_staff_id"),o.get("attribution_lock_id"),-amount,rid);

@@ -7,7 +7,7 @@
 ## 1. 仓库定位与目录蓝图
 
 - **GitHub 仓库**：`https://github.com/zhz520/cangshuo-detla-App.git`
-- **当前阶段范围**：**后端服务 + MySQL 8 数据库 + 安卓原生 App（Kotlin + Jetpack Compose）**
+- **当前阶段范围**：**Java 21 + Spring Boot 3.5 后端服务 + MySQL 8 数据库 + 安卓原生 App（Kotlin + Jetpack Compose）**（后端严禁使用 Node.js）
 - **当前目录与目标演进**：
 
 ```text
@@ -45,7 +45,7 @@ cangshuo-detla-App/
 在写第一行正式业务代码前，先对照 `docs/` 与 `android-app/` 做一次精简自查，明确：
 - `docs/01` 的 29 张表中，一期 MVP 必须立即建表落地的核心表有哪些，哪些字段或缺失表需要补齐（例如：商品 SKU、轮播图/公告表、聊天会话与消息表、达人评价/收藏/游戏名片、媒体文件表等 `01` 中尚未细化的客户端业务表）。
 - `docs/03` 接口契约中，安卓端实际页面需要但尚未列出的接口有哪些（如分页商品、商品详情、购物车、公告列表/详情、个人资料修改、媒体上传、会话消息等）。
-- 确定后端技术栈（优先匹配本机已安装的 **Node 22 + TypeScript + Fastify/Express + MySQL 8** 或 **JDK 21 + Gradle Spring Boot + MySQL 8**，禁止强依赖本机未安装的 Docker/Maven/Go）。
+- 后端技术栈已锁定为 **Java 21 LTS（使用本机 `D:\Android\Android Studio\jbr` OpenJDK 21.0.9）+ Spring Boot 3.5 + Gradle Wrapper + MyBatis-Plus + MySQL 8.4**，直接复用已通过验证的 `backend/migrations/*.sql` 与 `backend/seeds/dev.sql`（如发现缺失表/字段可直接迭代补充），禁止引入任何 Node.js 后端代码。
 
 ### Phase 1：数据库与后端 MVP 底座（`backend/`）
 - 在 `backend/migrations/` 落地可重复执行的 MySQL 8 建表脚本（UTF-8 无 BOM、LF、InnoDB、`utf8mb4_0900_ai_ci`），严格执行：
@@ -76,9 +76,10 @@ cangshuo-detla-App/
 
 ---
 
-## 4. 每轮协作输出格式（严格对齐 `AGENTS.md`）
+## 4. 阶段提交与每轮输出格式（严格对齐 `AGENTS.md`）
 
-每轮提交或答复结束后，只输出三项精简结论：
+- **每完成一个阶段（并通过编译与核心实测）立即做一次干净的 `git commit`**（清理临时脚本与隔离测试库后提交，保持提交粒度清晰可回滚）。
+- 每轮提交或答复结束后，只输出三项精简结论：
 1. **已完成的功能**
 2. **当前剩余问题**
 3. **下一步最有价值的任务**

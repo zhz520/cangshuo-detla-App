@@ -75,8 +75,12 @@
 
 ## 二、本项目当前阶段范围与线上数据红线
 
-1. **当前阶段优先交付目标**：先完成 **后端服务 + MySQL 8 数据库 + 安卓原生 App（`android-app/`）** 正式版闭环；iOS / 鸿蒙 / H5 / PC 后台暂不并行展开，但后端 API 契约需保持多端通用。
-2. **所有数据必须来自我们自己的线上后端与数据库**：
+1. **当前阶段优先交付目标**：先完成 **Java 后端服务 + MySQL 8 数据库 + 安卓原生 App（`android-app/`）** 正式版闭环；iOS / 鸿蒙 / H5 / PC 后台暂不并行展开，但后端 API 契约需保持多端通用。
+2. **后端技术栈锁定（严禁使用 Node.js 写后端）**：
+   - 后端统一采用 **Java 21 LTS（虚拟线程）+ Spring Boot 3.5 + Gradle Wrapper + MyBatis-Plus + MySQL 8.4**（严格对齐 `docs/00` 与 `docs/07`，并兼容微信支付官方 Java SDK `wechatpay-java`）。
+   - 严禁在 `backend/` 中引入任何 Node.js / npm / TypeScript / Fastify / Express 代码或依赖。
+   - 复用本机已验证的 `D:\Android\Android Studio\jbr`（OpenJDK 21.0.9）与 Gradle Wrapper 构建和运行，无需依赖本机未安装的 Maven 或 Docker。
+3. **所有数据必须来自我们自己的线上后端与数据库**：
    - 严禁在正式功能中继续依赖第三方抓取数据、外部站点链接（例如前期原型中 `Chuan742CatalogData.kt` 里引用的 `chuan742.idcgov.cn`）或本地静态假数据（`AppMockStore.kt`）。
    - 商品、轮播图、公告、达人、订单、购物车、榜单、聊天消息、会员等级、角色权限与俱乐部配置，全部改为从自有后端 API 与 MySQL 数据库读取，图片/语音素材走自有对象存储或后端媒体服务。
    - 当安卓模块切换为真接口后，必须清理不再使用的原型 Mock 数据与第三方链接，不保留“Mock 兜底兼容分支”。
@@ -111,13 +115,14 @@
 - **Shell**：Windows PowerShell 5.1（**禁止使用 `&&`、`||`**，使用 `;` 并检查 `$LASTEXITCODE`；避免依赖 `grep`、`head`、`tail`、`rm -rf`、`rsync`）。
 - **已核实可用工具**：
   - `git`：`D:\codeStudy\Git\cmd\git.exe`（`2.47.0.windows.2`）
-  - `node`：`D:\codeStudy\nodejs\node.exe`（`v22.13.0`），以及 `npm`、`pnpm`
   - `mysql` / `mysqld`：`D:\mysql\mysql-8.4.4-winx64\bin\mysql.exe`（MySQL 8.4.4）
-  - `java`：系统默认 JDK `25.0.2`；Android Gradle 指定 JBR 为 `D:\Android\Android Studio\jbr`（OpenJDK `21.0.9`，已在 `android-app/gradle.properties` 配置）
+  - `java`：Android Studio JBR `D:\Android\Android Studio\jbr`（**OpenJDK `21.0.9`**，作为 Java 21 后端与 Android Gradle 统一 JDK；系统默认 PATH 为 JDK `25.0.2`，运行后端 Gradle 时务必显式设置 `$env:JAVA_HOME='D:\Android\Android Studio\jbr'` 或在 `backend/gradle.properties` 中配置 `org.gradle.java.home=D:\\Android\\Android Studio\\jbr`）
   - `python`：`D:\tools\python\python.exe`
   - `adb`：`C:\Windows\system32\adb.exe`
   - `ssh`：`OpenSSH_for_Windows_9.5p2`（**不支持 `ControlMaster` / `ControlPersist`**，严禁使用；长连接请加 `-o ServerAliveInterval=15 -o ServerAliveCountMax=8 -o TCPKeepAlive=yes -o ConnectTimeout=15`）
-- **本机未安装工具**：`docker`、`mvn`、`gradle`（全局）、`go`、`psql`、`redis-cli`、`gh`、`rsync`。后端选型应确保在本机无需强依赖缺失工具即可本地构建与运行（例如基于已安装的 Node 22 + TypeScript + MySQL 8，或自带 Gradle Wrapper 的 JDK 21 工程）。
+- **本机未安装工具**：`docker`、`mvn`、`gradle`（全局）、`go`、`psql`、`redis-cli`、`gh`、`rsync`。Java 后端统一使用自带 Gradle Wrapper（`.\gradlew.bat`，可参考 `android-app/gradle/wrapper/`）+ OpenJDK 21 + MySQL 8.4.4 本地直接构建、迁移与测试。
+- **Git 阶段提交规范**：
+  - 每完成一个独立可验证的功能里程碑且编译/实测通过后，执行一次结构清晰的 `git commit`（提交前核实无临时脚本、无日志/构建产物、所有文本文件为 UTF-8 无 BOM + LF）；严禁提交 `.env`、密钥或临时测试文件。
 - **Android 编译注意事项**：
   - 禁止在单次 Gradle 调用中并行编译 Debug 与 Release（Kotlin Daemon `-Xmx1536m` 易 OOM）；务必串行执行：
     ```powershell

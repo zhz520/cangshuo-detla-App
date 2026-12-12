@@ -1,0 +1,433 @@
+-- MySQL 8.0.29+，连接时使用 utf8mb4，时间统一存 UTC。基于 docs/01，已收紧一期边界。
+
+CREATE TABLE IF NOT EXISTS plat_system_config (
+    config_key VARCHAR(64) NOT NULL,
+    config_value TEXT NOT NULL,
+    value_type VARCHAR(16) NOT NULL DEFAULT 'STRING',
+    remark VARCHAR(255) NOT NULL DEFAULT '',
+    updated_by BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (config_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='平台总控全局参数配置表';
+
+CREATE TABLE IF NOT EXISTS usr_account (
+    user_id BIGINT UNSIGNED NOT NULL,
+    boss_short_id VARCHAR(12) NOT NULL,
+    phone_cipher VARCHAR(256) NULL,
+    phone_hash CHAR(64) NULL,
+    password_hash VARCHAR(128) NOT NULL DEFAULT '',
+    age_status ENUM('UNKNOWN','MINOR','ADULT_VERIFIED') NOT NULL DEFAULT 'UNKNOWN',
+    real_name_cipher VARCHAR(256) NOT NULL DEFAULT '',
+    id_card_hash CHAR(64) NOT NULL DEFAULT '',
+    account_status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+    last_active_club_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (user_id),
+    UNIQUE KEY uk_boss_short_id (boss_short_id),
+    UNIQUE KEY uk_phone_hash (phone_hash),
+    KEY idx_id_card_hash (id_card_hash),
+    CHECK (boss_short_id REGEXP '^[0-9]{7,8}$'),
+    CHECK ((phone_hash IS NULL) = (phone_cipher IS NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='平台统一账号、老板数字短ID与18+实名基座表';
+
+CREATE TABLE IF NOT EXISTS club_tenant (
+    club_id BIGINT UNSIGNED NOT NULL,
+    club_code VARCHAR(24) NOT NULL,
+    club_name VARCHAR(64) NOT NULL,
+    notice_text VARCHAR(500) NOT NULL DEFAULT '',
+    rating_score DECIMAL(3,2) NOT NULL DEFAULT 5.00,
+    license_type VARCHAR(16) NOT NULL,
+    company_name VARCHAR(128) NOT NULL,
+    unified_credit_code VARCHAR(32) NOT NULL,
+    license_image_private_key VARCHAR(512) NOT NULL,
+    legal_person_name VARCHAR(64) NOT NULL,
+    owner_user_id BIGINT UNSIGNED NOT NULL,
+    is_legal_person_operated TINYINT(1) NOT NULL DEFAULT 1,
+    esign_service_contract_id VARCHAR(64) NOT NULL DEFAULT '',
+    esign_poa_contract_id VARCHAR(64) NOT NULL DEFAULT '',
+    esign_prepaid_commit_id VARCHAR(64) NOT NULL DEFAULT '',
+    commission_mode VARCHAR(32) NOT NULL DEFAULT 'WECHAT_ISV_PS',
+    wechat_pay_enabled TINYINT(1) NOT NULL DEFAULT 0,
+    custom_fee_rate_bps INT UNSIGNED NULL DEFAULT NULL,
+    cs_lock_cooldown_minutes INT UNSIGNED NOT NULL DEFAULT 1440,
+    cs_max_active_locks INT UNSIGNED NOT NULL DEFAULT 20,
+    prepaid_wallet_enabled TINYINT(1) NOT NULL DEFAULT 0,
+    prepaid_pool_limit_cents BIGINT UNSIGNED NOT NULL DEFAULT 5000000,
+    prepaid_pool_current_cents BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    promoter_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    promoter_invite_code VARCHAR(32) NOT NULL DEFAULT '',
+    promoter_bind_is_lifetime TINYINT(1) NOT NULL DEFAULT 0,
+    promoter_bind_expire_at DATETIME(3) NULL DEFAULT NULL,
+    show_promoter_join_in_mine TINYINT(1) NOT NULL DEFAULT 0,
+    is_official_demo TINYINT(1) NOT NULL DEFAULT 0,
+    club_status VARCHAR(24) NOT NULL DEFAULT 'PENDING_AUDIT',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (club_id),
+    UNIQUE KEY uk_club_code (club_code),
+    KEY idx_status (club_status),
+    KEY idx_credit_code (unified_credit_code),
+    CHECK (custom_fee_rate_bps <= 10000),
+    CHECK (commission_mode = 'WECHAT_ISV_PS' AND prepaid_wallet_enabled = 0),
+    CHECK (is_official_demo IN (0,1)),
+    UNIQUE KEY uk_official ((IF(is_official_demo=1,1,NULL))),
+    FOREIGN KEY (owner_user_id) REFERENCES usr_account(user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='入驻俱乐部主体、分账收佣模式与经营参数主表';
+
+CREATE TABLE IF NOT EXISTS media_file (
+    club_id BIGINT UNSIGNED NOT NULL,
+    media_id BIGINT UNSIGNED NOT NULL,
+    owner_user_id BIGINT UNSIGNED NOT NULL,
+    scope ENUM('STORE','CHAT','EVIDENCE') NOT NULL,
+    mime_type ENUM('image/png','image/jpeg','image/webp','audio/mpeg','audio/mp4') NOT NULL,
+    content MEDIUMBLOB NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (club_id,media_id),
+    FOREIGN KEY (club_id) REFERENCES club_tenant(club_id),
+    FOREIGN KEY (owner_user_id) REFERENCES usr_account(user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS club_membership_level (
+    club_id BIGINT UNSIGNED NOT NULL,
+    level_no INT UNSIGNED NOT NULL,
+    level_name VARCHAR(32) NOT NULL,
+    min_points BIGINT UNSIGNED NOT NULL,
+    discount_bps INT UNSIGNED NOT NULL DEFAULT 0,
+    PRIMARY KEY (club_id,level_no),
+    UNIQUE (club_id,min_points),
+    CHECK (discount_bps <= 10000),
+    FOREIGN KEY (club_id) REFERENCES club_tenant(club_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS api_idempotency (
+    club_id BIGINT UNSIGNED NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    operation VARCHAR(64) NOT NULL,
+    request_key VARBINARY(128) NOT NULL,
+    request_hash BINARY(32) NOT NULL,
+    result_json JSON NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (club_id,user_id,operation,request_key),
+    FOREIGN KEY (club_id) REFERENCES club_tenant(club_id),
+    FOREIGN KEY (user_id) REFERENCES usr_account(user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS club_member_binding (
+    binding_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    club_id BIGINT UNSIGNED NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    source_invite_code VARCHAR(32) NOT NULL,
+    club_nickname VARCHAR(64) NOT NULL,
+    avatar_media_id BIGINT UNSIGNED NULL,
+    is_pinned TINYINT(1) NOT NULL DEFAULT 0,
+    mute_notifications TINYINT(1) NOT NULL DEFAULT 0,
+    glory_points BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    wealth_level INT UNSIGNED NOT NULL DEFAULT 0,
+    switch_upgrade_broadcast TINYINT(1) NOT NULL DEFAULT 1,
+    switch_wealth_stealth TINYINT(1) NOT NULL DEFAULT 0,
+    switch_colored_nickname TINYINT(1) NOT NULL DEFAULT 1,
+    member_status VARCHAR(16) NOT NULL DEFAULT 'JOINED',
+    joined_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    left_at DATETIME(3) NULL DEFAULT NULL,
+    PRIMARY KEY (binding_id),
+    UNIQUE KEY uk_club_user (club_id, user_id),
+    KEY idx_user_status (user_id, member_status),
+    KEY idx_club_glory (club_id, switch_wealth_stealth, glory_points DESC),
+    FOREIGN KEY (club_id) REFERENCES club_tenant(club_id),
+    FOREIGN KEY (user_id) REFERENCES usr_account(user_id),
+    FOREIGN KEY (club_id,avatar_media_id) REFERENCES media_file(club_id,media_id),
+    FOREIGN KEY (club_id,wealth_level) REFERENCES club_membership_level(club_id,level_no),
+    CHECK (member_status IN ('JOINED','LEFT','BLOCKED'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='用户多俱乐部私域绑定关系与店内独立贵族档案表';
+
+CREATE TABLE IF NOT EXISTS club_staff (
+    staff_id BIGINT UNSIGNED NOT NULL,
+    club_id BIGINT UNSIGNED NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    staff_name VARCHAR(64) NOT NULL,
+    is_super_manager TINYINT(1) NOT NULL DEFAULT 0,
+    work_duty_status VARCHAR(16) NOT NULL DEFAULT 'OFF_DUTY',
+    auto_duty_schedule_json JSON NULL,
+    cs_queue_types_json JSON NULL,
+    staff_status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+    created_by BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (staff_id),
+    UNIQUE KEY uk_club_user (club_id, user_id),
+    KEY idx_club_duty (club_id, staff_status, work_duty_status),
+    FOREIGN KEY (club_id) REFERENCES club_tenant(club_id),
+    FOREIGN KEY (user_id) REFERENCES usr_account(user_id),
+    UNIQUE (club_id,staff_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='俱乐部员工与上下班在岗总闸表';
+
+CREATE TABLE IF NOT EXISTS club_role (
+    role_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    club_id BIGINT UNSIGNED NOT NULL,
+    role_code VARCHAR(32) NOT NULL,
+    role_name VARCHAR(64) NOT NULL,
+    is_system_preset TINYINT(1) NOT NULL DEFAULT 0,
+    permissions_json JSON NOT NULL,
+    push_event_scopes_json JSON NOT NULL,
+    created_by BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (role_id),
+    UNIQUE KEY uk_club_role_code (club_id, role_code),
+    FOREIGN KEY (club_id) REFERENCES club_tenant(club_id),
+    UNIQUE (club_id,role_id),
+    CHECK (JSON_TYPE(permissions_json)='ARRAY')
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='俱乐部预设及店长自定义角色权限表';
+
+CREATE TABLE IF NOT EXISTS club_staff_role_rel (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    club_id BIGINT UNSIGNED NOT NULL,
+    staff_id BIGINT UNSIGNED NOT NULL,
+    role_id BIGINT UNSIGNED NOT NULL,
+    assigned_by BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_club_staff_role (club_id, staff_id, role_id),
+    KEY idx_club_role (club_id, role_id),
+    FOREIGN KEY (club_id) REFERENCES club_tenant(club_id),
+    FOREIGN KEY (club_id,staff_id) REFERENCES club_staff(club_id,staff_id),
+    FOREIGN KEY (club_id,role_id) REFERENCES club_role(club_id,role_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='俱乐部员工多角色叠加关联表（多对多）';
+
+CREATE TABLE IF NOT EXISTS club_invite_code (
+    code_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    club_id BIGINT UNSIGNED NOT NULL,
+    invite_code_display VARCHAR(32) NOT NULL,
+    invite_code_norm VARCHAR(32) NOT NULL,
+    target_role VARCHAR(16) NOT NULL DEFAULT 'CUSTOMER',
+    channel_label VARCHAR(64) NOT NULL DEFAULT '默认渠道',
+    joined_count INT UNSIGNED NOT NULL DEFAULT 0,
+    max_uses INT UNSIGNED NOT NULL DEFAULT 0,
+    expires_at DATETIME(3) NULL DEFAULT NULL,
+    status TINYINT(1) NOT NULL DEFAULT 1,
+    created_by BIGINT UNSIGNED NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (code_id),
+    UNIQUE KEY uk_invite_code_norm (invite_code_norm),
+    KEY idx_club_role_status (club_id, target_role, status),
+    FOREIGN KEY (club_id) REFERENCES club_tenant(club_id),
+    CHECK (max_uses = 0 OR joined_count <= max_uses)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='俱乐部私域柔性邀请码与二维码归因表（字母不区分大小写）';
+
+CREATE TABLE IF NOT EXISTS usr_player_global_busy_state (
+    user_id BIGINT UNSIGNED NOT NULL,
+    active_serving_count INT UNSIGNED NOT NULL DEFAULT 0,
+    serving_club_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    compliance_commit_hash CHAR(64) NOT NULL DEFAULT '',
+    version BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (user_id),
+    FOREIGN KEY (user_id) REFERENCES usr_account(user_id),
+    CHECK ((active_serving_count=0 AND serving_club_id=0) OR (active_serving_count>0 AND serving_club_id>0))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='多俱乐部签约达人全局防撞单忙碌联动表';
+
+CREATE TABLE IF NOT EXISTS club_player_profile (
+    player_profile_id BIGINT UNSIGNED NOT NULL,
+    club_id BIGINT UNSIGNED NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    stage_nickname VARCHAR(64) NOT NULL,
+    gender TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    display_age TINYINT UNSIGNED NOT NULL DEFAULT 18,
+    avatar_media_id BIGINT UNSIGNED NOT NULL,
+    voice_media_id BIGINT UNSIGNED NULL,
+    game VARCHAR(64) NOT NULL,
+    price_cents BIGINT UNSIGNED NOT NULL,
+    voice_duration_sec TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    level_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    cert_tags_json JSON NULL,
+    specialty_badge VARCHAR(32) NOT NULL DEFAULT '',
+    honor_slogan VARCHAR(128) NOT NULL DEFAULT '',
+    commission_share_bps INT UNSIGNED NOT NULL DEFAULT 7500,
+    work_duty_status VARCHAR(16) NOT NULL DEFAULT 'OFF_DUTY',
+    auto_duty_schedule_json JSON NULL,
+    paid_order_count INT UNSIGNED NOT NULL DEFAULT 0,
+    rating_avg DECIMAL(3,2) NOT NULL DEFAULT 5.00,
+    withdrawable_cents BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    pending_settle_cents BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    frozen_withdraw_cents BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    deposit_required_cents BIGINT NOT NULL DEFAULT -1,
+    deposit_paid_cents BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    audit_status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+    version BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (player_profile_id),
+    UNIQUE KEY uk_club_user (club_id, user_id),
+    KEY idx_club_duty_tier (club_id, audit_status, work_duty_status, level_id, rating_avg DESC),
+    CHECK (commission_share_bps <= 10000),
+    FOREIGN KEY (club_id) REFERENCES club_tenant(club_id),
+    FOREIGN KEY (user_id) REFERENCES usr_account(user_id),
+    UNIQUE (club_id,player_profile_id),
+    UNIQUE (club_id,player_profile_id,user_id),
+    FOREIGN KEY (club_id,avatar_media_id) REFERENCES media_file(club_id,media_id),
+    FOREIGN KEY (club_id,voice_media_id) REFERENCES media_file(club_id,media_id),
+    CHECK (voice_duration_sec <= 9 AND rating_avg BETWEEN 0 AND 5)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='俱乐部达人独立档案、上下班排班与店内收益钱包表';
+
+CREATE TABLE IF NOT EXISTS club_dispatch_push_policy (
+    club_id BIGINT UNSIGNED NOT NULL,
+    dispatch_mode VARCHAR(24) NOT NULL DEFAULT 'ALL_INSTANT',
+    tiers_json JSON NULL,
+    ungrabbed_escalate_sec INT UNSIGNED NOT NULL DEFAULT 60,
+    high_value_remind_enabled TINYINT(1) NOT NULL DEFAULT 1,
+    high_value_threshold_cents BIGINT UNSIGNED NOT NULL DEFAULT 30000,
+    urgent_remind_enabled TINYINT(1) NOT NULL DEFAULT 1,
+    override_player_prefs_json JSON NULL,
+    voice_template VARCHAR(255) NOT NULL DEFAULT '【{clubName}】有新订单，{gameName}，{amountYuan}元，点击立即抢单',
+    updated_by BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (club_id),
+    FOREIGN KEY (club_id) REFERENCES club_tenant(club_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='店长自定义新单语音播报、阶梯推送与高价加急强提醒配置表';
+
+CREATE TABLE IF NOT EXISTS usr_push_preference (
+    pref_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    club_id BIGINT UNSIGNED NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    role_scope VARCHAR(16) NOT NULL,
+    master_push_enabled TINYINT(1) NOT NULL DEFAULT 1,
+    dnd_enabled TINYINT(1) NOT NULL DEFAULT 0,
+    dnd_start_time CHAR(5) NOT NULL DEFAULT '23:00',
+    dnd_end_time CHAR(5) NOT NULL DEFAULT '09:00',
+    player_voice_enabled TINYINT(1) NOT NULL DEFAULT 1,
+    player_listen_games_json JSON NULL,
+    player_min_amount_cents BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    manager_off_duty_critical TINYINT(1) NOT NULL DEFAULT 0,
+    category_settings_json JSON NOT NULL,
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (pref_id),
+    UNIQUE KEY uk_club_user_scope (club_id, user_id, role_scope),
+    KEY idx_club_scope (club_id, role_scope),
+    FOREIGN KEY (club_id) REFERENCES club_tenant(club_id),
+    FOREIGN KEY (user_id) REFERENCES usr_account(user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='全角色个人细粒度消息推送偏好与免打扰设置表';
+
+CREATE TABLE IF NOT EXISTS club_fee_rate_audit (
+    audit_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    club_id BIGINT UNSIGNED NOT NULL,
+    old_fee_rate_bps INT UNSIGNED NULL,
+    new_fee_rate_bps INT UNSIGNED NULL,
+    old_commission_mode VARCHAR(32) NOT NULL DEFAULT '',
+    new_commission_mode VARCHAR(32) NOT NULL DEFAULT '',
+    change_reason VARCHAR(255) NOT NULL DEFAULT '',
+    operator_admin_id BIGINT UNSIGNED NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (audit_id),
+    KEY idx_club_created (club_id, created_at),
+    CHECK (old_fee_rate_bps <= 10000),
+    CHECK (new_fee_rate_bps <= 10000)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='平台手续费率与收佣模式变更审计记录';
+
+CREATE TABLE IF NOT EXISTS club_payment_sub_merchant (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    club_id BIGINT UNSIGNED NOT NULL,
+    channel VARCHAR(24) NOT NULL DEFAULT 'WECHAT_ISV_PS',
+    sub_mchid VARCHAR(64) NOT NULL,
+    sub_appid VARCHAR(64) NOT NULL DEFAULT '',
+    settlement_account_name VARCHAR(128) NOT NULL,
+    settlement_bank_masked VARCHAR(64) NOT NULL DEFAULT '',
+    profit_sharing_authorized TINYINT(1) NOT NULL DEFAULT 0,
+    max_profit_sharing_bps INT UNSIGNED NOT NULL DEFAULT 0,
+    ps_circuit_broken TINYINT(1) NOT NULL DEFAULT 0,
+    last_ps_check_at DATETIME(3) NULL DEFAULT NULL,
+    auto_payout_enabled TINYINT(1) NOT NULL DEFAULT 0,
+    applyment_status VARCHAR(24) NOT NULL DEFAULT 'AUDITING',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_club_channel (club_id, channel),
+    KEY idx_sub_mchid (sub_mchid),
+    CHECK (max_profit_sharing_bps <= 10000),
+    FOREIGN KEY (club_id) REFERENCES club_tenant(club_id),
+    CHECK (channel='WECHAT_ISV_PS')
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='俱乐部受监管收款特约商户与微信分账授权台账表';
+
+CREATE TABLE IF NOT EXISTS club_customer_prepaid_wallet (
+    club_id BIGINT UNSIGNED NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    balance_cents BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    total_recharged_cents BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    total_consumed_cents BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    version BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (club_id, user_id),
+    CONSTRAINT chk_prepaid_statutory_cap CHECK (balance_cents >= 0 AND balance_cents <= 500000),
+    FOREIGN KEY (club_id) REFERENCES club_tenant(club_id),
+    FOREIGN KEY (club_id,user_id) REFERENCES club_member_binding(club_id,user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='玩家单俱乐部独立预存服务金账户（二期企业店可选）';
+
+CREATE TABLE IF NOT EXISTS plat_promoter_level (
+    level_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    level_code VARCHAR(32) NOT NULL,
+    level_name VARCHAR(64) NOT NULL,
+    share_of_platform_fee_bps INT UNSIGNED NOT NULL,
+    is_lifetime_default TINYINT(1) NOT NULL DEFAULT 0,
+    duration_months_default INT UNSIGNED NOT NULL DEFAULT 12,
+    min_active_clubs INT UNSIGNED NOT NULL DEFAULT 0,
+    sort_order INT UNSIGNED NOT NULL DEFAULT 0,
+    status TINYINT(1) NOT NULL DEFAULT 1,
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (level_id),
+    UNIQUE KEY uk_level_code (level_code),
+    CHECK (share_of_platform_fee_bps <= 10000)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='招商推广员等级阶梯与终身抽佣规则表';
+
+CREATE TABLE IF NOT EXISTS plat_promoter (
+    promoter_id BIGINT UNSIGNED NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    linked_club_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    entity_type VARCHAR(16) NOT NULL,
+    entity_name VARCHAR(128) NOT NULL,
+    tax_id_or_idcard_hash CHAR(64) NOT NULL,
+    level_id BIGINT UNSIGNED NOT NULL,
+    custom_share_of_fee_bps INT UNSIGNED NULL DEFAULT NULL,
+    custom_is_lifetime TINYINT(1) NULL DEFAULT NULL,
+    promo_code_display VARCHAR(32) NOT NULL,
+    promo_code_norm VARCHAR(32) NOT NULL,
+    settlement_channel VARCHAR(24) NOT NULL DEFAULT 'BANK_INVOICE',
+    esign_promoter_contract_id VARCHAR(64) NOT NULL DEFAULT '',
+    promoter_status VARCHAR(16) NOT NULL DEFAULT 'PENDING_AUDIT',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (promoter_id),
+    UNIQUE KEY uk_user_id (user_id),
+    UNIQUE KEY uk_promo_code_norm (promo_code_norm),
+    KEY idx_level_status (level_id, promoter_status),
+    CHECK (custom_share_of_fee_bps <= 10000),
+    FOREIGN KEY (user_id) REFERENCES usr_account(user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='认证一级招商推广员与战略合作伙伴主表';
+
+CREATE TABLE IF NOT EXISTS cs_boss_lock_record (
+    lock_id BIGINT UNSIGNED NOT NULL,
+    club_id BIGINT UNSIGNED NOT NULL,
+    cs_staff_id BIGINT UNSIGNED NOT NULL,
+    boss_user_id BIGINT UNSIGNED NOT NULL,
+    boss_short_id VARCHAR(12) NOT NULL,
+    lock_source VARCHAR(24) NOT NULL DEFAULT 'MANUAL_INPUT',
+    evidence_image_key VARCHAR(512) NOT NULL DEFAULT '',
+    locked_at DATETIME(3) NOT NULL,
+    expire_at DATETIME(3) GENERATED ALWAYS AS (locked_at + INTERVAL 5 HOUR) STORED,
+    cooldown_until DATETIME(3) NULL DEFAULT NULL,
+    active_mutex_key BIGINT UNSIGNED GENERATED ALWAYS AS (IF(lock_status='ACTIVE',boss_user_id,NULL)) STORED,
+    matched_order_count INT UNSIGNED NOT NULL DEFAULT 0,
+    matched_pay_cents BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    lock_status VARCHAR(24) NOT NULL DEFAULT 'ACTIVE',
+    expiring_notified TINYINT(1) NOT NULL DEFAULT 0,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (lock_id),
+    UNIQUE KEY uk_active_mutex (club_id,active_mutex_key),
+    KEY idx_club_cs_status (club_id, cs_staff_id, lock_status, expire_at),
+    KEY idx_club_boss_cooldown (club_id, boss_user_id, cs_staff_id, cooldown_until),
+    KEY idx_expire_scan (lock_status, expire_at),
+    FOREIGN KEY (club_id) REFERENCES club_tenant(club_id),
+    UNIQUE (club_id,lock_id),
+    FOREIGN KEY (club_id,cs_staff_id) REFERENCES club_staff(club_id,staff_id),
+    FOREIGN KEY (club_id,boss_user_id) REFERENCES club_member_binding(club_id,user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='客服录老板ID 5小时互斥锁客记录表';

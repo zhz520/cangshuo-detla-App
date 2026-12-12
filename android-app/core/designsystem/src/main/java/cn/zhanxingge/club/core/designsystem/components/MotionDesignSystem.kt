@@ -77,7 +77,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -132,6 +131,10 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.zhanxingge.club.core.designsystem.theme.AppColors
+import cn.zhanxingge.club.core.model.ConfirmDialogState
+import cn.zhanxingge.club.core.model.ImageKey
+import cn.zhanxingge.club.core.model.ServiceItem
+import cn.zhanxingge.club.core.model.toYuan
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -162,19 +165,19 @@ object MotionSpecs {
         )
     }
 
-    // 1. Blur-Scale Modal Dialog (设计稿)
+    // 1. Blur-Scale Modal Dialog (blur-scale-modal-dialog.tsx)
     val ModalPresent: SpringSpec<Float> = swiftSpring(0.52f, 0.68f)
     val ModalDepthIn: SpringSpec<Float> = swiftSpring(0.60f, 1.00f)
     val ModalDismiss: SpringSpec<Float> = swiftSpring(0.42f, 1.00f)
     val ModalSettle: SpringSpec<Float> = swiftSpring(0.42f, 0.78f)
     val ModalPress: SpringSpec<Float> = swiftSpring(0.16f, 0.85f)
 
-    // 2. Multi-Detent Spring Sheet (设计稿)
+    // 2. Multi-Detent Spring Sheet (multi-detent-spring-sheet.tsx)
     val SheetSnap: SpringSpec<Float> = swiftSpring(0.42f, 0.84f)
     val SheetDrop: SpringSpec<Float> = swiftSpring(0.44f, 0.86f)
     val SheetPress: SpringSpec<Float> = swiftSpring(0.34f, 0.82f)
 
-    // 3. Elastic Quantity Stepper (设计稿)
+    // 3. Elastic Quantity Stepper (elastic-quantity-stepper.tsx)
     val StepperSettle: SpringSpec<Float> = spring(dampingRatio = 0.80f, stiffness = 246.7f)
     val StepperRoll: SpringSpec<Float> = spring(dampingRatio = 0.82f, stiffness = 273.4f)
     val StepperLayout: SpringSpec<Float> = spring(dampingRatio = 0.86f, stiffness = 304.6f)
@@ -182,7 +185,7 @@ object MotionSpecs {
     val EaseInOutQuad = Easing { x -> if (x < 0.5f) 2f * x * x else 1f - (-2f * x + 2f).pow(2) / 2f }
     val EaseOutCubic = Easing { x -> 1f - (1f - x).pow(3) }
 
-    // 4. Grid-to-List Layout Morph (设计稿)
+    // 4. Grid-to-List Layout Morph (grid-to-list-layout-morph.tsx)
     // FLIGHT  = { mass: 1, stiffness: 102.7, damping: 15.0 } → ζ = 15.0 / (2 * sqrt(102.7))
     // CONTROL = { mass: 1, stiffness: 246.7, damping: 25.1 } → ζ = 25.1 / (2 * sqrt(246.7))
     // PRESS   = { mass: 1, stiffness: 584,   damping: 33.8 } → ζ = 33.8 / (2 * sqrt(584))
@@ -210,7 +213,7 @@ object MotionSpecs {
     }
     val LayeredPushSpec: SpringSpec<Float> = spring(dampingRatio = 0.82f, stiffness = 240f)
 
-    // 6. Spring Star Rating Micro-Pop (设计稿)
+    // 6. Spring Star Rating Micro-Pop (spring-star-rating-micro-pop.tsx)
     val StarPopScale: SpringSpec<Float> = swiftSpring(0.38f, 0.42f) // bounce = 0.58 → ζ = 0.42
     val StarPopTilt: SpringSpec<Float> = swiftSpring(0.42f, 0.40f)  // bounce = 0.60 → ζ = 0.40
     val StarPopLift: SpringSpec<Float> = swiftSpring(0.36f, 0.55f)  // bounce = 0.45 → ζ = 0.55
@@ -526,8 +529,344 @@ fun InlineRegionSkeleton(count: Int = 3, modifier: Modifier = Modifier) {
 }
 
 /* ============================================================================
+   2. Blur-Scale Modal Dialog（居中缩放模糊弹窗）
+      1:1 保留 blur-scale-modal-dialog.tsx 参数：
+      SPRING_PRESENT(0.52, 0.68) · SPRING_DEPTH_IN(0.60, 1.0) · SPRING_DISMISS(0.42, 1.0)
+      背景层随弹窗缩放至 0.94 + API 31+ 真机高斯模糊，弹窗支持拖拽阻尼微缩
+   ============================================================================ */
+
+@Composable
+fun BlurScaleModalOverlay(
+    state: ConfirmDialogState?,
+    onDismiss: () -> Unit
+) {
+    var renderedState by remember { mutableStateOf<ConfirmDialogState?>(null) }
+    val presented = remember { Animatable(0f) }
+    val dragX = remember { Animatable(0f) }
+    val dragY = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(state) {
+        if (state != null) {
+            renderedState = state
+            dragX.snapTo(0f)
+            dragY.snapTo(0f)
+            presented.animateTo(1f, MotionSpecs.ModalPresent)
+        } else if (renderedState != null) {
+            presented.animateTo(0f, MotionSpecs.ModalDismiss)
+            renderedState = null
+        }
+    }
+
+    val active = renderedState ?: return
+    val p = presented.value
+    if (p <= 0.005f && state == null) return
+
+    val dragDist = hypot(dragX.value, dragY.value)
+    val dragProgress = (dragDist / 360f).coerceIn(0f, 1f)
+    val baseScale = 0.86f + 0.14f * p
+    val dragScale = 1f - 0.06f * dragProgress
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A0D14).copy(alpha = (0.44f * p).coerceIn(0f, 0.5f)))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 28.dp)
+                .graphicsLayer {
+                    scaleX = baseScale * dragScale
+                    scaleY = baseScale * dragScale
+                    translationX = dragX.value
+                    translationY = dragY.value + (1f - p) * 28f
+                    alpha = p.coerceIn(0f, 1f)
+                }
+                .pointerInput(active) {
+                    detectDragGestures(
+                        onDragEnd = {
+                            val d = hypot(dragX.value, dragY.value)
+                            if (d > 220f) {
+                                onDismiss()
+                            } else {
+                                scope.launch { dragX.animateTo(0f, MotionSpecs.ModalSettle) }
+                                scope.launch { dragY.animateTo(0f, MotionSpecs.ModalSettle) }
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch { dragX.animateTo(0f, MotionSpecs.ModalSettle) }
+                            scope.launch { dragY.animateTo(0f, MotionSpecs.ModalSettle) }
+                        }
+                    ) { change, dragAmount ->
+                        change.consume()
+                        scope.launch {
+                            dragX.snapTo(dragX.value + dragAmount.x * 0.42f)
+                            dragY.snapTo(dragY.value + dragAmount.y * 0.42f)
+                        }
+                    }
+                }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                ),
+            shape = IosShapes.Dialog,
+            color = AppColors.BgSurface.copy(alpha = 0.97f),
+            shadowElevation = 24.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(0.8.dp, AppColors.BorderHairline, IosShapes.Dialog)
+                    .padding(horizontal = 22.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = if (active.danger) Icons.Rounded.Warning else Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = if (active.danger) AppColors.Crimson else AppColors.InkPrimary,
+                    modifier = Modifier.size(34.dp)
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = active.title,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppColors.InkPrimary,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = active.description,
+                    fontSize = 13.5.sp,
+                    color = AppColors.InkSecondary,
+                    lineHeight = 20.sp,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(22.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (active.cancelText != null) {
+                        OutlineButton(
+                            text = active.cancelText!!,
+                            onClick = onDismiss,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    PrimaryButton(
+                        text = active.confirmText,
+                        onClick = {
+                            val cb = active.onConfirm
+                            onDismiss()
+                            cb?.invoke()
+                        },
+                        pill = true,
+                        bgColor = if (active.danger) AppColors.Crimson else AppColors.Obsidian,
+                        contentColor = if (active.danger) Color.White else if (AppColors.darkMode) AppColors.ObsidianOnDark else Color.White,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 背景景深模糊与微缩修饰符（配合 BlurScaleModalOverlay：1.0 → 0.94 + API 31+ Blur）
+ */
+@Composable
+fun Modifier.modalDepthBlur(isModalOpen: Boolean): Modifier {
+    val depth by animateFloatAsState(
+        targetValue = if (isModalOpen) 1f else 0f,
+        animationSpec = if (isModalOpen) MotionSpecs.ModalDepthIn else MotionSpecs.ModalDismiss,
+        label = "modalDepth"
+    )
+    val scale = 1f - 0.06f * depth
+    val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && depth > 0.02f) {
+        Modifier.blur((depth * 12f).dp)
+    } else Modifier
+    return this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .then(blurMod)
+}
+
+/* ============================================================================
+   3. Multi-Detent Spring Sheet（多档位吸附底部抽屉）
+      1:1 保留 multi-detent-spring-sheet.tsx 参数：
+      SNAP(0.42, 0.84) · DROP(0.44, 0.86) · PRESS(0.34, 0.82)
+      三档位 Half(0.56) ↔ Full(0.88) ↔ Dismiss，带 0.2*velocity 预测吸附与手柄拉伸变形
+   ============================================================================ */
+
+@Composable
+fun MultiDetentSpringSheet(
+    title: String,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val config = LocalConfiguration.current
+    val density = LocalDensity.current
+    val screenHpx = with(density) { config.screenHeightDp.dp.toPx() }
+    val halfH = screenHpx * 0.56f
+    val fullH = screenHpx * 0.88f
+
+    val sheetH = remember { Animatable(0f) }
+    val grab = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    var currentDetent by remember { mutableIntStateOf(1) } // 1 = HALF, 2 = FULL
+
+    LaunchedEffect(Unit) {
+        sheetH.animateTo(halfH, MotionSpecs.SheetSnap)
+    }
+
+    fun snapToDetent(d: Int) {
+        scope.launch {
+            if (d <= 0) {
+                grab.animateTo(0f, MotionSpecs.SheetDrop)
+                sheetH.animateTo(0f, MotionSpecs.SheetDrop)
+                onDismiss()
+            } else {
+                currentDetent = d
+                val target = if (d == 2) fullH else halfH
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                launch { grab.animateTo(0f, MotionSpecs.SheetSnap) }
+                sheetH.animateTo(target, MotionSpecs.SheetSnap)
+            }
+        }
+    }
+
+    val scrimAlpha = (sheetH.value / fullH * 0.48f).coerceIn(0f, 0.48f)
+    val heightDp = with(density) { sheetH.value.coerceAtLeast(0f).toDp() }
+
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { snapToDetent(0) },
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Height-linked Scrim (1:1 follows sheet height)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF0A0D14).copy(alpha = scrimAlpha))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { snapToDetent(0) }
+                    )
+            )
+            // Draggable Multi-Detent Sheet
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(heightDp.coerceAtLeast(1.dp)),
+                shape = IosShapes.SheetTop,
+                color = AppColors.BgSurface,
+                shadowElevation = 20.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding()
+                ) {
+                    // Interactive Bending Handle Bar (scaleX = 1 + 0.14 * grab)
+                    var lastDragDelta by remember { mutableFloatStateOf(0f) }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pointerInput(Unit) {
+                                detectVerticalDragGestures(
+                                    onDragStart = {
+                                        lastDragDelta = 0f
+                                        scope.launch { grab.animateTo(1f, MotionSpecs.SheetPress) }
+                                    },
+                                    onDragEnd = {
+                                        val projected = sheetH.value - lastDragDelta * 6f
+                                        val targetDetent = when {
+                                            projected < halfH * 0.62f -> 0
+                                            projected > (halfH + fullH) * 0.5f -> 2
+                                            else -> 1
+                                        }
+                                        snapToDetent(targetDetent)
+                                    },
+                                    onDragCancel = { snapToDetent(currentDetent) }
+                                ) { change, dragAmount ->
+                                    change.consume()
+                                    lastDragDelta = dragAmount
+                                    scope.launch {
+                                        val next = (sheetH.value - dragAmount).coerceIn(0f, fullH * 1.04f)
+                                        sheetH.snapTo(next)
+                                    }
+                                }
+                            }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                snapToDetent(if (currentDetent == 1) 2 else 1)
+                            }
+                            .padding(top = 12.dp, bottom = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(38.dp)
+                                .height(4.5.dp)
+                                .graphicsLayer { scaleX = 1f + 0.14f * grab.value }
+                                .clip(IosShapes.Pill)
+                                .background(AppColors.InkMuted.copy(alpha = 0.36f))
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp)
+                            .padding(bottom = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary)
+                        Box(
+                            modifier = Modifier.size(32.dp).clip(CircleShape).clickable { snapToDetent(0) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Close, "关闭", tint = AppColors.InkMuted, modifier = Modifier.size(20.dp))
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(horizontal = 18.dp)
+                            .padding(bottom = 18.dp),
+                        content = content
+                    )
+                }
+            }
+        }
+    }
+}
+
+/* ============================================================================
    4. Elastic Quantity Stepper & Elastic Number Ticker（弹性数字滚动切换）
-      1:1 保留 设计稿 参数：
+      1:1 保留 elastic-quantity-stepper.tsx 参数：
       SETTLE(246.7, 0.80) · ROLL(273.4, 0.82) · LAYOUT(304.6, 0.86) · PRESS_IN(110ms)
    ============================================================================ */
 
@@ -597,11 +936,13 @@ fun ElasticQuantityStepper(
     Row(
         modifier = modifier
             .graphicsLayer {
+                scaleX = 1f + abs(t) * 0.055f
+                scaleY = 1f - abs(t) * 0.035f
                 translationX = t * 3.5f
             }
             .height(32.dp)
             .clip(IosShapes.Pill)
-
+            .background(AppColors.BgInput)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -637,7 +978,7 @@ fun ElasticQuantityStepper(
 
 /* ============================================================================
    5. Grid-to-List Layout Morph（网格与列表视图丝滑重排）
-      1:1 完整保留 设计稿 弹簧、时序与轨迹参数：
+      1:1 完整保留 grid-to-list-layout-morph.tsx 弹簧、时序与轨迹参数：
       FLIGHT(mass=1, k=102.7, c=15.0) · CONTROL(mass=1, k=246.7, c=25.1)
       PRESS(mass=1, k=584, c=33.8) · STAGGER = 55ms（正向 0..n-1 / 逆向 n-1..0）
       封面弧线飞行（±15dp 侧摆 / -7dp 抬升 / ±3.2° 倾角 / 1.05 膨胀 / 圆角 17→13dp）
@@ -686,7 +1027,10 @@ fun GridListMorphToggle(
             modifier = Modifier
                 .size(16.dp)
                 .graphicsLayer {
-                    alpha = 1f - 0.2f * pressP
+                    val s = sin(PI * modeP).toFloat()
+                    val sc = (1f + 0.08f * abs(s)) * (1f - 0.10f * pressP)
+                    scaleX = sc
+                    scaleY = sc
                 }
         ) {
             // Viewbox 14.0 × 13.6 matching reference GridGlyph & ListGlyph exact geometry
@@ -767,6 +1111,7 @@ data class MorphStageItem(
     val title: String,
     val detail: String,
     val tag: String,
+    val image: ImageKey,
     val tagHighlight: Boolean = true,
     val imageUrl: String = ""
 )
@@ -785,7 +1130,7 @@ private data class MorphItemGeo(
 )
 
 /**
- * 1:1 复刻 设计稿 的无盒子 120fps 连续布局形变舞台：
+ * 1:1 复刻 grid-to-list-layout-morph.tsx 的无盒子 120fps 连续布局形变舞台：
  * - 无任何白色外层套盒，内容直接平铺于纯白页面之上，封面采用克制自然的 10→8dp 圆角
  * - 零帧内文字重测（固定字宽 + 纯 GPU graphicsLayer 变换）+ Canvas 视口裁剪 + 零逐帧对象分配，彻底消除卡顿
  * - 完整保留 FLIGHT(102.7, 15.0) / CONTROL(246.7, 25.1) / PRESS(584, 33.8) / STAGGER(55ms) 弹簧、对称弧线、视差文字呼吸感与轻扫手势
@@ -953,23 +1298,21 @@ fun GridToListMorphStage(
             }
         }
 
-        val session = LocalWorkspace.current
-        val resolvedUrls = remember(items) { items.map { it.imageUrl } }
-        val covers = remember(resolvedUrls,session) { mutableStateMapOf<String, androidx.compose.ui.graphics.ImageBitmap>() }
-        val failures = remember(resolvedUrls,session) { mutableStateMapOf<String, Boolean>() }
-        LaunchedEffect(resolvedUrls, session, session.revision) {
-            resolvedUrls.distinct().forEach { url ->
-                if (covers[url] == null) launch {
-                    try {
-                        covers[url] = session.bitmap(url, 480)
-                    } catch (e: Exception) {
-                        if (e is kotlinx.coroutines.CancellationException) throw e
-                        failures[url] = true
-                    }
+        val resolvedUrls = remember(itemIdsKey) {
+            items.map { it.imageUrl }
+        }
+        // 后台全量渐进预加载所有商品远端海报（限流并发），未加载完成时以骨架扫光平滑占位
+        LaunchedEffect(itemIdsKey) {
+            resolvedUrls.forEach { u ->
+                if (AppImageCache.getRemoteOrNull(u) == null) {
+                    launch { AppImageCache.loadRemote(u, maxDimPx = 420) }
                 }
             }
         }
-        val hasPendingCovers = resolvedUrls.any { it !in covers && it !in failures }
+        // 仅当存在未加载封面时运行轻量骨架扫光相位，全部到位后零开销静止
+        val hasPendingCovers = remember(itemIdsKey, AppImageCache.remoteRevision) {
+            resolvedUrls.any { AppImageCache.getRemoteOrNull(it) == null }
+        }
         val skelShiftState = if (hasPendingCovers) {
             val inf = rememberInfiniteTransition(label = "morphCoverShimmer")
             inf.animateFloat(
@@ -1075,6 +1418,7 @@ fun GridToListMorphStage(
             // Layer 1 & 2: Idle full-list HWUI RenderNode + Flight-only viewport culling (zero blank scroll & 120fps morph!)
             Canvas(modifier = Modifier.fillMaxSize()) {
                 @Suppress("UNUSED_VARIABLE")
+                val remoteTick = AppImageCache.remoteRevision
                 val animating = isMorphAnimating
                 if (animating) {
                     @Suppress("UNUSED_VARIABLE")
@@ -1126,7 +1470,7 @@ fun GridToListMorphStage(
                     val fy = geo.coverG.y + (geo.coverL.y - geo.coverG.y) * t
                     if (animating && (fy + coverHPx < visTop || fy > visBottom)) continue
 
-                    val bmp = covers[resolvedUrls[i]]
+                    val bmp = AppImageCache.getRemoteOrNull(resolvedUrls[i])
                     val pr = presses[item.id]?.value ?: 0f
                     val dir = if (i % 2 == 0) 1f else -1f
                     val s = sin(PI * t).toFloat()
@@ -1346,5 +1690,623 @@ private fun MorphStageText(
                 translationY = cy - size.height / 2f
                 alpha = ((1f - 0.42f * breath) * (1f - dimFactor * press())).coerceIn(0f, 1f)
             }
+    )
+}
+
+/**
+ * 业务商品便捷包装：将 ServiceItem 列表无缝接入 GridToListMorphStage
+ */
+@Composable
+fun ServiceGridListMorphStage(
+    services: List<ServiceItem>,
+    isGrid: Boolean,
+    onServiceClick: (ServiceItem) -> Unit,
+    modifier: Modifier = Modifier,
+    onSwipeToggle: ((Boolean) -> Unit)? = null
+) {
+    val morphItems = remember(services) {
+        services.map { s ->
+            MorphStageItem(
+                id = s.id,
+                title = s.title,
+                detail = s.desc,
+                tag = "¥${s.price.toYuan()}",
+                image = s.image,
+                tagHighlight = true,
+                imageUrl = s.imageUrl
+            )
+        }
+    }
+    val byId = remember(services) { services.associateBy { it.id } }
+    GridToListMorphStage(
+        items = morphItems,
+        isGrid = isGrid,
+        onItemClick = { clicked -> byId[clicked.id]?.let(onServiceClick) },
+        modifier = modifier,
+        onSwipeToggle = onSwipeToggle
+    )
+}
+
+/* ============================================================================
+   6. Spring Star Rating Micro-Pop（五星评分微弹跳与星屑）
+      1:1 保留 spring-star-rating-micro-pop.tsx 参数：
+      dip(70ms→0.78) → snap(150ms→1.30/1.42) → SPRING_POP_SCALE(0.38, 0.42) + 4尖星屑爆发
+   ============================================================================ */
+
+@Composable
+fun SpringStarRating(
+    rating: Int,
+    onRatingChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    starSize: Dp = 36.dp,
+    showLabel: Boolean = true
+) {
+    val haptic = LocalHapticFeedback.current
+    val labels = remember { listOf("较差", "一般", "不错", "很满意", "超赞神级带飞") }
+    val burstTrigger = remember { mutableIntStateOf(0) }
+
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            for (i in 1..5) {
+                val filled = i <= rating
+                val isFinale = rating == 5 && i == 5
+                val scale = remember { Animatable(1f) }
+                val tilt = remember { Animatable(0f) }
+                val sparkP = remember { Animatable(0f) }
+
+                LaunchedEffect(rating, burstTrigger.intValue) {
+                    if (filled && burstTrigger.intValue > 0) {
+                        val staggerMs = (i - 1) * 42L
+                        delay(staggerMs)
+                        launch {
+                            scale.animateTo(0.78f, tween(70, easing = MotionSpecs.EaseInOutQuad))
+                            scale.animateTo(if (isFinale) 1.42f else 1.30f, tween(150, easing = MotionSpecs.EaseOutCubic))
+                            scale.animateTo(1f, MotionSpecs.StarPopScale)
+                        }
+                        launch {
+                            val sign = if (i % 2 == 0) 1f else -1f
+                            tilt.animateTo(4f * sign, tween(70, easing = MotionSpecs.EaseInOutQuad))
+                            tilt.animateTo(-14f * sign, tween(150, easing = MotionSpecs.EaseOutCubic))
+                            tilt.animateTo(0f, MotionSpecs.StarPopTilt)
+                        }
+                        launch {
+                            sparkP.snapTo(0f)
+                            sparkP.animateTo(1f, tween(520, easing = MotionSpecs.EaseOutCubic))
+                            sparkP.snapTo(0f)
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(starSize + 10.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onRatingChange(i)
+                            burstTrigger.intValue += 1
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    // 4-point starburst sparkles
+                    val sp = sparkP.value
+                    if (sp > 0.01f && sp < 0.99f) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+                            val count = if (isFinale) 8 else 5
+                            val maxR = size.minDimension * 0.56f
+                            for (k in 0 until count) {
+                                val ang = (k * 2.0 * PI / count) + (i * 0.35)
+                                val dist = maxR * (0.28f + 0.72f * sp)
+                                val px = cx + (cos(ang) * dist).toFloat()
+                                val py = cy + (sin(ang) * dist).toFloat()
+                                val r = (if (isFinale) 4.4f else 3.4f) * (1f - sp) * density
+                                val col = if (k % 2 == 0) Color(0xFFFFC107) else Color(0xFFFFE082)
+                                drawFourPointSparkle(px, py, r, col.copy(alpha = (1f - sp).coerceIn(0f, 1f)))
+                            }
+                        }
+                    }
+
+                    // 3D Glossy Star without zoom magnification
+                    Canvas(
+                        modifier = Modifier
+                            .size(starSize)
+                            .graphicsLayer {
+                                rotationZ = tilt.value
+                            }
+                    ) {
+                        val s = min(size.width, size.height)
+                        val starPath = Path().apply {
+                            val cx = s / 2f; val cy = s / 2f
+                            val outer = s * 0.45f; val inner = s * 0.21f
+                            for (k in 0 until 10) {
+                                val ang = -PI / 2.0 + k * (PI / 5.0)
+                                val rad = if (k % 2 == 0) outer else inner
+                                val x = cx + (rad * cos(ang)).toFloat()
+                                val y = cy + (rad * sin(ang)).toFloat()
+                                if (k == 0) moveTo(x, y) else lineTo(x, y)
+                            }
+                            close()
+                        }
+                        if (filled) {
+                            drawPath(
+                                starPath,
+                                brush = Brush.verticalGradient(listOf(Color(0xFFFFF08A), Color(0xFFF59E0B)))
+                            )
+                        } else {
+                            drawPath(starPath, color = AppColors.InkMuted.copy(alpha = 0.26f))
+                        }
+                    }
+                }
+            }
+        }
+        if (showLabel && rating in 1..5) {
+            Spacer(Modifier.height(6.dp))
+            AnimatedContent(
+                targetState = labels[rating - 1],
+                transitionSpec = {
+                    (slideInVertically(tween(420, easing = MotionSpecs.StarSmoothEase)) { it / 2 } +
+                        fadeIn(tween(420, easing = MotionSpecs.StarSmoothEase))).togetherWith(
+                        slideOutVertically(tween(260, easing = MotionSpecs.StarSmoothOutEase)) { -it / 2 } +
+                            fadeOut(tween(260, easing = MotionSpecs.StarSmoothOutEase))
+                    )
+                },
+                label = "starLabel"
+            ) { text ->
+                Text(
+                    text = text,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.GoldText
+                )
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawFourPointSparkle(cx: Float, cy: Float, r: Float, color: Color) {
+    if (r <= 0.3f) return
+    val inner = r * 0.28f
+    val p = Path().apply {
+        moveTo(cx, cy - r)
+        quadraticTo(cx + inner * 0.4f, cy - inner * 0.4f, cx + r, cy)
+        quadraticTo(cx + inner * 0.4f, cy + inner * 0.4f, cx, cy + r)
+        quadraticTo(cx - inner * 0.4f, cy + inner * 0.4f, cx - r, cy)
+        quadraticTo(cx - inner * 0.4f, cy - inner * 0.4f, cx, cy - r)
+        close()
+    }
+    drawPath(p, color)
+}
+
+/* ============================================================================
+   7. Heart Particle Spray Burst（红心粒子喷射点赞反馈）
+      1:1 保留 heart-particle-spray-burst.tsx 物理模型：
+      26 粒子扇形向上喷射（18 颗红心 + 8 颗光点）、drag=3.3、ang∈[-0.95,0.95]、
+      pop = 1 + 0.42*exp(-6.5*dt)*sin(17*dt)、0.55s 扩散光环
+   ============================================================================ */
+
+private data class HeartParticle(
+    val isDot: Boolean,
+    val ang: Float,
+    val speed: Float,
+    val delay: Float,
+    val life: Float,
+    val base: Float,
+    val rot0: Float,
+    val wobF: Float,
+    val wobP: Float,
+    val swayA: Float,
+    val grav: Float,
+    val color: Color
+)
+
+private fun generateHeartParticles(seed: Int): List<HeartParticle> {
+    var x = (seed.toLong() xor 0x9E3779B9L) and 0xFFFFFFFFL
+    fun nextFloat(): Float {
+        x = (x * 1664525L + 1013904223L) and 0xFFFFFFFFL
+        return (x and 0xFFFFFFL).toFloat() / 0x1000000.toFloat()
+    }
+    fun range(lo: Float, hi: Float) = lo + (hi - lo) * nextFloat()
+
+    val coral = Color(0xFFFF6B81)
+    val red = Color(0xFFF43F5E)
+    val deep = Color(0xFFE11D48)
+
+    return List(26) { i ->
+        val isDot = i >= 18
+        val tint = nextFloat()
+        HeartParticle(
+            isDot = isDot,
+            ang = range(-0.95f, 0.95f) + range(-0.2f, 0.2f),
+            speed = if (isDot) range(150f, 365f) else range(135f, 335f),
+            delay = range(0f, 0.09f),
+            life = if (isDot) range(0.9f, 1.7f) else range(1.25f, 2.15f),
+            base = if (isDot) range(1.4f, 2.5f) else range(3.6f, 7.6f),
+            rot0 = range(-0.45f, 0.45f),
+            wobF = range(2.0f, 4.5f),
+            wobP = range(0f, 6.28f),
+            swayA = range(2f, 7f),
+            grav = range(10f, 34f),
+            color = when {
+                tint < 0.34f -> coral
+                tint < 0.80f -> red
+                else -> deep
+            }
+        )
+    }
+}
+
+@Composable
+fun HeartParticleBurstButton(
+    liked: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 24.dp
+) {
+    val haptic = LocalHapticFeedback.current
+    var burstSeq by remember { mutableIntStateOf(0) }
+    var elapsedSec by remember { mutableFloatStateOf(99f) }
+    val particles = remember(burstSeq) { generateHeartParticles(burstSeq * 97 + 77) }
+
+    LaunchedEffect(burstSeq) {
+        if (burstSeq > 0) {
+            val startNanos = withFrameNanos { it }
+            while (true) {
+                val now = withFrameNanos { it }
+                val dt = (now - startNanos) / 1_000_000_000f
+                elapsedSec = dt
+                if (dt >= 2.15f) break
+            }
+            elapsedSec = 99f
+        }
+    }
+
+    val dt = elapsedSec
+    val popScale = when {
+        dt < 1.2f && liked -> 1f + 0.42f * exp(-6.5f * dt) * sin(17f * dt)
+        dt < 0.6f && !liked -> 1f - 0.12f * exp(-10f * dt) * sin(14f * dt + 0.6f)
+        else -> 1f
+    }
+
+    Box(
+        modifier = modifier
+            .size(iconSize + 12.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                val willLike = !liked
+                onToggle()
+                if (willLike) burstSeq += 1 else elapsedSec = 0.001f
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        // Particle burst + ring ripple drawn freely outside button bounds
+        if (dt < 2.15f && liked) {
+            Canvas(modifier = Modifier.size(iconSize + 12.dp)) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val u = density * 0.42f
+
+                // Ring ripple (0.55s)
+                if (dt < 0.55f) {
+                    val rp = 1f - (1f - dt / 0.55f).pow(3)
+                    val rr = (10f + 18f * rp) * density * 0.85f
+                    drawCircle(
+                        color = Color(0xFFFF6B81).copy(alpha = (0.7f * (1f - rp)).coerceIn(0f, 1f)),
+                        radius = rr,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = (2.6f * (1f - rp) + 0.3f) * density)
+                    )
+                }
+
+                // 26 fan-spraying heart & dot particles (drag = 3.3)
+                val drag = 3.3f
+                for (pt in particles) {
+                    val a = dt - pt.delay
+                    if (a <= 0f || a >= pt.life) continue
+                    val e = 1f - exp(-drag * a)
+                    val vx = sin(pt.ang) * pt.speed
+                    val vy = -cos(pt.ang) * pt.speed
+                    var x = (vx / drag) * e
+                    var y = (vy / drag) * e + pt.grav * (a / drag - e / (drag * drag)) * drag
+                    val sw = (a / 0.8f).coerceIn(0f, 1f)
+                    x += sin(a * pt.wobF + pt.wobP) * pt.swayA * (sw * sw * (3f - 2f * sw))
+                    y -= 6f * a
+                    val p = a / pt.life
+                    val grow = 1f - (1f - (a / 0.1f).coerceIn(0f, 1f)).pow(3)
+                    val shrink = if (pt.isDot) 1f - 0.6f * p else max(0.12f, (1f - p).pow(1.15f))
+                    val r = pt.base * grow * shrink * density * 0.62f
+                    val alpha = min(1f, (1f - p) * 3.2f) * if (pt.isDot) 0.85f else 1f
+                    val px = cx + x * u
+                    val py = cy + y * u
+
+                    if (pt.isDot || r < 1.5f * density) {
+                        drawCircle(pt.color.copy(alpha = alpha), max(r, 1f), Offset(px, py))
+                    } else {
+                        val rotDeg = ((pt.rot0 + sin(a * pt.wobF * 0.8f + pt.wobP) * 0.22f) * 180f / PI).toFloat()
+                        drawMiniHeart(px, py, r, rotDeg, pt.color.copy(alpha = alpha))
+                    }
+                }
+            }
+        }
+
+        Client3DIcon(
+            type = if (liked) Client3DIconType.FAV else Client3DIconType.FAV_OFF,
+            size = iconSize
+        )
+    }
+}
+
+private fun DrawScope.drawMiniHeart(cx: Float, cy: Float, r: Float, rotDeg: Float, color: Color) {
+    rotate(rotDeg, pivot = Offset(cx, cy)) {
+        val p = Path().apply {
+            moveTo(cx, cy + r * 0.85f)
+            cubicTo(cx - r * 1.1f, cy + r * 0.1f, cx - r * 1.15f, cy - r * 0.8f, cx - r * 0.5f, cy - r * 0.85f)
+            cubicTo(cx - r * 0.15f, cy - r * 0.88f, cx, cy - r * 0.55f, cx, cy - r * 0.35f)
+            cubicTo(cx, cy - r * 0.55f, cx + r * 0.15f, cy - r * 0.88f, cx + r * 0.5f, cy - r * 0.85f)
+            cubicTo(cx + r * 1.15f, cy - r * 0.8f, cx + r * 1.1f, cy + r * 0.1f, cx, cy + r * 0.85f)
+            close()
+        }
+        drawPath(p, color)
+    }
+}
+
+/* ============================================================================
+   8. Geometric Petal Onboarding Wheel（几何花瓣环绕引导轮盘）
+      1:1 保留 geometric-petal-onboarding-wheel.tsx 参数：
+      花瓣 spring(omega=15..17, zeta=0.46..0.58) 交错绽放、scale=0.15+0.85*b、轮盘旋停
+   ============================================================================ */
+
+private fun dampedPetalSpring(t: Float, omega: Float, zeta: Float): Float {
+    if (t <= 0f) return 0f
+    val wd = omega * kotlin.math.sqrt(max(0.01f, 1f - zeta * zeta))
+    val env = exp(-zeta * omega * t)
+    return (1f - env * (cos(wd * t) + (zeta * omega / wd) * sin(wd * t))).coerceIn(0f, 1.35f)
+}
+
+@Composable
+fun GeometricPetalOnboardingWheel(
+    activeIndex: Int,
+    labels: List<String>,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val wheelAngle by animateFloatAsState(
+        targetValue = -activeIndex * (360f / labels.size.coerceAtLeast(1)),
+        animationSpec = spring(dampingRatio = 0.60f, stiffness = 225f), // omega=15, zeta=0.6
+        label = "petalWheelRot"
+    )
+    var bloomTime by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(activeIndex) {
+        val start = withFrameNanos { it }
+        while (true) {
+            val dt = (withFrameNanos { it } - start) / 1_000_000_000f
+            bloomTime = dt
+            if (dt >= 1.2f) break
+        }
+    }
+
+    val accentColors = remember {
+        listOf(
+            Color(0xFFE5C07B) to Color(0xFFB7791F),
+            Color(0xFF60A5FA) to Color(0xFF2563EB),
+            Color(0xFF34D399) to Color(0xFF059669),
+            Color(0xFFA78BFA) to Color(0xFF6D28D9)
+        )
+    }
+    val (c1, c2) = accentColors[activeIndex % accentColors.size]
+
+    Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(modifier = Modifier.size(168.dp), contentAlignment = Alignment.Center) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val orbitR = size.minDimension * 0.36f
+
+                // Outer dashed halo ring
+                drawCircle(
+                    color = c1.copy(alpha = 0.22f),
+                    radius = orbitR + 12f * density,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 1.2f * density)
+                )
+
+                // 6 Geometric petals blooming with staggered spring(omega=17, zeta=0.46)
+                for (k in 0 until 6) {
+                    val delay = k * 0.055f
+                    val b = dampedPetalSpring(bloomTime - delay, omega = 17f, zeta = 0.46f)
+                    val sc = max(0.001f, 0.15f + 0.85f * b)
+                    val deg = wheelAngle + k * 60f
+                    val rad = deg * PI / 180.0
+                    val px = cx + (cos(rad) * orbitR).toFloat()
+                    val py = cy + (sin(rad) * orbitR).toFloat()
+                    val petalR = (if (k % 2 == 0) 15f else 11f) * density * sc
+
+                    rotate(deg + 45f, pivot = Offset(px, py)) {
+                        when (k % 3) {
+                            0 -> { // Diamond petal
+                                val dp = Path().apply {
+                                    moveTo(px, py - petalR)
+                                    lineTo(px + petalR * 0.72f, py)
+                                    lineTo(px, py + petalR)
+                                    lineTo(px - petalR * 0.72f, py)
+                                    close()
+                                }
+                                drawPath(dp, brush = Brush.linearGradient(listOf(c1, c2), Offset(px - petalR, py - petalR), Offset(px + petalR, py + petalR)))
+                            }
+                            1 -> { // Ring petal
+                                drawCircle(
+                                    color = c1.copy(alpha = 0.85f),
+                                    radius = petalR * 0.72f,
+                                    center = Offset(px, py),
+                                    style = Stroke(width = 3.2f * density)
+                                )
+                            }
+                            else -> { // Leaf petal
+                                drawRoundRect(
+                                    brush = Brush.linearGradient(listOf(c1.copy(alpha = 0.9f), c2)),
+                                    topLeft = Offset(px - petalR * 0.65f, py - petalR * 0.65f),
+                                    size = Size(petalR * 1.3f, petalR * 1.3f),
+                                    cornerRadius = CornerRadius(petalR * 0.55f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Center medallion blooming with spring(omega=15, zeta=0.58)
+                val baseB = dampedPetalSpring(bloomTime, omega = 15f, zeta = 0.58f)
+                val baseScale = max(0.001f, 0.35f + 0.65f * baseB)
+                drawCircle(
+                    brush = Brush.radialGradient(listOf(c1.copy(alpha = 0.32f), Color.Transparent), Offset(cx, cy), 44f * density * baseScale),
+                    radius = 44f * density * baseScale,
+                    center = Offset(cx, cy)
+                )
+                drawCircle(
+                    brush = Brush.linearGradient(listOf(c1, c2), Offset(cx - 26f * density, cy - 26f * density), Offset(cx + 26f * density, cy + 26f * density)),
+                    radius = 27f * density * baseScale,
+                    center = Offset(cx, cy)
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.6f),
+                    radius = 24f * density * baseScale,
+                    center = Offset(cx, cy),
+                    style = Stroke(1.3f * density)
+                )
+            }
+            Text(
+                text = labels.getOrElse(activeIndex) { "" }.take(2),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color(0xFF14161A)
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            labels.forEachIndexed { idx, lbl ->
+                val active = idx == activeIndex
+                Box(
+                    modifier = Modifier
+                        .clip(IosShapes.Pill)
+                        .background(if (active) c1 else Color.White.copy(alpha = 0.12f))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelect(idx)
+                        }
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        lbl,
+                        fontSize = 12.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) Color(0xFF14161A) else Color.White.copy(alpha = 0.78f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/* ============================================================================
+   9. Ink Drop Circular Theme Flip（墨滴破屏暗黑模式切换）
+      1:1 参考 ink-drop-circular-theme-flip.tsx 墨滴扩散覆盖时序（POUR_DUR 1.02s smoothstep）
+      从触发点坐标向全屏圆形破屏扩散，零依赖纯 Canvas + 状态无缝切换暗黑/亮色主题
+   ============================================================================ */
+
+@Composable
+fun InkDropThemeOverlay(
+    triggerSeq: Int,
+    originX: Float,
+    originY: Float,
+    targetDark: Boolean,
+    onApplyTheme: () -> Unit
+) {
+    val progress = remember { Animatable(0f) }
+    var animating by remember { mutableStateOf(false) }
+
+    LaunchedEffect(triggerSeq) {
+        if (triggerSeq > 0) {
+            animating = true
+            progress.snapTo(0f)
+            // Phase 1: Ink drop pours outward covering screen (smoothstep 460ms)
+            progress.animateTo(1f, tween(480, easing = CubicBezierEasing(0.32f, 0.04f, 0.22f, 1f)))
+            onApplyTheme()
+            // Phase 2: Soft radial fade revealing newly flipped theme (280ms)
+            progress.animateTo(2f, tween(280, easing = MotionSpecs.EaseOutQuad))
+            animating = false
+            progress.snapTo(0f)
+        }
+    }
+
+    if (!animating) return
+
+    val p = progress.value
+    val inkColor = if (targetDark) Color(0xFF0D0F14) else Color(0xFFF4F5F8)
+    val rimColor = if (targetDark) AppColors.Gold else Color(0xFF15171C)
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val cx = if (originX >= 0f) originX else size.width * 0.85f
+        val cy = if (originY >= 0f) originY else size.height * 0.12f
+        val maxR = hypot(max(cx, size.width - cx), max(cy, size.height - cy)) * 1.12f
+
+        if (p <= 1f) {
+            val s = p * p * (3f - 2f * p)
+            val r = maxR * s
+            drawCircle(color = inkColor, radius = r, center = Offset(cx, cy))
+            drawCircle(
+                color = rimColor.copy(alpha = (0.45f * (1f - p)).coerceIn(0f, 0.45f)),
+                radius = r,
+                center = Offset(cx, cy),
+                style = Stroke(width = 6f * density * (1f - p * 0.6f))
+            )
+        } else {
+            val fadeOutAlpha = (2f - p).coerceIn(0f, 1f)
+            drawRect(color = inkColor.copy(alpha = fadeOutAlpha))
+        }
+    }
+}
+
+/* ============================================================================
+   10. Color-Block Focus Timer Cards（商品详情页展开与规格卡弹性切卡动效）
+       1:1 保留 color-block-focus-timer-cards.swift 弹簧引擎：
+       FocusOpen(w=13.5, z=0.70) · FocusPress(w=30, z=0.75, scale=1-0.055*press)
+   ============================================================================ */
+
+@Composable
+fun FocusExpandEntrance(
+    key: Any,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    // 遵循页面过渡规范：进入详情页不做整体放大动效，保持干净利落的原生滑入体验
+    Box(modifier = modifier) {
+        content()
+    }
+}
+
+@Composable
+fun FocusBlockPressCard(
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val shape = IosRoundedShape(12.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(if (selected) AppColors.Obsidian.copy(alpha = if (AppColors.darkMode) 0.16f else 0.06f) else AppColors.BgSoftField)
+            .tactileClickable(shape = shape, onClick = onClick),
+        content = content
     )
 }

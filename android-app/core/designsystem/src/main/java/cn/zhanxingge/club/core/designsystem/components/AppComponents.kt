@@ -51,6 +51,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.onSizeChanged
 import cn.zhanxingge.club.core.designsystem.theme.IosRoundedShape
 import cn.zhanxingge.club.core.designsystem.theme.IosShapes
+import cn.zhanxingge.club.core.model.AccountRole
+import cn.zhanxingge.club.core.model.AppRoutes
+import cn.zhanxingge.club.core.model.ServiceItem
+import cn.zhanxingge.club.core.model.ServiceSortMode
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -103,6 +107,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import cn.zhanxingge.club.core.designsystem.theme.AppColors
+import cn.zhanxingge.club.core.model.ConfirmDialogState
+import cn.zhanxingge.club.core.model.ToastState
+import cn.zhanxingge.club.core.model.ToastTone
 
 /* ============================================================================
    1. Native Flagship Top App Bar (Generous Status Bar Breathing Room!)
@@ -122,7 +129,7 @@ fun AppTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(bg)
-
+            .statusBarsPadding()
             .padding(top = 6.dp)
     ) {
         Box(
@@ -208,9 +215,11 @@ fun PrimaryButton(
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, MotionSpecs.MorphPress, label = "btnScale")
     val shape = if (pill || compact) IosShapes.Pill else IosShapes.Control
     Box(
         modifier = modifier
+            .scale(scale)
             .height(if (compact) 34.dp else 48.dp)
             .clip(shape)
             .background(bgColor)
@@ -249,9 +258,11 @@ fun OutlineButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, tween(110), label = "outScale")
     val shape = if (compact) IosShapes.Pill else IosShapes.Control
     Box(
         modifier = modifier
+            .scale(scale)
             .height(if (compact) 34.dp else 46.dp)
             .clip(shape)
             .background(AppColors.BgSurface)
@@ -282,6 +293,7 @@ fun HotActionButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.95f else 1f, tween(110), label = "hotScale")
     val shape = IosShapes.Pill
     val bgBrush = if (AppColors.darkMode) {
         Brush.horizontalGradient(listOf(Color(0xFFE5C07B), Color(0xFFD4A44D)))
@@ -290,6 +302,7 @@ fun HotActionButton(
     }
     Box(
         modifier = modifier
+            .scale(scale)
             .height(32.dp)
             .clip(shape)
             .background(bgBrush)
@@ -319,9 +332,11 @@ fun CompactOrderButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, MotionSpecs.MorphPress, label = "ordScale")
     Box(
         modifier = modifier
-            .heightIn(min = 32.dp)
+            .scale(scale)
+            .height(31.dp)
             .clip(IosShapes.Pill)
             .background(AppColors.Obsidian)
             .clickable(
@@ -459,7 +474,7 @@ fun UnderlineTextField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
-    modifier: Modifier = Modifier,
+    password:Boolean=false, modifier: Modifier = Modifier,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
@@ -481,6 +496,7 @@ fun UnderlineTextField(
                     Text(placeholder, fontSize = 15.sp, color = Color(0xFFA1A8B5))
                 }
                 BasicTextField(
+                    visualTransformation=if(password) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
                     value = value,
                     onValueChange = onValueChange,
                     singleLine = true,
@@ -660,7 +676,7 @@ fun PrecisionSwitch(
                 .size(20.dp)
                 .shadow(2.dp, CircleShape)
                 .clip(CircleShape)
-                .background(Color.White)
+                .background(AppColors.BgCanvas)
         )
     }
 }
@@ -943,5 +959,336 @@ fun SoftTag(
         contentAlignment = Alignment.Center
     ) {
         Text(text = text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1)
+    }
+}
+
+/* ============================================================================
+   9. Multi-Detent Spring Sheet（多档位吸附底部抽屉 — 1:1 移植 multi-detent-spring-sheet）
+   ============================================================================ */
+
+@Composable
+fun AppBottomSheet(
+    title: String,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    MultiDetentSpringSheet(
+        title = title,
+        onDismiss = onDismiss,
+        content = content
+    )
+}
+
+/* ============================================================================
+   10. Frosted-White Top Floating Toast (Zero Black Pill, Zero Cheap Dot)
+   ============================================================================ */
+
+@Composable
+fun FrostedTopToastHost(
+    toast: ToastState?,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(top = 12.dp, start = 20.dp, end = 20.dp),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        AnimatedVisibility(
+            visible = toast != null,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(240, easing = FastOutSlowInEasing)) { -it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { -it / 2 }
+        ) {
+            if (toast != null) {
+                val (icon, tint) = when (toast.tone) {
+                    ToastTone.SUCCESS -> Icons.Rounded.CheckCircle to AppColors.Emerald
+                    ToastTone.WARN -> Icons.Rounded.Warning to AppColors.Amber
+                    ToastTone.DANGER -> Icons.Rounded.Warning to AppColors.Crimson
+                    ToastTone.INFO -> Icons.Rounded.Info to AppColors.Obsidian
+                }
+                Surface(
+                    shape = IosRoundedShape(18.dp),
+                    color = Color.White.copy(alpha = 0.97f),
+                    border = BorderStroke(0.6.dp, Color(0x1414161A)),
+                    shadowElevation = 12.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = toast.message,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AppColors.InkPrimary,
+                            maxLines = 2
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* ============================================================================
+   11. Blur-Scale Modal Dialog（居中缩放模糊弹窗 — 1:1 移植 blur-scale-modal-dialog）
+   ============================================================================ */
+
+@Composable
+fun UnifiedConfirmDialog(
+    state: ConfirmDialogState?,
+    onDismiss: () -> Unit
+) {
+    BlurScaleModalOverlay(state = state, onDismiss = onDismiss)
+}
+
+/* ============================================================================
+   12. 全局统一「一键切换身份」胶囊与底部抽屉（玩家 / 认证达人 / 商家 / 推广员）
+   ============================================================================ */
+
+@Composable
+fun RoleSwitchCapsule(
+    currentRole: AccountRole,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val (shortLabel, dotColor) = when (currentRole) {
+        AccountRole.PLAYER -> "玩家端" to Color(0xFF10B981)
+        AccountRole.TALENT -> "达人端" to Color(0xFF3B82F6)
+        AccountRole.MERCHANT -> "商家端" to Color(0xFFF59E0B)
+        AccountRole.PROMOTER -> "推广端" to Color(0xFF8B5CF6)
+    }
+    Row(
+        modifier = modifier
+            .height(30.dp)
+            .clip(IosShapes.Pill)
+            .background(AppColors.BgSoftField)
+            .tactileClickable(shape = IosShapes.Pill, onClick = onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+        Text(
+            text = shortLabel,
+            style = TextStyle(
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = AppColors.InkPrimary,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
+            maxLines = 1
+        )
+        Icon(
+            imageVector = Icons.Rounded.SwapHoriz,
+            contentDescription = "切换身份",
+            tint = AppColors.InkSecondary,
+            modifier = Modifier.size(15.dp)
+        )
+    }
+}
+
+@Composable
+fun RoleSwitcherSheet(
+    currentRole: AccountRole,
+    onDismiss: () -> Unit,
+    onSelectRole: (AccountRole, String) -> Unit
+) {
+    data class RoleEntry(
+        val role: AccountRole,
+        val title: String,
+        val subtitle: String,
+        val dot: Color,
+        val targetRoute: String
+    )
+    val roles = remember {
+        listOf(
+            RoleEntry(AccountRole.PLAYER, "玩家端 · 首页与商城", "逛体验单/保底单/趣味单、指定打手发车与查订单", Color(0xFF10B981), AppRoutes.T1),
+            RoleEntry(AccountRole.TALENT, "达人工作台 · 接单大厅", "抢单听单、上传战绩验收、实时提现收益", Color(0xFF3B82F6), AppRoutes.W1),
+            RoleEntry(AccountRole.MERCHANT, "商家工作台 · 门店管理", "原路退款审核、客服接待锁客、商品上下架", Color(0xFFF59E0B), AppRoutes.M1),
+            RoleEntry(AccountRole.PROMOTER, "推广员中心 · 招商分润", "查看下属俱乐部业绩、专属招商码与月结回单", Color(0xFF8B5CF6), AppRoutes.PR1)
+        )
+    }
+    AppBottomSheet(title = "切换身份与工作台", onDismiss = onDismiss) {
+        Text(
+            text = "一键直达对应工作台，所有端顶部均可随时切回",
+            fontSize = 12.sp,
+            color = AppColors.InkMuted,
+            modifier = Modifier.padding(bottom = 10.dp)
+        )
+        roles.forEachIndexed { idx, entry ->
+            if (idx > 0) HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
+            val active = currentRole == entry.role
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(IosRoundedShape(10.dp))
+                    .background(if (active) AppColors.BgSoftField else Color.Transparent)
+                    .tactileClickable(shape = IosRoundedShape(10.dp)) {
+                        onDismiss()
+                        onSelectRole(entry.role, entry.targetRoute)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(entry.dot))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = entry.title,
+                        fontSize = 14.5.sp,
+                        fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        color = AppColors.InkPrimary
+                    )
+                    Text(
+                        text = entry.subtitle,
+                        fontSize = 11.5.sp,
+                        color = AppColors.InkMuted,
+                        modifier = Modifier.padding(top = 2.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (active) {
+                    SoftTag("当前", bg = AppColors.Obsidian, fg = if (AppColors.darkMode) AppColors.ObsidianOnDark else Color.White)
+                } else {
+                    Text("进入 ›", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = AppColors.InkSecondary)
+                }
+            }
+        }
+    }
+}
+
+/* ============================================================================
+   13. 商品多维筛选与排序栏（分类 / 端游手游 / 价格区间 / 综合·销量·价格升降·最新）
+   ============================================================================ */
+
+fun filterAndSortServices(
+    all: List<ServiceItem>,
+    category: String = "全部",
+    platform: String = "全部端",
+    priceBracket: String = "不限",
+    sortMode: ServiceSortMode = ServiceSortMode.RECOMMEND,
+    keyword: String = ""
+): List<ServiceItem> {
+    val kw = keyword.trim()
+    val filtered = all.filter { s ->
+        val matchCat = category == "全部" || category == "推荐" || s.game == category
+        val matchPlat = platform == "全部端" || s.platform == platform || s.platform == "全平台"
+        val matchPrice = when (priceBracket) {
+            "¥100内" -> s.price <= 10000L
+            "¥100-300" -> s.price > 10000L && s.price <= 30000L
+            "¥300+" -> s.price > 30000L
+            else -> true
+        }
+        val matchKw = kw.isEmpty() ||
+            s.title.contains(kw, ignoreCase = true) ||
+            s.desc.contains(kw, ignoreCase = true) ||
+            s.game.contains(kw, ignoreCase = true) ||
+            s.platform.contains(kw, ignoreCase = true)
+        matchCat && matchPlat && matchPrice && matchKw
+    }
+    return when (sortMode) {
+        ServiceSortMode.RECOMMEND -> filtered
+        ServiceSortMode.SALES -> filtered.sortedWith(compareByDescending<ServiceItem> { it.salesCount }.thenBy { it.price })
+        ServiceSortMode.PRICE_ASC -> filtered.sortedBy { it.price }
+        ServiceSortMode.PRICE_DESC -> filtered.sortedByDescending { it.price }
+        ServiceSortMode.NEWEST -> filtered.sortedByDescending { it.id.removePrefix("p").toIntOrNull() ?: 0 }
+    }
+}
+
+@Composable
+fun ServiceFilterSortBar(
+    sortMode: ServiceSortMode,
+    onSortChange: (ServiceSortMode) -> Unit,
+    platform: String,
+    onPlatformChange: (String) -> Unit,
+    priceBracket: String = "不限",
+    onPriceBracketChange: ((String) -> Unit)? = null,
+    resultCount: Int,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Row 1: Sort controls + optional grid/list morph toggle
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val isPrice = sortMode == ServiceSortMode.PRICE_ASC || sortMode == ServiceSortMode.PRICE_DESC
+                listOf(
+                    Triple("综合", sortMode == ServiceSortMode.RECOMMEND) { onSortChange(ServiceSortMode.RECOMMEND) },
+                    Triple("销量", sortMode == ServiceSortMode.SALES) { onSortChange(ServiceSortMode.SALES) },
+                    Triple(
+                        when (sortMode) {
+                            ServiceSortMode.PRICE_ASC -> "价格 ↑"
+                            ServiceSortMode.PRICE_DESC -> "价格 ↓"
+                            else -> "价格 ⇅"
+                        },
+                        isPrice
+                    ) {
+                        onSortChange(if (sortMode == ServiceSortMode.PRICE_ASC) ServiceSortMode.PRICE_DESC else ServiceSortMode.PRICE_ASC)
+                    },
+                    Triple("最新", sortMode == ServiceSortMode.NEWEST) { onSortChange(ServiceSortMode.NEWEST) }
+                ).forEach { (lbl, active, click) ->
+                    Text(
+                        text = lbl,
+                        fontSize = 13.sp,
+                        fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
+                        color = if (active) AppColors.InkPrimary else AppColors.InkMuted,
+                        modifier = Modifier
+                            .tactileClickable(shape = IosRoundedShape(6.dp), onClick = click)
+                            .padding(horizontal = 3.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            if (trailing != null) {
+                trailing()
+            } else {
+                Text("${resultCount}项", fontSize = 11.5.sp, color = AppColors.InkMuted)
+            }
+        }
+
+        // Row 2: Platform (全部端 / 手游 / 端游) + Price bracket chips
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf("全部端", "手游", "端游").forEach { p ->
+                val on = platform == p
+                SoftTag(
+                    text = p,
+                    bg = if (on) AppColors.Obsidian else AppColors.BgSoftField,
+                    fg = if (on) (if (AppColors.darkMode) AppColors.ObsidianOnDark else Color.White) else AppColors.InkSecondary,
+                    modifier = Modifier.tactileClickable(shape = IosShapes.Chip) { onPlatformChange(p) }
+                )
+            }
+            if (onPriceBracketChange != null) {
+                Box(modifier = Modifier.width(1.dp).height(12.dp).background(AppColors.BorderHairline))
+                listOf("不限", "¥100内", "¥100-300", "¥300+").forEach { br ->
+                    val on = priceBracket == br
+                    SoftTag(
+                        text = if (br == "不限") "全价位" else br,
+                        bg = if (on) AppColors.TintGold else AppColors.BgSoftField,
+                        fg = if (on) AppColors.GoldText else AppColors.InkSecondary,
+                        modifier = Modifier.tactileClickable(shape = IosShapes.Chip) { onPriceBracketChange(br) }
+                    )
+                }
+            }
+        }
     }
 }

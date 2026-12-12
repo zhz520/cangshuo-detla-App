@@ -59,8 +59,6 @@ import cn.zhanxingge.club.core.designsystem.theme.AppColors
 import cn.zhanxingge.club.core.designsystem.theme.IosRoundedShape
 import cn.zhanxingge.club.core.designsystem.theme.IosShapes
 import kotlin.math.PI
-import cn.zhanxingge.club.core.network.*
-import kotlinx.serialization.json.JsonElement
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -81,7 +79,9 @@ data class NobleTierSpec(
     val title: String,
     val englishTag: String,
     val emblemName: String,
-    val requiredExp: Long,
+    val requiredExp: Int,
+    val discountLabel: String,
+    val monthlyCoupon: String,
     val cardBgStart: Color,
     val cardBgMid: Color,
     val cardBgEnd: Color,
@@ -93,8 +93,15 @@ data class NobleTierSpec(
     val privileges: List<NoblePrivilegeItem>
 )
 
-private val palettes = listOf(
-    NobleTierSpec(1, "", "", "", 0,
+val NOBLE_TIERS: List<NobleTierSpec> = listOf(
+    NobleTierSpec(
+        level = 1,
+        title = "骑士",
+        englishTag = "BRONZE KNIGHT",
+        emblemName = "青铜星盾徽",
+        requiredExp = 0,
+        discountLabel = "9.8 折",
+        monthlyCoupon = "¥10",
         cardBgStart = Color(0xFF2B2019),
         cardBgMid = Color(0xFF171210),
         cardBgEnd = Color(0xFF332318),
@@ -103,8 +110,23 @@ private val palettes = listOf(
         metalDeep = Color(0xFF7C4421),
         gemColor = Color(0xFFFFB26B),
         gemCore = Color(0xFFFFF3E0),
-        privileges = emptyList()),
-    NobleTierSpec(2, "", "", "", 0,
+        privileges = listOf(
+            NoblePrivilegeItem("骑士星盾铭牌", "个人主页与订单展示青铜骑士专属勋章", "身份"),
+            NoblePrivilegeItem("下单享 9.8 折", "全店精选段位/护航服务享会员基础折扣", "折扣"),
+            NoblePrivilegeItem("月度礼券 ¥10", "每月 1 日自动派发无门槛专属立减券", "礼券"),
+            NoblePrivilegeItem("极速响应客服", "售前/售后队列享优先接待提速通道", "服务"),
+            NoblePrivilegeItem("免费改名特权", "每年额外赠送 1 次尊享昵称修改机会", "特权"),
+            NoblePrivilegeItem("生日祝福礼包", "生日当月解锁专属上分折扣券与礼遇", "礼遇")
+        )
+    ),
+    NobleTierSpec(
+        level = 2,
+        title = "男爵",
+        englishTag = "STERLING BARON",
+        emblemName = "白银双剑徽",
+        requiredExp = 800,
+        discountLabel = "9.6 折",
+        monthlyCoupon = "¥25",
         cardBgStart = Color(0xFF1F2633),
         cardBgMid = Color(0xFF11151E),
         cardBgEnd = Color(0xFF283244),
@@ -113,8 +135,23 @@ private val palettes = listOf(
         metalDeep = Color(0xFF5D6E8A),
         gemColor = Color(0xFF7CC4FF),
         gemCore = Color(0xFFEBF7FF),
-        privileges = emptyList()),
-    NobleTierSpec(3, "", "", "", 0,
+        privileges = listOf(
+            NoblePrivilegeItem("白银双剑铭牌", "评论区与聊天室展示钛银双剑立体徽章", "身份"),
+            NoblePrivilegeItem("下单享 9.6 折", "覆盖全品类排位冲分与战术护航项目", "折扣"),
+            NoblePrivilegeItem("月度礼券 ¥25", "每月领取满减 + 无门槛双券组合包", "礼券"),
+            NoblePrivilegeItem("优先匹配达人", "派单大厅自动标记男爵优先发车标识", "加速"),
+            NoblePrivilegeItem("免排队查战绩", "指定达人实时战绩与声线试听优先解锁", "体验"),
+            NoblePrivilegeItem("掉星加急补单", "遇异常局享极速补单绿色核验通道", "保障")
+        )
+    ),
+    NobleTierSpec(
+        level = 3,
+        title = "子爵",
+        englishTag = "GOLDEN VISCOUNT",
+        emblemName = "流金桂冠徽",
+        requiredExp = 2000,
+        discountLabel = "9.5 折",
+        monthlyCoupon = "¥50",
         cardBgStart = Color(0xFF2E2311),
         cardBgMid = Color(0xFF13110E),
         cardBgEnd = Color(0xFF3A2A12),
@@ -123,8 +160,23 @@ private val palettes = listOf(
         metalDeep = Color(0xFF9C6916),
         gemColor = Color(0xFFFFC94D),
         gemCore = Color(0xFFFFFCEB),
-        privileges = emptyList()),
-    NobleTierSpec(4, "", "", "", 0,
+        privileges = listOf(
+            NoblePrivilegeItem("流金桂冠铭牌", "24K 流金皇冠动效勋章全端高亮展示", "身份"),
+            NoblePrivilegeItem("下单享 9.5 折", "可与门店限时活动叠加的尊享折上折", "折扣"),
+            NoblePrivilegeItem("月度礼券 ¥50", "每月解锁 ¥50 尊享无门槛护航/冲分礼券", "礼券"),
+            NoblePrivilegeItem("明星达人插队", "预约明星王牌达人享优先锁位特权", "加速"),
+            NoblePrivilegeItem("1v1 专属管家", "配备专属金牌顾问全程跟单与定制排班", "管家"),
+            NoblePrivilegeItem("极速原路秒退", "未开局申请退款享免人工排队秒级原路退", "保障")
+        )
+    ),
+    NobleTierSpec(
+        level = 4,
+        title = "伯爵",
+        englishTag = "EMERALD EARL",
+        emblemName = "翡翠金翼盾",
+        requiredExp = 3000,
+        discountLabel = "9.3 折",
+        monthlyCoupon = "¥88",
         cardBgStart = Color(0xFF0E2922),
         cardBgMid = Color(0xFF0A1714),
         cardBgEnd = Color(0xFF15382C),
@@ -133,8 +185,23 @@ private val palettes = listOf(
         metalDeep = Color(0xFF065F46),
         gemColor = Color(0xFFF6D277),
         gemCore = Color(0xFFECFDF5),
-        privileges = emptyList()),
-    NobleTierSpec(5, "", "", "", 0,
+        privileges = listOf(
+            NoblePrivilegeItem("翡翠金翼铭牌", "帝王翡翠与流金双翼联名立体身份徽章", "身份"),
+            NoblePrivilegeItem("下单享 9.3 折", "全游戏高段位定制单与双护车队尊享折扣", "折扣"),
+            NoblePrivilegeItem("月度礼券 ¥88", "每月发放高额护航现金券 + 加急免单券", "礼券"),
+            NoblePrivilegeItem("免收加急费用", "每月享 3 次免费极速发车加急优先特权", "加速"),
+            NoblePrivilegeItem("私享双排定制", "可预约国服前百榜单大神一对一专场", "私享"),
+            NoblePrivilegeItem("双倍成长加速", "消费与评价成长值享 1.2x 贵族加成", "加速")
+        )
+    ),
+    NobleTierSpec(
+        level = 5,
+        title = "侯爵",
+        englishTag = "SAPPHIRE MARQUIS",
+        emblemName = "苍穹蓝钻翼",
+        requiredExp = 6000,
+        discountLabel = "9.1 折",
+        monthlyCoupon = "¥128",
         cardBgStart = Color(0xFF0E1D3B),
         cardBgMid = Color(0xFF091020),
         cardBgEnd = Color(0xFF162C56),
@@ -143,8 +210,23 @@ private val palettes = listOf(
         metalDeep = Color(0xFF1D4ED8),
         gemColor = Color(0xFF93C5FD),
         gemCore = Color(0xFFFFFFFF),
-        privileges = emptyList()),
-    NobleTierSpec(6, "", "", "", 0,
+        privileges = listOf(
+            NoblePrivilegeItem("苍穹蓝钻铭牌", "皇家蓝宝石星芒双翼专属尊贵动效徽章", "身份"),
+            NoblePrivilegeItem("下单享 9.1 折", "全品类与战队定制车队享侯爵专属低价", "折扣"),
+            NoblePrivilegeItem("月度礼券 ¥128", "每月高额礼金包 + 免费录像/复盘权益", "礼券"),
+            NoblePrivilegeItem("国服首席直约", "免排队直连门店首席国服打手专属档期", "私享"),
+            NoblePrivilegeItem("全程免费录像", "下单自动附赠高清对局复盘与精彩集锦", "特权"),
+            NoblePrivilegeItem("专属进场流光", "聊天室与排行榜展示苍穹星轨入场动效", "特效")
+        )
+    ),
+    NobleTierSpec(
+        level = 6,
+        title = "公爵",
+        englishTag = "AMETHYST DUKE",
+        emblemName = "紫晶星皇冕",
+        requiredExp = 12000,
+        discountLabel = "8.9 折",
+        monthlyCoupon = "¥188",
         cardBgStart = Color(0xFF24123D),
         cardBgMid = Color(0xFF110A1E),
         cardBgEnd = Color(0xFF331854),
@@ -153,8 +235,23 @@ private val palettes = listOf(
         metalDeep = Color(0xFF6D28D9),
         gemColor = Color(0xFFFDE08D),
         gemCore = Color(0xFFFFFFFF),
-        privileges = emptyList()),
-    NobleTierSpec(7, "", "", "", 0,
+        privileges = listOf(
+            NoblePrivilegeItem("紫晶星皇铭牌", "皇室紫晶三重冕与星环围绕立体大徽章", "身份"),
+            NoblePrivilegeItem("下单享 8.9 折", "解锁公爵尊享 8.9 折与巅峰赛特惠通道", "折扣"),
+            NoblePrivilegeItem("月度礼券 ¥188", "每月尊享 ¥188 礼遇金 + 全场免加急费", "礼券"),
+            NoblePrivilegeItem("全天候店长直连", "门店主理人 7x24h 绿色通道即时响应", "管家"),
+            NoblePrivilegeItem("隐身神秘特权", "榜单支持一键开启“神秘公爵”尊贵隐身", "隐私"),
+            NoblePrivilegeItem("专属限定装扮", "解锁紫晶流光个人主页背景与金边头像框", "装扮")
+        )
+    ),
+    NobleTierSpec(
+        level = 7,
+        title = "帝皇",
+        englishTag = "OBSIDIAN SOVEREIGN",
+        emblemName = "黑金红宝龙冕",
+        requiredExp = 25000,
+        discountLabel = "8.5 折",
+        monthlyCoupon = "¥388",
         cardBgStart = Color(0xFF28190E),
         cardBgMid = Color(0xFF0A0A0F),
         cardBgEnd = Color(0xFF3B1A14),
@@ -163,23 +260,19 @@ private val palettes = listOf(
         metalDeep = Color(0xFFB45309),
         gemColor = Color(0xFFEF4444),
         gemCore = Color(0xFFFFF1F2),
-        privileges = emptyList())
-)
-
-private fun nobleTierForLevel(level: Int) = palettes[level - 1]
-
-fun JsonElement.membership(): List<NobleTierSpec> = rows("tiers").map { data ->
-    val title = data.str("title")
-    val emblem = data.str("emblemName")
-    nobleTierForLevel(data.num("level").toInt()).copy(
-        title = title, englishTag = data.str("englishTag"), emblemName = emblem,
-        requiredExp = data.num("requiredExp"),
         privileges = listOf(
-            NoblePrivilegeItem(emblem, "个人主页动态水晶勋章", "身份"),
-            NoblePrivilegeItem(title + "铭牌", "专属等级标识与配色", "展示")
+            NoblePrivilegeItem("黑金龙冕至尊徽", "全服唯一黑金红宝帝皇冠冕 + 动态星尘光环", "至尊"),
+            NoblePrivilegeItem("全场尊享 8.5 折", "全平台至高折扣礼遇 + 赛季冲榜专属补贴", "至高"),
+            NoblePrivilegeItem("月度礼券 ¥388", "每月尊享 ¥388 至尊礼遇金与不限次加急", "礼券"),
+            NoblePrivilegeItem("专属明星战队", "随时一键召集 4 排明星国服车队专属陪玩", "私享"),
+            NoblePrivilegeItem("全服定制尊号", "自定义黑金动态铭牌与全榜至尊金辉特权", "定制"),
+            NoblePrivilegeItem("黑卡赔付护航", "最高规格无忧保障 · 先行极速赔付承诺", "护航")
         )
     )
-}
+)
+
+fun nobleTierForLevel(level: Int): NobleTierSpec =
+    NOBLE_TIERS.firstOrNull { it.level == level } ?: NOBLE_TIERS[2]
 
 /* ============================================================================
    2. 七阶多切面晶体虹彩贵族勋章（深度提炼多切面钻晶折射 + 阶梯翼展 + 星轨光环美学）
@@ -615,7 +708,7 @@ fun PrettyIdBadge(
     onClick: (() -> Unit)? = null
 ) {
     val isDark = AppColors.darkMode
-    val bg = Color.Transparent
+    val bg = if (isDark) Color(0xFF1F2430) else Color(0xFFF6F7FA)
     val accent = if (isDark) Color(0xFFFFEAB0) else Color(0xFF181B22)
     val sub = if (isDark) Color(0xFF9EA6B6) else Color(0xFF6B7280)
     val divCol = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFDDE2EA)
@@ -1213,15 +1306,14 @@ private data class QuadTitleSpec(
 
 @Composable
 fun NobleVipBannerCard(
-    currentLevel: Int,
-    currentExp: Long,
-    tiers: List<NobleTierSpec>,
+    currentLevel: Int = 3,
+    currentExp: Int = 2400,
+    nextLevelExp: Int = 3000,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val tier = tiers.firstOrNull { it.level == currentLevel } ?: return
-    val nextTier = tiers.getOrNull(currentLevel) ?: tier
-    val nextLevelExp = nextTier.requiredExp.coerceAtLeast(1)
+    val tier = remember(currentLevel) { nobleTierForLevel(currentLevel) }
+    val nextTier = remember(currentLevel) { nobleTierForLevel((currentLevel + 1).coerceAtMost(7)) }
     val progress = (currentExp.toFloat() / nextLevelExp.toFloat()).coerceIn(0f, 1f)
     val isDark = AppColors.darkMode
 
@@ -1254,7 +1346,7 @@ fun NobleVipBannerCard(
                     color = titleCol
                 )
                 Text(
-                    text = "${tier.emblemName}",
+                    text = "全场 ${tier.discountLabel} · 月券${tier.monthlyCoupon}",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = subCol,
@@ -1263,7 +1355,7 @@ fun NobleVipBannerCard(
             }
             Text(
                 text = if (currentLevel < 7) "成长值 $currentExp/$nextLevelExp · 差 ${nextLevelExp - currentExp} 升 ${nextTier.title}"
-                else "已达本店最高等级",
+                else "已加冕至尊帝皇 · 全服至高礼遇",
                 fontSize = 11.sp,
                 color = subCol.copy(alpha = 0.85f),
                 maxLines = 1,

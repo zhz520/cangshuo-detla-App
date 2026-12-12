@@ -83,7 +83,7 @@ private interface Endpoints {
         @Part part: MultipartBody.Part): retrofit2.Response<JsonObject>
 }
 
-// 每个账号、工作台和店铺使用不可变的请求上下文；切换时销毁旧连接和状态。
+// 每个账号、工作台和店铺使用不可变的请求上下文；切换时仅释放旧会话请求，保留共用连接池。
 class ClubApi(
     private val origin: String,
     private val version: String,
@@ -94,20 +94,28 @@ class ClubApi(
     val signedIn get() = token.isNotEmpty()
     val root get() = mode.prefix
     fun at(id: Long, workspace: Mode = Mode.PLAYER_MODE) = ClubApi(origin, version, token, id, workspace)
-    private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-        .callTimeout(25, TimeUnit.SECONDS).pingInterval(25, TimeUnit.SECONDS)
-        .addInterceptor { chain ->
-            val req = chain.request()
-            if (!req.url.toString().startsWith(origin)) throw IOException("Invalid origin")
-            val builder = req.newBuilder()
-                .header("X-Client-Type", "APP_ANDROID").header("X-App-Version", version)
-                .header("X-Workspace-Mode", mode.name)
-            if (signedIn) builder.header("Authorization", "Bearer $token")
-            if (club > 0) builder.header("X-Club-Id", club.toString())
-            chain.proceed(builder.build())
-        }.build()
-    private val service = Retrofit.Builder().baseUrl(origin).client(http)
-        .addConverterFactory(Json.asConverterFactory("application/json".toMediaType())).build().create(Endpoints::class.java)
+    companion object {
+        private var cacheDir: java.io.File? = null
+        fun configure(parent: java.io.File) { cacheDir = java.io.File(parent, "media_cache") }
+        private val http by lazy {
+            OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+                .protocols(listOf(Protocol.HTTP_2,Protocol.HTTP_1_1))
+                .cache(cacheDir?.let { Cache(it,50L*1024*1024) })
+                .callTimeout(25,TimeUnit.SECONDS).pingInterval(25,TimeUnit.SECONDS).build()
+        }
+        fun clearDisk() = http.cache?.evictAll()
+    }
+    private fun signed(req: Request): Request {
+        if (!req.url.toString().startsWith(origin) || !origin.endsWith("/")) throw IOException("Invalid origin")
+        val b = req.newBuilder().tag(ClubApi::class.java,this)
+            .header("X-Client-Type","APP_ANDROID").header("X-App-Version",version)
+            .header("X-Workspace-Mode",mode.name)
+        if (signedIn) b.header("Authorization","Bearer $token")
+        if (club > 0) b.header("X-Club-Id",club.toString())
+        return b.build()
+    }
+    private val service by lazy { Retrofit.Builder().baseUrl(origin).callFactory { http.newCall(signed(it)) }
+        .addConverterFactory(Json.asConverterFactory("application/json".toMediaType())).build().create(Endpoints::class.java) }
 
     private fun unpack(result: retrofit2.Response<JsonObject>): JsonElement {
         val envelope = result.body() ?: result.errorBody()?.use { Json.parseToJsonElement(it.string()).jsonObject }
@@ -133,14 +141,20 @@ class ClubApi(
             MultipartBody.Part.createFormData("file","asset",bytes.toRequestBody(mime.toMediaType()))))
     }
     suspend fun media(url: String): ByteArray = withContext(Dispatchers.IO) {
-        require(url.matches(Regex("/api/v1/club/media/$club/[0-9]+")))
-        http.newCall(Request.Builder().url(origin.dropLast(1) + url).build()).execute().use {
+        val req = if (url.startsWith(origin+"media/public/")) {
+            require(url.removePrefix(origin+"media/public/").matches(Regex("[a-f0-9]{64}[.](jpg|png|m4a|wav)")))
+            Request.Builder().url(url).build()
+        } else {
+            require(url.matches(Regex("/api/v1/club/media/$club/[0-9]+")))
+            signed(Request.Builder().url(origin.dropLast(1)+url).build())
+        }
+        http.newCall(req).execute().use {
             if (!it.isSuccessful) throw IOException("Media")
             it.body!!.bytes()
         }
     }
     fun messages() = callbackFlow<Long> {
-        val socket = http.newWebSocket(Request.Builder().url(origin.dropLast(1) + API + "ws/chat").build(),
+        val socket = http.newWebSocket(signed(Request.Builder().url(origin.dropLast(1) + API + "ws/chat").build()),
             object : WebSocketListener() {
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     if (text != "PONG") trySend(Json.parseToJsonElement(text).num("conversationId"))
@@ -151,7 +165,8 @@ class ClubApi(
         awaitClose { socket.cancel() }
     }
     fun close() {
-        http.dispatcher.cancelAll()
-        http.connectionPool.evictAll()
+        (http.dispatcher.queuedCalls()+http.dispatcher.runningCalls()).filter {
+            it.request().tag(ClubApi::class.java) === this
+        }.forEach { it.cancel() }
     }
 }

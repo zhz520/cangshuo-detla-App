@@ -1,232 +1,1313 @@
 package cn.zhanxingge.club.feature.playerstore
 
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import cn.zhanxingge.club.core.designsystem.theme.IosRoundedShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.HeadsetMic
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cn.zhanxingge.club.core.designsystem.components.*
-import cn.zhanxingge.club.core.network.*
-import kotlinx.serialization.json.*
-import kotlinx.coroutines.*
-import cn.zhanxingge.club.core.designsystem.theme.*
+import cn.zhanxingge.club.core.designsystem.components.AppBottomSheet
+import cn.zhanxingge.club.core.designsystem.components.AppIconSizes
+import cn.zhanxingge.club.core.designsystem.components.AppImage
+import cn.zhanxingge.club.core.designsystem.components.AppTopBar
+import cn.zhanxingge.club.core.designsystem.components.Client3DIcon
+import cn.zhanxingge.club.core.designsystem.components.Client3DIconType
+import cn.zhanxingge.club.core.designsystem.components.CompactOrderButton
+import cn.zhanxingge.club.core.designsystem.components.ElasticNumberTicker
+import cn.zhanxingge.club.core.designsystem.components.ElasticQuantityStepper
+import cn.zhanxingge.club.core.designsystem.components.FocusBlockPressCard
+import cn.zhanxingge.club.core.designsystem.components.FocusExpandEntrance
+import cn.zhanxingge.club.core.designsystem.components.GridListMorphToggle
+import cn.zhanxingge.club.core.designsystem.components.HeartParticleBurstButton
+import cn.zhanxingge.club.core.designsystem.components.InlineRegionSkeleton
+import cn.zhanxingge.club.core.designsystem.components.NaturalVoiceBar
+import cn.zhanxingge.club.core.designsystem.components.OnDemandRefreshBox
+import cn.zhanxingge.club.core.designsystem.components.OutlineButton
+import cn.zhanxingge.club.core.designsystem.components.PrecisionSwitch
+import cn.zhanxingge.club.core.designsystem.components.PrimaryButton
+import cn.zhanxingge.club.core.designsystem.components.SearchPillField
+import cn.zhanxingge.club.core.designsystem.components.ServiceFilterSortBar
+import cn.zhanxingge.club.core.designsystem.components.ServiceGridListMorphStage
+import cn.zhanxingge.club.core.designsystem.components.SettingRowItem
+import cn.zhanxingge.club.core.designsystem.components.SlidingUnderlineTabs
+import cn.zhanxingge.club.core.designsystem.components.SoftTag
+import cn.zhanxingge.club.core.designsystem.components.SoftTextArea
+import cn.zhanxingge.club.core.designsystem.components.SoftTextField
+import cn.zhanxingge.club.core.designsystem.components.SpringStarRating
+import cn.zhanxingge.club.core.designsystem.components.SurfaceCard
+import cn.zhanxingge.club.core.designsystem.components.UserAvatar
+import cn.zhanxingge.club.core.designsystem.components.filterAndSortServices
+import cn.zhanxingge.club.core.designsystem.components.pagerParallax
+import cn.zhanxingge.club.core.designsystem.components.parallaxHeader
+import cn.zhanxingge.club.core.designsystem.components.scrollReveal
+import cn.zhanxingge.club.core.designsystem.components.tactileClickable
+import cn.zhanxingge.club.core.designsystem.theme.AppColors
+import cn.zhanxingge.club.core.model.AppLiveStore
+import cn.zhanxingge.club.core.model.AppRoutes
+import cn.zhanxingge.club.core.model.CartItem
+import cn.zhanxingge.club.core.model.ChatMessage
+import cn.zhanxingge.club.core.model.CheckoutDraft
+import cn.zhanxingge.club.core.model.ImageKey
+import cn.zhanxingge.club.core.model.OrderItem
+import cn.zhanxingge.club.core.model.ToastTone
+import cn.zhanxingge.club.core.model.toYuan
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-
+/* ==================== P09 一页价目表（全量真实商品 + 多维筛选排序 + 网格/列表重排） ==================== */
 @Composable
-fun Workspace.Trade() {
-    when (page.route) {
-        "product" -> Load(STORE+"products/"+args.num("productId")) { product ->
-            Photo(product.str("imageUrl"),product.str("title"),Modifier.fillMaxWidth().aspectRatio(1.65f))
-            Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
-                Text(product.str("title"),Modifier.weight(1f),fontSize = 23.sp,fontWeight = FontWeight.Black)
-                Note("已售 "+product.num("salesCount")+" 单")
-            }
-            Actions { SoftTag(product.str("game")); SoftTag(product.str("platform")) }
-            Text(product.str("description"),fontSize = 15.sp,lineHeight = 25.sp)
-            if ("playerId" in args) SurfaceCard(accentTint = AppColors.FocusBlue) {
-                Heading("指定达人 · "+args.str("playerName"))
-                Note("指定加价 "+java.math.BigDecimal.valueOf(args.num("bps"),2).toPlainString()+"% · 结算页确认最终金额")
-            }
-            var count by remember { mutableIntStateOf(1) }
-            var urgent by remember { mutableStateOf(false) }
-            Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
-                Text("购买数量",Modifier.weight(1f),fontWeight = FontWeight.Bold)
-                ElasticQuantityStepper(count,{ count = maxOf(1,count-1) },{ count = minOf(99,count+1) })
-            }
-            Toggle("加急",urgent) { urgent = it }
-            Heading("选择规格")
-            Rows(product.rows("skus")) { sku ->
-                val id = sku.num("skuId")
-                Panel {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(sku.str("name"),Modifier.weight(1f),fontWeight = FontWeight.Bold)
-                        Price(sku.num("priceCents").yuan()+"/"+sku.str("unit"))
+fun PriceSheetScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
+    val games = store.categories
+    var priceBracket by remember { mutableStateOf("不限") }
+    val list = remember(
+        store.services.toList(),
+        store.p09Game,
+        store.p09PlatformFilter,
+        priceBracket,
+        store.p09SortMode
+    ) {
+        filterAndSortServices(
+            all = store.services.filter { it.onSale },
+            category = store.p09Game,
+            platform = store.p09PlatformFilter,
+            priceBracket = priceBracket,
+            sortMode = store.p09SortMode
+        )
+    }
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding()) {
+        AppTopBar(
+            title = "一页价目表",
+            onBack = onBack,
+            trailing = { GridListMorphToggle(isGrid = store.p09GridMode, onToggle = { store.p09GridMode = it }) }
+        )
+        SlidingUnderlineTabs(games, store.p09Game, { store.p09Game = it }, showBottomDivider = true)
+        ServiceFilterSortBar(
+            sortMode = store.p09SortMode,
+            onSortChange = { store.p09SortMode = it },
+            platform = store.p09PlatformFilter,
+            onPlatformChange = { store.p09PlatformFilter = it },
+            priceBracket = priceBracket,
+            onPriceBracketChange = { priceBracket = it },
+            resultCount = list.size,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+        )
+        HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
+        OnDemandRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = { scope.launch { refreshing = true; store.refresh(); delay(680); refreshing = false } },
+            modifier = Modifier.weight(1f)
+        ) {
+            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                if (list.isNotEmpty()) {
+                    item(key = "p09_morph_stage") {
+                        ServiceGridListMorphStage(
+                            services = list,
+                            isGrid = store.p09GridMode,
+                            onServiceClick = { s ->
+                                store.currentProductId = s.id
+                                store.p11BasePrice = s.price
+                                onNavigate(AppRoutes.P11)
+                            },
+                            onSwipeToggle = { store.p09GridMode = it }
+                        )
                     }
-                    Actions {
-                        Action("立即下单") {
-                            member {
-                                open("quote","确认订单",body("skuId" to id,"quantity" to count,
-                                    "urgent" to urgent,"playerId" to args["playerId"]))
+                } else {
+                    item(key = "p09_empty") {
+                        Text(
+                            "当前筛选条件下暂无匹配商品，试试切换端游/手游或价位区间",
+                            fontSize = 13.5.sp,
+                            color = AppColors.InkMuted,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* ==================== P10 店内搜索（多维筛选排序 + 网格/列表重排） ==================== */
+@Composable
+fun SearchScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
+    val q = store.searchQuery.trim()
+    var priceBracket by remember { mutableStateOf("不限") }
+    val results = remember(
+        store.services.toList(),
+        q,
+        store.p10PlatformFilter,
+        priceBracket,
+        store.p10SortMode
+    ) {
+        filterAndSortServices(
+            all = store.services.filter { it.onSale },
+            category = "全部",
+            platform = store.p10PlatformFilter,
+            priceBracket = priceBracket,
+            sortMode = store.p10SortMode,
+            keyword = q
+        )
+    }
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(AppColors.BgCanvas)
+                .statusBarsPadding()
+                .padding(top = 8.dp, bottom = 10.dp, start = 12.dp, end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .tactileClickable(shape = CircleShape, onClick = onBack),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "返回", tint = AppColors.InkPrimary, modifier = Modifier.size(26.dp))
+            }
+            SearchPillField(
+                value = store.searchQuery,
+                onValueChange = { store.searchQuery = it },
+                placeholder = "搜保底单、趣味单、手游/端游...",
+                modifier = Modifier.weight(1f)
+            )
+            GridListMorphToggle(isGrid = store.p10GridMode, onToggle = { store.p10GridMode = it })
+        }
+        HorizontalDivider(thickness = 0.6.dp, color = AppColors.BorderHairline)
+        ServiceFilterSortBar(
+            sortMode = store.p10SortMode,
+            onSortChange = { store.p10SortMode = it },
+            platform = store.p10PlatformFilter,
+            onPlatformChange = { store.p10PlatformFilter = it },
+            priceBracket = priceBracket,
+            onPriceBracketChange = { priceBracket = it },
+            resultCount = results.size,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+        )
+        HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
+        OnDemandRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = { scope.launch { refreshing = true; store.refresh(); delay(680); refreshing = false } },
+            modifier = Modifier.weight(1f)
+        ) {
+            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                item(key = "hot_kw") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        store.services.take(5).map{it.title}.forEach { kw ->
+                            SoftTag(
+                                kw,
+                                bg = AppColors.BgSoftField,
+                                modifier = Modifier.tactileClickable(shape = IosRoundedShape(999.dp)) { store.searchQuery = kw }
+                            )
+                        }
+                    }
+                }
+                if (results.isNotEmpty()) {
+                    item(key = "p10_morph_stage") {
+                        ServiceGridListMorphStage(
+                            services = results,
+                            isGrid = store.p10GridMode,
+                            onServiceClick = { s ->
+                                store.currentProductId = s.id
+                                store.p11BasePrice = s.price
+                                onNavigate(AppRoutes.P11)
+                            },
+                            onSwipeToggle = { store.p10GridMode = it }
+                        )
+                    }
+                } else {
+                    item(key = "p10_empty") {
+                        Text(
+                            "未找到与「$q」相关的服务商品",
+                            fontSize = 13.5.sp,
+                            color = AppColors.InkMuted,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* ==================== P11 商品详情（无整体放大动效 · 真实商品海报 · 规格选择） ==================== */
+@Composable
+fun ProductDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
+    LaunchedEffect(store.currentProductId) { store.product(store.currentProductId) }
+    val prod = store.services.find { it.id==store.currentProductId } ?: return
+    val detail=store.detail?.takeIf { it.id==prod.id }
+    val gallery=detail?.photos ?: listOf(prod.imageUrl)
+    val pagerState = rememberPagerState(pageCount={gallery.size})
+    val skus=detail?.skus?.map { it.name to it.cents }.orEmpty()
+    var selectedSkuIdx by remember(prod.id) { mutableIntStateOf(0) }
+    val activeSku=skus.getOrNull(selectedSkuIdx) ?: (prod.platform to prod.price)
+    val skuId=detail?.skus?.getOrNull(selectedSkuIdx)?.id ?: prod.skuId
+    val total=activeSku.second+detail?.extras.orEmpty().filter { it.id in store.p11Addons }.sumOf { it.cents }
+    val liked = store.likedServices.contains(prod.id)
+    var csTrigger by remember { mutableIntStateOf(0) }
+
+    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
+        AppTopBar(
+            title = "服务详情",
+            onBack = onBack,
+            trailing = {
+                HeartParticleBurstButton(
+                    liked = liked,
+                    iconSize = 24.dp,
+                    onToggle = {
+                        store.unavailable()
+                    }
+                )
+            }
+        )
+        Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 6.dp, bottom = 2.dp)
+                    .height(220.dp)
+                    .clip(IosRoundedShape(12.dp))
+            ) {
+                HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+                    AppImage(
+                        prod.image,
+                        prod.title,
+                        imageUrl = gallery.getOrNull(page),
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                            .padding(12.dp)
+                            .clip(IosRoundedShape(999.dp))
+                            .background(Color(0x9914161A))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text("${pagerState.currentPage + 1}/${gallery.size}", fontSize = 11.5.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
+                            ElasticNumberTicker("¥${total.toYuan()}", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.Crimson)
+                            Text(prod.salesLabel, fontSize = 12.sp, color = AppColors.InkMuted)
+                        }
+                        if(store.demo && prod.desc.isNotEmpty())Text(prod.desc,fontSize=13.sp)
+                        Text(prod.title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, modifier = Modifier.padding(top = 8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp)
+                                .clip(IosRoundedShape(10.dp))
+                                .background(AppColors.BgSoftField)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(if(store.demo)store.simulation else prod.desc, fontSize=12.sp,color=AppColors.InkSecondary)
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
+
+                    Column {
+                        Text("选择服务规格", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, modifier = Modifier.padding(bottom = 10.dp))
+                        skus.forEachIndexed { idx, (name, price) ->
+                            if (idx > 0) Spacer(Modifier.height(8.dp))
+                            val on = selectedSkuIdx == idx
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(IosRoundedShape(10.dp))
+                                    .background(if (on) AppColors.TintGold else AppColors.BgSoftField)
+                                    .tactileClickable(shape = IosRoundedShape(10.dp)) {
+                                        selectedSkuIdx = idx
+                                        store.p11SkuName = name
+                                        store.p11BasePrice = price
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(name, fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = AppColors.InkPrimary)
+                                    if (on) SoftTag("已选", bg = AppColors.Obsidian, fg = if (AppColors.darkMode) AppColors.ObsidianOnDark else Color.White)
+                                }
+                                Text("¥${price.toYuan()}", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = AppColors.Crimson)
                             }
                         }
-                        if ("playerId" !in args) Link("加入购物车") { member {
-                            perform {
-                                val prior = api.get(API+"cart").rows().find { it.num("skuId") == id }?.num("quantity") ?: 0
-                                submit(API+"cart/$id",body("quantity" to prior + count),"PUT")
-                                open("cart","购物车")
+                    }
+
+                    HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
+
+                    if(store.demo && !detail?.extras.isNullOrEmpty()) Column {
+                        Text("加购增值服务",fontSize=15.sp,fontWeight=FontWeight.Bold)
+                        detail?.extras.orEmpty().forEachIndexed { idx, addon ->
+                            val label=addon.name
+                            val fee=addon.id
+                            if (idx > 0) Spacer(Modifier.height(8.dp))
+                            val checked = store.p11Addons.contains(fee)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(IosRoundedShape(10.dp))
+                                    .background(if (checked) AppColors.TintBlue else AppColors.BgSoftField)
+                                    .tactileClickable(shape = IosRoundedShape(10.dp)) {
+                                        if (checked) store.p11Addons.remove(fee) else store.p11Addons.add(fee)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("$label (+¥${(addon.cents).toYuan()})", fontSize = 14.sp, fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal, color = AppColors.InkPrimary)
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(IosRoundedShape(6.dp))
+                                        .background(if (checked) AppColors.Obsidian else AppColors.BgCanvas)
+                                        .border(1.2.dp, if (checked) AppColors.Obsidian else Color(0xFFCBD2DC), IosRoundedShape(6.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (checked) Icon(Icons.Rounded.Check, null, tint = if (AppColors.darkMode) AppColors.ObsidianOnDark else Color.White, modifier = Modifier.size(13.dp))
+                                }
                             }
-                        } }
-                    }
-                }
-            }
-        }
-        "cart" -> Load(API+"cart") { list ->
-            val available = list.rows().filter { it.flag("available") }
-            if (available.isNotEmpty()) SurfaceCard(accentTint = AppColors.Crimson) {
-                Note("在售商品合计 · 按规格分别结算")
-                Price(available.sumOf { it.num("priceCents") * it.num("quantity") }.yuan())
-            }
-            Rows(list.rows()) { item ->
-                val id = item.num("skuId")
-                val qty = item.num("quantity")
-                Panel {
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Photo(item.str("imageUrl"),item.str("title"),Modifier.size(82.dp))
-                        Column(Modifier.weight(1f)) {
-                            Heading(item.str("title"))
-                            Note(item.str("name")+" × "+qty)
-                            Price((item.num("priceCents")*qty).yuan())
                         }
                     }
-                    Actions {
-                        ElasticQuantityStepper(qty.toInt(),{
-                            if (qty > 1) send(API+"cart/$id",body("quantity" to qty-1),"PUT")
-                        },{
-                            if (qty < 99) send(API+"cart/$id",body("quantity" to qty+1),"PUT")
-                        })
-                        Link("移除") { send(API+"cart/$id",method = "DELETE") }
-                        if (item.flag("available")) Action("结算") {
-                            open("quote","确认订单",body("skuId" to id,"quantity" to qty,"fromCart" to true))
-                        } else Note("已下架")
-                    }
                 }
             }
-        }
-        "quote" -> Quote()
-        "orders" -> Load(API+"orders") { result ->
-            val filters = listOf("", "WAIT_PAY","WAIT_GRAB","SERVING","WAIT_CONFIRM","COMPLETED","REFUNDED","CANCELLED")
-            val titles = filters.map { it.status().ifEmpty { "全部" } }
-            var filter by remember { mutableStateOf(args.str("filter")) }
-            SlidingUnderlineTabs(titles,filter.status().ifEmpty { "全部" },{ filter = filters[titles.indexOf(it)] })
-            Rows(result.rows().filter { filter.isEmpty() || it.str("status") == filter }) { v -> Panel({ open("order","订单详情",v) }) { OrderSummary(v) } }
-        }
-        "order" -> Order()
-        "payment" -> Payment()
-        "refund" -> Load(API+"refunds/"+args.num("refundId")) { detail ->
-            Panel {
-                Heading(detail.num("amountCents").yuan()+" · "+detail.str("status").status())
-                detail.rows("legs").forEach { leg ->
-                    val name = when (leg.str("leg")) {
-                        "CUSTOMER_REFUND" -> "原路退回"
-                        "COMMISSION_RETURN" -> "退佣"
-                        else -> "抵扣金退回"
+
+        // Native E-commerce Sticky Bottom Action Bar (HeartParticleBurst + CS + Add Cart + Buy Now)
+        HorizontalDivider(thickness = 0.6.dp, color = AppColors.BorderHairline)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(AppColors.BgCanvas)
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 2.dp)) {
+                HeartParticleBurstButton(
+                    liked = liked,
+                    iconSize = AppIconSizes.RowLeading,
+                    onToggle = {
+                        store.unavailable()
                     }
-                    Note(name+" "+leg.num("amountCents").yuan()+" · "+leg.str("state").status())
-                }
+                )
+                Text("收藏", fontSize = 10.5.sp, color = AppColors.InkSecondary)
             }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .tactileClickable(shape = IosRoundedShape(10.dp), pressedScale = 0.92f) {
+                        csTrigger += 1
+                        store.chatTarget = "售前客服"
+                        onNavigate(AppRoutes.P22)
+                    }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Client3DIcon(Client3DIconType.PRESALE, AppIconSizes.RowLeading, trigger = csTrigger)
+                Spacer(Modifier.height(3.dp))
+                Text("客服", fontSize = 10.5.sp, color = AppColors.InkSecondary)
+            }
+            OutlineButton("加入购物车", modifier = Modifier.weight(1f), onClick = {
+                        if(store.p11Addons.isEmpty())store.putCart(skuId.toString(),1) else store.showToast("增值项请直接结算")
+            })
+            PrimaryButton("立即下单", pill = true, modifier = Modifier.weight(1.15f), onClick = {
+                        store.checkout=CheckoutDraft(prod.title,activeSku.first,prod.image,total,talentName="系统秒派",imageUrl=prod.imageUrl,skuId=skuId,extras=store.p11Addons.toList())
+                onNavigate(AppRoutes.P13)
+            })
         }
     }
 }
 
+/* ==================== P12 购物车（清空二次确认） ==================== */
 @Composable
-private fun Workspace.Quote() {
-    val input = JsonObject(args - "fromCart")
-    var quote by remember { mutableStateOf<JsonElement?>(null) }
-    LaunchedEffect(revision) {
-        try { quote = api.write(API+"orders/quote",input) }
-        catch (e: Exception) { failure(e) }
-    }
-    val q = quote
-    if (q == null) {
-        if (error.isBlank()) Shimmer(Modifier.fillMaxWidth().height(110.dp))
-        else Link("重新报价") { refresh() }
-        return
-    }
-    Panel {
-        Heading(q.str("title"))
-        Text(q.str("skuName")+" × "+q.num("quantity"))
-        Note("单价 "+q.num("unitPriceCents").yuan())
-        HorizontalDivider(color = AppColors.DividerSubtle)
-        SettingRowItem("支付方式",trailingText = "微信支付",showChevron = false,
-            leading = { Client3DIcon(Client3DIconType.SHIELD,22.dp) })
-        Price("应付 "+q.num("payAmountCents").yuan())
-        Action("提交订单",!busy) {
-            perform {
-                val order = submit(API+"orders",JsonObject(input + body("expectedCents" to q.num("payAmountCents"),
-                    "fromCart" to args.flag("fromCart"))))
-                back()
-                open("order","订单详情",order.jsonObject)
+fun CartScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
+    val selected = store.cart.filter { it.checked }
+    val total = selected.sumOf { it.price * it.qty }
+    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
+        AppTopBar(
+            title = "购物车 (${store.cart.size})",
+            onBack = onBack,
+            grayBg = true,
+            trailing = {
+                Text("清空", fontSize = 13.5.sp, color = AppColors.InkMuted, modifier = Modifier.clickable {
+                    if (store.cart.isEmpty()) store.showToast("购物车已经是空的")
+                    else store.showConfirm(
+                        title = "确认清空购物车？",
+                        description = "清空后当前已加入的 ${store.cart.size} 项服务将被全部移除。",
+                        confirmText = "确认清空",
+                        danger = true,
+                    onConfirm = { store.clearCart() }
+                    )
+                })
             }
-        }
-    }
-}
-
-@Composable
-private fun Workspace.Order() {
-    val id = args.num("orderId")
-    val path = API+"orders/$id"
-    Load(path) { order ->
-        Panel {
-            OrderSummary(order)
-            when (order.str("status")) {
-                "WAIT_PAY" -> {
-                    val attempt = order.child("attempt")
-                    if (attempt.str("state") == "PENDING_CONFIRM") {
-                        Action("查看支付状态") { open("payment","支付状态",attempt) }
-                    } else {
-                        Action("微信支付",!busy) {
-                            send(API+"pay/prepay",body("orderId" to id)) { open("payment","支付状态",it.jsonObject) }
+        )
+        LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+            if (store.cart.isEmpty()) {
+                item(key = "empty") {
+                    Text(
+                        "购物车空空如也，去挑选心仪服务吧~",
+                        fontSize = 14.sp,
+                        color = AppColors.InkMuted,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+            items(store.cart.indices.toList(), key = { store.cart[it].uid }) { idx ->
+                val item = store.cart[idx]
+                Column(modifier = Modifier.scrollReveal(key = item.uid, index = idx)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(IosRoundedShape(6.dp))
+                                .background(if (item.checked) AppColors.Obsidian else AppColors.BgCanvas)
+                                .border(1.5.dp, if (item.checked) AppColors.Obsidian else Color(0xFFCBD2DC), IosRoundedShape(6.dp))
+                                .tactileClickable(shape = IosRoundedShape(6.dp), pressedScale = 0.88f) {
+                                    val i = store.cart.indexOf(item)
+                                    if (i >= 0) store.cart[i] = item.copy(checked = !item.checked)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (item.checked) Icon(Icons.Rounded.Check, null, tint = if (AppColors.darkMode) AppColors.ObsidianOnDark else Color.White, modifier = Modifier.size(14.dp))
                         }
-                        Confirm("取消订单","确认取消此订单？") { send("$path/cancel") }
+                        AppImage(item.image, item.title, imageUrl = item.imageUrl.ifBlank { null }, modifier = Modifier.size(64.dp).clip(IosRoundedShape(8.dp)))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.title, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(item.sku, fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 2.dp))
+                            Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                ElasticNumberTicker("¥${(item.price * item.qty).toYuan()}", fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = AppColors.Crimson)
+                                ElasticQuantityStepper(
+                                    quantity = item.qty,
+                                    onDecrement = {
+                                        val i = store.cart.indexOf(item)
+                                        if (i >= 0) {
+                                        store.putCart(item.uid,item.qty-1)
+                                        }
+                                    },
+                                    onIncrement = {
+                                        val i = store.cart.indexOf(item)
+                                    if(i>=0)store.putCart(item.uid,item.qty+1)
+                                    }
+                                )
+                            }
+                        }
                     }
+                    HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
                 }
-                "WAIT_CONFIRM" -> Confirm("验收","确认服务已完成并结算？") { send("$path/accept") }
             }
         }
-        order.rows("progress").forEach { Panel { Text(it.str("detail")); Note(it.str("createdAt")) } }
-        if (order.flag("refundable") && order.num("amountCents") > 0) {
-            var amount by remember { mutableStateOf("") }
-            var reason by remember { mutableStateOf("") }
-            Panel {
-                Heading("原路退款")
-                Field("退款金额（元）",amount) { amount = it }
-                Field("原因",reason) { reason = it }
-                val cents = amount.cents()
-                Action("提交申请",cents != null && cents in 1..order.num("amountCents") && reason.isNotBlank() && !busy) {
-                    send("$path/refunds",body("amountCents" to cents,"reason" to reason)) {
-                        amount = ""; reason = ""; refresh()
-                    }
+        HorizontalDivider(thickness = 0.6.dp, color = AppColors.BorderHairline)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(AppColors.BgCanvas)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ElasticNumberTicker("合计 ¥${total.toYuan()}", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.Crimson)
+            PrimaryButton("去结算 (${selected.size})", compact = true, onClick = {
+                if (selected.isEmpty()) store.showToast("请先勾选商品", ToastTone.WARN)
+                else if(selected.size>1) store.showToast("请逐项结算")
+                else {
+                    val x=selected.single()
+                    store.checkout=CheckoutDraft(x.title,x.sku,x.image,total,talentName="系统秒派",skuId=x.uid.toLong(),qty=x.qty,cart=true,imageUrl=x.imageUrl)
+                    onNavigate(AppRoutes.P13)
                 }
-            }
-        }
-        order.rows("refunds").forEach { r ->
-            Link("退款 "+r.num("amountCents").yuan()+" · "+r.str("status").status()) { open("refund","退款进度",r) }
+            })
         }
     }
 }
 
+/* ==================== P13 确认下单（真实原生 ModalBottomSheet 选择达人/优惠券） ==================== */
 @Composable
-private fun Workspace.Payment() {
-    val id = args.str("paymentAttemptId")
-    Load(API+"pay/attempts/$id") { attempt ->
-        Panel {
-            Column(Modifier.fillMaxWidth().padding(vertical = 18.dp),horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Client3DIcon(Client3DIconType.SHIELD,38.dp)
-                Note("微信支付")
-                Text(attempt.num("amountCents").yuan(),fontSize = 32.sp,fontWeight = FontWeight.Black)
-                Text(attempt.str("attemptState").status())
-            }
-            if (attempt.str("attemptState") == "PENDING_CONFIRM") {
-                LaunchedEffect(revision) { delay(attempt.num("nextPollAfterMs").coerceAtLeast(2000)); refresh() }
-                if (local && attempt.flag("localConfirmation")) {
-                    Confirm("本地联调确认","仅模拟支付，不扣款。确认继续？") {
-                        send(API+"local/pay/$id/confirm",body("state" to "PAID_CONFIRMED","amountCents" to attempt.num("amountCents")))
+fun CheckoutScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
+    val c = store.checkout
+    LaunchedEffect(c) { store.quote(c) }
+    val finalPrice=store.quoteCents
+    var showTalentSheet by remember { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
+        AppTopBar("确认下单", onBack = onBack, grayBg = true)
+        Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SurfaceCard {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AppImage(c.image, c.title, imageUrl = c.imageUrl.ifBlank { null }, modifier = Modifier.size(62.dp).clip(IosRoundedShape(11.dp)))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(c.title, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(c.sku, fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 3.dp))
+                        Text("¥${c.basePrice.toYuan()}", fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = AppColors.Crimson, modifier = Modifier.padding(top = 5.dp))
                     }
                 }
             }
-            if (attempt.flag("canRetryPay")) Link("重新支付") {
-                send(API+"pay/prepay",body("orderId" to attempt.num("orderId"))) {
-                    back(); open("payment","支付状态",it.jsonObject)
+            SurfaceCard(padding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+                SettingRowItem("指定达人", trailingText = c.talentName, onClick = { showTalentSheet = true })
+                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
+                SettingRowItem("加急派单", showChevron = false, trailingContent = {
+                    PrecisionSwitch(c.rush, onCheckedChange = { store.checkout = c.copy(rush = it) })
+                })
+                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
+
+                SettingRowItem("实付金额", showChevron = false, trailingContent = {
+                    ElasticNumberTicker("¥${finalPrice.toYuan()}", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.Crimson)
+                })
+            }
+            if(store.demo) Text(store.simulation,color=AppColors.Crimson)
+        }
+        Box(modifier = Modifier.fillMaxWidth().background(AppColors.BgCanvas).navigationBarsPadding().padding(16.dp)) {
+            PrimaryButton("提交订单 ¥${finalPrice.toYuan()}", pill = true, onClick = {
+                store.create { onNavigate(AppRoutes.P14) }
+            })
+        }
+    }
+
+    if (showTalentSheet) {
+        AppBottomSheet("选择指定达人", onDismiss = { showTalentSheet = false }) {
+            SettingRowItem("系统秒派（最快 30s 接单）", trailingText = if (c.talentName == "系统秒派") "已选" else null, showChevron = false, onClick = {
+                store.checkout = c.copy(talentName = "系统秒派",playerId=null); showTalentSheet = false
+            })
+            store.talents.forEach { t ->
+                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
+                SettingRowItem(
+                    title = t.name,
+                    subtitle = "${t.badgeTier} · ${if (t.priceIncreaseRate > 0) "指定 +${t.priceIncreaseRate}%" else "免指定费"}",
+                    leading = { UserAvatar(t.avatar, size = 34.dp, imageUrl = t.avatarUrl.ifBlank { null }) },
+                    trailingText = if (c.talentName == t.name) "已选" else null,
+                    trailingColor = AppColors.EmeraldText,
+                    showChevron = false,
+                    onClick = { store.checkout = c.copy(talentName = t.name,playerId=t.id.toLong(), talentSurchargeRate = t.priceIncreaseRate); showTalentSheet = false }
+                )
+            }
+        }
+    }
+
+
+}
+
+/* ==================== P14 微信收银台（实时倒计时） ==================== */
+@Composable
+fun CashierScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
+
+
+    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
+        AppTopBar("收银台", onBack = onBack, grayBg = true)
+        Column(modifier = Modifier.weight(1f).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.height(20.dp))
+            if(store.demo) Text(store.simulation,color=AppColors.Crimson)
+            Text("¥${store.lastPayAmount.toYuan()}", fontSize = 38.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 8.dp, bottom = 26.dp))
+            SurfaceCard {
+                SettingRowItem(
+                    title = if(store.demo)"DEMO_SIMULATED" else "微信支付（服务商直连分账）",
+                    subtitle = if(store.demo)store.simulation else "渠道原路退款",
+                    leading = { Client3DIcon(Client3DIconType.SHIELD, 28.dp) },
+                    showChevron = false,
+                    trailingContent = { Icon(Icons.Rounded.CheckCircle, null, tint = AppColors.Emerald, modifier = Modifier.size(22.dp)) }
+                )
+            }
+        }
+        Box(modifier = Modifier.fillMaxWidth().background(AppColors.BgCanvas).navigationBarsPadding().padding(16.dp)) {
+            PrimaryButton(if(store.demo)"一键模拟支付确认" else "微信支付",pill=true,onClick={
+                store.confirm { onNavigate(AppRoutes.P15) }
+            })
+        }
+    }
+}
+
+/* ==================== P15 支付成功 ==================== */
+@Composable
+fun PaySuccessScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas).statusBarsPadding().navigationBarsPadding().padding(28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(Icons.Rounded.CheckCircle, null, tint = AppColors.Emerald, modifier = Modifier.size(82.dp))
+        Spacer(Modifier.height(16.dp))
+        Text(if(store.demo)"模拟支付确认成功" else "支付成功", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+        Text("¥${store.lastPayAmount.toYuan()} · ${store.lastOrderNo}", fontSize = 13.5.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 6.dp))
+        Spacer(Modifier.height(30.dp))
+        PrimaryButton("查看订单", pill = true, onClick = { onNavigate(AppRoutes.P17) })
+        Spacer(Modifier.height(12.dp))
+        OutlineButton("返回首页", modifier = Modifier.fillMaxWidth(), onClick = { onNavigate(AppRoutes.T1) })
+    }
+}
+
+/* ==================== P17 我的订单（验收/原路退款二次确认 + 评价底部抽屉） ==================== */
+@Composable
+fun MyOrdersScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit = {}) {
+    val tabs = remember { listOf("全部", "待支付", "进行中", "待验收", "已完成", "售后") }
+    val list = remember(store.orders.toList(), store.p17Tab) {
+        store.orders.filter { store.p17Tab == "全部" || it.status.contains(store.p17Tab) || (store.p17Tab == "售后" && it.status.contains("退款")) }
+    }
+    var reviewOrder by remember { mutableStateOf<OrderItem?>(null) }
+    var reviewStars by remember { mutableIntStateOf(5) }
+    var reviewText by remember { mutableStateOf("") }
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding()) {
+        AppTopBar("我的订单", onBack = onBack, bordered = true)
+        Box(modifier = Modifier.background(AppColors.BgSurface)) {
+            SlidingUnderlineTabs(tabs, store.p17Tab, { store.p17Tab = it }, showBottomDivider = true)
+        }
+        OnDemandRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = { scope.launch { refreshing = true; store.refresh(); delay(680); refreshing = false } },
+            modifier = Modifier.weight(1f)
+        ) {
+            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+                items(list.indices.toList(), key = { list[it].id }) { idx ->
+                    val o = list[idx]
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .scrollReveal(key = o.id, index = idx)
+                            .padding(vertical = 14.dp)
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(o.id, fontSize = 12.sp, color = AppColors.InkMuted)
+                            SoftTag(
+                                o.status,
+                                bg = if (o.status == "已完成") AppColors.TintGreen else if (o.status.contains("退款")) AppColors.TintRed else AppColors.TintBlue,
+                                fg = if (o.status == "已完成") AppColors.EmeraldText else if (o.status.contains("退款")) AppColors.Crimson else AppColors.VoiceBlue
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AppImage(o.image, o.title, imageUrl = o.imageUrl.ifBlank { null }, modifier = Modifier.size(64.dp).clip(IosRoundedShape(8.dp)))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(o.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary)
+                                Text("达人 ${o.talent} · ${o.progress}", fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 4.dp))
+                            }
+                            Text("¥${o.amount.toYuan()}", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.Crimson)
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            if(o.status=="待支付"){
+                                OutlineButton("取消",compact=true,onClick={store.action(o.id,"cancel")})
+                                PrimaryButton("去支付",compact=true,onClick={store.lastOrderNo=o.id;store.lastPayAmount=o.amount;onNavigate(AppRoutes.P14)})
+                            } else if(o.refundable) {
+                                OutlineButton("申请原路退", compact = true, onClick = {
+                                    store.showConfirm(
+                                        title = if(store.demo)"申请模拟原路退款？" else "申请微信原路退款？",
+                                        description = if(store.demo)store.simulation else "提交后将进入商家异人审核，通过后 ¥${o.amount.toYuan()} 原路退回至您的微信支付账户。",
+                                        confirmText = "提交申请",
+                                        danger = true,
+                                        onConfirm = {
+                                            store.action(o.id,"refunds")
+                                        }
+                                    )
+                                })
+                                Spacer(Modifier.width(8.dp))
+                                if(o.status=="待验收") PrimaryButton("确认验收", compact = true, onClick = {
+                                    store.showConfirm(
+                                        title = "确认验收该订单？",
+                                        description = if(store.demo)store.simulation else "验收「${o.title}」后，款项将通过微信直连分账结算给达人，无法撤销。",
+                                        confirmText = "确认验收",
+                                        onConfirm = {
+                                            store.action(o.id,"accept")
+                                        }
+                                    )
+                                })
+                            } else if (o.status == "已完成") {
+                                OutlineButton("评价达人", compact = true, onClick = { reviewOrder = o; reviewStars = 5; reviewText = "" })
+                                Spacer(Modifier.width(8.dp))
+                                PrimaryButton("再来一单", compact = true, onClick = {
+                                    onNavigate(AppRoutes.T2)
+                                })
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
+                    }
                 }
             }
-            Link("返回订单") { back() }
+        }
+    }
+
+    reviewOrder?.let { ro ->
+        AppBottomSheet("评价本次服务", onDismiss = { reviewOrder = null }) {
+            Text("${ro.title} · 达人 ${ro.talent}", fontSize = 13.5.sp, color = AppColors.InkSecondary)
+            Spacer(Modifier.height(14.dp))
+            SpringStarRating(
+                rating = reviewStars,
+                onRatingChange = { reviewStars = it },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(14.dp))
+            SoftTextArea(reviewText, { reviewText = it }, "说说打手技术、沟通体验或上分效率...", minHeight = 88.dp)
+            Spacer(Modifier.height(14.dp))
+            PrimaryButton("提交 ${reviewStars} 星评价", onClick = {
+                reviewOrder = null
+                store.unavailable()
+            })
+        }
+    }
+}
+
+/* ==================== P18 达人主页（与用户个人主页共用统一旗舰主页系统 + 私聊/指定底栏） ==================== */
+@Composable
+fun TalentProfileScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
+    UnifiedProfileScreen(
+        store = store,
+        isTalent = true,
+        onBack = onBack,
+        onNavigate = onNavigate
+    )
+}
+
+/* ==================== P22 聊天室（支持键盘 imePadding） ==================== */
+@Composable
+fun ChatRoomScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
+    LaunchedEffect(store.chatTarget){store.messages()}
+    var input by remember { mutableStateOf("") }
+    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas).imePadding()) {
+        AppTopBar(
+            title = store.chatTarget,
+            onBack = onBack,
+            bordered = true,
+            trailing = {
+                SoftTag("下单", bg = AppColors.Obsidian, fg = Color.White, modifier = Modifier.clickable { onNavigate(AppRoutes.P13) })
+            }
+        )
+        LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(store.chatMessages.indices.toList(), key = { it }) { idx ->
+                val m = store.chatMessages[idx]
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = if (m.fromMe) Arrangement.End else Arrangement.Start,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    if (!m.fromMe) {
+                        Client3DIcon(Client3DIconType.PRESALE, 30.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(IosRoundedShape(14.dp))
+                            .background(if (m.fromMe) AppColors.Obsidian else AppColors.BgSoftField)
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Text(m.text, fontSize = 14.sp, color = if (m.fromMe) (if (AppColors.darkMode) AppColors.ObsidianOnDark else Color.White) else AppColors.InkPrimary)
+                    }
+                }
+            }
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = AppColors.BorderHairline)
+        Row(modifier = Modifier.fillMaxWidth().background(AppColors.BgCanvas).padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("我的短ID：${store.userProfile.shortId}", "现在能发车吗？").forEach { quick ->
+                SoftTag(quick, bg = AppColors.TintBlue, fg = AppColors.VoiceBlue, modifier = Modifier.tactileClickable(shape = IosRoundedShape(999.dp)) { store.send(quick) })
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().background(AppColors.BgCanvas).navigationBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SoftTextField(input, { input = it }, "发送消息...", modifier = Modifier.weight(1f))
+            PrimaryButton("发送", compact = true, onClick = {
+                if (input.isNotBlank()) { store.send(input.trim()); input = "" }
+            })
+        }
+    }
+}
+
+/* ==================== P23 公告箱（支持分类筛选 + 点击进入独立公告详情页） ==================== */
+@Composable
+fun AnnouncementsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
+    val categories = remember(store.announcements.toList()) {
+        listOf("全部") + store.announcements.map { it.category }.distinct()
+    }
+    var selectedCat by remember { mutableStateOf("全部") }
+    val filtered = remember(store.announcements.toList(), selectedCat) {
+        store.announcements.filter { selectedCat == "全部" || it.category == selectedCat }
+    }
+    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding()) {
+        AppTopBar("公告箱", onBack = onBack, bordered = true)
+        SlidingUnderlineTabs(
+            tabs = categories,
+            selectedTab = selectedCat,
+            onSelect = { selectedCat = it },
+            goldGradient = true,
+            showBottomDivider = true
+        )
+        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
+            items(filtered.indices.toList(), key = { filtered[it].id }) { idx ->
+                val ann = filtered[idx]
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tactileClickable(shape = IosRoundedShape(10.dp)) {
+                            store.currentAnnouncementId = ann.id
+                            onNavigate(AppRoutes.P23_DETAIL)
+                        }
+                        .padding(vertical = 13.dp, horizontal = 2.dp)
+                ) {
+                    // Top full-width meta row: tags on left, publish date cleanly right-aligned (never crowds!)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (ann.pinned) {
+                                SoftTag("置顶", bg = AppColors.TintRed, fg = AppColors.Crimson)
+                            }
+                            SoftTag(ann.category, bg = AppColors.BgSoftField, fg = AppColors.InkSecondary)
+                        }
+                        Text(
+                            text = ann.publishedAt,
+                            fontSize = 11.sp,
+                            color = AppColors.InkMuted,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    // Middle content row: title + summary on left, crisp 76dp cover on right
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = ann.title,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                lineHeight = 21.sp,
+                                color = AppColors.InkPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = ann.summary,
+                                fontSize = 12.5.sp,
+                                color = AppColors.InkSecondary,
+                                lineHeight = 18.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 5.dp)
+                            )
+                        }
+                        AppImage(
+                            key = ann.coverImage,
+                            contentDescription = ann.title,
+                            imageUrl = ann.coverUrl.ifBlank { null },
+                            modifier = Modifier.size(76.dp).clip(IosRoundedShape(8.dp))
+                        )
+                    }
+                    // Bottom full-width footer: author & views safely ellipsized on left, "查看全文 ›" anchored cleanly on right
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${ann.author} · 阅读 ${ann.views}",
+                            fontSize = 11.sp,
+                            color = AppColors.InkMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 12.dp)
+                        )
+                        Text(
+                            text = "查看全文 ›",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AppColors.VoiceBlue,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
+                }
+            }
+        }
+    }
+}
+
+/* ==================== P23-DETAIL 公告详情独立展示页（视差头图 + 结构化正文 + 权益亮点 + 底部直达） ==================== */
+@Composable
+fun AnnouncementDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
+    LaunchedEffect(store.currentAnnouncementId){store.news(store.currentAnnouncementId)}
+    val ann = store.announcements.find { it.id == store.currentAnnouncementId } ?: return
+    val scrollState = rememberScrollState()
+
+    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
+        AppTopBar(title = "公告详情", onBack = onBack, bordered = true)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(scrollState)
+        ) {
+            // Parallax Hero Banner
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(186.dp)
+                    .parallaxHeader({ scrollState.value.toFloat() }, factor = 0.35f)
+            ) {
+                AppImage(
+                    key = ann.coverImage,
+                    contentDescription = ann.title,
+                    imageUrl = ann.coverUrl.ifBlank { null },
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(Color(0x18000000), Color(0x880D111A))
+                            )
+                        )
+                )
+                Row(
+                    modifier = Modifier.align(Alignment.BottomStart).padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (ann.pinned) SoftTag("官方置顶", bg = AppColors.Crimson, fg = Color.White)
+                    SoftTag(ann.category, bg = Color(0xCC141822), fg = Color.White)
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(AppColors.BgCanvas)
+                    .padding(horizontal = 18.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = ann.title,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    lineHeight = 28.sp,
+                    color = AppColors.InkPrimary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${ann.author} · ${ann.publishedAt}",
+                        fontSize = 12.sp,
+                        color = AppColors.InkMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 10.dp)
+                    )
+                    Text(
+                        text = "阅读 ${ann.views}",
+                        fontSize = 12.sp,
+                        color = AppColors.InkMuted,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+
+                // Highlights checklist (vertical breathable stack — zero horizontal squashing or 1-char vertical wrap!)
+                if (ann.highlights.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(IosRoundedShape(10.dp))
+                            .background(AppColors.BgSoftField)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        ann.highlights.forEach { hi ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Text(
+                                    text = "✓",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = AppColors.EmeraldText
+                                )
+                                Text(
+                                    text = hi,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 18.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AppColors.InkPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
+
+                // Summary callout
+                Text(
+                    text = ann.summary,
+                    fontSize = 14.5.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = AppColors.InkPrimary
+                )
+
+                // Structured sections
+                ann.sections.forEachIndexed { idx, (heading, body) ->
+                    Column(
+                        modifier = Modifier.scrollReveal("ann_sec_$idx", idx),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(heading, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary)
+                        Text(body, fontSize = 13.5.sp, lineHeight = 22.sp, color = AppColors.InkSecondary)
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+
+        // Bottom CTA Dock
+        val ctaText = ann.ctaLabel
+        val ctaTarget = ann.ctaRoute
+        if (!ctaText.isNullOrBlank() && !ctaTarget.isNullOrBlank()) {
+            HorizontalDivider(thickness = 0.5.dp, color = AppColors.BorderHairline)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(AppColors.BgCanvas)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlineButton("返回公告箱", modifier = Modifier.weight(0.85f), onClick = onBack)
+                PrimaryButton(ctaText, pill = true, modifier = Modifier.weight(1.35f), onClick = {
+                    if (ctaTarget == AppRoutes.P22) store.chatTarget = "售前客服"
+                    onNavigate(ctaTarget)
+                })
+            }
+        }
+    }
+}
+
+/* ==================== P24 排行榜（老板榜 + 打手接单/好评双子榜 + 日/周/月/总榜） ==================== */
+@Composable
+fun RankingScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
+    val isBoss = store.p24Tab == "老板榜"
+    LaunchedEffect(isBoss,store.p24Period,store.p24TalentSub){store.rank()}
+    val rows=store.rankings
+
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
+        AppTopBar(
+            title = "排行榜",
+            onBack = onBack,
+            bordered = true,
+            trailing = {
+                SoftTag(
+                    if (store.userProfile.hideWealth) "已隐身" else "隐私",
+                    modifier = Modifier.tactileClickable(shape = IosRoundedShape(999.dp)) { onNavigate(AppRoutes.P28) }
+                )
+            }
+        )
+        Box(modifier = Modifier.background(AppColors.BgCanvas)) {
+            SlidingUnderlineTabs(listOf("老板榜", "打手榜"), store.p24Tab, { store.p24Tab = it }, showBottomDivider = true)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("日榜", "周榜", "月榜", "总榜").forEach { p ->
+                    val active = store.p24Period == p
+                    SoftTag(
+                        p,
+                        bg = if (active) AppColors.Obsidian else AppColors.BgSoftField,
+                        fg = if (active) (if (AppColors.darkMode) AppColors.ObsidianOnDark else Color.White) else AppColors.InkSecondary,
+                        modifier = Modifier.tactileClickable(shape = IosRoundedShape(999.dp)) { store.p24Period = p }
+                    )
+                }
+            }
+            if (!isBoss) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("接单", "好评").forEach { sub ->
+                        val on = store.p24TalentSub == sub
+                        SoftTag(
+                            sub,
+                            bg = if (on) AppColors.TintGold else AppColors.BgSoftField,
+                            fg = if (on) AppColors.GoldText else AppColors.InkMuted,
+                            modifier = Modifier.tactileClickable(shape = IosRoundedShape(999.dp)) { store.p24TalentSub = sub }
+                        )
+                    }
+                }
+            }
+        }
+        OnDemandRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = { scope.launch { refreshing = true; store.refresh(); delay(680); refreshing = false } },
+            modifier = Modifier.weight(1f)
+        ) {
+            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp)) {
+                item(key = "podium") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp, bottom = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            listOf(1,0,2).mapNotNull { i->rows.getOrNull(i)?.let{i to it} }.forEach { (rankIdx, r) ->
+                                val isFirst = rankIdx == 0
+                                val pedestalH = when (rankIdx) { 0 -> 46.dp; 1 -> 32.dp; else -> 24.dp }
+                                val pedestalCol = when (rankIdx) {
+                                    0 -> Color(0x2AE5C07B)
+                                    1 -> Color(0x1E60A5FA)
+                                    else -> Color(0x1ED97706)
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                                    if (isFirst) Client3DIcon(Client3DIconType.CROWN, 22.dp)
+                                    UserAvatar(
+                                        avatar = r.second,
+                                        size = if (isFirst) 62.dp else 48.dp
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(r.first, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary)
+                                    ElasticNumberTicker(r.third, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppColors.Crimson, modifier = Modifier.padding(top = 2.dp))
+                                    Spacer(Modifier.height(6.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 6.dp)
+                                            .height(pedestalH)
+                                            .clip(IosRoundedShape(topStart = 10.dp, topEnd = 10.dp))
+                                            .background(pedestalCol),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("NO.${rankIdx + 1}", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = if (isFirst) AppColors.GoldText else AppColors.InkSecondary)
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider(thickness = 0.6.dp, color = AppColors.BorderHairline)
+                    }
+                    items(rows.indices.toList(), key = { "row_$it" }) { idx ->
+                        val r = rows[idx]
+                        Column(modifier = Modifier.scrollReveal(key = "rank_${store.p24Tab}_${store.p24Period}_$idx", index = idx)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text(
+                                    "${idx + 1}",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (idx < 3) AppColors.GoldText else AppColors.InkMuted,
+                                    modifier = Modifier.width(24.dp),
+                                    textAlign = TextAlign.Center
+                                )
+                                UserAvatar(r.second, size = 40.dp)
+                                Text(r.first, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, modifier = Modifier.weight(1f))
+                                ElasticNumberTicker(r.third, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = AppColors.Crimson)
+                            }
+                            HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
+                        }
+                    }
+            }
+        }
+        HorizontalDivider(thickness = 0.6.dp, color = AppColors.BorderHairline)
+        Row(
+            modifier = Modifier.fillMaxWidth().background(AppColors.BgCanvas).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(store.myRank, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                UserAvatar(store.userProfile.avatar, size = 38.dp)
+                Column {
+                    Text(if (store.userProfile.hideWealth) "神秘老板（已隐身）" else store.userProfile.nick, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                    Text(if(store.myRank.isEmpty())"暂未上榜" else "我的排名", fontSize = 11.5.sp, color = AppColors.InkMuted)
+                }
+            }
+            PrimaryButton("冲榜", compact = true, onClick = { onNavigate(AppRoutes.T2) })
         }
     }
 }

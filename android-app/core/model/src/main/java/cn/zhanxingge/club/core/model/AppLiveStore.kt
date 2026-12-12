@@ -1,0 +1,516 @@
+package cn.zhanxingge.club.core.model
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
+import cn.zhanxingge.club.core.network.*
+import androidx.compose.runtime.mutableLongStateOf
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+import java.util.UUID
+import android.content.Context
+
+@Stable
+class AppLiveStore(private val context: Context, val api: ClubApi, private val scope: CoroutineScope,
+                   private val reset: (String?) -> Unit, val demo:Boolean, val grants:Set<String>) {
+    var accountRole by mutableStateOf(AccountRole.PLAYER)
+    var isDarkTheme by mutableStateOf(false)
+    var themeFlipOriginX by mutableDoubleStateOf(-1.0)
+    var themeFlipOriginY by mutableDoubleStateOf(-1.0)
+    var themeFlipSeq by mutableIntStateOf(0)
+    var homeGridMode by mutableStateOf(true)
+    var t2GridMode by mutableStateOf(true)
+    var p09GridMode by mutableStateOf(false)
+    var p10GridMode by mutableStateOf(false)
+    var clubProfile by mutableStateOf(ClubProfile())
+    var userProfile by mutableStateOf(UserProfile())
+    var userVoiceSec by mutableIntStateOf(0)
+    var showProfileTitleTags by mutableStateOf(true)
+    var showProfileBio by mutableStateOf(true)
+    var showProfileVoice by mutableStateOf(true)
+    var showProfileGameCards by mutableStateOf(true)
+    var showProfileStats by mutableStateOf(true)
+    var showProfileFeed by mutableStateOf(true)
+    var loginPhone by mutableStateOf("")
+    var inviteInput by mutableStateOf("")
+    var invitePreviewName by mutableStateOf("")
+    var invitePreviewMeta by mutableStateOf("")
+    var cacheSizeMb by mutableDoubleStateOf(0.0)
+    var personalRec by mutableStateOf(true)
+    var pushMaster by mutableStateOf(true)
+    var pushDnd by mutableStateOf(true)
+    var dndRange by mutableStateOf("23:00–09:00")
+    var homeGameFilter by mutableStateOf("全部")
+    var homePlatformFilter by mutableStateOf("全部端")
+    var homePriceFilter by mutableStateOf("不限")
+    var homeSortMode by mutableStateOf(ServiceSortMode.RECOMMEND)
+    var t2Game by mutableStateOf("全部")
+    var t2TopTab by mutableStateOf("全部")
+    var t2PlatformFilter by mutableStateOf("全部端")
+    var t2SortMode by mutableStateOf(ServiceSortMode.RECOMMEND)
+    var showT2Recommendations by mutableStateOf(true)
+    var t3Filter by mutableStateOf("全部")
+    var p07Tab by mutableStateOf("热门服务")
+    var p09Game by mutableStateOf("全部")
+    var p09PlatformFilter by mutableStateOf("全部端")
+    var p09SortMode by mutableStateOf(ServiceSortMode.RECOMMEND)
+    var p10SortMode by mutableStateOf(ServiceSortMode.RECOMMEND)
+    var p10PlatformFilter by mutableStateOf("全部端")
+    var p17Tab by mutableStateOf("全部")
+    var p24Tab by mutableStateOf("老板榜")
+    var p24Period by mutableStateOf("日榜")
+    var p24TalentSub by mutableStateOf("接单")
+    var p26Tab by mutableStateOf("动态")
+    var searchQuery by mutableStateOf("")
+    var unreadMsg by mutableStateOf(false)
+    var currentAnnouncementId by mutableStateOf("")
+    var showRoleSwitcherSheet by mutableStateOf(false)
+    var playingVoiceId by mutableStateOf<String?>(null)
+    var currentProductId by mutableStateOf("")
+    var p11SkuName by mutableStateOf("")
+    var p11BasePrice by mutableLongStateOf(0L)
+    var currentTalentId by mutableStateOf("")
+    var checkout by mutableStateOf(CheckoutDraft())
+    var lastPayAmount by mutableLongStateOf(0L)
+    var lastOrderNo by mutableStateOf("")
+    var chatTarget by mutableStateOf("")
+    var talentOnline by mutableStateOf(true)
+    var w1Filter by mutableStateOf("全部")
+    var w2Tab by mutableStateOf("进行中")
+    var w13Voice by mutableStateOf(true)
+    var w13Auto by mutableStateOf(true)
+    var w13MinPrice by mutableIntStateOf(20)
+    var talentBalance by mutableLongStateOf(0L)
+    var currentW3Id by mutableStateOf("")
+    var staffDutyOnline by mutableStateOf(true)
+    var m15Mode by mutableStateOf("tiered")
+    var m15T0 by mutableStateOf(true)
+    var m15T30 by mutableStateOf(true)
+    var m15T60 by mutableStateOf(true)
+    var m15HighThreshold by mutableStateOf("300")
+    var m2Tab by mutableStateOf("原路退款")
+    var m3Tab by mutableStateOf("接待队列")
+    var m3PerfPeriod by mutableStateOf("日榜")
+    var m4Tab by mutableStateOf("商品")
+    var prTab by mutableStateOf("总览")
+    var alertPenetrate by mutableStateOf(true)
+    var activeCsBossId by mutableStateOf("")
+    var activeDialog by mutableStateOf<ConfirmDialogState?>(null)
+    var activeToast by mutableStateOf<ToastState?>(null)
+    val joinedClubs = mutableStateListOf<ClubOption>()
+    val userGames = mutableStateListOf<GameCard>()
+    val onboardGames = mutableStateListOf<String>()
+    val devices = mutableStateListOf<LoginDevice>()
+    val p11Addons = mutableStateListOf<Long>()
+    val likedTalents = mutableStateListOf<String>()
+    val likedServices = mutableStateListOf<String>()
+    val services = mutableStateListOf<ServiceItem>()
+    val talents = mutableStateListOf<TalentItem>()
+    val announcements = mutableStateListOf<AnnouncementItem>()
+    val pendingTalents = mutableStateListOf<PendingTalent>()
+    val cart = mutableStateListOf<CartItem>()
+    val orders = mutableStateListOf<OrderItem>()
+    val recentChats = mutableStateListOf<ConversationPreview>()
+    val chatMessages = mutableStateListOf<ChatMessage>()
+    val w13Days = mutableStateListOf<Int>()
+    val w13Games = mutableStateListOf<String>()
+    val hallOrders = mutableStateListOf<HallOrder>()
+    val myTalentOrders = mutableStateListOf<TalentOrder>()
+    val coopInvites = mutableStateListOf<CoopInvite>()
+    val merchantRefunds = mutableStateListOf<RefundRequest>()
+    val csQueue = mutableStateListOf<CsQueueItem>()
+    val m32Messages = mutableStateListOf<ChatMessage>()
+    val lockedBosses = mutableStateListOf<LockedBoss>()
+    val pendingWithdraws = mutableStateListOf<WithdrawRequest>()
+    val staffList = mutableStateListOf<StaffMember>()
+    val sysPerms = mutableStateMapOf<String,Boolean>()
+    val bossPushModes = mutableStateMapOf<String,String>()
+    val w13EventModes = mutableStateMapOf<String,String>()
+    fun triggerInkDropThemeFlip(originX: Float = -1f, originY: Float = -1f) {
+        themeFlipOriginX = originX.toDouble()
+        themeFlipOriginY = originY.toDouble()
+        themeFlipSeq += 1
+    }
+
+    fun showToast(message: String, tone: ToastTone = ToastTone.INFO) {
+        activeToast = ToastState(message, tone, System.currentTimeMillis())
+    }
+
+    fun dismissToast() {
+        activeToast = null
+    }
+
+    fun showConfirm(
+        title: String,
+        description: String,
+        confirmText: String = "确定",
+        cancelText: String? = "取消",
+        danger: Boolean = false,
+        onConfirm: (() -> Unit)? = null
+    ) {
+        activeDialog = ConfirmDialogState(title, description, confirmText, cancelText, danger, onConfirm)
+    }
+
+    fun dismissDialog() {
+        activeDialog = null
+    }
+
+    private val responses = android.util.LruCache<String,JsonElement>(80)
+    private val running = mutableSetOf<String>()
+    private val booster = api.at(api.club,Mode.BOOSTER_MODE)
+    private val merchant = api.at(api.club,Mode.MERCHANT_MODE)
+    private val trade = if (demo) "demo/" else ""
+    val simulation = "官方体验模拟单，不产生真实扣款"
+    var level by mutableIntStateOf(0)
+    var points by mutableIntStateOf(0)
+    var nextLevel by mutableIntStateOf(0)
+    var tiers by mutableStateOf<List<JsonObject>>(emptyList())
+    var company by mutableStateOf("")
+    var credit by mutableStateOf("")
+    var categories by mutableStateOf(listOf("全部"))
+    var platforms by mutableStateOf(listOf("全部端"))
+    var banners by mutableStateOf<List<LiveBanner>>(emptyList())
+    var detail by mutableStateOf<Detail?>(null)
+    var rankings by mutableStateOf<List<Triple<String,ImageKey,String>>>(emptyList())
+    var myRank by mutableStateOf("")
+    var quoteCents by mutableLongStateOf(0L)
+    private var priced: CheckoutDraft? = null
+    private var submission = UUID.randomUUID().toString()
+    private var player: android.media.MediaPlayer? = null
+    private var voiceJob:Job?=null
+    private var previewCode = ""
+    private var chatId = ""
+    var boosterName by mutableStateOf("")
+    private val image = ImageKey.AVATAR_DOODLE
+    private fun <T> MutableList<T>.replaceAllWith(data: List<T>) {
+        if (this != data) { clear(); addAll(data) }
+    }
+    private fun run(key:String, action:suspend ()->Unit) {
+        if (!running.add(key)) return
+        scope.launch {
+            try { action() }
+            catch(e:CancellationException){ throw e }
+            catch(e:Exception){ showToast((e as? Rejected)?.message ?: "连接失败，请重试",ToastTone.WARN) }
+            finally { running.remove(key) }
+        }
+    }
+    private fun read(path:String, client:ClubApi=api, apply:(JsonElement)->Unit) {
+        val key="${client.club}:${client.mode}:$path"
+        responses.get(key)?.let(apply)
+        run(key) {
+            val result=client.get(path)
+            currentCoroutineContext().ensureActive()
+            responses.put(key,result)
+            apply(result)
+        }
+    }
+    fun close() {
+        voiceJob?.cancel(); player?.release(); responses.evictAll()
+        listOf(api,booster,merchant).forEach { it.close() }
+    }
+    fun login(password:String) = run("login") {
+        reset(api.write(API+"auth/password-login",body("bossShortId" to loginPhone.trim(),"password" to password)).str("accessToken"))
+    }
+    fun logout() = reset("")
+    fun resolve() = run("resolve") {
+        val code=inviteInput.trim()
+        val response=api.write(API+"clubs/resolve-invite",body("inviteCode" to code))
+        previewCode=code;invitePreviewName=response.str("clubName");invitePreviewMeta=""
+    }
+    fun join() = run("join") {
+        if (previewCode.isBlank() || inviteInput.trim()!=previewCode) return@run showToast("请先识别邀请码")
+        api.write(API+"my-clubs/join",body("inviteCode" to previewCode))
+        reset(null)
+    }
+    fun switchClub(id:String) = run("switch") {
+        api.write(API+"my-clubs/$id/preferences",body("activate" to true),"PATCH")
+        reset(null)
+    }
+    fun start(init:JsonElement) {
+        joinedClubs.replaceAllWith(init.rows("clubs").map { ClubOption(it.str("clubName"),it.str("clubId"),"","",it.str("nickname"),it.str("memberLevel")) })
+        refresh()
+        if(api.signedIn) run("socket") {
+            api.messages().collect { if(it.toString()==chatId) messages() else unreadMsg=true; inbox() }
+        }
+    }
+    fun refresh() {
+        read(STORE+"home") { h ->
+            val c=h.child("club")
+            company=c.str("company"); credit=c.str("creditCode")
+            clubProfile=ClubProfile(name=c.str("clubName"),intro=c.str("notice"),notice=c.str("notice"),score=c.str("rating"))
+            banners=h.rows("banners").map { LiveBanner(it.str("title"),it.str("imageUrl"),it.str("productId")) }
+            if (announcements.isEmpty()) announcements.replaceAllWith(h.rows("announcements").map(::announcement))
+            val cats=h.rows("categories").associate { it.str("categoryId") to it.str("name") }
+            fun products(rows:List<JsonObject>) {
+                val source=rows.map {
+                    ServiceItem(it.str("productId"),cats[it.str("categoryId")].orEmpty(),it.str("game"),
+                        it.str("title"),it.str("description"),it.num("priceCents"),image,
+                        salesLabel="已售 "+it.str("salesCount"),skuId=it.num("skuId"),hot=it.flag("hot"),
+                        platform=it.str("platform"),salesCount=it.num("salesCount").toInt(),imageUrl=it.str("imageUrl"))
+                }
+                categories=listOf("全部")+source.map { it.game }.distinct()
+                platforms=listOf("全部端")+source.map { it.platform }.distinct()
+                services.replaceAllWith(source)
+            }
+            if(services.isEmpty()) products(h.rows("products"))
+            run("catalog") {
+                val rows=mutableListOf<JsonObject>()
+                var page=1
+                do {
+                    val batch=api.get(STORE+"products?pageSize=100&page="+page++).rows("items")
+                    rows.addAll(batch)
+                } while(batch.size==100)
+                products(rows.distinctBy { it.str("productId") })
+            }
+        }
+        read(STORE+"players?pageSize=100") { data ->
+            talents.replaceAllWith(data.rows().map {
+                val group=it.str("groupName").ifBlank { it.str("title") }
+                TalentItem(it.str("playerId"),it.str("name"),image,
+                    when(it.str("status")){"IDLE"->"在线";"BUSY"->"忙碌";else->"离线"},group,false,
+                    it.str("game"),it.str("title"),it.str("specialty"),it.num("voiceSec").toInt(),"",
+                    it.num("priceCents"),it.str("rating"),it.str("positiveBps").takeIf(String::isNotEmpty)?.let { v->"${v.toLong()/100}%" }.orEmpty(),
+                    it.str("orderCount"),it.str("bio"),0,verified=!it.flag("displayOnly"),instantAccept=it.str("status")=="IDLE",
+                    badgeTier=group,specialty=it.str("specialty"),priceIncreaseRate=(it.num("designationBps")/100).toInt(),
+                    avatarUrl=it.str("avatarUrl"),coverImageUrl=it.str("coverUrl"),voiceUrl=it.str("voiceUrl"),serviceTypes=it.str("game"))
+            })
+        }
+        read(STORE+"announcements?pageSize=100") { data ->
+            announcements.replaceAllWith(data.rows().map(::announcement))
+        }
+        if(api.signedIn) {
+            profile(); favorites(); loadCart(); loadOrders(); inbox()
+            if(accountRole==AccountRole.TALENT) work()
+            if(accountRole==AccountRole.MERCHANT) reviews()
+        }
+    }
+    private fun announcement(j:JsonObject)=AnnouncementItem(j.str("announcementId"),j.str("category").ifBlank{"公告"},
+        j.str("title"),j.str("summary"),j.str("publishedAt").take(10),j.str("author"),j.str("readCount"),j.flag("pinned"),
+        coverUrl=j.str("coverUrl"),sections=j.str("body").lines().map { "" to it },
+        highlights=(j["highlights"] as? JsonArray)?.map{it.jsonPrimitive.content} ?: listOfNotNull(j.str("highlight").takeIf(String::isNotEmpty)),
+        ctaLabel=j.str("cta").ifBlank {null},ctaRoute=if(j.num("productId")>0) AppRoutes.P11 else null)
+    fun news(id:String)=read(STORE+"announcements/$id") {
+        val i=announcements.indexOfFirst { a->a.id==id }
+        if(i>=0)announcements[i]=announcement(it.jsonObject)
+        if(it.num("productId")>0) currentProductId=it.str("productId")
+    }
+    fun product(id:String) {
+        p11Addons.clear()
+        read(STORE+"products/$id") { j->
+            if (currentProductId==id) detail=Detail(id,
+                j.rows("skus").map { Sku(it.num("skuId"),it.str("name"),it.num("priceCents")) },
+                (listOf(j.str("imageUrl"))+j.rows("photos").map { it.str("imageUrl") }).distinct(),
+                j.rows("addons").map { Sku(it.num("addonId"),it.str("name"),it.num("priceCents")) })
+        }
+    }
+    fun rank() {
+        val boss=p24Tab=="老板榜"
+        val period=when(p24Period){"日榜"->"DAY";"周榜"->"WEEK";"月榜"->"MONTH";else->"ALL"}
+        val type=if(boss)"BOSS" else "PLAYER"
+        val metric=if(!boss && p24TalentSub=="好评")"RATING_POPULARITY" else "ORDERS_HEAT"
+        read(STORE+"rankings?type=$type&period=$period&subType=$metric") { data->
+            rankings=data.rows("items").map { Triple(it.str("name"),image,if(boss)"¥"+(it.num("score")).toYuan() else it.str("score")) }
+            myRank=data.child("me").str("positionNo")
+        }
+    }
+    fun profile() = read(API+"profile") { p ->
+        userProfile=UserProfile(nick=p.str("nickname"),shortId=p.str("bossShortId"),gender=p.str("gender"),
+            birthday=p.str("birthday"),city=p.str("city"),bio=p.str("signature"),hideWealth=p.flag("wealthStealth"),
+            avatarUrl=p.str("avatarUrl"),backgroundUrl=p.str("backgroundUrl"))
+        points=p.num("points").toInt(); level=p.num("level").toInt(); tiers=p.rows("tiers")
+        nextLevel=tiers.firstOrNull { it.num("level")>level }?.num("requiredExp")?.toInt() ?: points.coerceAtLeast(1)
+        showProfileGameCards=p.flag("showGames")
+        read(API+"game-cards") { rows->userGames.replaceAllWith(rows.rows().map {
+            GameCard(it.str("game"),it.str("nickname"),it.str("tier"),showProfileGameCards)
+        }) }
+    }
+    fun edit(p:UserProfile=userProfile,show:Boolean?=null,done:()->Unit={})=run("profile") {
+        api.write(API+"profile",body("nickname" to p.nick,"gender" to p.gender,"city" to p.city,"signature" to p.bio,
+            "birthday" to p.birthday.takeIf { it.isNotBlank() },"wealthStealth" to p.hideWealth,"showGames" to show),"PUT")
+        profile();done()
+    }
+    fun upload(uri:android.net.Uri,bg:Boolean,done:()->Unit)=run("upload") {
+        val file=withContext(Dispatchers.IO) {
+            val data=context.contentResolver.openInputStream(uri)!!.use { input->
+                val buffer=ByteArray(16384)
+                val out=java.io.ByteArrayOutputStream()
+                while(true) {
+                    val n=input.read(buffer)
+                    if(n<0)break
+                    if(out.size()+n>5242880)throw Rejected(41300)
+                    out.write(buffer,0,n)
+                }
+                out.toByteArray()
+            }
+            api.upload(data,context.contentResolver.getType(uri).orEmpty(),true)
+        }
+        api.write(API+"profile",body("nickname" to userProfile.nick,(if(bg)"backgroundId" else "avatarMediaId") to file.num("mediaId")),"PUT")
+        profile();done()
+    }
+    fun saveGame(name:String,area:String,tier:String)=run("game") {
+        api.write(API+"game-cards",body("game" to name,"nickname" to area,"tier" to tier),"PUT");profile()
+    }
+    fun favorites()=read(API+"favorites"){ data->likedTalents.replaceAllWith(data.rows().map { it.str("playerId") }) }
+    fun favorite(id:String)=run("favorite/$id") {
+        api.write(API+"favorites/$id",method=if(id in likedTalents)"DELETE" else "PUT");favorites()
+    }
+    fun toggleVoice(id:String) {
+        voiceJob?.cancel(); player?.release();player=null
+        if(playingVoiceId==id) {playingVoiceId=null;return}
+        val url=talents.find{it.id==id.substringAfterLast('-')}?.voiceUrl.orEmpty()
+        if(url.isBlank())return showToast("暂无语音")
+        playingVoiceId=id
+        voiceJob=scope.launch {
+            val f=java.io.File.createTempFile("voice",null,context.cacheDir)
+            try {
+                val data=api.media(url)
+                withContext(Dispatchers.IO){f.writeBytes(data)}
+                player=android.media.MediaPlayer().apply {
+                    setDataSource(f.path);setOnPreparedListener { it.start() }
+                    setOnCompletionListener { playingVoiceId=null;it.release();player=null }
+                    setOnErrorListener { mp,_,_-> playingVoiceId=null;mp.release();player=null;true }
+                    prepareAsync()
+                }
+            } catch (e:CancellationException){throw e}
+              catch (e:Exception){playingVoiceId=null;showToast("语音加载失败")}
+            finally { f.delete() }
+        }
+    }
+    fun loadCart()=read(API+"cart"){ data->
+        cart.replaceAllWith(data.rows().map {
+            CartItem(it.str("skuId"),it.str("productId"),it.str("title"),it.str("name"),it.num("priceCents"),
+                it.num("quantity").toInt(),cart.find{old->old.uid==it.str("skuId")}?.checked ?: false,image,it.str("imageUrl"))
+        })
+    }
+    fun putCart(id:String,n:Int)=run("cart/$id") {
+        if(n>0)api.write(API+"cart/$id",body("quantity" to n),"PUT") else api.write(API+"cart/$id",method="DELETE")
+        loadCart();showToast("购物车已更新")
+    }
+    fun clearCart()=run("clear") {
+        try { cart.toList().forEach{api.write(API+"cart/"+it.uid,method="DELETE")} } finally { loadCart() }
+    }
+    private val path get()=API+trade+"orders"
+    private fun item(c:CheckoutDraft,expected:Long?=null)=body("skuId" to c.skuId,"quantity" to c.qty,"urgent" to c.rush,
+        "expectedCents" to expected,"playerId" to c.playerId,"fromCart" to c.cart,
+        "addonIds" to if(demo)JsonArray(c.extras.map{JsonPrimitive(it)}) else null)
+    private var quoteJob:Job?=null
+    fun quote(c:CheckoutDraft) {
+        quoteJob?.cancel();priced=null;quoteCents=0
+        quoteJob=scope.launch {
+            try {
+                val price=api.write("$path/quote",item(c))
+                if(checkout==c) {
+                    quoteCents=price.num("payAmountCents"); priced=c;submission=UUID.randomUUID().toString()
+                }
+            } catch(e:CancellationException){throw e}
+              catch(e:Exception){showToast((e as? Rejected)?.message ?: "报价失败")}
+        }
+    }
+    fun create(done:()->Unit)=run("create") {
+        if(priced!=checkout || quoteCents<=0) return@run quote(checkout)
+        val result=api.write(path,item(checkout,quoteCents),key=submission)
+        lastOrderNo=result.str("orderId");lastPayAmount=quoteCents
+        priced=null;loadCart();loadOrders();done()
+    }
+    fun confirm(done:()->Unit)=run("confirm") {
+        if(!demo) {
+            api.write(API+"pay/prepay",body("orderId" to lastOrderNo.toLong()))
+            return@run showToast("请在微信完成支付后刷新订单")
+        }
+        val r=api.write("$path/$lastOrderNo/confirm")
+        if(r.str("channel")=="DEMO_SIMULATED" && r.str("status")=="WAIT_GRAB"){ loadOrders();done() }
+    }
+    fun loadOrders()=read(path){ data->
+        orders.replaceAllWith(data.rows().map { o->
+            val status=when(o.str("status")) {
+                "WAIT_PAY"->"待支付";"WAIT_GRAB","SERVING"->"进行中";"WAIT_ACCEPT"->"待验收";"COMPLETED"->"已完成"
+                "REFUNDED"->"已退款";"CANCELLED"->"已取消";else->o.str("status")
+            }
+            OrderItem(o.str("orderId"),o.str("title"),o.str("skuName"),talents.find { it.id==o.str("playerId") }?.name.orEmpty(),
+                "",o.num("amountCents"),status,if(demo)"模拟单" else status,o.flag("refundable"),image,
+                services.find{it.skuId==o.num("skuId")}?.imageUrl.orEmpty())
+        })
+    }
+    fun action(id:String,step:String)=run("order/$id") {
+        val order=api.get("$path/$id")
+        api.write("$path/$id/$step",if(step=="refunds")body("amountCents" to order.num("amountCents"),"reason" to "玩家申请原路退回") else body())
+        loadOrders();showToast("已提交")
+    }
+    fun work() {
+        read(BOOSTER+"me",booster) { boosterName=it.str("name");talentOnline=it.str("status")=="ON_DUTY";talentBalance=it.num("availableCents") }
+        read(BOOSTER+trade+"hall/orders",booster){ data->
+            hallOrders.replaceAllWith(data.rows().map {
+                HallOrder(it.str("orderId"),it.str("skuName"),it.flag("urgent"),it.num("playerId")>0,it.str("title"),it.num("amountCents"),0L)
+            })
+        }
+        read(BOOSTER+trade+"orders",booster){ data->
+            myTalentOrders.replaceAllWith(data.rows().map {
+                TalentOrder(it.str("orderId"),it.str("title"),0L,true,emptyList(),when(it.str("status")){
+                    "SERVING"->"履约中"; "WAIT_ACCEPT"->"已提验收";"COMPLETED"->"已完成";else->it.str("status")
+                })
+            })
+        }
+    }
+    fun duty(on:Boolean,staff:Boolean=false)=run("duty") {
+        val client=if(staff)merchant else booster
+        client.write(client.root+(if(staff)"staff/me/" else "")+"duty-status",body("status" to if(on)"ON_DUTY" else "OFF_DUTY"),"PUT")
+        if(staff)reviews() else work()
+    }
+    fun grab(id:String,done:()->Unit)=run("grab") {
+        booster.write(BOOSTER+trade+"hall/orders/$id/grab");currentW3Id=id;work();done()
+    }
+    fun progress(id:String,finish:Boolean)=run("progress") {
+        val step=if(finish)"complete" else "progress"
+        booster.write(BOOSTER+trade+"orders/$id/$step",body("detail" to if(finish)"已提交验收" else "服务中"))
+        work();showToast("已提交")
+    }
+    val csRanking=mutableStateListOf<Triple<String,ImageKey,String>>()
+    fun reviews() {
+        read(MERCHANT+"me",merchant) { staffDutyOnline=it.str("status")=="ON_DUTY"
+            val perms=(it.jsonObject["permissions"] as? JsonArray)?.map { p->p.jsonPrimitive.content }.orEmpty()
+            if("cs.rank" in perms) read(MERCHANT+"rankings/cs-performance",merchant) { rows->
+                csRanking.replaceAllWith(rows.rows().map { r->Triple(r.str("name"),image,(r.num("netCents")).toYuan()) })
+            }
+            if("rbac.manage" in perms)read(MERCHANT+"staff",merchant){ rows->
+                staffList.replaceAllWith(rows.rows().map{ r->StaffMember(r.str("staffId"),r.str("name"),r.str("status"),r.str("dutyStatus")=="ON_DUTY") })
+            }
+        }
+        read(MERCHANT+trade+"refunds",merchant){ data->
+            merchantRefunds.replaceAllWith(data.rows().filter { it.str("status") !in setOf("REJECTED","RETURNED") }.map {
+                RefundRequest(it.str("refundId"),it.str("title"),it.str("orderId"),it.num("amountCents"),it.str("reason"),it.str("status"))
+            })
+        }
+    }
+    fun review(r:RefundRequest,approve:Boolean)=run("review") {
+        val step=if(r.state in setOf("PENDING_FIRST","PENDING_CS"))"cs-review" else "approve-online"
+        merchant.write(MERCHANT+trade+"refunds/"+r.id+"/"+step,body("approve" to approve)); reviews()
+    }
+    fun lockBossId(bid:String,name:String)=run("lock") {
+        merchant.write(MERCHANT+"cs-locks",body("bossShortId" to bid))
+        showToast("已锁定 $name")
+    }
+    fun inbox()=read(API+"conversations"){ d->
+        recentChats.replaceAllWith(d.rows().map{ ConversationPreview(it.str("conversationId"),it.str("name"),image,it.str("preview"),it.str("lastAt"),online=false) })
+    }
+    fun messages() {
+        chatId=recentChats.find{it.name==chatTarget}?.id.orEmpty()
+        if(chatId.isBlank()){chatMessages.clear();return}
+        val id=chatId
+        read(API+"conversations/$id/messages"){ d->
+            if(id==chatId)chatMessages.replaceAllWith(d.rows().map { ChatMessage(it.flag("mine"),it.str("body")) })
+        }
+    }
+    fun send(text:String)=run("send") {
+        if(chatId.isBlank()) return@run showToast("当前无可用会话")
+        api.write(API+"conversations/$chatId/messages",body("body" to text,"clientMessageId" to UUID.randomUUID().toString()))
+        messages()
+    }
+    fun clearCache()=run("cache"){withContext(Dispatchers.IO){ClubApi.clearDisk()};cacheSizeMb=0.0}
+    fun unavailable() = showToast("该功能暂未开通")
+}

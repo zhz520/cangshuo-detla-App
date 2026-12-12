@@ -57,8 +57,11 @@ import cn.zhanxingge.club.core.designsystem.components.Client3DIcon
 import cn.zhanxingge.club.core.designsystem.components.Client3DIconType
 import cn.zhanxingge.club.core.designsystem.components.ConstellationTierSelector
 import cn.zhanxingge.club.core.designsystem.components.MotionSpecs
+import cn.zhanxingge.club.core.designsystem.components.NOBLE_TIERS
+import cn.zhanxingge.club.core.network.*
 import cn.zhanxingge.club.core.designsystem.components.NobleCrestEmblem
 import cn.zhanxingge.club.core.designsystem.components.NobleTierSpec
+import cn.zhanxingge.club.core.designsystem.components.UserAvatar
 import cn.zhanxingge.club.core.designsystem.components.pagerParallax
 import cn.zhanxingge.club.core.designsystem.components.parallaxHeader
 import cn.zhanxingge.club.core.designsystem.components.scrollReveal
@@ -66,26 +69,37 @@ import cn.zhanxingge.club.core.designsystem.components.tactileClickable
 import cn.zhanxingge.club.core.designsystem.theme.AppColors
 import cn.zhanxingge.club.core.designsystem.theme.IosRoundedShape
 import cn.zhanxingge.club.core.designsystem.theme.IosShapes
+import cn.zhanxingge.club.core.model.AppLiveStore
+import cn.zhanxingge.club.core.model.AppRoutes
+import cn.zhanxingge.club.core.model.ImageKey
+import cn.zhanxingge.club.core.model.ToastTone
 import kotlinx.coroutines.launch
-import cn.zhanxingge.club.core.designsystem.components.*
-import cn.zhanxingge.club.core.network.*
 
+/**
+ * P25-VIP 贵族等级与尊享权益中心：
+ * - 纯白无盒开放式排版（零卡片套娃、零选中线框！）
+ * - 顶部悬浮多切面晶钻主舞台（随滚动轻视差）+ 星轨四芒星节点选择器（参考第 2 张截图交互灵魂）
+ * - 6 大权益直接平铺于纯白页面，七阶图鉴选中以弹簧放大 + 柔光晕突出，底部附名人堂领奖台预览（参考第 4 张截图）
+ */
 @Composable
-fun Workspace.VipPrivilegesScreen() {
-    Load(API+"profile") { profile ->
-        val tiers = profile.membership()
-        if (tiers.isEmpty()) Note("本店暂未开放会员等级")
-        else TierGallery(tiers, profile.num("level").toInt(), profile.num("points"))
+fun VipPrivilegesScreen(
+    store: AppLiveStore,
+    onBack: () -> Unit,
+    onNavigate: (String) -> Unit
+) {
+    val currentLevel=store.level
+    val currentExp=store.points
+    val NOBLE_TIERS=store.tiers.mapNotNull { t->
+        cn.zhanxingge.club.core.designsystem.components.NOBLE_TIERS.getOrNull(t.num("level").toInt()-1)?.copy(
+            title=t.str("title"),englishTag=t.str("englishTag"),emblemName=t.str("emblemName"),requiredExp=t.num("requiredExp").toInt())
     }
-}
-
-@Composable
-private fun Workspace.TierGallery(tiers: List<NobleTierSpec>, currentLevel: Int, currentExp: Long) {
-    val onBack: () -> Unit = { back() }
-    val pagerState = rememberPagerState(initialPage = (currentLevel - 1).coerceIn(tiers.indices)) { tiers.size }
-    val activeTier = tiers[pagerState.currentPage]
+    if(NOBLE_TIERS.isEmpty())return
+    androidx.compose.runtime.LaunchedEffect(Unit){store.rank()}
+    val pagerState = rememberPagerState(initialPage = (currentLevel - 1).coerceIn(NOBLE_TIERS.indices)) { NOBLE_TIERS.size }
+    val activeTier = NOBLE_TIERS[pagerState.currentPage]
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
+    var claimedMonthly by remember { mutableStateOf(false) }
     val isDark = AppColors.darkMode
 
     val stageGlow by animateColorAsState(
@@ -141,7 +155,12 @@ private fun Workspace.TierGallery(tiers: List<NobleTierSpec>, currentLevel: Int,
                     color = AppColors.InkSecondary,
                     modifier = Modifier
                         .tactileClickable(shape = IosShapes.Pill) {
-                            show("各等级按本店成长值门槛解锁，当前成长值：$currentExp")
+                            store.showConfirm(
+                                title = "贵族成长值规则",
+                                description = "1. 店内消费每满 ¥1 累计 1 成长值；\n2. 每日签到 +20 成长值，优质带图评价 +30 成长值；\n3. 贵族身份永久保留历史最高阶，每月 1 日自动重置当月尊享礼券。",
+                                confirmText = "知道了",
+                                cancelText = null
+                            )
                         }
                         .padding(horizontal = 8.dp, vertical = 5.dp)
                 )
@@ -209,7 +228,7 @@ private fun Workspace.TierGallery(tiers: List<NobleTierSpec>, currentLevel: Int,
 
                 // 2. Constellation 4-Point Star Tier Selector (ZERO wireframe selection borders!)
                 ConstellationTierSelector(
-                    tiers = tiers,
+                    tiers = NOBLE_TIERS,
                     activeIndex = pagerState.targetPage,
                     onSelect = { idx -> scope.launch { pagerState.animateScrollToPage(idx) } }
                 )
@@ -221,10 +240,10 @@ private fun Workspace.TierGallery(tiers: List<NobleTierSpec>, currentLevel: Int,
                     pageSpacing = 16.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) { page ->
-                    val tier = tiers[page]
+                    val tier = NOBLE_TIERS[page]
                     val unlocked = currentLevel >= tier.level
                     val isCurrent = currentLevel == tier.level
-                    val nextTarget = tiers.getOrNull(page + 1)?.requiredExp ?: tier.requiredExp
+                    val nextTarget = NOBLE_TIERS.getOrNull(page + 1)?.requiredExp ?: tier.requiredExp
                     val ratio = when {
                         tier.level < currentLevel -> 1f
                         tier.level == currentLevel -> (currentExp.toFloat() / nextTarget.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
@@ -257,7 +276,7 @@ private fun Workspace.TierGallery(tiers: List<NobleTierSpec>, currentLevel: Int,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Lv.${activeTier.level} ${activeTier.title} · 专属权益",
+                            text = "Lv.${activeTier.level} ${activeTier.title} · 6 大尊享权益",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = AppColors.InkPrimary
@@ -343,7 +362,7 @@ private fun Workspace.TierGallery(tiers: List<NobleTierSpec>, currentLevel: Int,
                             modifier = Modifier.padding(top = 3.dp)
                         )
                     }
-                    tiers.chunked(4).forEachIndexed { rIdx, rowTiers ->
+                    NOBLE_TIERS.chunked(4).forEachIndexed { rIdx, rowTiers ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -417,23 +436,136 @@ private fun Workspace.TierGallery(tiers: List<NobleTierSpec>, currentLevel: Int,
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("本店老板榜", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.InkPrimary)
+                        Text("贵族名人堂 · 实时榜", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.InkPrimary)
                         Text(
                             text = "完整榜单 ›",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             color = AppColors.InkMuted,
                             modifier = Modifier.tactileClickable(shape = IosShapes.Pill) {
-                                open("board","排行榜",body("boss" to true))
+                                onNavigate(AppRoutes.P24)
                             }.padding(horizontal = 4.dp, vertical = 2.dp)
                         )
                     }
-                    Load(STORE+"rankings?type=BOSS") { board ->
-                        Rows(board.rows("items").take(3)) { row ->
-                            SettingRowItem("NO. " + row.str("positionNo") + "    " + row.str("name"),
-                                trailingText = row.num("score").yuan(), showChevron = false)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        val podium = listOf(1,0,2).mapNotNull { i->store.rankings.getOrNull(i)?.let {
+                            Triple(i+1,it.first,Triple(it.second,"NO."+(i+1),it.third))
+                        } }
+                        podium.forEach { (rank, name, meta) ->
+                            val isFirst = rank == 1
+                            val pedH = when (rank) { 1 -> 54.dp; 2 -> 42.dp; else -> 34.dp }
+                            val pedBrush = when (rank) {
+                                1 -> Brush.verticalGradient(listOf(Color(0xFFF9EBC8), Color(0x00F9EBC8)))
+                                2 -> Brush.verticalGradient(listOf(Color(0xFFE6EEF9), Color(0x00E6EEF9)))
+                                else -> Brush.verticalGradient(listOf(Color(0xFFF4E4D8), Color(0x00F4E4D8)))
+                            }
+                            val ribbonBrush = when (rank) {
+                                1 -> Brush.horizontalGradient(listOf(Color(0xFF7DD3FC), Color(0xFFE879F9)))
+                                2 -> Brush.horizontalGradient(listOf(Color(0xFF93C5FD), Color(0xFF818CF8)))
+                                else -> Brush.horizontalGradient(listOf(Color(0xFFF6C85F), Color(0xFFEA8C4C)))
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                if (isFirst) {
+                                    NobleCrestEmblem(level = 7, size = 22.dp, animated = false)
+                                    Spacer(Modifier.height(2.dp))
+                                }
+                                UserAvatar(avatar = meta.first, size = if (isFirst) 58.dp else 46.dp)
+                                Spacer(Modifier.height(5.dp))
+                                Text(name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, maxLines = 1)
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = 3.dp)
+                                        .clip(IosShapes.Pill)
+                                        .background(ribbonBrush)
+                                        .padding(horizontal = 7.dp, vertical = 1.5.dp)
+                                ) {
+                                    Text(
+                                        text = meta.second,
+                                        style = TextStyle(
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = Color.White,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                        )
+                                    )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(pedH)
+                                        .clip(IosRoundedShape(topStart = 10.dp, topEnd = 10.dp))
+                                        .background(pedBrush),
+                                    contentAlignment = Alignment.TopCenter
+                                ) {
+                                    Text(
+                                        text = "${meta.third} 积分",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AppColors.InkSecondary,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(top = 8.dp)
+                                    )
+                                }
+                            }
                         }
                     }
+                }
+            }
+
+            // Pure White Bottom Action Dock
+            HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(AppColors.BgCanvas)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .background(AppColors.BgInput, IosShapes.Pill)
+                        .tactileClickable(shape = IosShapes.Pill) {
+                            if (currentLevel < activeTier.level) {
+                                store.showToast("升级至 Lv.${activeTier.level} ${activeTier.title} 后解锁领取", ToastTone.INFO)
+                            } else if (claimedMonthly) {
+                                store.showToast("本月 ${activeTier.monthlyCoupon} 贵族礼券已领取", ToastTone.INFO)
+                            } else {
+                                claimedMonthly = true
+                                store.showToast("已领取本月 ${activeTier.monthlyCoupon} 贵族无门槛礼券", ToastTone.SUCCESS)
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (claimedMonthly && currentLevel >= activeTier.level) "本月礼券已领" else "领 ${activeTier.monthlyCoupon} 月度礼券",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppColors.InkPrimary
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1.1f)
+                        .height(44.dp)
+                        .background(
+                            Brush.horizontalGradient(listOf(Color(0xFF1F2430), Color(0xFF11141C))),
+                            IosShapes.Pill
+                        )
+                        .tactileClickable(shape = IosShapes.Pill, showHighlight = false) { onNavigate(AppRoutes.T2) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("去下单加速升级 ›", fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFFEAB6))
                 }
             }
         }
@@ -445,8 +577,8 @@ private fun OpenTierSummaryBlock(
     tier: NobleTierSpec,
     isCurrent: Boolean,
     unlocked: Boolean,
-    currentExp: Long,
-    nextTargetExp: Long,
+    currentExp: Int,
+    nextTargetExp: Int,
     progress: Float,
     modifier: Modifier = Modifier
 ) {
@@ -461,7 +593,7 @@ private fun OpenTierSummaryBlock(
         ) {
             Text(
                 text = when {
-                    tier.level == 7 && unlocked -> "已达本店最高等级"
+                    tier.level == 7 && unlocked -> "已加冕全服至高帝皇"
                     isCurrent -> "当前成长值 $currentExp / $nextTargetExp"
                     unlocked -> "已达成 Lv.${tier.level} 成长值门槛"
                     else -> "距离解锁还差 ${(tier.requiredExp - currentExp).coerceAtLeast(0)} 成长值"
@@ -499,9 +631,9 @@ private fun OpenTierSummaryBlock(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            VipOpenStatCol(tier.requiredExp.toString(), "成长值门槛")
+            VipOpenStatCol(tier.discountLabel, "尊享下单折扣")
             Box(modifier = Modifier.width(0.6.dp).height(24.dp).background(AppColors.DividerSubtle))
-            VipOpenStatCol("Lv." + tier.level, "贵族等级")
+            VipOpenStatCol(tier.monthlyCoupon, "月度无门槛券")
             Box(modifier = Modifier.width(0.6.dp).height(24.dp).background(AppColors.DividerSubtle))
             VipOpenStatCol(tier.emblemName, "专属立体晶钻")
         }

@@ -18,18 +18,21 @@ class MemberController {
     MemberController(Db db,Session s,Writes writes){this.db=db;this.s=s;this.writes=writes;}
 
     record Quantity(@Min(1) @Max(99) int quantity) {}
-    record Profile(@NotBlank @Size(max=64) String nickname,Boolean wealthStealth,@Positive Long avatarMediaId) {}
+    record Profile(@NotBlank @Size(max=64) String nickname,Boolean wealthStealth,@Positive Long avatarMediaId,
+                   @Positive Long backgroundId,@Size(max=12) String gender,@PastOrPresent java.time.LocalDate birthday,
+                   @Size(max=64) String city,@Size(max=256) String signature,Boolean showGames) {}
     record Game(@NotBlank @Size(max=64) String game,@NotBlank @Size(max=64) String nickname,
                 @NotBlank @Size(max=32) String tier) {}
 
     @GetMapping("/cart")
     Api<?> cart() {
         return ok(db.list("""
-            SELECT i.sku_id skuId,i.quantity,p.title,sk.name,sk.price_cents priceCents,
-             CONCAT('/api/v1/club/media/',p.club_id,'/',p.cover_media_id) imageUrl,
+            SELECT p.product_id productId,i.sku_id skuId,i.quantity,p.title,sk.name,sk.price_cents priceCents,
+             f.media_url imageUrl,
              (sk.on_sale AND p.on_sale AND c.active AND a.approved_at<=UTC_TIMESTAMP(3) AND a.revoked_at IS NULL) available
             FROM cart_item i JOIN product_sku sk USING(club_id,sku_id) JOIN product p USING(club_id,product_id)
             JOIN product_category c USING(club_id,category_id)
+            JOIN media_file f ON f.club_id=p.club_id AND f.media_id=p.cover_media_id
             LEFT JOIN sku_admission a ON a.club_id=i.club_id AND a.sku_id=i.sku_id AND a.client_type=?
             WHERE i.club_id=? AND i.user_id=? ORDER BY i.sku_id
             """,s.client(),s.club(),s.user()));
@@ -85,8 +88,11 @@ class MemberController {
         var profile=db.one("""
             SELECT u.boss_short_id bossShortId,COALESCE(b.club_nickname,u.boss_short_id) nickname,u.age_status ageStatus,
              l.level_no level,COALESCE(b.pretty_id,0) prettyId,l.level_name memberLevel,COALESCE(b.glory_points,0) points,COALESCE(b.switch_wealth_stealth,0) wealthStealth,
-             CONCAT('/api/v1/club/media/',b.club_id,'/',b.avatar_media_id) avatarUrl
+             b.gender,b.birthday,b.city,b.signature,COALESCE(b.show_games,1) showGames,
+             a.media_url avatarUrl,g.media_url backgroundUrl
             FROM usr_account u LEFT JOIN club_member_binding b ON b.user_id=u.user_id AND b.club_id=?
+            LEFT JOIN media_file a ON a.club_id=b.club_id AND a.media_id=b.avatar_media_id AND a.scope='STORE'
+            LEFT JOIN media_file g ON g.club_id=b.club_id AND g.media_id=b.background_id AND g.scope='STORE'
             JOIN club_membership_level l ON l.club_id=? AND l.level_no=COALESCE(b.wealth_level,0)
             WHERE u.user_id=?
             """,s.club(),s.club(),s.user());
@@ -99,15 +105,20 @@ class MemberController {
     @PutMapping("/profile") @Access(value=MEMBER,write=true)
     Api<?> profile(@Valid @RequestBody Profile body) {
         return writes.run(body,()->{
-            if(body.avatarMediaId()!=null) db.one("""
+            for(Long image:new Long[]{body.avatarMediaId(),body.backgroundId()}) if(image!=null) db.one("""
                 SELECT 1 FROM media_file WHERE club_id=? AND media_id=? AND scope='STORE' AND owner_user_id=? AND mime_type LIKE 'image/%'
-                """,s.club(),body.avatarMediaId(),s.user());
+                """,s.club(),image,s.user());
             db.update("""
                 INSERT INTO club_member_binding(club_id,user_id,source_invite_code,club_nickname,switch_wealth_stealth,avatar_media_id)
                 VALUES(?,?,'',?,COALESCE(?,0),?) ON DUPLICATE KEY UPDATE club_nickname=?,
                 switch_wealth_stealth=COALESCE(?,switch_wealth_stealth),avatar_media_id=COALESCE(?,avatar_media_id)
                 """,s.club(),s.user(),body.nickname(),body.wealthStealth(),body.avatarMediaId(),
                 body.nickname(),body.wealthStealth(),body.avatarMediaId());
+            db.update("""
+                UPDATE club_member_binding SET gender=COALESCE(?,gender),birthday=COALESCE(?,birthday),
+                city=COALESCE(?,city),signature=COALESCE(?,signature),show_games=COALESCE(?,show_games),
+                background_id=COALESCE(?,background_id) WHERE club_id=? AND user_id=?
+                """,body.gender(),body.birthday(),body.city(),body.signature(),body.showGames(),body.backgroundId(),s.club(),s.user());
             return body;
         });
     }
@@ -131,6 +142,13 @@ class MemberController {
     }
     @GetMapping("/favorites")
     Api<?> favorites() {
+        if(s.club()==1 && db.find("SELECT 1 FROM demo_talent WHERE club_id=? LIMIT 1",s.club())!=null)
+            return ok(db.list("""
+                SELECT p.player_id playerId,p.name,p.game,m.media_url avatarUrl
+                FROM demo_favorite f JOIN demo_talent p USING(club_id,player_id)
+                LEFT JOIN media_file m ON m.club_id=p.club_id AND m.media_id=p.avatar_id AND m.scope='STORE'
+                WHERE f.club_id=? AND f.user_id=?
+                """,s.club(),s.user()));
         return ok(db.list("""
             SELECT p.player_profile_id playerId,p.stage_nickname name,p.game,
              CONCAT('/api/v1/club/media/',p.club_id,'/',p.avatar_media_id) avatarUrl
@@ -143,6 +161,10 @@ class MemberController {
     @PutMapping("/favorites/{id}") @Access(value=MEMBER,write=true)
     Api<?> favorite(@PathVariable long id) {
         return writes.run(id,()->{
+            if(demoCard(id)) {
+                db.update("INSERT INTO demo_favorite VALUES(?,?,?) ON DUPLICATE KEY UPDATE player_id=player_id",s.club(),s.user(),id);
+                return Map.of("playerId",id);
+            }
             db.one("SELECT 1 FROM club_player_profile WHERE club_id=? AND player_profile_id=? AND audit_status='APPROVED'",s.club(),id);
             db.update("""
                 INSERT INTO player_favorite(club_id,user_id,player_profile_id) VALUES(?,?,?)
@@ -151,9 +173,12 @@ class MemberController {
             return Map.of("playerId",id);
         });
     }
+    private boolean demoCard(long id) {
+        return s.club()==1 && db.find("SELECT 1 FROM demo_talent WHERE club_id=? AND player_id=?",s.club(),id)!=null;
+    }
     @DeleteMapping("/favorites/{id}") @Access(value=MEMBER,write=true)
     Api<?> unfavorite(@PathVariable long id){
-        return writes.run(id,()->db.update("DELETE FROM player_favorite WHERE club_id=? AND user_id=? AND player_profile_id=?",
+        return writes.run(id,()->db.update(demoCard(id)?"DELETE FROM demo_favorite WHERE club_id=? AND user_id=? AND player_id=?":"DELETE FROM player_favorite WHERE club_id=? AND user_id=? AND player_profile_id=?",
             s.club(),s.user(),id));
     }
 }

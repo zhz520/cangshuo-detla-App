@@ -6,22 +6,8 @@ import org.apache.ibatis.annotations.*;
 // club_id 由 TenantLineInnerInterceptor 注入；全局身份和忙碌行只返回可展示字段。
 @Mapper
 interface StoreMapper {
-    @Select("SELECT club_id clubId,club_name clubName,notice_text notice,rating_score rating,is_official_demo official FROM club_tenant WHERE club_status='ACTIVE'")
+    @Select("SELECT club_id clubId,club_name clubName,company_name company,license_type licenseType,unified_credit_code creditCode,notice_text notice,rating_score rating,is_official_demo official FROM club_tenant WHERE club_status='ACTIVE'")
     Map<String,Object> shop();
-
-    @Select("""
-        SELECT announcement_id announcementId,title,summary,highlight,pinned,published_at publishedAt
-        FROM club_announcement WHERE published_at<=UTC_TIMESTAMP(3) AND (withdrawn_at IS NULL OR withdrawn_at>UTC_TIMESTAMP(3))
-        ORDER BY pinned DESC,published_at DESC,announcement_id DESC LIMIT #{size} OFFSET #{offset}
-        """)
-    List<Map<String,Object>> news(int size,int offset);
-
-    @Select("""
-        SELECT announcement_id announcementId,title,summary,highlight,body,pinned,published_at publishedAt
-        FROM club_announcement WHERE announcement_id=#{id} AND published_at<=UTC_TIMESTAMP(3)
-        AND (withdrawn_at IS NULL OR withdrawn_at>UTC_TIMESTAMP(3))
-        """)
-    Map<String,Object> announcement(long id);
 
     @Select("""
         SELECT p.player_profile_id playerId,p.stage_nickname name,p.game,p.price_cents priceCents,
@@ -47,6 +33,6 @@ interface StoreMapper {
         """)
     List<Map<String,Object>> reviews(long id);
 
-    @Select("SELECT mime_type mime,content,scope,owner_user_id owner FROM media_file WHERE club_id=#{club} AND media_id=#{id}")
+    @Select("SELECT mime_type mime,COALESCE(sha256,SHA2(content,256)) digest,public_path path,scope,owner_user_id owner FROM media_file WHERE club_id=#{club} AND media_id=#{id}")
     Map<String,Object> media(long club,long id);
 }

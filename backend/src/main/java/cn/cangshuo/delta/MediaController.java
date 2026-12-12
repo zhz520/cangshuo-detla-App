@@ -1,6 +1,9 @@
 package cn.cangshuo.delta;
 
 import java.io.*;
+import java.nio.file.*;
+import jakarta.servlet.http.*;
+import org.springframework.jdbc.core.JdbcTemplate;
 import java.util.*;
 import java.security.MessageDigest;
 import javax.imageio.*;
@@ -14,10 +17,15 @@ import static cn.cangshuo.delta.Access.Scope.*;
 @RestController
 class MediaController {
     private final Db db;
+    private final JdbcTemplate jdbc;
+    @org.springframework.beans.factory.annotation.Value("${MEDIA_PUBLIC_DIR:}")
+    private String directory;
+    static final String PUBLIC="https://club.idcgov.cn/media/public/";
     private final Session s;
     private final StoreMapper mapper;
     private final Writes writes;
-    MediaController(Db db,Session s,StoreMapper mapper,Writes writes) {
+    MediaController(Db db,Session s,StoreMapper mapper,Writes writes,JdbcTemplate jdbc) {
+        this.jdbc=jdbc;
         this.db=db; this.s=s; this.mapper=mapper; this.writes=writes;
     }
 
@@ -70,13 +78,30 @@ class MediaController {
         byte[] hash=MessageDigest.getInstance("SHA-256").digest(asset.bytes());
         return writes.run(List.of(scope,hash),()->{
             long id=Db.id();
-            db.update("INSERT INTO media_file(club_id,media_id,owner_user_id,scope,mime_type,content) VALUES(?,?,?,?,?,?)",
-                s.club(),id,s.user(),scope,asset.mime(),asset.bytes());
-            return Map.of("mediaId",id,"url","/api/v1/club/media/"+s.club()+"/"+id,"mime",asset.mime());
+            String digest=HexFormat.of().formatHex(hash);
+            String path=null;
+            if(scope.equals("STORE") && s.club()==1 && !directory.isBlank() &&
+                db.find("SELECT 1 FROM club_tenant WHERE club_id=? AND is_official_demo=1",s.club())!=null) {
+                path=digest+switch(asset.mime()) { case "image/png" -> ".png"; case "image/jpeg" -> ".jpg"; default -> ".wav"; };
+                Path dir=Path.of(directory);
+                try {
+                    Path temp=Files.createTempFile(dir,".upload-",".part");
+                    try {
+                        Files.write(temp,asset.bytes());
+                        Files.setPosixFilePermissions(temp,java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+                        Files.move(temp,dir.resolve(path),StandardCopyOption.ATOMIC_MOVE);
+                    } finally { Files.deleteIfExists(temp); }
+                } catch(IOException e) { throw fail(50300); }
+            }
+            db.update("""
+                INSERT INTO media_file(club_id,media_id,owner_user_id,scope,mime_type,content,public_path,sha256,bytes_count)
+                VALUES(?,?,?,?,?,?,?,?,?)
+                """,s.club(),id,s.user(),scope,asset.mime(),path==null?asset.bytes():null,path,digest,asset.bytes().length);
+            return Map.of("mediaId",id,"url",path==null?"/api/v1/club/media/"+s.club()+"/"+id:PUBLIC+path,"mime",asset.mime());
         });
     }
     @GetMapping("/api/v1/club/media/{club}/{id}") @Access(STORE)
-    ResponseEntity<byte[]> get(@PathVariable long club,@PathVariable long id) {
+    void get(@PathVariable long club,@PathVariable long id,HttpServletRequest req,HttpServletResponse res) throws IOException {
         require(s.club()==club,40400);
         var asset=mapper.media(club,id);
         require(asset!=null,40400);
@@ -88,7 +113,20 @@ class MediaController {
                 """,club,id,s.viewer())!=null;
         }
         require(allowed,40400);
-        return ResponseEntity.ok().header("X-Content-Type-Options","nosniff")
-            .contentType(MediaType.parseMediaType(asset.get("mime").toString())).body((byte[])asset.get("content"));
+        res.setHeader("X-Content-Type-Options","nosniff");
+        if(asset.get("path")!=null) { res.sendRedirect(PUBLIC+asset.get("path")); return; }
+        String tag="\""+asset.get("digest")+"\"";
+        res.setHeader("ETag",tag);
+        res.setHeader("Cache-Control","private, no-cache, must-revalidate");
+        res.setHeader("Vary","Authorization, X-Club-Id");
+        if(Arrays.stream(Objects.toString(req.getHeader("If-None-Match"),"").split(","))
+            .map(String::trim).anyMatch(v->v.equals(tag)||v.equals("W/"+tag)||v.equals("*"))) {
+            res.setStatus(304); return;
+        }
+        res.setContentType(asset.get("mime").toString());
+        jdbc.query("SELECT content FROM media_file WHERE club_id=? AND media_id=?",rs->{
+            try(var in=rs.getBinaryStream(1)){in.transferTo(res.getOutputStream());}
+            catch(IOException ex){throw new UncheckedIOException(ex);}
+        },club,id);
     }
 }

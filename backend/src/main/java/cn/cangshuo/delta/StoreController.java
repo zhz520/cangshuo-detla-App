@@ -10,34 +10,43 @@ import static cn.cangshuo.delta.Access.Scope.*;
 @RequestMapping("/api/v1/club")
 class StoreController {
     private final StoreMapper mapper;
+    private final com.fasterxml.jackson.databind.ObjectMapper json=new com.fasterxml.jackson.databind.ObjectMapper();
+    private List<String> strings(Object data) {
+        if(data==null) return List.of();
+        try { return Arrays.asList(json.readValue(data.toString(),String[].class)); }
+        catch(Exception ex){throw fail(50000);}
+    }
     private final Db db;
     private final Session s;
     StoreController(StoreMapper mapper,Db db,Session s) { this.mapper=mapper; this.db=db; this.s=s; }
 
-    static final String ADMITTED="""
+    static final String SOURCE="""
         FROM product p JOIN product_category c USING(club_id,category_id)
         JOIN product_sku sk USING(club_id,product_id) JOIN sku_admission a USING(club_id,sku_id)
+        """;
+    static final String FILTER="""
         WHERE p.club_id=? AND a.client_type=? AND a.approved_at<=UTC_TIMESTAMP(3) AND a.revoked_at IS NULL
         AND p.on_sale=1 AND sk.on_sale=1 AND c.active=1
         """;
 
+    static final String ADMITTED=SOURCE+FILTER;
     static int offset(int page,int pageSize) {
         require(page>0 && page<=10000 && pageSize>0 && pageSize<=100,40000);
         return (page-1)*pageSize;
     }
     @GetMapping("/categories")
     Api<?> categories() {
-        return ok(db.list("SELECT DISTINCT c.category_id categoryId,c.name,c.sort_order sortOrder "+ADMITTED+
+        return ok(db.list("SELECT DISTINCT c.category_id categoryId,c.parent_id parentId,c.name,c.sort_order sortOrder "+ADMITTED+
             " ORDER BY sortOrder,categoryId",s.club(),s.client()));
     }
     @GetMapping("/banners")
     Api<?> banners() {
         return ok(db.list("""
             SELECT b.banner_id bannerId,b.title,b.product_id productId,
-              CONCAT('/api/v1/club/media/',b.club_id,'/',b.media_id) imageUrl
-            FROM club_banner b WHERE b.club_id=? AND b.starts_at<=UTC_TIMESTAMP(3)
-              AND (b.ends_at IS NULL OR b.ends_at>UTC_TIMESTAMP(3)) AND EXISTS(SELECT 1
-            """+ADMITTED+" AND p.product_id=b.product_id) ORDER BY b.sort_order,b.banner_id",s.club(),s.club(),s.client()));
+              f.media_url imageUrl
+            FROM club_banner b JOIN media_file f USING(club_id,media_id) WHERE b.club_id=? AND b.starts_at<=UTC_TIMESTAMP(3)
+              AND (b.ends_at IS NULL OR b.ends_at>UTC_TIMESTAMP(3)) AND (b.product_id IS NULL OR EXISTS(SELECT 1
+            """+ADMITTED+" AND p.product_id=b.product_id)) ORDER BY b.sort_order,b.banner_id",s.club(),s.club(),s.client()));
     }
 
     enum Sort {
@@ -46,36 +55,46 @@ class StoreController {
         Sort(String sql) { this.sql=sql; }
     }
     private List<Map<String,Object>> catalog(Long id,Long category,String game,String platform,String keyword,
-                                              Sort sort,int size,int start) {
-        require(keyword.length()<=100,40000);
+                                              Sort sort,int size,int start,long min,long max) {
+        require(min>=0 && min<=max && keyword.length()<=100,40000);
         return db.list("""
             SELECT p.product_id productId,p.category_id categoryId,p.title,p.is_hot hot,p.description,p.game,p.platform,
-              CONCAT('/api/v1/club/media/',p.club_id,'/',p.cover_media_id) imageUrl,
-              MIN(sk.price_cents) priceCents,
-              (SELECT COUNT(*) FROM trd_order o WHERE o.club_id=p.club_id AND o.product_id=p.product_id
-               AND o.paid_at IS NOT NULL AND o.pay_amount_cents>o.refunded_online_cents) salesCount
-            """+ADMITTED+"""
-            AND (? IS NULL OR p.product_id=?) AND (? IS NULL OR p.category_id=?)
+              MAX(f.media_url) imageUrl,MIN(sk.price_cents) priceCents,MIN(sk.sku_id) skuId,
+              p.display_sales+COALESCE(MAX(s.sales),0) salesCount
+            """+SOURCE+"""
+            JOIN media_file f ON f.club_id=p.club_id AND f.media_id=p.cover_media_id
+            LEFT JOIN (SELECT product_id,club_id,COUNT(*) sales FROM trd_order WHERE club_id=?
+                AND paid_at IS NOT NULL AND pay_amount_cents>refunded_online_cents GROUP BY club_id,product_id) s
+                ON s.club_id=p.club_id AND s.product_id=p.product_id
+            """+FILTER+"""
+
+            AND (? IS NULL OR p.product_id=?) AND (? IS NULL OR p.category_id=? OR c.parent_id=?)
             AND (? IS NULL OR p.game=?) AND (? IS NULL OR p.platform=?)
             AND LOCATE(?,CONCAT_WS(' ',p.title,p.description,p.game))>0
-            GROUP BY p.club_id,p.product_id ORDER BY
-            """+sort.sql+",p.product_id LIMIT ? OFFSET ?",s.club(),s.client(),id,id,category,category,
-            game,game,platform,platform,keyword,size,start);
+            GROUP BY p.club_id,p.product_id HAVING priceCents BETWEEN ? AND ? ORDER BY
+            """+sort.sql+",p.product_id LIMIT ? OFFSET ?",s.club(),s.club(),s.client(),id,id,category,category,category,
+            game,game,platform,platform,keyword,min,max,size,start);
     }
     @GetMapping("/products")
     Api<?> products(@RequestParam(required=false) Long categoryId,@RequestParam(required=false) String game,
+        @RequestParam(defaultValue="0") long minCents,@RequestParam(defaultValue="9223372036854775807") long maxCents,
         @RequestParam(required=false) String platform,@RequestParam(defaultValue="") String keyword,
         @RequestParam(defaultValue="RECOMMEND") Sort sort,@RequestParam(defaultValue="1") int page,
         @RequestParam(defaultValue="20") int pageSize) {
         return ok(Map.of("page",page,"pageSize",pageSize,"items",catalog(null,categoryId,game,platform,keyword,
-            sort,pageSize,offset(page,pageSize))));
+            sort,pageSize,offset(page,pageSize),minCents,maxCents)));
     }
     @GetMapping("/products/{id}")
     Api<?> detail(@PathVariable long id) {
-        var result=catalog(id,null,null,null,"",Sort.RECOMMEND,1,0);
+        var result=catalog(id,null,null,null,"",Sort.RECOMMEND,1,0,0,Long.MAX_VALUE);
         require(!result.isEmpty(),40400);
         var item=result.getFirst();
         item.put("skus",prices(id));
+        item.put("addons",db.list("SELECT addon_id addonId,name,price_cents priceCents FROM product_addon WHERE club_id=? AND product_id=? AND active=1",s.club(),id));
+        item.put("photos",db.list("""
+            SELECT f.media_url imageUrl FROM product_photo p JOIN media_file f USING(club_id,media_id)
+            WHERE p.club_id=? AND p.product_id=? AND f.scope='STORE' ORDER BY p.sort_order
+            """,s.club(),id));
         return ok(item);
     }
     private Object prices(Long id) {
@@ -85,34 +104,69 @@ class StoreController {
             s.club(),s.client(),id,id);
     }
     @GetMapping("/price-sheet") Api<?> sheet(){ return ok(prices(null)); }
+    private List<Map<String,Object>> news(Long id,String category,int size,int start) {
+        var rows=db.list("""
+            SELECT a.announcement_id announcementId,a.title,a.summary,a.highlight,a.highlights,a.pinned,
+              a.published_at publishedAt,a.category,a.author,a.read_count readCount,f.media_url coverUrl,
+              a.cta,a.cta_product_id productId,IF(? IS NULL,NULL,a.body) body
+            FROM club_announcement a LEFT JOIN media_file f ON f.club_id=a.club_id AND f.media_id=a.cover_id AND f.scope='STORE'
+            WHERE a.club_id=? AND a.published_at<=UTC_TIMESTAMP(3) AND (a.withdrawn_at IS NULL OR a.withdrawn_at>UTC_TIMESTAMP(3))
+            AND (? IS NULL OR announcement_id=?) AND (? IS NULL OR category=?)
+            ORDER BY pinned DESC,published_at DESC,announcement_id DESC LIMIT ? OFFSET ?
+            """,id,s.club(),id,id,category,category,size,start);
+        for(var row:rows) row.put("highlights",strings(row.get("highlights")));
+        return rows;
+    }
     @GetMapping("/announcements")
-    Api<?> news(@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize) {
-        return ok(mapper.news(pageSize,offset(page,pageSize)));
+    Api<?> news(@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize,
+                @RequestParam(required=false) String category) {
+        return ok(news(null,category,pageSize,offset(page,pageSize)));
     }
     @GetMapping("/announcements/{id}")
     Api<?> announcement(@PathVariable long id) {
-        var result=mapper.announcement(id);
-        require(result!=null,40400);
+        var rows=news(id,null,1,0);
+        require(!rows.isEmpty(),40400);
+        var result=rows.getFirst();
+        db.update("UPDATE club_announcement SET read_count=read_count+1 WHERE club_id=? AND announcement_id=?",s.club(),id);
         result.put("paragraphs",result.get("body").toString().lines().filter(line->!line.isBlank()).toList());
         return ok(result);
     }
+    private List<Map<String,Object>> roster(Long id,String game,String keyword,String status,String group,int size,int start) {
+        if(s.club()!=1 || db.find("SELECT 1 FROM demo_talent JOIN club_tenant USING(club_id) WHERE club_id=? AND is_official_demo=1 LIMIT 1",s.club())==null)
+            return mapper.players(id,game,keyword,status,size,start);
+        var rows=db.list("""
+            SELECT t.player_id playerId,t.name,t.game,t.group_name groupName,t.title,t.bio,t.specialty,t.rating,
+                t.order_count orderCount,t.designation_bps designationBps,t.positive_bps positiveBps,
+                a.media_url avatarUrl,c.media_url coverUrl,v.media_url voiceUrl,t.voice_sec voiceSec,t.album,
+                IF(t.available,'IDLE','OFF_DUTY') status,TRUE displayOnly
+            FROM demo_talent t LEFT JOIN media_file a ON a.club_id=t.club_id AND a.media_id=t.avatar_id AND a.scope='STORE'
+            LEFT JOIN media_file c ON c.club_id=t.club_id AND c.media_id=t.cover_id AND c.scope='STORE'
+            LEFT JOIN media_file v ON v.club_id=t.club_id AND v.media_id=t.voice_id AND v.scope='STORE'
+            WHERE t.club_id=? AND (? IS NULL OR t.player_id=?) AND (? IS NULL OR t.game=?)
+                AND (? IS NULL OR t.group_name=?) AND LOCATE(?,CONCAT_WS(' ',t.name,t.specialty,t.game))>0
+            HAVING (? IS NULL OR status=?) ORDER BY t.order_count DESC,t.player_id LIMIT ? OFFSET ?
+            """,s.club(),id,id,game,game,group,group,keyword,status,status,size,start);
+        rows.forEach(r->r.put("album",strings(r.get("album"))));
+        return rows;
+    }
     @GetMapping("/players")
     Api<?> players(@RequestParam(required=false) String game,@RequestParam(defaultValue="") String keyword,
-       @RequestParam(required=false) String status,@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize) {
-        return ok(mapper.players(null,game,keyword,status,pageSize,offset(page,pageSize)));
+       @RequestParam(required=false) String group,@RequestParam(required=false) String status,
+       @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize) {
+        return ok(roster(null,game,keyword,status,group,pageSize,offset(page,pageSize)));
     }
     @GetMapping("/players/{id}")
     Api<?> player(@PathVariable long id) {
-        var result=mapper.players(id,null,"",null,1,0);
+        var result=roster(id,null,"",null,null,1,0);
         require(!result.isEmpty(),40400);
         var p=result.getFirst();
-        p.put("reviews",mapper.reviews(id));
+        p.put("reviews",p.containsKey("displayOnly")?List.of():mapper.reviews(id));
         return ok(p);
     }
     @GetMapping("/home")
     Api<?> home() {
         return ok(Map.of("club",mapper.shop(),"categories",categories().data(),"banners",banners().data(),
-            "announcements",mapper.news(5,0),"products",catalog(null,null,null,null,"",Sort.RECOMMEND,20,0)));
+            "announcements",news(null,null,5,0),"products",catalog(null,null,null,null,"",Sort.RECOMMEND,20,0,0,Long.MAX_VALUE)));
     }
     enum Period { DAY,WEEK,MONTH,ALL }
     enum Board { PLAYER,BOSS }

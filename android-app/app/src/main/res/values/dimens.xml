@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="spacing_page_horizontal">16dp</dimen>
+    <dimen name="spacing_card_gap">12dp</dimen>
+    <dimen name="radius_card">16dp</dimen>
+    <dimen name="height_top_bar">56dp</dimen>
+    <dimen name="height_primary_button">48dp</dimen>
+</resources>

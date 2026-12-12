@@ -1,0 +1,64 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+.idea/
+.vscode/
+*.iml
+
+# Secrets & Environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+
+# Logs & Crash Dumps
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-error.log*
+hs_err_pid*.log
+replay_pid*.log
+
+# Android / Gradle / Kotlin
+android-app/.gradle/
+android-app/.kotlin/
+android-app/local.properties
+android-app/captures/
+android-app/.externalNativeBuild/
+android-app/.cxx/
+android-app/build/
+android-app/*/build/
+android-app/*/*/build/
+*.apk
+*.aab
+*.ap_
+
+# Node / TypeScript / Web
+node_modules/
+dist/
+coverage/
+.turbo/
+.cache/
+
+# Java / Spring / Maven
+target/
+out/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Temp & Scratch
+tmp/
+temp/
+*.tmp
+*.bak

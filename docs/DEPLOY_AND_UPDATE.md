@@ -18,6 +18,17 @@
 - `/api/v1/demo/orders`、`/api/v1/player/demo/`、`/merchant-api/v1/demo/refunds` 仅处理 DEMO_SIMULATED。现有体验运营追加 DEMO_FIRST（demo.read、demo.review），黎明追加 DEMO_FINAL（demo.read、demo.approve）；不增登录账号或真实退款权限。禁止购买人、履约人审核，初终审不得同人。仅模拟审核不需要 staff.read。
 - HTTPS 分两单验收：5990 分单由黎明履约、会员验收 COMPLETED，忙碌锁已释放并恢复下班；6000 分待接单未分配，体验运营初审、黎明终审，RETURNED / REFUNDED，剩余占额 0。重复建单同键返回原单，重复占额 40905、越级审核 40302、跨店 40301，私域真实和模拟报价均为 40203。未产生真实交易、退款、分账、达人收益或资金流水。
 
+## 在宝塔定位与管理 Club（2026-12-13 UTC 核验）
+
+- **网站 → PHP 项目/网站列表**：搜索 `club.idcgov.cn`（站点 7，静态入口，不运行 PHP），在「设置」查看域名、SSL、访问日志和错误日志。网站根目录是 `/www/wwwroot/club.idcgov.cn`，不是 Java 程序目录。
+- **文件**：直接打开并收藏 `/www/wwwroot/club-api/`。这里部署编译后的 `app.jar`，不是源码仓库；源码在本地 `backend/`。查看 `logs/application.log`、`releases/`、`media/public/`。不要把运行目录映射为网站根目录，也不要通过面板编辑器打开或分享环境配置。
+- **终端**：`systemctl status cangshuo-club-api --no-pager` 查状态，`journalctl -u cangshuo-club-api -n 40 --no-pager` 查启动日志。仅维护窗口按下文备份、更新和验收。唯一进程管理者是 systemd；宝塔「Java 项目」中未另建实例，勿再启动同一 JAR、注册守护任务或占用 31867。
+- **数据库 → MySQL**：搜索 `cangshuo_club`（登记 8，关联站点 7，仅本机）。当前 V009，63 张表、26 个触发器。运行账户不得用于迁移。
+- **面板保存前后**：先执行下文备份。本站独立 extension 引用 proxy，核对三组 PROXY 标记及公开媒体映射，不要在「反向代理」里重建、删除或覆盖；SSL 页只查看，证书由 Certbot 负责。改后比较本站文件与证书软链接，执行 `nginx -t`、`bt status`、`systemctl is-active certbot.timer cangshuo-club-api` 及下文 Health，再验图片 200/304。不要在生产上试点保存或强制续签。
+- **本次核验**：面板相关 SQLite 快检通过；27 份 Nginx 配置与 V009 切换前备份一致。本站 API 连接失败记录集中在当时切换窗口；此次未重启、未改配置。另有非本站的站点 3 本机上游未监听，仅报告，不在本站更新流程中处理。
+
+官方演示公告补图前备份：`/www/backup/club-deploy/20261213T030839Z/`，全库 gzip 与清单校验通过。复用指定来源轮播 4、5 在本站已发布的压缩图（海报 910004、910005）；仅将演示店两条空封面 920002、920001 的 cover_id 分别关联到 810131、810145。无需发布后端。回退时仅在核验官方店标志、两行仍为上述关联并重新备份后，事务恢复两行原 NULL，不删除共用媒体。HTTPS 核验 199 个去重图像的摘要、类型和缓存；达人 710149 无人像，客户端按昵称显示文字头像。
+
 ## Windows PowerShell 5.1 公共初始化
 
 从仓库根目录执行。SSH 主机指纹经控制台核对，独立 known_hosts 不覆盖全局记录。换机先线下核实并配置该记录；指纹变化立即停止。
@@ -169,4 +180,4 @@ if ($LASTEXITCODE -ne 0) { throw 'Release 失败' }
 Get-ChildItem app\build\outputs\apk -Recurse -Filter *.apk | Get-FileHash
 ~~~
 
-Debug 可直接安装。Release 的 app-release-unsigned.apk 需发布方用原正式证书签名、验签，再做升级覆盖、登录、换店、媒体和购物车验证；不要用调试签名发布。
+Debug 为独立包。当前 app-release.apk 为 R8 优化的内部验收包，使用本机调试证书，不得上架。覆盖安装前用 apksigner verify --print-certs 比对原包证书，不一致时使用已核对的原验收签名签署副本，不要卸载或清除用户数据。正式发布另用发布方正式证书。

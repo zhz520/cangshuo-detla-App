@@ -519,6 +519,7 @@ fun EditBioScreen(store: AppLiveStore, onBack: () -> Unit) {
 @Composable
 fun PushSettingsScreen(
     store: AppLiveStore, onBack: () -> Unit,
+    onPreference: (Mode, Boolean) -> Unit,
     device: @Composable (Mode, Boolean) -> Unit
 ) {
     val scopes = listOf(Mode.PLAYER_MODE to "玩家", Mode.BOOSTER_MODE to "达人", Mode.MERCHANT_MODE to "商家")
@@ -540,7 +541,8 @@ fun PushSettingsScreen(
                 }
                 androidx.compose.runtime.key(store, mode) {
                     val scope = rememberCoroutineScope()
-                    val client = remember { PushContract(store.api, mode) }
+                    val target = mode
+                    val client = remember { PushContract(store.api, target) }
                     var saved by remember { mutableStateOf<JsonObject?>(null) }
                     var draft by remember { mutableStateOf(body()) }
                     var busy by remember { mutableStateOf(false) }
@@ -550,6 +552,7 @@ fun PushSettingsScreen(
                         failed = false
                         try {
                             val prefs = client.preferences()
+                            onPreference(target, prefs.flag("enabled"))
                             saved = prefs
                             draft = prefs
                         } catch (e: CancellationException) { throw e }
@@ -610,7 +613,10 @@ fun PushSettingsScreen(
                             if (!busy) scope.launch {
                                 busy = true
                                 try {
+                                    // 关闭在发出保存请求前即取消本机授权；无需等待回包或下一帧重组。
+                                    if (!draft.flag("enabled")) onPreference(target, false)
                                     val result = client.save(draft)
+                                    onPreference(target, result.flag("enabled"))
                                     saved = result
                                     draft = result
                                     store.showToast("提醒设置已保存", ToastTone.SUCCESS)

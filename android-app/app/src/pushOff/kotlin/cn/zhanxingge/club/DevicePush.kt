@@ -11,6 +11,10 @@ import cn.zhanxingge.club.core.network.Mode
 // 普通构建没有推送依赖、后台组件、通知权限请求或注册请求。
 internal object DevicePush {
     fun reset(context: Context) = Unit
+    fun pause(context: Context) = Unit
+    fun attach(store: AppLiveStore) = Unit
+    fun preference(app: Context, store: AppLiveStore, mode: Mode, enabled: Boolean) = Unit
+    @Composable fun WatchPermission() = Unit
     suspend fun restore(context: Context, store: AppLiveStore, privacy: String) = Unit
 
     @Composable

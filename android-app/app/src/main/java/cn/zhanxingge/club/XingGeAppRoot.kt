@@ -183,6 +183,7 @@ fun XingGeAppRoot(
     var required by remember { mutableStateOf(prefs.getString("required", "1") ?: "1") }
     var accepted by remember { mutableStateOf(prefs.getString("accepted", null)) }
     var justAccepted by remember { mutableStateOf(false) }
+    DevicePush.WatchPermission()
     if (accepted != required) {
         LaunchedEffect(Unit) { DevicePush.reset(app) }
         // 不构建 TokenVault、ClubApi、AppLiveStore 或图片加载器，协议全文也只来自本地。
@@ -252,10 +253,13 @@ private fun SessionRoot(
         var errorMsg by remember { mutableStateOf<String?>(null) }
         DisposableEffect(Unit) {
             onDispose {
+                DevicePush.pause(context.applicationContext)
                 store?.let { AppImageCache.release(it.api); it.close() }
             }
         }
         LaunchedEffect(Unit) {
+            // 网络失败和维护页不创建 Link。先停用上次运行，当前会话复核成功后才可恢复。
+            DevicePush.pause(context.applicationContext)
             var attempt = 0
             while (attempt < 2) {
                 attempt++
@@ -296,6 +300,7 @@ private fun SessionRoot(
                             AppImageCache.bind(api)
                             it.start(init)
                             val currentStore = it
+                            DevicePush.attach(currentStore)
                             scope.launch { DevicePush.restore(context.applicationContext, currentStore, revision) }
                         }
                     }
@@ -684,7 +689,10 @@ private fun LiveRoot(
                 composable(AppRoutes.P28_BIO) { EditBioScreen(store, goBack) }
                 composable(AppRoutes.P28_ARCHIVE) { OrderArchiveScreen(store, goBack) { navigateTo(AppRoutes.P28_FB) } }
                 composable(AppRoutes.P28_G) {
-                    PushSettingsScreen(store, goBack) { mode, enabled ->
+                    val app = LocalContext.current.applicationContext
+                    PushSettingsScreen(store, goBack, { mode, enabled ->
+                        DevicePush.preference(app, store, mode, enabled)
+                    }) { mode, enabled ->
                         DevicePush.Controls(store, mode, enabled)
                     }
                 }

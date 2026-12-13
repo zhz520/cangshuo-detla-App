@@ -12,6 +12,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import cn.jiguang.api.utils.JCollectionAuth
 import cn.jpush.android.api.CustomMessage
 import cn.jpush.android.api.JPushInterface
@@ -47,6 +50,7 @@ internal object DevicePush {
     }
     @Volatile private var link: Link? = null
     private var generation = 0
+    private val openings = PushLifecycle.Openings()
     private fun prefs(app: Context) = app.getSharedPreferences("push.optin.v1", Context.MODE_PRIVATE)
     private fun privacy(app: Context): String {
         val p = app.getSharedPreferences("privacy.v1", Context.MODE_PRIVATE)
@@ -56,31 +60,70 @@ internal object DevicePush {
     }
     private fun allowed(app: Context) =
         (Build.VERSION.SDK_INT < 33 || app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
-            && app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+            && app.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
 
-    // 在第一次 SDK 调用前持久记录。进程重建后 link 为空也必须撤授权；从未启用则不触碰 SDK。
-    private fun stopSdk(context: Context): Boolean {
-        val p = prefs(context)
-        if (!p.getBoolean("sdkStarted", false) && !p.getBoolean("stopPending", false)) return true
-        p.edit().putBoolean("stopPending", true).commit()
-        val stopped = runCatching { JPushInterface.stopPush(context) }.isSuccess
-        val cleared = runCatching { JPushInterface.clearAllNotifications(context) }.isSuccess
-        val revoked = runCatching { JCollectionAuth.setAuth(context, false) }.isSuccess
-        return stopped && cleared && revoked &&
-            p.edit().remove("sdkStarted").remove("stopPending").commit()
+    private class LocalDevice(private val app: Context, private val allRoles: Boolean = true) : PushLifecycle.Device {
+        private val p = prefs(app)
+        override fun detach() {
+            if (allRoles) generation++
+            val previous = link
+            link = null
+            previous?.scope?.cancel()
+        }
+        override fun forgetBinding() {
+            val handle = p.getLong("device", 0)
+            val edit = p.edit().remove("device").remove("revision").remove("role").remove("consented")
+            if (handle > 0) edit.putLong("revokePending", handle)
+            edit.commit()
+        }
+        override val startedOrPending get() = p.getBoolean("sdkStarted", false) || p.getBoolean("stopPending", false)
+        override fun pending() { p.edit().putBoolean("stopPending", true).commit() }
+        override fun stop() { JPushInterface.stopPush(app) }
+        override fun clearNotifications() { JPushInterface.clearAllNotifications(app) }
+        override fun withdraw() { JCollectionAuth.setAuth(app, false) }
+        override fun stopped() = p.edit().remove("sdkStarted").remove("stopPending").commit()
+    }
+
+    fun attach(store: AppLiveStore) = openings.attach(store, store.api.club)
+
+    fun preference(app: Context, store: AppLiveStore, mode: Mode, enabled: Boolean) {
+        if (!openings.preference(store, store.api.club, mode, enabled) || enabled) return
+        val active = link
+        val device = LocalDevice(app, allRoles = false)
+        val stored = prefs(app).getString("role", null) == mode.name
+        if (active?.store === store && active.mode == mode) {
+            PushLifecycle.suspendDevice(device, revoke = stored)
+        } else if (stored) {
+            // 可能是尚在等待 GET 的恢复动作；不要停用已切换到其他身份的通道。
+            device.forgetBinding()
+        }
+    }
+
+    fun pause(context: Context) {
+        openings.detach()
+        PushLifecycle.suspendDevice(LocalDevice(context), revoke = false)
     }
 
     fun reset(context: Context) {
-        generation++
-        val previous = link
-        link = null
-        previous?.scope?.cancel()
-        val p = prefs(context)
-        val handle = p.getLong("device", 0)
-        val edit = p.edit().remove("device").remove("revision").remove("role")
-        if (handle > 0) edit.putLong("revokePending", handle)
-        edit.commit()
-        stopSdk(context)
+        PushLifecycle.suspendDevice(LocalDevice(context), revoke = true)
+    }
+
+    @Composable
+    fun WatchPermission() {
+        val app = LocalContext.current.applicationContext
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(app, lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                val p = prefs(app)
+                while (isActive) {
+                    // 恢复前台立即复核；多窗口下系统设置变化未必触发 Activity 重建。
+                    if (p.getBoolean("stopPending", false))
+                        PushLifecycle.suspendDevice(LocalDevice(app), revoke = false)
+                    if ((link != null || p.getLong("device", 0) > 0) && !allowed(app)) reset(app)
+                    delay(3000)
+                }
+            }
+        }
     }
 
     private suspend fun retryRevoke(app: Context, account: ClubApi) {
@@ -96,12 +139,12 @@ internal object DevicePush {
     private fun start(app: Context, store: AppLiveStore, revision: String, mode: Mode): Link {
         check(store.api.signedIn && revision.isNotBlank() && privacy(app) == revision && allowed(app))
         val p = prefs(app)
-        check(!p.getBoolean("stopPending", false) || stopSdk(app))
+        check(!p.getBoolean("stopPending", false))
         check(p.edit().putBoolean("sdkStarted", true).commit())
         val current = Link(store, revision, mode)
         link?.scope?.cancel()
         link = current
-        app.getSystemService(NotificationManager::class.java).createNotificationChannel(
+        checkNotNull(app.getSystemService(NotificationManager::class.java)).createNotificationChannel(
             NotificationChannel("delta_alerts", "业务提醒", NotificationManager.IMPORTANCE_DEFAULT)
         )
         JPushInterface.setDebugMode(false)
@@ -130,45 +173,49 @@ internal object DevicePush {
         val api = current.store.api
         val contract = PushContract(api, current.mode)
         contract.register(registration, current.revision, link === current, allowed(app))
+        currentCoroutineContext().ensureActive()
+        check(link === current && privacy(app) == current.revision && allowed(app))
         val status = contract.status()
         val route = status.child("route")
         check(link === current && status.flag("available") && route.num("clubId") == api.club
             && route.str("roleScope") + "_MODE" == current.mode.name && route.num("deviceId") > 0
             && allowed(app) && privacy(app) == current.revision)
-        prefs(app).edit().putLong("device", route.num("deviceId")).putString("role", current.mode.name)
-            .putString("revision", current.revision).apply()
+        check(prefs(app).edit().putLong("device", route.num("deviceId")).putString("role", current.mode.name)
+            .putString("revision", current.revision).putBoolean("consented", true).commit())
         return status
     }
 
     suspend fun restore(context: Context, store: AppLiveStore, privacy: String) {
         val previous = prefs(context)
         val handle = previous.getLong("device", 0)
-        if (previous.getBoolean("stopPending", false) && !stopSdk(context)) return
+        if (previous.getBoolean("stopPending", false)) return
         if (!store.api.signedIn || store.api.club <= 0 || handle <= 0 || previous.getString("revision", null) != privacy ||
-            !allowed(context) || !previous.getBoolean("sdkStarted", false)) {
+            !allowed(context) || !previous.getBoolean("consented", false)) {
             reset(context)
             try { retryRevoke(context, store.api) } catch (e: CancellationException) { throw e }
             catch (_: Exception) { /* 待下次恢复时重试 */ }
             return
         }
+        val mode = Mode.entries.singleOrNull { it.name == previous.getString("role", null) }
+            ?: run { reset(context); return }
+        val ticket = openings.ticket(store, store.api.club, mode) ?: return
         val version = generation
+        fun current() = version == generation && openings.valid(mode, ticket, true)
         try {
             retryRevoke(context, store.api)
-            if (version != generation) return
+            if (!current()) return
             val status = PushContract(store.api, Mode.PLAYER_MODE).status()
-            val route = status.child("route")
-            if (version != generation) return
-            if (!status.flag("available") || route.num("deviceId") != handle || route.num("clubId") != store.api.club ||
-                route.str("roleScope") + "_MODE" != previous.getString("role", null)) {
-                reset(context)
-                return
-            }
-            val mode = Mode.valueOf(route.str("roleScope") + "_MODE")
-            check(PushContract(store.api, mode).preferences().flag("enabled"))
-            if (version != generation) return
+            if (!current()) return
+            check(PushLifecycle.verifiedMode(status, handle, store.api.club, mode.name) == mode)
+            val enabled = PushContract(store.api, mode).preferences().flag("enabled")
+            currentCoroutineContext().ensureActive()
+            if (!current()) return
+            check(enabled)
             register(context, start(context, store, privacy, mode))
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { if (version == generation) reset(context) }
+        } catch (e: CancellationException) {
+            if (current()) pause(context)
+            throw e
+        } catch (_: Exception) { if (current()) reset(context) }
     }
 
     fun receipt(context: Context, proof: String) {
@@ -190,7 +237,9 @@ internal object DevicePush {
         val scope = rememberCoroutineScope()
         val contract = remember(store, mode) { PushContract(store.api, mode) }
         var busy by remember { mutableStateOf(false) }
+        val enabledNow by rememberUpdatedState(enabled)
         var consentGeneration by remember { mutableStateOf<Int?>(null) }
+        var consentTicket by remember { mutableStateOf<Any?>(null) }
         var status by remember { mutableStateOf<JsonObject?>(null) }
         var note by remember { mutableStateOf("") }
         var reload by remember { mutableIntStateOf(0) }
@@ -199,7 +248,8 @@ internal object DevicePush {
         val selected = route.str("roleScope") + "_MODE" == mode.name
         val locallyEnabled = link?.mode == mode && prefs(app).getLong("device", 0) == handle && handle > 0
         LaunchedEffect(enabled, reload) {
-            if (!enabled && link?.mode == mode || !allowed(app)) reset(app)
+            if (!enabled) preference(app, store, mode, false)
+            if (!allowed(app)) reset(app)
             try {
                 retryRevoke(app, store.api)
                 status = contract.status()
@@ -208,19 +258,28 @@ internal object DevicePush {
             catch (_: Exception) { note = "未能确认本机通知状态" }
         }
         fun connect() {
-            val confirmed = consentGeneration == generation
+            val ticket = consentTicket
+            val confirmed = consentGeneration == generation && openings.valid(mode, ticket, scope.isActive && enabledNow)
             consentGeneration = null
+            consentTicket = null
             if (!confirmed) { note = "请先确认单独授权"; return }
-            if (busy || !enabled || !allowed(app)) { note = "请先开启系统通知权限"; return }
+            if (busy || !allowed(app)) { note = "请先开启系统通知权限"; return }
+            val version = ++generation
             scope.launch {
                 busy = true
-                val version = ++generation
+                var starting = false
                 var saved = false
+                fun current() = generation == version && openings.valid(mode, ticket, isActive && enabledNow)
                 try {
+                    if (!current()) return@launch
                     retryRevoke(app, store.api)
-                    check(contract.status().flag("available") && version == generation)
-                    check(contract.preferences().flag("enabled"))
-                    check(version == generation)
+                    if (!current()) return@launch
+                    check(contract.status().flag("available"))
+                    if (!current()) return@launch
+                    val permitted = contract.preferences().flag("enabled")
+                    if (!current()) return@launch
+                    check(permitted)
+                    starting = true
                     val current = start(app, store, privacy(app), mode)
                     status = register(app, current)
                     saved = true
@@ -228,19 +287,20 @@ internal object DevicePush {
                     for (attempt in 1..8) {
                         if (status?.child("route")?.flag("verified") == true || link !== current) break
                         delay(1500)
+                        if (link !== current || !isActive) break
                         status = contract.status()
                     }
                 } catch (e: CancellationException) {
-                    if (generation == version && !saved) reset(app)
+                    if (starting && !saved && generation == version && openings.valid(mode, ticket, true)) reset(app)
                     throw e
                 } catch (_: Exception) {
-                    if (generation == version) reset(app)
+                    if (starting && generation == version && openings.valid(mode, ticket, true)) reset(app)
                     note = "未能完成本机验证，请稍后重试"
                 } finally { busy = false }
             }
         }
         val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) connect() else { consentGeneration = null; note = "未授权通知，不启用推送" }
+            if (granted) connect() else { consentGeneration = null; consentTicket = null; note = "未授权通知，不启用推送" }
         }
         Text(when {
             note.isNotEmpty() -> note
@@ -255,11 +315,16 @@ internal object DevicePush {
         }, color = AppColors.InkMuted, fontSize = 13.sp)
         if (!busy && enabled && status?.flag("available") == true && (!selected || !locallyEnabled || !route.flag("verified") || !allowed(app))) {
             OutlineButton("开启此身份的本机通知", {
+                val requestedAt = generation
+                val ticket = openings.ticket(store, store.api.club, mode)
                 store.showConfirm("单独授权本机推送",
                     app.getString(R.string.delta_push_disclosure) + "本机仅保留最后开启的身份，其他身份需重新开启。", "同意开启") {
-                    consentGeneration = generation
-                    if (Build.VERSION.SDK_INT >= 33 && !allowed(app)) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    else connect()
+                    if (!busy && requestedAt == generation && openings.valid(mode, ticket, scope.isActive && enabledNow)) {
+                        consentGeneration = requestedAt
+                        consentTicket = ticket
+                        if (Build.VERSION.SDK_INT >= 33 && !allowed(app)) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        else connect()
+                    }
                 }
             })
         }

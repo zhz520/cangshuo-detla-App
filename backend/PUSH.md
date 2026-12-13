@@ -22,3 +22,18 @@
 渠道版仅在隐私协议有效、服务端可用、已登录、总开关已保存开启、用户单独同意、系统允许通知后显式初始化。退出、换店和协议变更停止当前链路。初始化前先保存无敏感数据的启用标记，冷启动异常恢复也会停用 SDK、清理通知、撤回采集授权并保留服务端撤销重试句柄。厂商离线下发后不能撤回已展示通知，回执缺失不能推定手机收到。验收时分别检查五个厂商的首次授权前零采集、拒绝授权、撤销、换店、锁屏与进程被系统清理后的系统送达情况。
 
 依赖：JPush 6.3.0、JCore 5.6.0、五个同版厂商插件，华为 HMS Push 6.13.0.301、荣耀 Push 10.0.31.302。参考极光 [Android 集成](https://docs.jiguang.cn/jpush/client/Android/android_guide)、[厂商通道](https://docs.jiguang.cn/jpush/client/Android/android_3rd_guide)、[推送请求](https://docs.jiguang.cn/jpush/server/push/rest_api_v3_push)、[CID](https://docs.jiguang.cn/jpush/server/push/rest_api_v3_push_advanced)。仅本地回环协议测试不能代替渠道构建和五厂商实机验收。
+
+## 独立静态复核（不生成渠道 APK）
+
+仍由 `check(!pushLive)` 硬阻断 `JPUSH_RELEASE=true`，无密钥与有密钥均不能构建渠道版。常规安装包没有任何 SDK 调用。以下只描述未启用的渠道代码和测试，不代表五家已开通。
+
+- 校验启动引导前及释放旧会话时，断开 Link、停止上次确实启用过的 SDK、清通知并撤回采集授权；从未启用时不调 SDK。停用异常保留重试标记。离线、维护或未完成复核时不恢复；恢复须有本机单独授权记录、同版协议、系统权限、当前会话返回的同一已验证设备句柄、同店同身份及已开启的服务端偏好。按下保存关闭时先作废当前会话、店铺和身份的在途授权，旧回包和离屏确认不能重新开启；如保存失败，本机仍保持停用。退出、撤权时清本机授权并保留撤销重试句柄。恢复前台立即复核，前台多窗口期间每 3 秒复核通知权限，不能代替后台、进程被杀或实机的系统行为验收。
+- `:core:network:testDebugUnitTest` 中的 `PushLifecycleTest` 只用惰性替身验证暂停、撤权、重建、授权匹配、离屏确认及过期回包，不用账号、网络或厂商运行时。
+- `android-app/verification/push/` 独立于所有 APK 源集。按 `artifacts.sha256` 各行 Maven 坐标准备 30 个官方 AAR 到独立只读目录，使用标准文件名 `artifact-version.aar`。这是锁定版本的静态输入，不是 Gradle 解析结果证明；变更依赖时须重新核准传递依赖、摘要及组件差异。不要向工具传入服务端配置或真实渠道清单。
+- 在 `android-app/`，使用 JDK 21，`MERGER_CP` 仅包含 Android Gradle Plugin 缓存中 `com.android.tools.build:manifest-merger:32.1.0` 及其运行依赖，`AAR_DIR` 指向上面的目录。用已产生的普通 Release 合并清单复跑，不设置任何渠道开关：
+
+```powershell
+java -cp $env:MERGER_CP verification/push/PushManifestAudit.java app/build/intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml $env:AAR_DIR
+```
+
+工具仅读取已核摘要的 AAR 清单，使用无效占位符叠加渠道声明，不执行 SDK。相对普通 Release，静态合并新增 3 个 Provider、17 个服务、11 个接收器、9 个 Activity。3 个已知初始化 Provider 和 8 项敏感权限虽已移除，仍有极光 DataProvider、华为 PushProvider、小米 LogUploadFileProvider，以及 4 个可直接启动的华为和 OPPO 组件。输出 BLOCKED 是预期否决，不是放行。组件存在不等于已采集，静态合并也不能证明零采集。仍需核验真实构建依赖、已弃用的授权接口、厂商进程与完整的实体设备授权和撤销行为。

@@ -85,6 +85,9 @@ class TradeTest extends HttpSuite {
         call(manager,"POST",approve(b),decision,key(),40905);
         assertEquals(0,db.number("SELECT refund_pending_cents FROM trd_order WHERE order_id=?",oid));
         assertEquals(5000,db.number("SELECT refunded_online_cents FROM trd_order WHERE order_id=?",oid));
+        db.update("UPDATE trd_order SET order_status='WAIT_CONFIRM' WHERE club_id=2 AND order_id=?",oid);
+        call(buyer,"POST",ORDERS+"/"+oid+"/accept",Map.of(),key(),40907);
+        post(manager,approve(b),Map.of("approve",false));
         complete(oid);
         refund(oid,2500);
         var ps=db.one("SELECT * FROM trd_wechat_profit_sharing WHERE order_id=?",oid);

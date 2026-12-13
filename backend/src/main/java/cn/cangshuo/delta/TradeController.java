@@ -60,12 +60,12 @@ class TradeController {
     @PostMapping("/merchant-api/v1/refunds/{id}/cs-review")
     @Access(value=MERCHANT,permission="refund.review",write=true)
     Api<?> review(@PathVariable long id,@RequestBody @Valid Review body) {
-        return writes.run(List.of(id,body),()->settlement.review(id,false,body.approve()));
+        return writes.run(List.of(id,body),()->settlement.review(id,false,body.approve(),body.responsiblePlayerId(),body.reason()));
     }
     @PostMapping("/merchant-api/v1/refunds/{id}/approve-online")
     @Access(value=MERCHANT,permission="refund.approve",write=true)
     Api<?> approve(@PathVariable long id,@RequestBody @Valid Review body) {
-        return writes.run(List.of(id,body),()->settlement.review(id,true,body.approve()));
+        return writes.run(List.of(id,body),()->settlement.review(id,true,body.approve(),body.responsiblePlayerId(),body.reason()));
     }
 }
 

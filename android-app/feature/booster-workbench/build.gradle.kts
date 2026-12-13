@@ -22,6 +22,8 @@ android {
 }
 
 dependencies {
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(project(":core:model"))
     implementation(project(":core:designsystem"))
 }

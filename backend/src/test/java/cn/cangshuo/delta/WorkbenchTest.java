@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WorkbenchTest extends HttpSuite {
+    @org.springframework.beans.factory.annotation.Autowired BoosterWallet wallet;
     static final String M="/merchant-api/v1/", A="/api/v1/", B=A+"player/";
     long paid(User buyer,int sku,int cents){
         long id=post(buyer,A+"orders",Map.of("skuId",sku,"quantity",1)).get("orderId").asLong();
@@ -20,6 +21,8 @@ class WorkbenchTest extends HttpSuite {
     @Test void locksServingSettlementAndWithdraw() throws Exception {
         User buyer=login("4893512"),cs=login("3902785").merchant(2),other=login("5371692").merchant(2);
         User pro=login("2598374").booster(2),official=login("6942803");
+        // Eligible for the prioritized queue even if catalogAndRealTimeGrants ran first.
+        db.update("UPDATE club_player_profile SET level_id=1 WHERE club_id=2 AND player_profile_id=220");
         var target=Map.of("bossShortId","4893512");
         String locks=M+"cs-locks";
         assertEquals("4893512",get(cs,locks+"/lookup-boss?bossShortId=4893512").get("bossShortId").asText());
@@ -35,14 +38,15 @@ class WorkbenchTest extends HttpSuite {
         long oid=paid(buyer,2103,3990);
         assertEquals(3990,get(other,locks+"/my-active").at("/0/netCents").asLong());
         assertEquals(3990,get(cs,M+"rankings/cs-performance").at("/0/netCents").asLong());
-        long outside=paid(official,1101,990);
+        long outside=post(official.at(1),DemoController.ORDERS,Map.of("skuId",1101,"quantity",1,"expectedCents",990)).get("orderId").asLong();
+        post(official.at(1),DemoController.ORDERS+"/"+outside+"/confirm",Map.of());
         var grab=B+"hall/orders/"+oid+"/grab";
         call(pro,"POST",grab,null,key(),40907);
         call(pro,"PUT",B+"duty-status",Map.of("status","ON_DUTY"),key(),200);
         assertTrue(get(pro,B+"hall/orders").toString().contains(Long.toString(oid)));
         post(pro,grab,null);
         call(other.booster(2),"POST",grab,null,key(),40302);
-        call(pro.booster(1),"POST",B+"hall/orders/"+outside+"/grab",null,key(),40901);
+        call(pro.booster(1),"POST",DemoController.HALL+"/"+outside+"/grab",Map.of(),key(),40901);
         String path=B+"orders/"+oid;
         var update=Map.of("detail","复盘第一局");
         call(other.booster(2),"POST",path+"/progress",update,key(),40907);
@@ -51,10 +55,20 @@ class WorkbenchTest extends HttpSuite {
         assertEquals(2,get(buyer,A+"orders/"+oid).path("progress").size());
         call(other.at(2),"GET",A+"orders/"+oid,null,null,40400);
         post(buyer,A+"orders/"+oid+"/accept",null);
-        post(pro.booster(1),B+"hall/orders/"+outside+"/grab",null);
+        post(pro.booster(1),DemoController.HALL+"/"+outside+"/grab",Map.of());
+        post(pro.booster(1),DemoController.JOBS+"/"+outside+"/complete",Map.of("detail","演示已交付"));
+        post(official.at(1),DemoController.ORDERS+"/"+outside+"/accept",Map.of());
+        assertEquals(0,db.number("SELECT active_serving_count FROM usr_player_global_busy_state WHERE user_id=106"));
         assertEquals(0,db.number("SELECT COUNT(*) FROM order_player WHERE club_id=2 AND state='SERVING' AND player_profile_id=220"));
         assertEquals(Money.fee(3990,7500),get(pro,B+"me").get("availableCents").asLong());
         call(pro,"POST",B+"withdraws",Map.of("amountCents",4000),key(),40906);
+        call(pro,"POST",B+"withdraws",Map.of("amountCents",990),key(),40318);
+        // Only this isolated fixture stands in for a trusted KYC / same-name provider response.
+        db.update("UPDATE usr_account SET real_name_cipher=?,verified_wechat_cipher=? WHERE user_id=106",
+            wallet.seal("identity:106","测试实名"),wallet.seal("wechat:106","fixture106"));
+        call(pro,"PUT",B+"payee",Map.of("name","非本人","account","fixture106"),key(),40318);
+        call(pro,"PUT",B+"payee",Map.of("name","测试实名","account","fixture107"),key(),40318);
+        call(pro,"PUT",B+"payee",Map.of("name","测试实名","account","fixture106"),key(),200);
         long wid=post(pro,B+"withdraws",Map.of("amountCents",990)).get("withdrawId").asLong();
         var approve=M+"withdraws/"+wid+"/approve";
         post(cs,approve,Map.of("approve",true));

@@ -1,7 +1,6 @@
 package cn.zhanxingge.club.feature.boosterworkbench
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,8 +22,6 @@ import androidx.compose.foundation.shape.CircleShape
 import cn.zhanxingge.club.core.designsystem.theme.IosRoundedShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.HorizontalDivider
@@ -47,7 +44,6 @@ import androidx.compose.ui.unit.sp
 import cn.zhanxingge.club.core.designsystem.components.AppBottomSheet
 import cn.zhanxingge.club.core.designsystem.components.AppImage
 import cn.zhanxingge.club.core.designsystem.components.AppTopBar
-import cn.zhanxingge.club.core.designsystem.components.InlineRegionSkeleton
 import cn.zhanxingge.club.core.designsystem.components.NaturalVoiceBar
 import cn.zhanxingge.club.core.designsystem.components.OnDemandRefreshBox
 import cn.zhanxingge.club.core.designsystem.components.OutlineButton
@@ -64,43 +60,26 @@ import cn.zhanxingge.club.core.designsystem.theme.AppColors
 import cn.zhanxingge.club.core.model.AppLiveStore
 import cn.zhanxingge.club.core.model.toYuan
 import cn.zhanxingge.club.core.model.AppRoutes
-import cn.zhanxingge.club.core.model.ToastTone
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /* ==================== W0 达人 18+ 认证入驻 ==================== */
 @Composable
 fun BoosterOnboardingScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
-    var code by remember { mutableStateOf("") }
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
+    Column(Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("达人认证入驻", onBack = onBack, grayBg = true)
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SurfaceCard {
-                Text("俱乐部招募码", fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(bottom = 4.dp))
-                UnderlineTextField(code, { code = it }, "输入俱乐部招募码", trailing = {
-                    PrimaryButton("核验", compact = true, onClick = { store.unavailable() })
-                })
-            }
-            SurfaceCard {
-                SettingRowItem("身份证 18+ OCR", showChevron = false, trailingContent = { SoftTag("已通过", bg = AppColors.TintGreen, fg = AppColors.EmeraldText) })
-                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("活体人脸核身", showChevron = false, trailingContent = { SoftTag("已通过", bg = AppColors.TintGreen, fg = AppColors.EmeraldText) })
-                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("达人主页与 9s 语音", trailingText = "去完善", trailingColor = AppColors.VoiceBlue, onClick = { onNavigate(AppRoutes.W8) })
-                Spacer(Modifier.height(14.dp))
-                PrimaryButton("进入接单大厅", onClick = { onNavigate(AppRoutes.W1) })
-            }
-        }
+        ApplicationForm(store)
     }
 }
 
 /* ==================== W1 达人接单大厅 ==================== */
 @Composable
 fun BoosterHallScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
+    val dispatch = rememberDispatch(store)
     val list = store.hallOrders.filter {
         when (store.w1Filter) {
             "加急单" -> it.urgent
-            "高价大单" -> it.price >= 10000L
+            "高价大单" -> it.id in dispatch.high
             "指定单" -> it.assigned
             else -> true
         }
@@ -115,9 +94,9 @@ fun BoosterHallScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
             trailing = {
                 RoleSwitchCapsule(currentRole = store.accountRole, onClick = { store.showRoleSwitcherSheet = true })
                 Spacer(Modifier.width(6.dp))
-                store.talentOnline?.let { online ->
+                (dispatch.online ?: store.talentOnline)?.let { online ->
                     Text(if (online) "上班" else "下班", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                    PrecisionSwitch(online, { store.duty(it) })
+                    PrecisionSwitch(online, dispatch::switch)
                 }
                 Icon(Icons.AutoMirrored.Rounded.VolumeUp, "听单设置", tint = AppColors.InkPrimary, modifier = Modifier.size(20.dp).clickable { onNavigate(AppRoutes.W13) })
             }
@@ -153,7 +132,7 @@ fun BoosterHallScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             if (o.urgent) SoftTag("加急", bg = AppColors.TintRed, fg = AppColors.Crimson)
-                            if (o.price >= 10000L) SoftTag("高价", bg = AppColors.TintAmber, fg = AppColors.AmberText)
+                            if (o.id in dispatch.high) SoftTag("高价", bg = AppColors.TintAmber, fg = AppColors.AmberText)
                             if (o.assigned) SoftTag("指定", bg = AppColors.TintBlue, fg = AppColors.VoiceBlue)
                             SoftTag(o.game)
                         }
@@ -193,27 +172,7 @@ fun BoosterOrdersScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
         }
         LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (store.w2Tab == "协同邀请") {
-                items(store.coopInvites) { c ->
-                    SurfaceCard {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            SoftTag("${c.from} 邀请", bg = AppColors.TintBlue, fg = AppColors.VoiceBlue)
-                            Text("¥${c.shareEarn.toYuan()}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AppColors.Crimson)
-                        }
-                        Text(c.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlineButton("婉拒", compact = true, modifier = Modifier.weight(1f), onClick = {
-                                store.showConfirm("确认婉拒协同邀请？", "婉拒后该协同单将释放给其他在岗队友。", "确认婉拒", onConfirm = {
-                                    store.coopInvites.remove(c)
-                                    store.showToast("已婉拒协同邀请")
-                                })
-                            })
-                            PrimaryButton("接受", compact = true, modifier = Modifier.weight(1.2f), onClick = {
-                                store.coopInvites.remove(c)
-                                store.showToast("已接受协同邀请", ToastTone.SUCCESS)
-                            })
-                        }
-                    }
-                }
+                item { Invitations(store) }
             } else {
                 items(list) { o ->
                     SurfaceCard(onClick = { store.currentW3Id = o.id; onNavigate(AppRoutes.W3) }) {
@@ -222,7 +181,7 @@ fun BoosterOrdersScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                             Text("${if(store.demo) "模拟单" else "订单"} ¥${o.amountCents.toYuan()}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AppColors.Crimson)
                         }
                         Text(o.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
-                        Text("战绩截图 ${o.proofs.size}/3 ›", fontSize = 11.5.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 4.dp))
+                        Text("查看履约详情 ›", fontSize = 11.5.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 4.dp))
                     }
                 }
             }
@@ -233,70 +192,24 @@ fun BoosterOrdersScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
 /* ==================== W3 履约详情 ==================== */
 @Composable
 fun BoosterFulfillScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
-    val o = store.myTalentOrders.find { it.id == store.currentW3Id } ?: return
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar("履约详情", onBack = onBack, grayBg = true, trailing = {
-            Icon(Icons.Rounded.ChatBubbleOutline, "联系老板", tint = AppColors.InkPrimary, modifier = Modifier.size(20.dp).clickable { store.unavailable() })
-        })
-        Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SurfaceCard {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    SoftTag(o.status, bg = AppColors.TintGreen, fg = AppColors.EmeraldText)
-                    Text("${if(store.demo) "模拟单" else "订单"} ¥${o.amountCents.toYuan()}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppColors.Crimson)
-                }
-                Text(o.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
-            }
-            SurfaceCard {
-                SettingRowItem("开始服务", showChevron = false, trailingContent = {
-                    if (o.started) SoftTag("已开始", bg = AppColors.TintGreen, fg = AppColors.EmeraldText)
-                    else PrimaryButton("开始", compact = true, onClick = {
-                    store.progress(o.id,false)
-                    })
-                })
-                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("队友分成", showChevron = false, trailingContent = {
-                    OutlineButton(if (o.teammate.isNotEmpty()) "${o.teammate} ${o.splitRatio}" else "邀队友", compact = true, onClick = {
-                    store.unavailable()
-                    })
-                })
-                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("接力换人", showChevron = false, trailingContent = {
-                    OutlineButton("申请", compact = true, onClick = { store.unavailable() })
-                })
-            }
-            SurfaceCard {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("进度截图 (${o.proofs.size}/3)", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                    OutlineButton("上传截图", compact = true, onClick = {
-                        store.unavailable()
-                    })
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    (0..2).forEach { i ->
-                        Box(
-                            modifier = Modifier.weight(1f).height(76.dp).clip(IosRoundedShape(10.dp)).background(AppColors.BgCanvas).border(1.dp, AppColors.BorderHairline, IosRoundedShape(10.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (i < o.proofs.size) AppImage(o.proofs[i], "截图", modifier = Modifier.fillMaxSize())
-                            else Text("+ 第${i + 1}局", fontSize = 11.sp, color = AppColors.InkMuted)
-                        }
+    val o = store.myTalentOrders.find { it.id == store.currentW3Id }
+    Column(Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
+        AppTopBar("履约详情", onBack = onBack, grayBg = true)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(14.dp).navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (o == null) {
+                SettingRowItem("正在同步订单", trailingText = "刷新", onClick = { store.work() })
+            } else {
+                SurfaceCard {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        SoftTag(o.status, bg = AppColors.TintGreen, fg = AppColors.EmeraldText)
+                        Text((if (store.demo) "模拟单" else "订单") + " ¥" + o.amountCents.toYuan(),
+                            fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppColors.Crimson)
                     }
+                    Text(o.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
                 }
+                if (o.status == "履约中") Collaboration(store, o.id)
             }
-        }
-        Box(modifier = Modifier.fillMaxWidth().background(AppColors.BgCanvas).navigationBarsPadding().padding(14.dp)) {
-            if (o.status == "履约中") PrimaryButton("提交验收", onClick = {
-                store.showConfirm(
-                    title = "确认提交订单验收？",
-                    description = "已上传 ${o.proofs.size}/3 张进度截图，提交后将即时通知老板确认验收。",
-                    cancelText = "再检查",
-                    confirmText = "确认提交",
-                    onConfirm = {
-                        store.progress(o.id,true)
-                    }
-                )
-            })
         }
     }
 }
@@ -353,12 +266,7 @@ fun BoosterProfileScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                             Text("¥${store.talentBalance.toYuan()}", fontSize = 27.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.GoldSoft)
                         }
                         if (!store.demo) PrimaryButton("提现", compact = true, bgColor = AppColors.GoldSoft, contentColor = AppColors.Obsidian, onClick = {
-                            store.showConfirm(
-                                title = "确认发起收益提现？",
-                                description = "将直连结算至您实名绑定的微信零钱，免手续费。",
-                                confirmText = "确认提现",
-                                onConfirm={store.unavailable()}
-                            )
+                            showLedger = true
                         })
                     }
                     Spacer(Modifier.height(14.dp))
@@ -380,7 +288,7 @@ fun BoosterProfileScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
 
     if (showLedger) {
         AppBottomSheet("达人收支流水", onDismiss = { showLedger = false }) {
-                    Text("暂无流水")
+            BoosterLedger(store)
         }
     }
 }
@@ -435,50 +343,8 @@ fun BoosterEditProfileScreen(store: AppLiveStore, onBack: () -> Unit) {
 /* ==================== W13 听单与排班 ==================== */
 @Composable
 fun BoosterScheduleScreen(store: AppLiveStore, onBack: () -> Unit) {
-    val days = listOf("一", "二", "三", "四", "五", "六", "日")
-    val games = listOf("王者荣耀", "和平精英", "三角洲行动", "英雄联盟", "无畏契约")
-    val modes = listOf("语音播报", "响铃震动", "静默通知", "关闭")
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
+    Column(Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("听单与排班", onBack = onBack, grayBg = true)
-        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SurfaceCard {
-                SettingRowItem("定时上下班 (14:00–02:00)", showChevron = false, trailingContent = { PrecisionSwitch(store.w13Auto, { store.w13Auto = it }) })
-                Spacer(Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    days.forEachIndexed { i, d ->
-                        val on = store.w13Days.contains(i)
-                        Box(
-                            modifier = Modifier.size(34.dp).clip(IosRoundedShape(8.dp))
-                                .background(if (on) AppColors.Obsidian else AppColors.BgInput)
-                                .clickable { if (on) store.w13Days.remove(i) else store.w13Days.add(i) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(d, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (on) Color.White else AppColors.InkSecondary)
-                        }
-                    }
-                }
-            }
-            SurfaceCard {
-                SettingRowItem("语音播报听单", showChevron = false, trailingContent = { PrecisionSwitch(store.w13Voice, { store.w13Voice = it }) })
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    games.take(4).forEach { g ->
-                        val on = store.w13Games.contains(g)
-                        SoftTag(g, bg = if (on) AppColors.Obsidian else AppColors.BgInput, fg = if (on) Color.White else AppColors.InkSecondary, modifier = Modifier.clickable {
-                            if (on) store.w13Games.remove(g) else store.w13Games.add(g)
-                        })
-                    }
-                }
-            }
-            SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
-                listOf("hall" to "大厅新单", "assign" to "指定单", "coop" to "协同邀请", "accept" to "验单提醒", "income" to "收益到账").forEachIndexed { idx, (k, n) ->
-                    if (idx > 0) HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                    val cur = store.w13EventModes[k] ?: "语音播报"
-                    SettingRowItem(n, showChevron = false, trailingContent = {
-                        SoftTag("$cur ↻", modifier = Modifier.clickable { store.w13EventModes[k] = modes[(modes.indexOf(cur) + 1) % modes.size] })
-                    })
-                }
-            }
-        }
+        ShiftSettings(store, onBack)
     }
 }

@@ -219,6 +219,8 @@ fun SettingsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("隐私政策", onClick = { onNavigate(AppRoutes.P28_PRIV) })
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
+                SettingRowItem("商家入驻协议与授权委托书", onClick = { onNavigate(AppRoutes.M0) })
+                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("个人信息收集清单", onClick = {
                     store.showConfirm("个人信息收集清单", "① 手机号或短 ID（登录）；② 本次登录的设备型号、客户端类型与版本；③ 您主动提交的反馈及联系信息。", "知道了", null)
                 })

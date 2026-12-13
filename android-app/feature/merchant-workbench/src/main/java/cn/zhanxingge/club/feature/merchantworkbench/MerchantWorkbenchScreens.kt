@@ -58,25 +58,6 @@ import cn.zhanxingge.club.core.model.toYuan
 import cn.zhanxingge.club.core.network.*
 import kotlinx.serialization.json.*
 
-/* ==================== M0 商家入驻 ==================== */
-@Composable
-fun MerchantOnboardingScreen(onBack: () -> Unit, onNavigate: (String) -> Unit) {
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar("商家入驻", onBack = onBack, grayBg = true)
-        Column(modifier = Modifier.padding(14.dp)) {
-            SurfaceCard {
-                SettingRowItem("营业执照 OCR", showChevron = false)
-                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("腾讯电子签", showChevron = false)
-                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("微信服务商分账", showChevron = false)
-                Spacer(Modifier.height(14.dp))
-                PrimaryButton("进入商家工作台", onClick = { onNavigate(AppRoutes.M1) })
-            }
-        }
-    }
-}
-
 /* ==================== M1 商家工作台（纯白概览卡，零黑底厚块） ==================== */
 @Composable
 fun MerchantDashboardScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
@@ -149,6 +130,8 @@ fun MerchantDashboardScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                 }
             }
             SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
+                SettingRowItem("入驻协议与授权委托书", onClick = { onNavigate(AppRoutes.M0) })
+                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("${pending} 笔${if(store.demo) "模拟退回" else "原路退款"}待审", showChevron = false, trailingContent = { SoftTag("处理 ›", bg = AppColors.TintRed, fg = AppColors.Crimson) }, onClick = { store.m2Tab = "原路退款"; onNavigate(AppRoutes.M2) })
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("${summary.data.num("chats")} 位老板待接待", showChevron = false, trailingContent = { SoftTag("接待 ›", bg = AppColors.TintBlue, fg = AppColors.VoiceBlue) }, onClick = { store.m3Tab = "接待队列"; onNavigate(AppRoutes.M3) })
@@ -236,6 +219,11 @@ fun MerchantInviteScreen(store:AppLiveStore,onBack:()->Unit) {
 
 @Composable
 fun MerchantDecorScreen(store:AppLiveStore,onBack:()->Unit) {
+    cn.zhanxingge.club.core.designsystem.components.SecureDocument { MerchantDecorContent(store,onBack) }
+}
+
+@Composable
+private fun MerchantDecorContent(store:AppLiveStore,onBack:()->Unit) {
     var tab by remember { mutableStateOf("门店") }
     val state=merchantData(store,if(tab=="门店")"storefront" else "catalog")
     val d=state.data
@@ -243,11 +231,13 @@ fun MerchantDecorScreen(store:AppLiveStore,onBack:()->Unit) {
         SlidingUnderlineTabs(listOf("门店","轮播","公告"),tab,{tab=it})
     }) {
         if(tab=="门店") item {
+            LicensePublisher(store)
+            Spacer(Modifier.height(10.dp))
             SurfaceCard {
                 val name=FormField("俱乐部名称",d.str("name"))
                 val hours=FormField("营业时段",d.str("hours"))
                 val notice=FormField("门店公告",d.str("notice"))
-                val license=MerchantImageField(state,"执照留档 · 暂不公开",d.num("licenseId"),privateFile=true)
+                val license=MerchantImageField(state,"执照原件留档 · 不对外公示",d.num("licenseId"),privateFile=true)
                 val price=MerchantImageField(state,"一页价目表",d.num("priceListId"))
                 PrimaryButton("同步到门店",{
                     state.send("storefront",body("name" to name,"hours" to hours,"notice" to notice,

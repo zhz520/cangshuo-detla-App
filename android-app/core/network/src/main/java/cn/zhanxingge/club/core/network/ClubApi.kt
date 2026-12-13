@@ -190,6 +190,12 @@ class ClubApi(
         }
         throw lastErr ?: IOException("Media")
     }
+    // Only the merchant's explicitly reviewed, redacted copy. Never upload as STORE or EVIDENCE.
+    suspend fun publishLicense(expected: Long, bytes: ByteArray, key: String): JsonElement {
+        require(mode == Mode.MERCHANT_MODE && club > 0 && expected >= 0 && bytes.size in 1..2_097_152)
+        return unpack(service.upload(MERCHANT + "license/$expected/publish?redacted=true", key,
+            MultipartBody.Part.createFormData("file","disclosure.jpg",bytes.toRequestBody("image/jpeg".toMediaType()))))
+    }
     fun messages() = callbackFlow<Long> {
         val socket = http.newWebSocket(signed(Request.Builder().url(origin.dropLast(1) + API + "ws/chat").build()),
             object : WebSocketListener() {

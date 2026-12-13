@@ -743,41 +743,6 @@ fun ClubHomeScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
     }
 }
 
-/* ==================== P07-LIC 电子营业执照公示（纯白权威证照卡） ==================== */
-@Composable
-fun ClubLicenseScreen(store: AppLiveStore, onBack: () -> Unit) {
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding()) {
-        AppTopBar("资质与证照公示", onBack = onBack, grayBg = true)
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SurfaceCard(padding = PaddingValues(18.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(bottom = 14.dp)
-                ) {
-                    Client3DIcon(Client3DIconType.SHIELD, 40.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("门店经营主体", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                            SoftTag(if (store.demo) "体验空间" else "门店信息")
-                        }
-                        Text("电子证照暂未开放在线查验", fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 3.dp))
-                    }
-                }
-                HorizontalDivider(thickness = 0.6.dp, color = AppColors.BorderHairline)
-                SettingRowItem("主体名称", trailingText = store.company, trailingColor = AppColors.InkPrimary, showChevron = false)
-                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("信用代码", trailingText = store.credit, trailingColor = AppColors.InkPrimary, showChevron = false)
-                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("经营门店", trailingText = store.clubProfile.name, trailingColor = AppColors.InkPrimary, showChevron = false)
-                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("结算通道", trailingText = if(store.demo)"模拟单" else "微信支付分账（待开通）", trailingColor = AppColors.InkPrimary, showChevron = false)
-            }
-            if(store.demo)Text(store.simulation,fontSize=13.sp)
-        }
-    }
-}
-
 /* ==================== T1-OFF 官方直营体验空间 ==================== */
 @Composable
 fun OfficialExperienceScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {

@@ -624,7 +624,7 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
                 composable(AppRoutes.W13) { BoosterScheduleScreen(store, goBack) }
 
                 // 商家工作台二级页 + 推广员
-                composable(AppRoutes.M0) { MerchantOnboardingScreen(goBack, navigateTo) }
+                composable(AppRoutes.M0) { MerchantOnboardingScreen(store, goBack) }
                 composable(AppRoutes.M1_2) { MerchantInviteScreen(store, goBack) }
                 composable(AppRoutes.M1_3) { MerchantDecorScreen(store, goBack) }
                 composable(AppRoutes.M1_5) { MerchantVoicePolicyScreen(store, goBack) }

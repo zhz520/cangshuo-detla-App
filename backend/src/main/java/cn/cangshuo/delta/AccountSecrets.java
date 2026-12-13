@@ -20,6 +20,7 @@ class AccountSecrets {
             throw new IllegalArgumentException("Account key must contain 32 hex-encoded bytes");
         master=HexFormat.of().parseHex(hex);
     }
+    boolean configured() { return master.length==32; }
     byte[] mac(String label,String value) {
         require(master.length==32,50300);
         try {

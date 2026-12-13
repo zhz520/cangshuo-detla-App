@@ -272,6 +272,8 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                     )
                 }
                 Spacer(Modifier.width(8.dp))
+                Text("经营者亮照", fontSize = 12.sp, color = AppColors.VoiceBlue,
+                    modifier = Modifier.clickable { onNavigate(AppRoutes.P07_LIC) }.padding(horizontal = 5.dp, vertical = 12.dp))
                 // Uniform 22dp animated SVG Search & Bell icons inside 40dp tactile targets (ZERO grey boxes!)
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(

@@ -100,6 +100,7 @@ fun MerchantDashboardScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                     }
                 }
             }
+            MerchantReminderInbox(store)
             SurfaceCard {
                 val tools = listOf(
                     Triple(Icons.Rounded.QrCode2, "邀请码", AppRoutes.M1_2),

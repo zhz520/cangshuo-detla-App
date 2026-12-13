@@ -21,9 +21,11 @@ class ClubJobs {
     private final DispatchJobs dispatch;
     private final FinanceReports reports;
     private final FinanceAudit audit;
+    private final MerchantReminders reminders;
 
     ClubJobs(Db db,OrderTimeouts timeouts,BoosterShifts players,MerchantShifts staff,BoosterTeam teams,
-             DispatchJobs dispatch,FinanceReports reports,FinanceAudit audit) {
+             DispatchJobs dispatch,FinanceReports reports,FinanceAudit audit,MerchantReminders reminders) {
+        this.reminders=reminders;
         this.db=db; this.timeouts=timeouts; this.players=players; this.staff=staff; this.teams=teams;
         this.dispatch=dispatch; this.reports=reports; this.audit=audit;
     }
@@ -36,6 +38,7 @@ class ClubJobs {
         each("booster-duty",true,players::applyDue);
         each("staff-duty",true,staff::applyDue);
         each("cs-lock",false,timeouts::expireLocks);
+        each("cs-follow-up",true,reminders::locks);
         each("unpaid",false,timeouts::cancelDue);
     }
 
@@ -44,6 +47,15 @@ class ClubJobs {
 
     @Scheduled(fixedDelay=600000)
     void complete() { each("accept",true,timeouts::acceptDue); }
+
+    @Scheduled(fixedDelay=600000)
+    void shortTeams() { each("team-shortage",true,reminders::teams); }
+
+    @Scheduled(cron="0 0 * * * *",zone="Asia/Shanghai")
+    void pendingWithdrawals() { each("withdrawal-review",true,reminders::withdrawals); }
+
+    @Scheduled(cron="0 10 * * * *",zone="Asia/Shanghai")
+    void reminderRetention() { each("read-reminder-retention",false,reminders::purgeRead); }
 
     @Scheduled(cron="0 0 1 * * *",zone="Asia/Shanghai")
     void daily() {

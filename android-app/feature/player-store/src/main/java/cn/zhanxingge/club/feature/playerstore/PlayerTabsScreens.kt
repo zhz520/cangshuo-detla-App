@@ -1352,11 +1352,7 @@ fun MessageTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                     color = AppColors.InkMuted,
                     modifier = Modifier
                         .tactileClickable(shape = IosShapes.Pill) {
-                            store.unreadMsg = false
-                            for (i in store.recentChats.indices) {
-                                store.recentChats[i] = store.recentChats[i].copy(unreadCount = 0)
-                            }
-                            store.showToast("已全部标为已读", ToastTone.SUCCESS)
+                            store.markAllRead()
                         }
                         .padding(horizontal = 6.dp, vertical = 4.dp)
                 )
@@ -1385,7 +1381,7 @@ fun MessageTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                                 title = "售前客服",
                                 preview = store.clubProfile.notice,
                                 time = "",
-                                unread = store.unreadMsg
+                                unread = store.recentChats.any { it.name=="售前客服" && it.unreadCount>0 }
                             ) {
                                 msgTriggers["cs"] = (msgTriggers["cs"] ?: 0) + 1
                                 store.chatTarget = "售前客服"
@@ -1398,7 +1394,7 @@ fun MessageTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                                 title = "售后保障中心",
                                 preview = if(store.demo)store.simulation else store.clubProfile.notice,
                                 time = "",
-                                unread = false
+                                unread = store.recentChats.any { it.name=="售后客服" && it.unreadCount>0 }
                             ) {
                                 msgTriggers["guard"] = (msgTriggers["guard"] ?: 0) + 1
                                 store.chatTarget = "售后保障中心"
@@ -1427,8 +1423,7 @@ fun MessageTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                                 .fillMaxWidth()
                                 .scrollReveal("msg_${c.id}", idx)
                                 .tactileClickable(shape = IosRoundedShape(0.dp), pressedScale = 0.988f) {
-                                    store.recentChats[idx] = c.copy(unreadCount = 0)
-                                    store.chatTarget = c.name
+                                    store.chatTarget = "room:${c.id}"
                                     onNavigate(AppRoutes.P22)
                                 }
                                 .padding(horizontal = 16.dp, vertical = 13.dp),
@@ -1797,7 +1792,8 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                             Triple(Client3DIconType.GAME_CARD, "游戏名片", AppRoutes.P26_GAME),
                             Triple(Client3DIconType.RANK, "排行榜", AppRoutes.P24),
                             Triple(Client3DIconType.CLUB, "切换门店", AppRoutes.P06),
-                            Triple(Client3DIconType.MSG_CS, "在线客服", AppRoutes.P22)
+                            Triple(Client3DIconType.MSG_CS, "在线客服", AppRoutes.P22),
+                            Triple(Client3DIconType.ORDER, "达人入驻", AppRoutes.W0)
                         ).forEach { (ico, lbl, dest) ->
                             Column(
                                 modifier = Modifier
@@ -1882,6 +1878,7 @@ fun GameCardsScreen(store: AppLiveStore, onBack: () -> Unit) {
     var gName by remember { mutableStateOf("") }
     var gArea by remember { mutableStateOf("") }
     var gRank by remember { mutableStateOf("") }
+    var gameId by remember { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding()) {
         AppTopBar("我的游戏名片", onBack = onBack, bordered = true)
@@ -1917,13 +1914,15 @@ fun GameCardsScreen(store: AppLiveStore, onBack: () -> Unit) {
                 Spacer(Modifier.height(10.dp))
                 UnderlineTextField(gArea, { gArea = it }, "大区 / 平台（如：官方国服 / QQ区）")
                 Spacer(Modifier.height(10.dp))
+                UnderlineTextField(gameId, { gameId = it.take(64) }, "游戏 ID")
+                Spacer(Modifier.height(10.dp))
                 UnderlineTextField(gRank, { gRank = it }, "当前段位（如：超凡 2 / 百星王者）")
                 Spacer(Modifier.height(18.dp))
                 PrimaryButton("保存到我的主页", pill = true, onClick = {
-                    if (gName.isBlank()) {
-                        store.showToast("请输入游戏名称", ToastTone.WARN)
+                    if (listOf(gName,gArea,gRank,gameId).any { it.isBlank() }) {
+                        store.showToast("请补全游戏名片", ToastTone.WARN)
                     } else {
-                        store.saveGame(gName.trim(),gArea,gRank)
+                        store.saveGame(gName.trim(),gArea.trim(),gRank.trim(),gameId.trim())
                     }
                 })
             }

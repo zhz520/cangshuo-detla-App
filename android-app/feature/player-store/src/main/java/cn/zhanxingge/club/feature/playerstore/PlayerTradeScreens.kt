@@ -100,6 +100,9 @@ import cn.zhanxingge.club.core.model.ImageKey
 import cn.zhanxingge.club.core.model.OrderItem
 import cn.zhanxingge.club.core.model.ToastTone
 import cn.zhanxingge.club.core.model.toYuan
+import cn.zhanxingge.club.core.network.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.rememberLazyListState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -297,6 +300,12 @@ fun ProductDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (St
     var selectedSkuIdx by remember(prod.id) { mutableIntStateOf(0) }
     val activeSku=skus.getOrNull(selectedSkuIdx) ?: (prod.platform to prod.price)
     val skuId=detail?.skus?.getOrNull(selectedSkuIdx)?.id ?: prod.skuId
+    var purchaseMode by remember(skuId) { mutableStateOf("") }
+    LaunchedEffect(skuId) {store.request { purchaseMode=store.api.get(API+"checkout/$skuId").str("purchaseMode") }}
+    fun support() {
+        store.chatTarget="售前客服";store.contactCard="productId" to prod.id.toLong()
+        onNavigate(AppRoutes.P22)
+    }
     val total=activeSku.second+detail?.extras.orEmpty().filter { it.id in store.p11Addons }.sumOf { it.cents }
     val liked = store.likedServices.contains(prod.id)
     var csTrigger by remember { mutableIntStateOf(0) }
@@ -398,7 +407,7 @@ fun ProductDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (St
 
                     HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
 
-                    if(store.demo && !detail?.extras.isNullOrEmpty()) Column {
+                    if(!detail?.extras.isNullOrEmpty()) Column {
                         Text("加购增值服务",fontSize=15.sp,fontWeight=FontWeight.Bold)
                         detail?.extras.orEmpty().forEachIndexed { idx, addon ->
                             val label=addon.name
@@ -431,6 +440,7 @@ fun ProductDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (St
                             }
                         }
                     }
+                    PublishedReviews(store,"products",prod.id)
                 }
             }
 
@@ -460,8 +470,7 @@ fun ProductDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (St
                 modifier = Modifier
                     .tactileClickable(shape = IosRoundedShape(10.dp), pressedScale = 0.92f) {
                         csTrigger += 1
-                        store.chatTarget = "售前客服"
-                        onNavigate(AppRoutes.P22)
+                        support()
                     }
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
@@ -469,13 +478,20 @@ fun ProductDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (St
                 Spacer(Modifier.height(3.dp))
                 Text("客服", fontSize = 10.5.sp, color = AppColors.InkSecondary)
             }
-            OutlineButton("加入购物车", modifier = Modifier.weight(1f), onClick = {
-                        if(store.p11Addons.isEmpty())store.putCart(skuId.toString(),1) else store.showToast("增值项请直接结算")
-            })
-            PrimaryButton("立即下单", pill = true, modifier = Modifier.weight(1.15f), onClick = {
+            when(purchaseMode) {
+                "NORMAL" -> {
+                    OutlineButton("加入购物车", modifier=Modifier.weight(1f),onClick={
+                        store.putCart(skuId.toString(),1,store.p11Addons.toList())
+                    })
+                    PrimaryButton("立即下单",pill=true,modifier=Modifier.weight(1.15f),onClick={
                         store.checkout=CheckoutDraft(prod.title,activeSku.first,prod.image,total,talentName="系统秒派",imageUrl=prod.imageUrl,skuId=skuId,extras=store.p11Addons.toList())
-                onNavigate(AppRoutes.P13)
-            })
+                        onNavigate(AppRoutes.P13)
+                    })
+                }
+                "CONSULT" -> PrimaryButton("联系售前客服下单",modifier=Modifier.weight(1f),onClick={support()})
+                "PAUSED" -> Text("暂停接单",modifier=Modifier.weight(1f),color=AppColors.InkMuted,textAlign=TextAlign.Center)
+                else -> Text("正在核对商品状态",color=AppColors.InkMuted)
+            }
         }
     }
 }
@@ -540,6 +556,13 @@ fun CartScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> 
                         AppImage(item.image, item.title, imageUrl = item.imageUrl.ifBlank { null }, modifier = Modifier.size(64.dp).clip(IosRoundedShape(8.dp)))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(item.title, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (store.cartDetails[item.uid]?.flag("available")!=true) {
+                                val consult=store.cartDetails[item.uid]?.str("purchaseMode")=="CONSULT"
+                                Text(if(consult)"需联系售前客服" else "暂不可购买",fontSize=12.sp,color=AppColors.Crimson,
+                                    modifier=Modifier.clickable(enabled=consult) {
+                                        store.chatTarget="售前客服";store.contactCard="productId" to item.serviceId.toLong();onNavigate(AppRoutes.P22)
+                                    })
+                            }
                             Text(item.sku, fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 2.dp))
                             Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 ElasticNumberTicker("¥${(item.price * item.qty).toYuan()}", fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = AppColors.Crimson)
@@ -576,10 +599,15 @@ fun CartScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> 
             ElasticNumberTicker("合计 ¥${total.toYuan()}", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.Crimson)
             PrimaryButton("去结算 (${selected.size})", compact = true, onClick = {
                 if (selected.isEmpty()) store.showToast("请先勾选商品", ToastTone.WARN)
-                else if(selected.size>1) store.showToast("请逐项结算")
+                else if(selected.any { store.cartDetails[it.uid]?.flag("available")!=true }) store.showToast("请移除选中的失效商品")
+                else if(selected.size>30) store.showToast("每批最多 30 项")
                 else {
-                    val x=selected.single()
-                    store.checkout=CheckoutDraft(x.title,x.sku,x.image,total,talentName="系统秒派",skuId=x.uid.toLong(),qty=x.qty,cart=true,imageUrl=x.imageUrl)
+                    store.basket=selected.map { x->
+                        val extras=store.cartDetails[x.uid]?.values("addonIds").orEmpty().mapNotNull { it.toLongOrNull() }
+                        CheckoutDraft(x.title,x.sku,x.image,x.price,talentName="系统秒派",skuId=x.uid.toLong(),
+                            qty=x.qty,cart=true,imageUrl=x.imageUrl,extras=extras)
+                    }
+                    store.checkout=store.basket.first()
                     onNavigate(AppRoutes.P13)
                 }
             })
@@ -591,25 +619,33 @@ fun CartScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> 
 @Composable
 fun CheckoutScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
     val c = store.checkout
-    LaunchedEffect(c) { store.quote(c) }
-    val finalPrice=store.quoteCents
+    val scope=rememberCoroutineScope()
+    val form=remember(store,c.skuId,c.cart){BasketForm(if(c.cart)store.basket else listOf(c))}
+    LaunchedEffect(c,form.coupon,form.reload) { form.price(store,c) }
+    val finalPrice=form.quote?.num("payAmountCents")
     var showTalentSheet by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("确认下单", onBack = onBack, grayBg = true)
         Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SurfaceCard {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    AppImage(c.image, c.title, imageUrl = c.imageUrl.ifBlank { null }, modifier = Modifier.size(62.dp).clip(IosRoundedShape(11.dp)))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(c.title, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Text(c.sku, fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 3.dp))
-                        Text("¥${c.basePrice.toYuan()}", fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = AppColors.Crimson, modifier = Modifier.padding(top = 5.dp))
+            form.lines.forEach { line->
+                SurfaceCard {
+                    Row(horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
+                        AppImage(line.image,line.title,imageUrl=line.imageUrl.ifBlank { null },modifier=Modifier.size(62.dp).clip(IosRoundedShape(11.dp)))
+                        Column(modifier=Modifier.weight(1f)) {
+                            Text(line.title,fontSize=15.sp,fontWeight=FontWeight.Bold)
+                            Text(line.sku+" × "+line.qty,fontSize=12.sp,color=AppColors.InkMuted,modifier=Modifier.padding(top=3.dp))
+                            Text("¥"+(line.basePrice*line.qty).toYuan(),fontSize=15.5.sp,fontWeight=FontWeight.Bold,color=AppColors.Crimson,modifier=Modifier.padding(top=5.dp))
+                        }
                     }
+                    Spacer(Modifier.height(12.dp))
+                    CheckoutFields(store,form,line)
                 }
             }
             SurfaceCard(padding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
-                SettingRowItem("指定达人", trailingText = c.talentName, onClick = { showTalentSheet = true })
+                if(form.lines.size==1) SettingRowItem("指定达人", trailingText = c.talentName, onClick = { showTalentSheet = true })
+                else Text("共 "+form.lines.size+" 项，分别派单",fontSize=13.sp)
+                CouponPicker(store,form)
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("加急派单", showChevron = false, trailingContent = {
                     PrecisionSwitch(c.rush, onCheckedChange = { store.checkout = c.copy(rush = it) })
@@ -623,18 +659,28 @@ fun CheckoutScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
             if(store.demo) Text(store.simulation,color=AppColors.Crimson)
         }
         Box(modifier = Modifier.fillMaxWidth().background(AppColors.BgCanvas).navigationBarsPadding().padding(16.dp)) {
-            PrimaryButton(finalPrice?.let { "提交订单 ¥${it.toYuan()}" } ?: "重新报价", pill = true, onClick = {
-                if (finalPrice == null) store.quote(c) else store.create { onNavigate(AppRoutes.P14) }
+            val consult=form.options.values.any { it.str("purchaseMode")=="CONSULT" }
+            val label=when {
+                form.submitting->"正在提交…"
+                consult->"联系售前客服"
+                finalPrice!=null->"提交订单 ¥"+finalPrice.toYuan()
+                else->"重新报价"
+            }
+            PrimaryButton(label,pill=true,onClick={
+                if(consult){store.chatTarget="售前客服";onNavigate(AppRoutes.P22)}
+                else if(finalPrice==null)form.reload++
+                else scope.launch { form.submit(store,c) { onNavigate(if(!store.demo && form.lines.size>1)AppRoutes.P17 else AppRoutes.P14) } }
             })
         }
     }
 
     if (showTalentSheet) {
         AppBottomSheet("选择指定达人", onDismiss = { showTalentSheet = false }) {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
             SettingRowItem("系统派单", trailingText = if (c.playerId == null) "已选" else null, showChevron = false, onClick = {
                 store.checkout = c.copy(talentName = "系统秒派",playerId=null); showTalentSheet = false
             })
-            store.talents.filter { it.assignable }.forEach { t ->
+            store.talents.filter { it.assignable && it.game==form.options[c.skuId]?.str("game") }.forEach { t ->
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
                 SettingRowItem(
                     title = t.name,
@@ -645,6 +691,7 @@ fun CheckoutScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                     showChevron = false,
                     onClick = { store.checkout = c.copy(talentName = t.name,playerId=t.id.toLong()); showTalentSheet = false }
                 )
+            }
             }
         }
     }
@@ -708,8 +755,9 @@ fun MyOrdersScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
         store.orders.filter { store.p17Tab == "全部" || it.status.contains(store.p17Tab) || (store.p17Tab == "售后" && it.status.contains("退款")) }
     }
     var reviewOrder by remember { mutableStateOf<OrderItem?>(null) }
-    var reviewStars by remember { mutableIntStateOf(5) }
-    var reviewText by remember { mutableStateOf("") }
+    LaunchedEffect(store.orderFocus,store.orders.size) {
+        if(store.orderFocus.isNotBlank()) store.orders.find { it.id==store.orderFocus }?.let { reviewOrder=it;store.orderFocus="" }
+    }
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -749,11 +797,11 @@ fun MyOrdersScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                             }
                             Text("¥${o.amount.toYuan()}", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.Crimson)
                         }
-                        Spacer(Modifier.height(12.dp))
+                        SettingRowItem(if(o.status=="已完成")"服务详情与评价" else "服务进度与售后",onClick={reviewOrder=o})
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             if(o.status=="待支付"){
                                 OutlineButton("取消",compact=true,onClick={store.action(o.id,"cancel")})
-                                PrimaryButton("去支付",compact=true,onClick={store.lastOrderNo=o.id;store.lastPayAmount=o.amount;onNavigate(AppRoutes.P14)})
+                                PrimaryButton("去支付",compact=true,onClick={store.paymentBatch=null;store.lastOrderNo=o.id;store.lastPayAmount=o.amount;onNavigate(AppRoutes.P14)})
                             } else if(o.refundable) {
                                 OutlineButton(if(store.demo) "申请模拟退回" else "申请原路退", compact = true, onClick = {
                                     store.showConfirm(
@@ -778,7 +826,7 @@ fun MyOrdersScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                                     )
                                 })
                             } else if (o.status == "已完成") {
-                                OutlineButton("评价达人", compact = true, onClick = { reviewOrder = o; reviewStars = 5; reviewText = "" })
+                                OutlineButton("评价达人", compact = true, onClick = { reviewOrder = o })
                                 Spacer(Modifier.width(8.dp))
                                 PrimaryButton("再来一单", compact = true, onClick = {
                                     onNavigate(AppRoutes.T2)
@@ -794,22 +842,7 @@ fun MyOrdersScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
     }
 
     reviewOrder?.let { ro ->
-        AppBottomSheet("评价本次服务", onDismiss = { reviewOrder = null }) {
-            Text("${ro.title} · 达人 ${ro.talent}", fontSize = 13.5.sp, color = AppColors.InkSecondary)
-            Spacer(Modifier.height(14.dp))
-            SpringStarRating(
-                rating = reviewStars,
-                onRatingChange = { reviewStars = it },
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(14.dp))
-            SoftTextArea(reviewText, { reviewText = it }, "说说打手技术、沟通体验或上分效率...", minHeight = 88.dp)
-            Spacer(Modifier.height(14.dp))
-            PrimaryButton("提交 ${reviewStars} 星评价", onClick = {
-                reviewOrder = null
-                store.unavailable()
-            })
-        }
+        ServiceSheet(store,ro,onDismiss={reviewOrder=null},onNavigate=onNavigate)
     }
 }
 
@@ -827,56 +860,89 @@ fun TalentProfileScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (St
 /* ==================== P22 聊天室（支持键盘 imePadding） ==================== */
 @Composable
 fun ChatRoomScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
-    LaunchedEffect(store.chatTarget){store.messages()}
-    var input by remember { mutableStateOf("") }
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas).imePadding()) {
-        AppTopBar(
-            title = store.chatTarget,
-            onBack = onBack,
-            bordered = true,
-            trailing = {
-                SoftTag("下单", bg = AppColors.Obsidian, fg = Color.White, modifier = Modifier.clickable { onNavigate(AppRoutes.P13) })
-            }
-        )
-        LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(store.chatMessages.indices.toList(), key = { it }) { idx ->
-                val m = store.chatMessages[idx]
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = if (m.fromMe) Arrangement.End else Arrangement.Start,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    if (!m.fromMe) {
-                        Client3DIcon(Client3DIconType.PRESALE, 30.dp)
+    val room=remember(store,store.chatTarget){Room(store,store.chatTarget)}
+    val scope=rememberCoroutineScope()
+    val scroll=rememberLazyListState()
+    var input by remember(room){mutableStateOf("")}
+    var cards by remember {mutableStateOf(false)}
+    var score by remember {mutableIntStateOf(5)}
+    val suggestion=remember(room){store.contactCard}
+    var suggested by remember(room){mutableStateOf(suggestion!=null)}
+    LaunchedEffect(room){store.contactCard=null;room.connect()}
+    LaunchedEffect(room.id,store.chatRevision,room.revision){room.update()}
+    LaunchedEffect(room.messages.size){if(room.messages.isNotEmpty())scroll.scrollToItem(room.messages.lastIndex)}
+    Column(modifier=Modifier.fillMaxSize().background(AppColors.BgCanvas).imePadding()) {
+        AppTopBar(title=room.name,onBack=onBack,bordered=true,trailing={
+            if(room.service && !room.closed) Text("结束会话",color=AppColors.InkSecondary,modifier=Modifier.clickable {
+                store.showConfirm("结束客服会话？","结束后可以评价本次服务。",onConfirm={scope.launch {room.act("close")}})
+            })
+            else SoftTag("下单",bg=AppColors.Obsidian,fg=Color.White,modifier=Modifier.clickable {onNavigate(AppRoutes.T2)})
+        })
+        if(room.issue.isNotBlank()) {
+            Text(room.issue,color=AppColors.InkMuted,modifier=Modifier.padding(16.dp))
+            OutlineButton("重试",onClick={scope.launch {room.connect()}})
+        }
+        LazyColumn(state=scroll,modifier=Modifier.weight(1f),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            items(room.messages,key={it.num("messageId")}) { m->
+                val mine=m.flag("mine")
+                val product=m.str("productId")
+                val order=m.str("orderId")
+                Row(modifier=Modifier.fillMaxWidth(),horizontalArrangement=if(mine)Arrangement.End else Arrangement.Start,verticalAlignment=Alignment.Top) {
+                    if(!mine) {
+                        Client3DIcon(Client3DIconType.PRESALE,30.dp)
                         Spacer(Modifier.width(8.dp))
                     }
-                    Box(
-                        modifier = Modifier
-                            .clip(IosRoundedShape(14.dp))
-                            .background(if (m.fromMe) AppColors.Obsidian else AppColors.BgSoftField)
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                    ) {
-                        Text(m.text, fontSize = 14.sp, color = if (m.fromMe) (if (AppColors.darkMode) AppColors.ObsidianOnDark else Color.White) else AppColors.InkPrimary)
+                    if(m.str("url").isNotBlank()) ServicePhoto(store,m.str("url"),Modifier.size(156.dp))
+                    else Column(Modifier.clip(IosRoundedShape(14.dp))
+                        .background(if(mine)AppColors.Obsidian else AppColors.BgSoftField)
+                        .clickable(enabled=product.isNotBlank() || order.isNotBlank()){
+                            if(product.isNotBlank()){store.currentProductId=product;onNavigate(AppRoutes.P11)}
+                            else{store.orderFocus=order;store.p17Tab="全部";onNavigate(AppRoutes.P17)}
+                        }.padding(horizontal=14.dp,vertical=10.dp)) {
+                        val color=if(mine)(if(AppColors.darkMode)AppColors.ObsidianOnDark else Color.White) else AppColors.InkPrimary
+                        Text(m.str("body"),fontSize=14.sp,color=color)
+                        if(order.isNotBlank()) Text("订单号 $order  ›",fontSize=12.sp,color=color)
+                        if(product.isNotBlank()) Text("查看商品  ›",fontSize=12.sp,color=color)
                     }
                 }
             }
         }
-        HorizontalDivider(thickness = 0.5.dp, color = AppColors.BorderHairline)
-        Row(modifier = Modifier.fillMaxWidth().background(AppColors.BgCanvas).padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("我的短ID：${store.userProfile.shortId}", "现在能发车吗？").forEach { quick ->
-                SoftTag(quick, bg = AppColors.TintBlue, fg = AppColors.VoiceBlue, modifier = Modifier.tactileClickable(shape = IosRoundedShape(999.dp)) { store.send(quick) })
+        HorizontalDivider(thickness=0.5.dp,color=AppColors.BorderHairline)
+        if(room.closed) {
+            Column(Modifier.navigationBarsPadding().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                val rating=room.info?.num("rating") ?: 0
+                if(rating>0) Text("会话已结束 · 已评 $rating 星")
+                else {
+                    Text("本次客服服务体验如何？")
+                    SpringStarRating(rating=score,onRatingChange={score=it.coerceIn(1,5)},modifier=Modifier.fillMaxWidth())
+                    PrimaryButton("提交评价",onClick={ scope.launch {room.act("rating",body("stars" to score))} })
+                }
+            }
+        } else if(room.info!=null) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=14.dp,vertical=8.dp),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                PhotoUpload(store,"CHAT","图片"){file->scope.launch {room.act("messages",body("mediaId" to file.num("mediaId")))}}
+                Text("卡片",color=AppColors.VoiceBlue,modifier=Modifier.clickable {cards=true})
+                if(suggested && suggestion!=null) Text(if(suggestion.first=="orderId")"发送该订单" else "发送该商品",
+                    color=AppColors.VoiceBlue,modifier=Modifier.clickable {
+                        scope.launch {room.act("messages",body(suggestion)){suggested=false}}
+                    })
+                listOf("我的短ID："+store.userProfile.shortId,"现在能发车吗？").forEach { quick->
+                    SoftTag(quick,bg=AppColors.TintBlue,fg=AppColors.VoiceBlue,modifier=Modifier.clickable {
+                        scope.launch {room.act("messages",body("body" to quick))}
+                    })
+                }
+            }
+            Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=14.dp,vertical=10.dp),
+                horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                SoftTextField(input,{input=it.take(2000)},"发送消息...",modifier=Modifier.weight(1f))
+                PrimaryButton(if(room.working)"发送中" else "发送",compact=true,onClick={
+                    val sent=input
+                    if(sent.isNotBlank())scope.launch {room.act("messages",body("body" to sent.trim())){if(input==sent)input=""}}
+                })
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth().background(AppColors.BgCanvas).navigationBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SoftTextField(input, { input = it }, "发送消息...", modifier = Modifier.weight(1f))
-            PrimaryButton("发送", compact = true, onClick = {
-                if (input.isNotBlank()) { store.send(input.trim()); input = "" }
-            })
-        }
+        if(cards)RoomCards(store,room){cards=false}
     }
 }
 

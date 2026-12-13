@@ -35,8 +35,17 @@ class StoreTest extends HttpSuite {
         var player=get(u,c+"players/210");
         assertEquals(7,get(u,"/api/v1/profile").path("tiers").size());
         assertEquals(2,get(u,c+"announcements/21").path("paragraphs").size());
-        assertEquals(2080,post(login("6942803"),"/api/v1/orders/quote",
-            Map.of("skuId",1101,"quantity",2,"playerId",110)).path("payAmountCents").asLong());
+        var visitor=login("6942803");
+        var offer=Map.of("skuId",1101,"quantity",2);
+        call(visitor,"POST","/api/v1/orders/quote",offer,key(),40203);
+        assertEquals(1980,post(visitor,DemoController.ORDERS+"/quote",offer).path("payAmountCents").asLong());
+        db.update("UPDATE club_player_profile SET designation_bps=500 WHERE club_id=2 AND player_profile_id=210");
+        try {
+            assertEquals(4180,post(login("4893512"),"/api/v1/orders/quote",
+                Map.of("skuId",2101,"quantity",2,"playerId",210)).path("payAmountCents").asLong());
+        } finally {
+            db.update("UPDATE club_player_profile SET designation_bps=0 WHERE club_id=2 AND player_profile_id=210");
+        }
         assertEquals(500,get(GUEST,c+"players/110").path("designationBps").asInt());
         assertEquals(2,player.get("reviews").size());
         assertEquals("audio/wav",http.send(request(u,player.get("voiceUrl").asText()).build(),

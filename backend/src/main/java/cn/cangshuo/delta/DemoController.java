@@ -16,7 +16,11 @@ class DemoController {
     private final Db db;
     private final Session s;
     private final Writes writes;
-    DemoController(Db db,Session s,Writes writes) {this.db=db;this.s=s;this.writes=writes;}
+    private final BoosterTeam team;
+    private final BoosterShifts shifts;
+    DemoController(Db db,Session s,Writes writes,BoosterTeam team,BoosterShifts shifts) {
+        this.db=db;this.s=s;this.writes=writes;this.team=team;this.shifts=shifts;
+    }
     static final String CHANNEL="DEMO_SIMULATED";
     static final String ORDERS="/api/v1/demo/orders", HALL="/api/v1/player/demo/hall/orders",
         JOBS="/api/v1/player/demo/orders", REVIEWS="/merchant-api/v1/demo/refunds";
@@ -35,49 +39,44 @@ class DemoController {
         official();
         return writes.run(input,()->{official();return block.get();});
     }
-    record Item(@Positive long skuId,@Min(1) @Max(99) int quantity,@Positive Long playerId,
-        boolean urgent,boolean fromCart,@Positive Long expectedCents,@Size(max=20) List<@NotNull @Positive Long> addonIds){}
     record Quote(String channel,long skuId,long productId,String title,String skuName,long unitPriceCents,long payAmountCents){}
-    Quote price(Item item) {
+    Quote price(TradeController.Item item) {
         adult();
-        var p=db.find("SELECT sk.price_cents,sk.name,p.product_id,p.title "+StoreController.ADMITTED+
-            " AND sk.sku_id=? FOR SHARE",s.club(),s.client(),item.skuId());
+        var p=db.find("SELECT sk.price_cents,sk.name,p.product_id,p.title,p.game "+StoreController.ADMITTED+
+            " AND sk.sku_id=? AND p.purchase_mode='NORMAL' FOR SHARE",s.club(),s.client(),item.skuId());
         require(p!=null,40320);
-        long unit=num(p,"price_cents");
-        if(item.addonIds()!=null) {
-            var addons=new HashSet<>(item.addonIds());
-            require(addons.size()==item.addonIds().size(),40000);
-            for(var a:db.list("SELECT addon_id,price_cents FROM product_addon WHERE club_id=? AND product_id=? AND active=1 FOR SHARE",s.club(),num(p,"product_id")))
-                if(addons.remove(num(a,"addon_id"))) unit=Math.addExact(unit,num(a,"price_cents"));
-            require(addons.isEmpty(),40320);
-        }
+        long unit=Checkout.unit(db,s.club(),p,item.addonIds());
         long total=Math.multiplyExact(unit,item.quantity());
         if(item.playerId()!=null) {
             var card=db.one("SELECT designation_bps FROM demo_talent WHERE club_id=? AND player_id=? AND available=1 FOR SHARE",s.club(),item.playerId());
             total=Math.addExact(total,Math.ceilDiv(Math.multiplyExact(total,num(card,"designation_bps")),10000L));
         }
+        require(total>0 && total<=Integer.MAX_VALUE,40000);
         return new Quote(CHANNEL,item.skuId(),num(p,"product_id"),p.get("title").toString(),p.get("name").toString(),unit,total);
     }
     @PostMapping(ORDERS+"/quote") @Access(MEMBER)
-    Api<?> quote(@Valid @RequestBody Item item){official();return ok(price(item));}
+    Api<?> quote(@Valid @RequestBody TradeController.Item item){official();return ok(price(item));}
     @PostMapping(ORDERS)
-    Api<?> create(@Valid @RequestBody Item item) {
-        return write(item,()->{
-            var q=price(item);
-            require(item.expectedCents()!=null && item.expectedCents()==q.payAmountCents(),40900);
-            if(item.fromCart()) require(db.update("DELETE FROM cart_item WHERE club_id=? AND user_id=? AND sku_id=? AND quantity=?",
-                s.club(),s.user(),q.skuId(),item.quantity())==1,40907);
-            long id=id();
-            db.update("""
-                INSERT INTO demo_order(club_id,order_id,buyer,sku_id,quantity,designation,addons,title,sku_name,urgent,amount_cents,status)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,'WAIT_PAY')
-                """,s.club(),id,s.user(),q.skuId(),item.quantity(),item.playerId(),Objects.toString(item.addonIds(),"[]"),
-                q.title(),q.skuName(),item.urgent(),q.payAmountCents());
-            return event(id,"WAIT_PAY","");
-        });
+    Api<?> create(@Valid @RequestBody TradeController.Item item) {
+        return write(item,()->createLine(item,price(item),null,0));
     }
-    private Object event(long id,String type,String detail) {
-        db.update("INSERT INTO demo_event(club_id,order_id,actor,event_type,detail) VALUES(?,?,?,?,?)",s.club(),id,s.user(),type,detail);
+    Map<String,Object> createLine(TradeController.Item item,Quote q,Long batch,long discount) {
+        require(item.expectedCents()!=null && item.expectedCents()==q.payAmountCents(),40900);
+        Checkout.validateFields(db,s.club(),item);
+        if(item.fromCart()) Checkout.consume(db,s.club(),s.user(),item);
+        long id=id();
+        require(discount>=0 && q.payAmountCents()>discount,40000);
+        db.update("""
+            INSERT INTO demo_order(club_id,order_id,buyer,sku_id,quantity,designation,addons,title,sku_name,urgent,
+                amount_cents,status,batch_id,service_fields,coupon_discount_cents)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,'WAIT_PAY',?,?,?)
+            """,s.club(),id,s.user(),q.skuId(),item.quantity(),item.playerId(),Checkout.json(Checkout.ids(item.addonIds())),
+            q.title(),q.skuName(),item.urgent(),q.payAmountCents()-discount,batch,Checkout.json(item.fields()),discount);
+        return event(id,"WAIT_PAY","");
+    }
+    private Map<String,Object> event(long id,String type,String detail) { return event(id,type,detail,null); }
+    private Map<String,Object> event(long id,String type,String detail,Long media) {
+        db.update("INSERT INTO demo_event(club_id,order_id,actor,event_type,detail,media_id) VALUES(?,?,?,?,?,?)",s.club(),id,s.user(),type,detail,media);
         return db.one(SELECT+" AND order_id=?",s.club(),id);
     }
     private Map<String,Object> lock(long id) {
@@ -90,6 +89,7 @@ class DemoController {
                 active_serving_count=active_serving_count-1,version=version+1
             WHERE user_id=? AND serving_club_id=? AND active_serving_count>0
             """,row.get("worker"),s.club())==1,40901);
+        team.releaseDemo(s.club(),num(row,"order_id"));
     }
     @GetMapping(ORDERS) @Access(MEMBER)
     Api<?> orders(){official();return ok(db.list(SELECT+" AND buyer=?"+RECENT,s.club(),s.user()));}
@@ -97,45 +97,74 @@ class DemoController {
     Api<?> order(@PathVariable long id){
         official();
         var o=db.one(SELECT+" AND order_id=? AND buyer=?",s.club(),id,s.user());
-        o.put("progress",db.list("SELECT event_type type,detail,created_at createdAt FROM demo_event WHERE club_id=? AND order_id=? ORDER BY event_id",s.club(),id));
+        o.put("progress",db.list("SELECT event_type type,detail,created_at createdAt,CONCAT('/api/v1/club/media/',club_id,'/',media_id) imageUrl FROM demo_event WHERE club_id=? AND order_id=? ORDER BY event_id",s.club(),id));
         o.put("refunds",db.list("SELECT refund_id refundId,amount_cents amountCents,status FROM demo_refund WHERE club_id=? AND order_id=?"+RECENT,s.club(),id));
         return ok(o);
     }
     @PostMapping(ORDERS+"/{id}/{step:confirm|cancel|accept}")
     Api<?> transition(@PathVariable long id,@PathVariable String step) {
         return write(List.of(id,step),()->{
-            var row=lock(id);
-            require(num(row,"buyer")==s.user(),40400);
-            boolean accept=step.equals("accept");
-            require((accept?"WAIT_ACCEPT":"WAIT_PAY").equals(row.get("status")) && num(row,"reserved_cents")==0,40907);
-            if(accept) release(row);
-            if(step.equals("confirm")) {
-                adult();
-                require(db.find("SELECT 1 "+StoreController.ADMITTED+" AND sk.sku_id=? FOR SHARE",s.club(),s.client(),row.get("sku_id"))!=null,40320);
-            }
-            String next=accept?"COMPLETED":step.equals("cancel")?"CANCELLED":"WAIT_GRAB";
-            db.update("UPDATE demo_order SET status=?,paid_at=IF(?='WAIT_GRAB',UTC_TIMESTAMP(3),paid_at) WHERE club_id=? AND order_id=?",next,next,s.club(),id);
-            return event(id,next,"");
+            return transition(id,step,null);
+        });
+    }
+    private Object transition(long id,String step,Long batch) {
+        var row=lock(id);
+        require(num(row,"buyer")==s.user() && (batch==null || num(row,"batch_id")==batch),40400);
+        boolean accept=step.equals("accept");
+        require((accept?"WAIT_ACCEPT":"WAIT_PAY").equals(row.get("status")) && num(row,"reserved_cents")==0,40907);
+        if(accept) {
+            team.assertReady(s.club(),id);
+            require(db.find("SELECT 1 FROM demo_complaint WHERE club_id=? AND order_id=? AND state<>'CLOSED'",s.club(),id)==null,40907);
+            release(row);
+        }
+        if(step.equals("confirm")) {
+            adult();
+            require(db.find("SELECT 1 "+StoreController.ADMITTED+" AND sk.sku_id=? AND p.purchase_mode='NORMAL' FOR SHARE",
+                s.club(),s.client(),row.get("sku_id"))!=null,40320);
+            require(db.find("SELECT 1 FROM demo_order WHERE club_id=? AND order_id=? AND created_at>UTC_TIMESTAMP(3)-INTERVAL 15 MINUTE",
+                s.club(),id)!=null,40907);
+        }
+        String next=accept?"COMPLETED":step.equals("cancel")?"CANCELLED":"WAIT_GRAB";
+        db.update("UPDATE demo_order SET status=?,paid_at=IF(?='WAIT_GRAB',UTC_TIMESTAMP(3),paid_at) WHERE club_id=? AND order_id=?",next,next,s.club(),id);
+        if("CANCELLED".equals(next)) Trade.releaseCoupon(db,s.club(),id,true);
+        return event(id,next,"");
+    }
+    @PostMapping("/api/v1/demo/batches/{id}/confirm")
+    Api<?> confirmBatch(@PathVariable long id) {
+        return write(id,()->{
+            var orders=db.list("SELECT order_id FROM demo_order WHERE club_id=? AND buyer=? AND batch_id=? ORDER BY order_id FOR UPDATE",
+                s.club(),s.user(),id);
+            require(!orders.isEmpty(),40400);
+            for(var o:orders) transition(num(o,"order_id"),"confirm",id);
+            return Map.of("channel",CHANNEL,"status","WAIT_GRAB","batchId",id);
         });
     }
     @GetMapping(HALL) @Access(BOOSTER)
     Api<?> hall(){
         official();
-        return ok(db.list(SELECT+" AND status='WAIT_GRAB' AND reserved_cents=0 AND buyer<>? AND EXISTS (SELECT 1 FROM club_player_profile WHERE club_id=? AND user_id=? AND work_duty_status='ON_DUTY')"+RECENT,s.club(),s.user(),s.club(),s.user()));
+        return ok(shifts.hall(s.club(),s.player(),true));
     }
     @GetMapping(JOBS) @Access(BOOSTER)
-    Api<?> jobs(){official();return ok(db.list(SELECT+" AND worker=?"+RECENT,s.club(),s.user()));}
+    Api<?> jobs(){official();return ok(db.list(SELECT+"""
+            AND (worker=? OR EXISTS(SELECT 1 FROM player_team_member m WHERE m.club_id=demo_order.club_id
+                AND m.order_id=demo_order.order_id AND m.user_id=? AND m.status='SERVING'))
+            """+RECENT,s.club(),s.user(),s.user()));}
     @PostMapping(HALL+"/{id}/grab") @Access(value=BOOSTER,write=true)
     Api<?> grab(@PathVariable long id){
         return write(id,()->{
             var row=lock(id);
             require("WAIT_GRAB".equals(row.get("status")) && num(row,"reserved_cents")==0 && num(row,"buyer")!=s.user(),40907);
             require(db.find("SELECT 1 FROM club_player_profile WHERE club_id=? AND user_id=? AND work_duty_status='ON_DUTY' FOR UPDATE",s.club(),s.user())!=null,40907);
+            require(db.find("""
+                SELECT 1 FROM usr_player_global_busy_state WHERE user_id=? AND active_serving_count>0 AND serving_club_id<>? FOR UPDATE
+                """,s.user(),s.club())==null,40901);
+            require(shifts.eligible(s.club(),s.player(),id,true),40907);
             require(db.update("""
                 UPDATE usr_player_global_busy_state SET serving_club_id=?,active_serving_count=active_serving_count+1,version=version+1
                 WHERE user_id=? AND (active_serving_count=0 OR serving_club_id=?)
                 """,s.club(),s.user(),s.club())==1,40901);
             db.update("UPDATE demo_order SET worker=?,status='SERVING' WHERE club_id=? AND order_id=?",s.user(),s.club(),id);
+            team.demoGrabbed(s.club(),id,s.player());
             return event(id,"SERVING","");
         });
     }
@@ -143,9 +172,14 @@ class DemoController {
     Api<?> submit(@PathVariable long id,@PathVariable String step,@Valid @RequestBody BoosterController.Update update){
         return write(List.of(id,step,update),()->{
             var row=lock(id);
-            require("SERVING".equals(row.get("status")) && num(row,"worker")==s.user() && num(row,"reserved_cents")==0,40907);
+            require("SERVING".equals(row.get("status")) && num(row,"reserved_cents")==0,40907);
+            require(num(row,"worker")==s.user() || ("progress".equals(step) && db.find("""
+                SELECT 1 FROM player_team_member WHERE club_id=? AND order_id=? AND user_id=? AND status='SERVING'
+                """,s.club(),id,s.user())!=null),40907);
+            team.assertReady(s.club(),id);
+            MediaController.requireImage(db,s.club(),s.user(),update.mediaId(),"EVIDENCE");
             if(step.equals("complete")) db.update("UPDATE demo_order SET status='WAIT_ACCEPT' WHERE club_id=? AND order_id=?",s.club(),id);
-            return event(id,step.equals("complete")?"WAIT_ACCEPT":"PROGRESS",update.detail());
+            return event(id,step.equals("complete")?"WAIT_ACCEPT":"PROGRESS",update.detail(),update.mediaId());
         });
     }
     @PostMapping(ORDERS+"/{id}/refunds")
@@ -183,7 +217,12 @@ class DemoController {
             var row=lock(order);
             require((last?"PENDING_FINAL":"PENDING_FIRST").equals(r.get("status")) && num(row,"reserved_cents")==amount,40905);
             require(num(row,"buyer")!=s.user() && (row.get("worker")==null || num(row,"worker")!=s.user())
-                && (!last || num(r,"first_uid")!=s.user()),40905);
+                && (!last || num(r,"first_uid")!=s.user())
+                && db.find("""
+                    SELECT 1 FROM player_team_member m JOIN player_team t USING(club_id,order_id)
+                    WHERE m.club_id=? AND m.order_id=? AND t.demo_id=m.order_id AND m.user_id=?
+                      AND m.status IN ('SERVING','REPLACED','COMPLETED') FOR SHARE
+                    """,s.club(),order,s.user())==null,40905);
             String status=!input.approve()?"REJECTED":last?"RETURNED":"PENDING_FINAL";
             if(!input.approve() || last) {
                 boolean full=input.approve() && num(row,"returned_cents")+amount==num(row,"amount_cents");

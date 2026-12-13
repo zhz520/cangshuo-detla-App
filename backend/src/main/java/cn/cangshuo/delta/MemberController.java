@@ -17,33 +17,50 @@ class MemberController {
     private final Writes writes;
     MemberController(Db db,Session s,Writes writes){this.db=db;this.s=s;this.writes=writes;}
 
-    record Quantity(@Min(1) @Max(99) int quantity) {}
+    record Quantity(@Min(1) @Max(99) int quantity,@Size(max=20) List<@NotNull @Positive Long> addonIds) {}
     record Profile(@NotBlank @Size(max=64) String nickname,Boolean wealthStealth,@Positive Long avatarMediaId,
                    @Positive Long backgroundId,@Size(max=12) String gender,@PastOrPresent java.time.LocalDate birthday,
                    @Size(max=64) String city,@Size(max=256) String signature,Boolean showGames) {}
     record Game(@NotBlank @Size(max=64) String game,@NotBlank @Size(max=64) String nickname,
-                @NotBlank @Size(max=32) String tier) {}
+                @NotBlank @Size(max=32) String tier,@Size(max=64) String region) {}
 
     @GetMapping("/cart")
     Api<?> cart() {
-        return ok(db.list("""
-            SELECT p.product_id productId,i.sku_id skuId,i.quantity,p.title,sk.name,sk.price_cents priceCents,
-             f.media_url imageUrl,
-             (sk.on_sale AND p.on_sale AND c.active AND a.approved_at<=UTC_TIMESTAMP(3) AND a.revoked_at IS NULL) available
+        var rows=db.list("""
+            SELECT p.product_id productId,i.sku_id skuId,i.quantity,p.title,sk.name,i.addons,p.purchase_mode purchaseMode,
+             f.media_url imageUrl,sk.price_cents+COALESCE((
+                SELECT SUM(x.price_cents) FROM product_addon x WHERE x.club_id=i.club_id AND x.product_id=p.product_id
+                AND x.active=1 AND JSON_CONTAINS(i.addons,JSON_ARRAY(x.addon_id))),0) priceCents,
+             (SELECT GROUP_CONCAT(x.name ORDER BY x.addon_id SEPARATOR '、') FROM product_addon x
+                WHERE x.club_id=i.club_id AND x.product_id=p.product_id AND x.active=1
+                AND JSON_CONTAINS(i.addons,JSON_ARRAY(x.addon_id))) addonNames,
+             (sk.on_sale AND p.on_sale AND p.purchase_mode='NORMAL'
+                AND COALESCE(JSON_LENGTH(i.addons),0)=(SELECT COUNT(*) FROM product_addon x
+                  WHERE x.club_id=i.club_id AND x.product_id=p.product_id AND x.active=1 AND JSON_CONTAINS(i.addons,JSON_ARRAY(x.addon_id)))
+                AND c.active AND a.approved_at<=UTC_TIMESTAMP(3) AND a.revoked_at IS NULL) available
             FROM cart_item i JOIN product_sku sk USING(club_id,sku_id) JOIN product p USING(club_id,product_id)
             JOIN product_category c USING(club_id,category_id)
             JOIN media_file f ON f.club_id=p.club_id AND f.media_id=p.cover_media_id
             LEFT JOIN sku_admission a ON a.club_id=i.club_id AND a.sku_id=i.sku_id AND a.client_type=?
             WHERE i.club_id=? AND i.user_id=? ORDER BY i.sku_id
-            """,s.client(),s.club(),s.user()));
+            """,s.client(),s.club(),s.user());
+        rows.forEach(row->row.put("addonIds",Checkout.parseIds(row.remove("addons"))));
+        return ok(rows);
     }
     @PutMapping("/cart/{sku}") @Access(value=MEMBER,write=true)
     Api<?> put(@PathVariable long sku,@Valid @RequestBody Quantity body) {
         return writes.run(List.of(sku,body),()->{
-            require(db.find("SELECT 1 "+StoreController.ADMITTED+" AND sk.sku_id=? FOR SHARE",s.club(),s.client(),sku)!=null,40320);
+            var p=db.find("SELECT sk.product_id,sk.price_cents "+StoreController.ADMITTED+
+                " AND sk.sku_id=? AND p.purchase_mode='NORMAL' FOR SHARE",s.club(),s.client(),sku);
+            require(p!=null,40320);
+            var current=db.find("SELECT addons FROM cart_item WHERE club_id=? AND user_id=? AND sku_id=? FOR UPDATE",s.club(),s.user(),sku);
+            var ids=body.addonIds()==null && current!=null?Checkout.parseIds(current.get("addons")):Checkout.ids(body.addonIds());
+            Checkout.unit(db,s.club(),p,ids);
+            String addons=Checkout.json(ids);
             db.update("""
-                INSERT INTO cart_item(club_id,user_id,sku_id,quantity) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE quantity=?
-                """,s.club(),s.user(),sku,body.quantity(),body.quantity());
+                INSERT INTO cart_item(club_id,user_id,sku_id,quantity,addons) VALUES(?,?,?,?,?)
+                ON DUPLICATE KEY UPDATE quantity=?,addons=?
+                """,s.club(),s.user(),sku,body.quantity(),addons,body.quantity(),addons);
             return body;
         });
     }
@@ -59,7 +76,7 @@ class MemberController {
     Api<?> order(@PathVariable long id) {
         var o=db.one(BoosterController.SUMMARY+" WHERE o.club_id=? AND o.customer_user_id=? AND o.order_id=?",s.club(),s.user(),id);
         o.put("progress",db.list("""
-            SELECT event_type type,detail,created_at createdAt FROM order_progress WHERE club_id=? AND order_id=? ORDER BY created_at
+            SELECT event_type type,detail,created_at createdAt,CONCAT('/api/v1/club/media/',club_id,'/',media_id) imageUrl FROM order_progress WHERE club_id=? AND order_id=? ORDER BY created_at
             """,s.club(),id));
         o.put("refunds",db.list("""
             SELECT refund_id refundId,refund_amount_cents amountCents,refund_status status FROM trd_order_refund
@@ -75,10 +92,11 @@ class MemberController {
     Api<?> cancel(@PathVariable long id) {
         return writes.run(id,()->{
             require(db.update("""
-                UPDATE trd_order SET order_status='CANCELLED' WHERE club_id=? AND customer_user_id=? AND order_id=?
+                UPDATE trd_order o SET order_status='CANCELLED' WHERE club_id=? AND customer_user_id=? AND order_id=?
                 AND order_status='WAIT_PAY' AND NOT EXISTS(
                     SELECT 1 FROM payment_attempt WHERE club_id=? AND order_id=? AND occupied=1)
-                """,s.club(),s.user(),id,s.club(),id)==1,40907);
+                """+Trade.NO_OPEN_PAY_SQL,s.club(),s.user(),id,s.club(),id)==1,40907);
+            Trade.releaseCoupon(db,s.club(),id,false);
             return Map.of("orderId",id,"status","CANCELLED");
         });
     }
@@ -124,15 +142,15 @@ class MemberController {
     }
     @GetMapping("/game-cards")
     Api<?> games() {
-        return ok(db.list("SELECT game,nickname,tier FROM game_card WHERE club_id=? AND user_id=?",s.club(),s.user()));
+        return ok(db.list("SELECT game,nickname,tier,region FROM game_card WHERE club_id=? AND user_id=?",s.club(),s.user()));
     }
     @PutMapping("/game-cards") @Access(value=MEMBER,write=true)
     Api<?> card(@Valid @RequestBody Game body) {
         return writes.run(body,()->{
             db.update("""
-                INSERT INTO game_card(club_id,user_id,game,nickname,tier) VALUES(?,?,?,?,?)
-                ON DUPLICATE KEY UPDATE nickname=?,tier=?
-                """,s.club(),s.user(),body.game(),body.nickname(),body.tier(),body.nickname(),body.tier());
+                INSERT INTO game_card(club_id,user_id,game,nickname,tier,region) VALUES(?,?,?,?,?,COALESCE(?,''))
+                ON DUPLICATE KEY UPDATE nickname=?,tier=?,region=COALESCE(?,region)
+                """,s.club(),s.user(),body.game(),body.nickname(),body.tier(),body.region(),body.nickname(),body.tier(),body.region());
             return body;
         });
     }

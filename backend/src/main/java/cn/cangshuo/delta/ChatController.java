@@ -4,88 +4,211 @@ import java.util.*;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.context.ApplicationEventPublisher;
 import static cn.cangshuo.delta.Access.Scope.*;
 import static cn.cangshuo.delta.Api.*;
 import static cn.cangshuo.delta.Db.*;
 
-import org.springframework.context.ApplicationEventPublisher;
-
 @RestController
 @Access(MEMBER)
-@RequestMapping("/api/v1/conversations")
 class ChatController {
     private final Db db;
     private final Session s;
     private final Writes writes;
     private final ApplicationEventPublisher events;
-    ChatController(Db db,Session s,Writes writes,ApplicationEventPublisher events){
+    private static final String USER="/api/v1/conversations", STAFF="/merchant-api/v1/conversations";
+    ChatController(Db db,Session s,Writes writes,ApplicationEventPublisher events) {
         this.db=db;this.s=s;this.writes=writes;this.events=events;
     }
-    record Direct(@Pattern(regexp="[0-9]{7,8}") String bossShortId,@Positive Long playerId) {}
-    record Message(@NotBlank @Size(max=64) String clientMessageId,@Size(max=2000) String body,@Positive Long mediaId) {}
+    enum Channel { DIRECT, PRESALE, AFTERSALE }
+    record Direct(@Pattern(regexp="[0-9]{7,8}") String bossShortId,@Positive Long playerId,Channel channel) {}
+    record Message(@NotBlank @Size(max=64) String clientMessageId,@Size(max=2000) String body,
+        @Positive Long mediaId,@Positive Long productId,@Positive Long orderId) {}
     record NewMessage(long club,long conversation,long messageId) {}
+    record Score(@Min(1) @Max(5) int stars) {}
+    record Read(@PositiveOrZero long messageId) {}
 
-    @PostMapping @Access(value=MEMBER,write=true)
+    private static final String ON_DUTY="""
+        SELECT f.user_id FROM club_staff f JOIN usr_account u USING(user_id)
+          JOIN club_staff_role_rel x USING(club_id,staff_id) JOIN club_role r USING(club_id,role_id)
+        WHERE f.club_id=? AND f.staff_status='ACTIVE' AND f.work_duty_status='ON_DUTY' AND u.account_status='ACTIVE'
+          AND JSON_CONTAINS(r.permissions_json,JSON_QUOTE('cs.lock'))
+        """;
+    @PostMapping(USER) @Access(value=MEMBER,write=true)
     Api<?> direct(@Valid @RequestBody Direct body) {
-        require((body.bossShortId()==null)!=(body.playerId()==null),40000);
+        Channel channel=body.channel()==null?Channel.DIRECT:body.channel();
+        boolean support=channel!=Channel.DIRECT;
+        require(support?body.playerId()==null && body.bossShortId()==null:(body.bossShortId()==null)!=(body.playerId()==null),40000);
         return writes.run(body,()->{
-            var other=db.one("""
+            long uid=s.user();
+            Map<String,Object> other;
+            if(support) {
+                other=db.find(ON_DUTY+"""
+                    AND f.user_id<>? ORDER BY EXISTS(
+                        SELECT 1 FROM chat_conversation c JOIN direct_chat d USING(club_id,conversation_id)
+                        WHERE c.club_id=f.club_id AND c.customer_id=? AND c.staff_user_id=f.user_id
+                        AND d.channel=? AND c.closed_at IS NULL) DESC,f.staff_id LIMIT 1 FOR SHARE
+                    """,s.club(),uid,uid,channel.name());
+                require(other!=null,50300);
+            } else other=db.one("""
                 SELECT u.user_id FROM usr_account u JOIN club_member_binding b USING(user_id)
                 LEFT JOIN club_player_profile p USING(club_id,user_id)
                 WHERE b.club_id=? AND u.account_status='ACTIVE' AND b.member_status='JOINED' AND
                  (u.boss_short_id=? OR (p.player_profile_id=? AND p.audit_status='APPROVED'))
                 """,s.club(),body.bossShortId(),body.playerId());
-            long peer=num(other,"user_id"),uid=s.user();
+            long peer=num(other,"user_id");
             require(peer!=uid,40000);
             long a=Math.min(uid,peer),b=Math.max(uid,peer);
-            var prior=db.find("SELECT conversation_id conversationId FROM direct_chat WHERE club_id=? AND first_user_id=? AND second_user_id=? FOR UPDATE",s.club(),a,b);
-            if(prior!=null)return prior;
+            var prior=db.find("""
+                SELECT d.conversation_id conversationId,c.subject name,c.customer_id customerId
+                FROM direct_chat d JOIN chat_conversation c USING(club_id,conversation_id)
+                WHERE d.club_id=? AND first_user_id=? AND second_user_id=? AND d.channel=? AND d.archived_id=0 FOR UPDATE
+                """,s.club(),a,b,channel.name());
+            if(prior!=null) {
+                require(!support || num(prior,"customerId")==uid,40907);
+                return Map.of("conversationId",prior.get("conversationId"),"name",prior.get("name"),"channel",channel);
+            }
             long cid=id();
-            db.update("INSERT INTO chat_conversation(club_id,conversation_id,subject) VALUES(?,?,'私聊')",s.club(),cid);
-            db.update("INSERT INTO direct_chat(club_id,first_user_id,second_user_id,conversation_id) VALUES(?,?,?,?)",s.club(),a,b,cid);
+            String name=switch(channel) { case DIRECT->"私聊";case PRESALE->"售前客服";case AFTERSALE->"售后客服"; };
+            db.update("INSERT INTO chat_conversation(club_id,conversation_id,subject,customer_id,staff_user_id) VALUES(?,?,?,?,?)",
+                s.club(),cid,name,support?uid:null,support?peer:null);
+            db.update("INSERT INTO direct_chat(club_id,first_user_id,second_user_id,conversation_id,channel) VALUES(?,?,?,?,?)",
+                s.club(),a,b,cid,channel.name());
             for(long u:List.of(a,b)) db.update("INSERT INTO chat_participant(club_id,conversation_id,user_id) VALUES(?,?,?)",s.club(),cid,u);
-            return Map.of("conversationId",cid);
+            return Map.of("conversationId",cid,"name",name,"channel",channel);
         });
     }
-    @GetMapping
-    Api<?> inbox() {
-        return ok(db.list("""
-            SELECT c.conversation_id conversationId,COALESCE(b.club_nickname,c.subject) name,
-              (SELECT MAX(sent_at) FROM chat_message m WHERE m.club_id=c.club_id AND m.conversation_id=c.conversation_id) lastAt
+    private boolean merchant(){return s.access().value()==MERCHANT;}
+    private List<Map<String,Object>> rows() {
+        return db.list("""
+            SELECT c.conversation_id conversationId,IF(c.customer_id IS NOT NULL AND NOT ?,c.subject,COALESCE(b.club_nickname,c.subject)) name,
+              IF(?,u.boss_short_id,NULL) bossShortId,d.channel,c.closed_at IS NOT NULL closed,c.rating,
+              lastMessage.sent_at lastAt,COALESCE(lastMessage.body,IF(lastMessage.media_id IS NULL,'','[图片]')) preview,
+              (SELECT COUNT(*) FROM chat_message m WHERE m.club_id=c.club_id AND m.conversation_id=c.conversation_id
+                 AND m.sender_id<>p.user_id AND m.message_id>p.last_read_id) unread
             FROM chat_participant p JOIN chat_conversation c USING(club_id,conversation_id)
+            JOIN direct_chat d USING(club_id,conversation_id)
             JOIN chat_participant q ON q.club_id=p.club_id AND q.conversation_id=p.conversation_id AND q.user_id<>p.user_id
+            JOIN usr_account u ON u.user_id=q.user_id
             LEFT JOIN club_member_binding b ON b.club_id=p.club_id AND b.user_id=q.user_id AND b.member_status='JOINED'
-            WHERE p.club_id=? AND p.user_id=? AND p.left_at IS NULL ORDER BY lastAt DESC,c.created_at DESC LIMIT 100
-            """,s.club(),s.user()));
+            LEFT JOIN chat_message lastMessage ON lastMessage.club_id=c.club_id AND lastMessage.conversation_id=c.conversation_id
+              AND lastMessage.message_id=(SELECT MAX(m.message_id) FROM chat_message m
+                 WHERE m.club_id=c.club_id AND m.conversation_id=c.conversation_id)
+            WHERE p.club_id=? AND p.user_id=? AND p.left_at IS NULL AND
+              IF(?,c.staff_user_id=p.user_id,c.customer_id IS NULL OR c.customer_id=p.user_id)
+            ORDER BY lastAt DESC,c.created_at DESC LIMIT 100
+            """,merchant(),merchant(),s.club(),s.user(),merchant());
     }
-    @GetMapping("/{id}/messages")
+    @GetMapping(USER)
+    Api<?> inbox(){return ok(rows());}
+    @GetMapping(STAFF) @Access(value=MERCHANT,permission="cs.lock")
+    Api<?> queue(){return ok(rows());}
+
+    private Map<String,Object> access(long id,boolean write) {
+        return db.one("""
+            SELECT c.subject name,c.staff_user_id,c.closed_at IS NOT NULL closed,c.rating,d.channel
+            FROM chat_conversation c JOIN chat_participant p USING(club_id,conversation_id)
+            JOIN direct_chat d USING(club_id,conversation_id)
+            WHERE c.club_id=? AND c.conversation_id=? AND p.user_id=? AND p.left_at IS NULL
+            AND IF(?,c.staff_user_id=p.user_id,c.customer_id IS NULL OR c.customer_id=p.user_id)
+            """+(write?"FOR UPDATE":""),s.club(),id,s.user(),merchant());
+    }
+    @GetMapping(USER+"/{id}")
+    Api<?> details(@PathVariable long id) {
+        var row=access(id,false);
+        row.remove("staff_user_id");
+        return ok(row);
+    }
+    @GetMapping(STAFF+"/{id}/messages") @Access(value=MERCHANT,permission="cs.lock")
+    Api<?> staffMessages(@PathVariable long id,@RequestParam(defaultValue="0") long after){return messages(id,after);}
+    @GetMapping(USER+"/{id}/messages")
     Api<?> messages(@PathVariable long id,@RequestParam(defaultValue="0") long after) {
-        db.one("SELECT 1 FROM chat_participant WHERE club_id=? AND conversation_id=? AND user_id=? AND left_at IS NULL",s.club(),id,s.user());
+        access(id,false);
         return ok(db.list("""
             SELECT m.message_id messageId,m.body,m.sent_at sentAt,(m.sender_id=?) mine,f.mime_type mime,
-             CONCAT('/api/v1/club/media/',m.club_id,'/',m.media_id) url
+             CONCAT(?,m.club_id,'/',m.media_id) url,m.product_id productId,m.order_id orderId
             FROM chat_message m LEFT JOIN media_file f USING(club_id,media_id)
             WHERE m.club_id=? AND m.conversation_id=? AND m.message_id>? ORDER BY m.message_id LIMIT 100
-            """,s.user(),s.club(),id,after));
+            """,s.user(),merchant()?"/merchant-api/v1/club/media/":"/api/v1/club/media/",s.club(),id,after));
     }
-    @PostMapping("/{id}/messages") @Access(value=MEMBER,write=true)
+
+    @PostMapping(USER+"/{id}/read") @Access(value=MEMBER,write=true)
+    Api<?> read(@PathVariable long id,@Valid @RequestBody Read body) {
+        return writes.run(List.of(id,body),()->{
+            access(id,true);
+            db.update("""
+                UPDATE chat_participant SET last_read_id=GREATEST(last_read_id,LEAST(?,(
+                    SELECT COALESCE(MAX(message_id),0) FROM chat_message WHERE club_id=? AND conversation_id=?)))
+                WHERE club_id=? AND conversation_id=? AND user_id=?
+                """,body.messageId(),s.club(),id,s.club(),id,s.user());
+            return Map.of("read",true);
+        });
+    }
+    @PostMapping(USER+"/read-all") @Access(value=MEMBER,write=true)
+    Api<?> readAll() {
+        return writes.run("all",()->db.update("""
+            UPDATE chat_participant p JOIN chat_conversation c USING(club_id,conversation_id)
+            SET p.last_read_id=GREATEST(p.last_read_id,(SELECT COALESCE(MAX(m.message_id),0)
+                FROM chat_message m WHERE m.club_id=p.club_id AND m.conversation_id=p.conversation_id))
+            WHERE p.club_id=? AND p.user_id=? AND p.left_at IS NULL AND (c.customer_id IS NULL OR c.customer_id=p.user_id)
+            """,s.club(),s.user()));
+    }
+
+    @PostMapping(STAFF+"/{id}/messages") @Access(value=MERCHANT,permission="cs.lock",write=true)
+    Api<?> staffSend(@PathVariable long id,@RequestBody @Valid Message msg){return send(id,msg);}
+    @PostMapping(USER+"/{id}/messages") @Access(value=MEMBER,write=true)
     Api<?> send(@PathVariable long id,@RequestBody @Valid Message msg){
         return writes.run(List.of(id,msg),()->{
-            require(msg.mediaId()!=null || msg.body()!=null && !msg.body().isBlank(),40000);
-            db.one("""
-                SELECT 1 FROM chat_conversation c JOIN chat_participant p USING(club_id,conversation_id)
-                WHERE c.club_id=? AND c.conversation_id=? AND p.user_id=? AND p.left_at IS NULL FOR UPDATE
-                """,s.club(),id,s.user());
-            if(msg.mediaId()!=null) db.one("""
-                SELECT 1 FROM media_file WHERE club_id=? AND media_id=? AND scope='CHAT' AND owner_user_id=?
-                """,s.club(),msg.mediaId(),s.user());
+            var room=access(id,true);
+            require(!flag(room,"closed"),40907);
+            if(room.get("staff_user_id")!=null)
+                require(db.find(ON_DUTY+" AND f.user_id=? FOR SHARE",s.club(),room.get("staff_user_id"))!=null,50300);
+            String text=Objects.toString(msg.body(),"").strip();
+            int extras=(msg.mediaId()!=null?1:0)+(msg.productId()!=null?1:0)+(msg.orderId()!=null?1:0);
+            require(extras==0?!text.isEmpty():extras==1 && text.isEmpty(),40000);
+            if(msg.mediaId()!=null) MediaController.requireImage(db,s.club(),s.user(),msg.mediaId(),"CHAT");
+            if(msg.productId()!=null) text="[商品] "+db.one("SELECT p.title "+StoreController.ADMITTED+
+                " AND p.product_id=? LIMIT 1",s.club(),s.client(),msg.productId()).get("title");
+            if(msg.orderId()!=null) {
+                require(!merchant() && room.get("staff_user_id")!=null,40302);
+                boolean demo=db.find("SELECT 1 FROM club_tenant WHERE club_id=? AND is_official_demo=1",s.club())!=null;
+                var order=db.one(demo?"SELECT title FROM demo_order WHERE club_id=? AND buyer=? AND order_id=?":
+                    "SELECT product_snapshot_json->>'$.title' title FROM trd_order WHERE club_id=? AND customer_user_id=? AND order_id=?",
+                    s.club(),s.user(),msg.orderId());
+                text="[订单] "+order.get("title");
+            }
             long mid=db.number("SELECT COALESCE(MAX(message_id),0)+1 FROM chat_message WHERE club_id=? AND conversation_id=? FOR UPDATE",s.club(),id);
             db.update("""
-                INSERT INTO chat_message(club_id,conversation_id,message_id,sender_id,client_message_id,body,media_id)
-                VALUES(?,?,?,?,?,?,?)
-                """,s.club(),id,mid,s.user(),msg.clientMessageId(),msg.body(),msg.mediaId());
+                INSERT INTO chat_message(club_id,conversation_id,message_id,sender_id,client_message_id,body,media_id,product_id,order_id)
+                VALUES(?,?,?,?,?,?,?,?,?)
+                """,s.club(),id,mid,s.user(),msg.clientMessageId(),text.isEmpty()?null:text,msg.mediaId(),msg.productId(),msg.orderId());
             events.publishEvent(new NewMessage(s.club(),id,mid));
             return Map.of("messageId",mid);
+        });
+    }
+
+    @PostMapping(STAFF+"/{id}/close") @Access(value=MERCHANT,permission="cs.lock",write=true)
+    Api<?> staffClose(@PathVariable long id){return close(id);}
+    @PostMapping(USER+"/{id}/close") @Access(value=MEMBER,write=true)
+    Api<?> close(@PathVariable long id){
+        return writes.run(id,()->{
+            var room=access(id,true);
+            require(room.get("staff_user_id")!=null && !flag(room,"closed"),40907);
+            db.update("UPDATE chat_conversation SET closed_at=UTC_TIMESTAMP(3) WHERE club_id=? AND conversation_id=?",s.club(),id);
+            db.update("UPDATE direct_chat SET archived_id=conversation_id WHERE club_id=? AND conversation_id=?",s.club(),id);
+            events.publishEvent(new NewMessage(s.club(),id,0));
+            return Map.of("closed",true);
+        });
+    }
+    @PostMapping(USER+"/{id}/rating") @Access(value=MEMBER,write=true)
+    Api<?> rate(@PathVariable long id,@Valid @RequestBody Score body) {
+        return writes.run(List.of(id,body),()->{
+            access(id,true);
+            require(db.update("""
+                UPDATE chat_conversation SET rating=? WHERE club_id=? AND conversation_id=? AND customer_id=?
+                AND closed_at IS NOT NULL AND rating IS NULL
+                """,body.stars(),s.club(),id,s.user())==1,40907);
+            return Map.of("rating",body.stars());
         });
     }
 }

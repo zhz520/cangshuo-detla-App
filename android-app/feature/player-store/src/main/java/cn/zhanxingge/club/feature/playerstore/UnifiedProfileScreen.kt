@@ -516,7 +516,8 @@ fun UnifiedProfileScreen(
                                     }
                                 }
                                 activeTab == "评价" -> {
-                                    Text("暂无评价",color=AppColors.InkMuted)
+                                    if (isTalent) PublishedReviews(store,"players",talent.id)
+                                    else Text("暂无评价",color=AppColors.InkMuted)
                                 }
                                 activeTab == "战绩" -> {
                                     store.userGames.filter { it.showOnProfile }.forEachIndexed { idx, g ->

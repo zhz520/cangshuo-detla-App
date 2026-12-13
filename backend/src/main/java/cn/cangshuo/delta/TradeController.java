@@ -19,10 +19,18 @@ class TradeController {
         this.trade=trade; this.writes=writes; this.settlement=settlement;
     }
     record Item(@Positive long skuId,@Min(1) @Max(99) int quantity, @Positive Long playerId, boolean urgent,
-                @Positive Long expectedCents,boolean fromCart) {}
+                @Positive Long expectedCents,boolean fromCart,
+                @Size(max=20) List<@NotNull @Positive Long> addonIds,
+                @Size(max=4) Map<String,@NotNull @Size(max=500) String> fields) {
+        Item(long skuId,int quantity,Long playerId,boolean urgent,Long expectedCents,boolean fromCart) {
+            this(skuId,quantity,playerId,urgent,expectedCents,fromCart,List.of(),Map.of());
+        }
+    }
     record Prepay(@Positive long orderId) {}
     record Refund(@Positive long amountCents,@NotBlank @Size(max=500) String reason) {}
-    record Review(@NotNull Boolean approve) {}
+    record Review(@NotNull Boolean approve,@Positive Long responsiblePlayerId,@Size(max=255) String reason) {
+        Review(Boolean approve) { this(approve,null,null); }
+    }
 
     @PostMapping("/api/v1/orders/quote") @Access(MEMBER)
     Api<?> quote(@RequestBody @Valid Item item) { return ok(trade.quote(item)); }

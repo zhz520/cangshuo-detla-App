@@ -57,7 +57,11 @@ class ChatSocket extends TextWebSocketHandler implements WebSocketConfigurer,Han
         for(var socket:clients){
             if(!Objects.equals(socket.getAttributes().get("club"),event.club())) continue;
             try {
-                if(db.find("SELECT 1 FROM chat_participant WHERE club_id=? AND conversation_id=? AND user_id=? AND left_at IS NULL",
+                if(db.find("""
+                        SELECT 1 FROM chat_participant p JOIN chat_conversation c USING(club_id,conversation_id)
+                        WHERE p.club_id=? AND p.conversation_id=? AND p.user_id=? AND p.left_at IS NULL
+                          AND (c.customer_id IS NULL OR c.customer_id=p.user_id)
+                        """,
                         event.club(),event.conversation(),socket.getAttributes().get("user"))!=null)
                     send(socket,json.writeValueAsString(Map.of("type","MESSAGE","conversationId",event.conversation(),"messageId",event.messageId())));
             } catch(Exception e){

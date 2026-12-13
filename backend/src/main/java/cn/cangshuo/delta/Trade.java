@@ -17,18 +17,19 @@ class Trade {
 
     record Quote(long skuId,long productId,String title,String skuName,long unitPriceCents,int quantity,
                  long payAmountCents,long feeRateBps,long configVersion,String receiver) {}
-    private void checkAge() {
-        require(db.find("SELECT 1 FROM usr_account WHERE user_id=? AND age_status='MINOR'",s.user())==null,40319);
+    private void checkAge(long uid) {
+        require(db.find("SELECT 1 FROM usr_account WHERE user_id=? AND age_status='MINOR'",uid)==null,40319);
     }
     @Transactional
-    public Quote quote(Item item) {
-        checkAge();
+    public Quote quote(Item item) { return quoteFor(s.user(),item); }
+    private Quote quoteFor(long buyer,Item item) {
+        checkAge(buyer);
         var row=db.find("""
             SELECT sk.product_id,sk.name,sk.price_cents,p.title,p.game
             FROM product_sku sk JOIN product p USING(club_id,product_id)
             JOIN product_category c USING(club_id,category_id) JOIN sku_admission a USING(club_id,sku_id)
             WHERE sk.club_id=? AND sk.sku_id=? AND a.client_type=? AND a.approved_at<=UTC_TIMESTAMP(3)
-             AND a.revoked_at IS NULL AND p.on_sale=1 AND sk.on_sale=1 AND c.active=1 FOR SHARE
+             AND a.revoked_at IS NULL AND p.on_sale=1 AND p.purchase_mode='NORMAL' AND sk.on_sale=1 AND c.active=1 FOR SHARE
             """,s.club(),item.skuId(),s.client());
         require(row!=null,40320);
         long rate=0;
@@ -37,7 +38,7 @@ class Trade {
                 SELECT p.designation_bps FROM club_player_profile p JOIN usr_account u USING(user_id)
                 WHERE p.club_id=? AND p.player_profile_id=? AND p.game=? AND p.audit_status='APPROVED'
                 AND u.age_status='ADULT_VERIFIED' AND u.account_status='ACTIVE' AND p.user_id<>? FOR SHARE
-                """,s.club(),item.playerId(),row.get("game"),s.user());
+                """,s.club(),item.playerId(),row.get("game"),buyer);
             require(player!=null,40000);
             rate=num(player,"designation_bps");
         }
@@ -47,36 +48,50 @@ class Trade {
             FROM club_tenant t JOIN club_payment_sub_merchant m USING(club_id)
             JOIN pay_config_version cfg ON cfg.club_id=t.club_id AND cfg.channel=m.channel AND cfg.receiver_ref=m.sub_mchid
             JOIN plat_system_config d ON d.config_key='default_fee_bps'
-            WHERE t.club_id=? AND t.club_status='ACTIVE' AND t.wechat_pay_enabled=1 AND m.applyment_status='ACTIVE'
+            WHERE t.club_id=? AND t.is_official_demo=0 AND t.club_status='ACTIVE' AND t.wechat_pay_enabled=1 AND m.applyment_status='ACTIVE'
               AND m.profit_sharing_authorized=1 AND m.ps_circuit_broken=0 AND cfg.state='ACTIVE' AND cfg.is_verified=1
               AND m.last_ps_check_at>=UTC_TIMESTAMP(3)-INTERVAL 1 DAY AND d.config_value REGEXP '^[0-9]{1,5}$' FOR SHARE
             """,s.club());
-        require(config!=null && num(config,"max_profit_sharing_bps")>=num(config,"bps"),40203);
-        long base=num(row,"price_cents");
+        require(gateway.isPresent() && config!=null && num(config,"max_profit_sharing_bps")>=num(config,"bps"),40203);
+        long base=Checkout.unit(db,s.club(),row,item.addonIds());
         long price=Math.addExact(base,Money.fee(base,rate));
         require(price>0 && price<=Integer.MAX_VALUE/item.quantity(),40000);
         return new Quote(item.skuId(),num(row,"product_id"),row.get("title").toString(),row.get("name").toString(),
             price,item.quantity(),price*item.quantity(),num(config,"bps"),num(config,"config_version"),config.get("receiver_ref").toString());
     }
-    Object create(Item item) {
-        Quote q=quote(item);
+    Object create(Item item) { return createLine(s.user(),item,quote(item),null,0); }
+    Object createFor(long buyerUid,Item item) {
+        require(!item.fromCart() && buyerUid!=s.user() && s.access().value()==Access.Scope.MERCHANT,40302);
+        db.one("""
+            SELECT 1 FROM usr_account u JOIN club_member_binding b USING(user_id)
+            WHERE b.club_id=? AND b.user_id=? AND b.member_status='JOINED' AND u.account_status='ACTIVE' FOR SHARE
+            """,s.club(),buyerUid);
+        return createLine(buyerUid,item,quoteFor(buyerUid,item),null,0);
+    }
+    Map<String,Object> createLine(long buyer,Item item,Quote q,Long batch,long discount) {
         require(item.expectedCents()==null || q.payAmountCents()==item.expectedCents(),40907);
-        if(item.fromCart()) require(db.update("DELETE FROM cart_item WHERE club_id=? AND user_id=? AND sku_id=? AND quantity=?",
-            s.club(),s.user(),item.skuId(),item.quantity())==1,40907);
-        long oid=id();
+        Checkout.validateFields(db,s.club(),item);
+        if(item.fromCart()) Checkout.consume(db,s.club(),buyer,item);
+        long oid=id(),net=q.payAmountCents()-discount;
+        require(net>0 && discount>=0,40000);
         db.update("""
             INSERT INTO trd_order(order_id,club_id,order_no,customer_user_id,order_mode,is_urgent,product_id,sku_id,
               product_snapshot_json,primary_player_profile_id,total_amount_cents,pay_amount_cents,sub_mchid,
-              platform_fee_rate_bps,platform_fee_expected_cents)
-            VALUES(?,?,?,?,?,?,?,?,JSON_OBJECT('title',?,'name',?,'unitPriceCents',?,'quantity',?),?,?,?,?,?,?)
-            """,oid,s.club(),"O"+oid,s.user(),item.playerId()==null?"SELF_DISPATCH":"DESIGNATED",item.urgent(),
+              platform_fee_rate_bps,platform_fee_expected_cents,batch_id,coupon_discount_cents,service_fields,addons)
+            VALUES(?,?,?,?,?,?,?,?,JSON_OBJECT('title',?,'name',?,'unitPriceCents',?,'quantity',?),?,?,?,?,?,?,?,?,?,?)
+            """,oid,s.club(),"O"+oid,buyer,item.playerId()==null?"SELF_DISPATCH":"DESIGNATED",item.urgent(),
             q.productId(),q.skuId(),q.title(),q.skuName(),q.unitPriceCents(),q.quantity(),item.playerId(),
-            q.payAmountCents(),q.payAmountCents(),q.receiver(),q.feeRateBps(),Money.fee(q.payAmountCents(),q.feeRateBps()));
+            q.payAmountCents(),net,q.receiver(),q.feeRateBps(),Money.fee(net,q.feeRateBps()),batch,discount,
+            Checkout.json(item.fields()),Checkout.json(Checkout.ids(item.addonIds())));
         db.update("""
             INSERT INTO order_contract(club_id,order_id,client_type,quantity,config_version,receiver_ref)
             VALUES(?,?,?,?,?,?)
             """,s.club(),oid,s.client(),item.quantity(),q.configVersion(),q.receiver());
-        return Map.of("orderId",oid,"orderStatus","WAIT_PAY","payAmountCents",q.payAmountCents());
+        return Map.of("orderId",oid,"orderStatus","WAIT_PAY","payAmountCents",net);
+    }
+    static void releaseCoupon(Db db,long club,long orderId,boolean demo) {
+        String column=demo?"demo_order_id":"order_id";
+        db.update("UPDATE coupon_claim SET "+column+"=NULL WHERE club_id=? AND "+column+"=?",club,orderId);
     }
 
     Map<String,Object> order(long id,boolean buyer) {
@@ -88,6 +103,15 @@ class Trade {
     }
     WeChatIsv channel() { return gateway.orElseThrow(()->fail(50300)); }
     long action(Map<String,Object> order,String kind,String business,String parent,long cents,boolean internal) {
+        return actionForClub(s.club(),order,kind,business,parent,cents,internal);
+    }
+    long splitAction(long club,Map<String,Object> lockedOrder,long cashCents) {
+        require(club==num(lockedOrder,"club_id") && cashCents>=0 && lockedOrder.get("paid_attempt_no")!=null,40907);
+        return actionForClub(club,lockedOrder,cashCents==0?"UNFREEZE":"SPLIT_AND_UNFREEZE",
+            "S"+num(lockedOrder,"order_id"),lockedOrder.get("paid_attempt_no").toString(),cashCents,false);
+    }
+    private long actionForClub(long club,Map<String,Object> order,String kind,String business,String parent,long cents,boolean internal) {
+        require(club==num(order,"club_id"),40907);
         long aid=id();
         var instruction=new WeChatIsv.Instruction(kind,business,cents,num(order,"config_version"),
             order.get("receiver_ref").toString(),parent);
@@ -96,32 +120,46 @@ class Trade {
             INSERT INTO fin_action(action_id,club_id,order_id,kind,biz_no,parent_no,channel,config_version,receiver_ref,
                  cfg_verified,amount_cents,request_digest,state)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,UNHEX(SHA2(?,256)),?)
-            """,aid,s.club(),num(order,"order_id"),kind,business,parent,internal?"INTERNAL":"WECHAT_ISV_PS",
+            """,aid,club,num(order,"order_id"),kind,business,parent,internal?"INTERNAL":"WECHAT_ISV_PS",
             internal?null:instruction.version(),internal?null:instruction.receiver(),internal?null:1,cents,instruction.toString(),
             confirmed?"SUCCESS":"READY");
         return aid;
     }
 
+    static final String NO_OPEN_PAY_SQL="""
+         AND o.paid_at IS NULL AND o.paid_attempt_no IS NULL AND o.channel_trade_no=''
+         AND NOT EXISTS (SELECT 1 FROM fin_action f WHERE f.club_id=o.club_id AND f.order_id=o.order_id
+                         AND f.kind='PAY' AND f.state NOT IN ('FAILED','CLOSED'))
+        """;
+
     Object prepay(long oid) {
-        checkAge();
+        checkAge(s.user());
         var o=order(oid,true);
-        require("WAIT_PAY".equals(o.get("order_status")),40907);
+        require("WAIT_PAY".equals(o.get("order_status")) && db.find("""
+            SELECT 1 FROM trd_order WHERE club_id=? AND order_id=? AND created_at>UTC_TIMESTAMP(3)-INTERVAL 15 MINUTE
+            """,s.club(),oid)!=null,40907);
+        require(db.find("SELECT 1 "+StoreController.ADMITTED+" AND sk.sku_id=? AND p.purchase_mode='NORMAL' FOR SHARE",
+            s.club(),s.client(),o.get("sku_id"))!=null,40320);
         var active=db.find("SELECT attempt_no FROM payment_attempt WHERE club_id=? AND order_id=? AND occupied=1 FOR UPDATE",s.club(),oid);
         String attempt;
-        if(active!=null) attempt=active.get("attempt_no").toString();
-        else {
+        if(active!=null) {
+            // Reuse the existing confirmation cursor, never relaunch a pending channel instruction.
+            return status(active.get("attempt_no").toString(),null);
+        } else {
+            require(db.find("SELECT 1 FROM trd_order o WHERE o.club_id=? AND o.order_id=? "+
+                NO_OPEN_PAY_SQL+" FOR UPDATE",s.club(),oid)!=null,40907);
             Quote q=quote(new Item(num(o,"sku_id"),Math.toIntExact(num(o,"quantity")),
-                o.get("primary_player_profile_id")==null?null:num(o,"primary_player_profile_id"),false,null,false));
+                o.get("primary_player_profile_id")==null?null:num(o,"primary_player_profile_id"),false,null,false,Checkout.parseIds(o.get("addons")),null));
             require(q.configVersion()==num(o,"config_version") && q.receiver().equals(o.get("receiver_ref"))
                 && db.number("SELECT max_profit_sharing_bps FROM club_payment_sub_merchant WHERE club_id=?",s.club())
                   >=num(o,"platform_fee_rate_bps"),40203);
-            require(s.client().equals(o.get("client_type")) && q.payAmountCents()==num(o,"pay_amount_cents"),40907);
+            require(s.client().equals(o.get("client_type")) && q.payAmountCents()==num(o,"total_amount_cents"),40907);
             attempt="P"+id();
-            long action=action(o,"PAY",attempt,null,q.payAmountCents(),false);
+            long action=action(o,"PAY",attempt,null,num(o,"pay_amount_cents"),false);
             db.update("""
                 INSERT INTO payment_attempt(club_id,order_id,action_id,attempt_no,amount_cents,state)
                 VALUES(?,?,?,?,?,'PENDING_CONFIRM')
-                """,s.club(),oid,action,attempt,q.payAmountCents());
+                """,s.club(),oid,action,attempt,num(o,"pay_amount_cents"));
         }
         var data=status(attempt,null);
         data.putAll(channel().launch(new WeChatIsv.Instruction("PAY",attempt,num(o,"pay_amount_cents"),
@@ -131,7 +169,10 @@ class Trade {
     Map<String,Object> status(String attempt,Long orderId) {
         var data=db.one("""
             SELECT a.order_id orderId,a.attempt_no paymentAttemptId,a.state attemptState,o.order_status orderStatus,a.amount_cents amountCents,
-              (a.state IN ('CLOSED_UNPAID','FAILED_PRE_SEND') AND o.order_status='WAIT_PAY' AND NOT EXISTS(
+              (a.state IN ('CLOSED_UNPAID','FAILED_PRE_SEND') AND o.order_status='WAIT_PAY'
+                AND o.created_at>UTC_TIMESTAMP(3)-INTERVAL 15 MINUTE
+                """+NO_OPEN_PAY_SQL+"""
+                AND NOT EXISTS(
                 SELECT 1 FROM payment_attempt b WHERE b.club_id=a.club_id AND b.order_id=a.order_id AND b.occupied=1)) canRetryPay
             FROM payment_attempt a JOIN trd_order o USING(club_id,order_id)
             WHERE a.club_id=? AND o.customer_user_id=? AND (? IS NULL OR a.attempt_no=?) AND (? IS NULL OR a.order_id=?)
@@ -156,7 +197,7 @@ class Trade {
         if(state.equals(a.get("state"))) return info;
         require("PENDING_CONFIRM".equals(a.get("state")) && "WAIT_PAY".equals(o.get("order_status")),40907);
         boolean paid=state.equals("PAID_CONFIRMED");
-        if(paid) checkAge();
+        if(paid) checkAge(s.user());
         db.update("UPDATE payment_attempt SET state=? WHERE club_id=? AND attempt_no=?",state,s.club(),attempt);
         db.update("UPDATE fin_action SET state=?,channel_no=? WHERE club_id=? AND action_id=?",
             paid?"SUCCESS":"CLOSED",paid?"LOCAL"+attempt:null,s.club(),a.get("action_id"));

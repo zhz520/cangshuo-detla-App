@@ -38,9 +38,13 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     var showProfileStats by mutableStateOf(true)
     var showProfileFeed by mutableStateOf(true)
     var loginPhone by mutableStateOf("")
-    var inviteInput by mutableStateOf("")
-    var invitePreviewName by mutableStateOf("")
-    var invitePreviewMeta by mutableStateOf("")
+    private var entryState by mutableStateOf(ClubEntry.State())
+    private val entrance = ClubEntry(api, { entryState = it }, { reset(null) })
+    var inviteInput: String
+        get() = entryState.text
+        set(value) { entrance.edit(value) }
+    val invitePreviewName get() = entryState.name
+    val invitePreviewMeta get() = entryState.clubId?.let { "俱乐部 ID $it" }.orEmpty()
     var personalRec by mutableStateOf(true)
     var pushMaster by mutableStateOf(true)
     var pushDnd by mutableStateOf(true)
@@ -116,7 +120,12 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     val cart = mutableStateListOf<CartItem>()
     val orders = mutableStateListOf<OrderItem>()
     val recentChats = mutableStateListOf<ConversationPreview>()
-    val chatMessages = mutableStateListOf<ChatMessage>()
+    var chatRevision by mutableIntStateOf(0)
+    var cartDetails by mutableStateOf<Map<String,JsonObject>>(emptyMap())
+    var basket by mutableStateOf<List<CheckoutDraft>>(emptyList())
+    var paymentBatch by mutableStateOf<Long?>(null)
+    var orderFocus by mutableStateOf("")
+    var contactCard by mutableStateOf<Pair<String,Long>?>(null)
     val w13Days = mutableStateListOf<Int>()
     val w13Games = mutableStateListOf<String>()
     val hallOrders = mutableStateListOf<HallOrder>()
@@ -177,14 +186,10 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     var detail by mutableStateOf<Detail?>(null)
     var rankings by mutableStateOf<List<Triple<String,ImageKey,String>>>(emptyList())
     var myRank by mutableStateOf("")
-    private var priced by mutableStateOf<CheckoutDraft?>(null)
-    private var priceCents by mutableLongStateOf(0L)
-    val quoteCents get() = priceCents.takeIf { priced == checkout && it > 0 }
-    private var submission = UUID.randomUUID().toString()
     private var player: android.media.MediaPlayer? = null
     private var voiceJob:Job?=null
-    private var previewCode = ""
-    private var chatId = ""
+    private var previewJob: Job? = null
+    private var inboxJob: Job? = null
     var boosterName by mutableStateOf("")
     var boosterId by mutableStateOf("")
     var boosterShare by mutableStateOf("")
@@ -224,25 +229,32 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         reset(accessToken)
     }
     fun logout() = reset("")
-    fun resolve() = run("resolve") {
-        val code=inviteInput.trim()
-        val response=api.write(API+"clubs/resolve-invite",body("inviteCode" to code))
-        previewCode=code;invitePreviewName=response.str("clubName");invitePreviewMeta=""
+    fun resolve() {
+        previewJob?.cancel()
+        previewJob=scope.launch {
+            try { entrance.resolve() }
+            catch(e:CancellationException){throw e}
+            catch(e:Exception){showToast((e as? Rejected)?.message ?: "识别失败，请重试",ToastTone.WARN)}
+        }
     }
-    fun join() = run("join") {
-        if (previewCode.isBlank() || inviteInput.trim()!=previewCode) return@run showToast("请先识别邀请码")
-        api.write(API+"my-clubs/join",body("inviteCode" to previewCode))
-        reset(null)
+    fun join() = run("change-club") {
+        if(entryState.clubId==null)return@run showToast("请先识别邀请码")
+        entrance.join()
     }
-    fun switchClub(id:String) = run("switch") {
-        api.write(API+"my-clubs/$id/preferences",body("activate" to true),"PATCH")
-        reset(null)
+    fun switchClub(id:String) = run("change-club") {
+        val target=id.toLongOrNull() ?: throw Rejected(40000)
+        if(joinedClubs.none { it.code==id })throw Rejected(40301)
+        entrance.switch(target)
     }
     fun start(init:JsonElement) {
         joinedClubs.replaceAllWith(init.rows("clubs").map { ClubOption(it.str("clubName"),it.str("clubId"),"","",it.str("nickname"),it.str("memberLevel")) })
         refresh()
         if(api.signedIn) run("socket") {
-            api.messages().collect { if(it.toString()==chatId) messages() else unreadMsg=true; inbox() }
+            while (currentCoroutineContext().isActive) {
+                api.messages().collect { chatRevision++; inbox() }
+                delay(4000)
+                inbox(); chatRevision++
+            }
         }
     }
     fun refresh() {
@@ -333,7 +345,7 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         nextLevel=tiers.firstOrNull { it.num("level")>level }?.num("requiredExp")?.toInt() ?: points.coerceAtLeast(1)
         showProfileGameCards=p.flag("showGames")
         read(API+"game-cards") { rows->userGames.replaceAllWith(rows.rows().map {
-            GameCard(it.str("game"),it.str("nickname"),it.str("tier"),showProfileGameCards)
+            GameCard(it.str("game"),it.str("region").ifBlank { it.str("nickname") },it.str("tier"),showProfileGameCards)
         }) }
     }
     fun edit(p:UserProfile=userProfile,show:Boolean?=null,done:()->Unit={})=run("profile") {
@@ -359,8 +371,8 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         api.write(API+"profile",body("nickname" to userProfile.nick,(if(bg)"backgroundId" else "avatarMediaId") to file.num("mediaId")),"PUT")
         profile();done()
     }
-    fun saveGame(name:String,area:String,tier:String)=run("game") {
-        api.write(API+"game-cards",body("game" to name,"nickname" to area,"tier" to tier),"PUT");profile()
+    fun saveGame(name:String,area:String,tier:String,gameId:String)=run("game") {
+        api.write(API+"game-cards",body("game" to name,"nickname" to gameId,"region" to area,"tier" to tier),"PUT");profile()
     }
     fun favorites()=read(API+"favorites"){ data->likedTalents.replaceAllWith(data.rows().map { it.str("playerId") }) }
     fun favorite(id:String)=run("favorite/$id") {
@@ -389,48 +401,28 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         }
     }
     fun loadCart()=read(API+"cart"){ data->
+        cartDetails=data.rows().associateBy { it.str("skuId") }
         cart.replaceAllWith(data.rows().map {
-            CartItem(it.str("skuId"),it.str("productId"),it.str("title"),it.str("name"),it.num("priceCents"),
+            CartItem(it.str("skuId"),it.str("productId"),it.str("title"),listOf(it.str("name"),it.str("addonNames")).filter { value -> value.isNotBlank() }.joinToString(" · "),it.num("priceCents"),
                 it.num("quantity").toInt(),cart.find{old->old.uid==it.str("skuId")}?.checked ?: false,image,it.str("imageUrl"))
         })
     }
-    fun putCart(id:String,n:Int)=run("cart/$id") {
-        if(n>0)api.write(API+"cart/$id",body("quantity" to n),"PUT") else api.write(API+"cart/$id",method="DELETE")
+    fun putCart(id:String,n:Int,addons:List<Long>?=null)=run("cart/$id") {
+        if(n>0)api.write(API+"cart/$id",body("quantity" to n,"addonIds" to addons?.let { JsonArray(it.map(::JsonPrimitive)) }),"PUT") else api.write(API+"cart/$id",method="DELETE")
         loadCart();showToast("购物车已更新")
     }
     fun clearCart()=run("clear") {
         try { cart.toList().forEach{api.write(API+"cart/"+it.uid,method="DELETE")} } finally { loadCart() }
     }
     private val path get()=API+trade+"orders"
-    private fun item(c:CheckoutDraft,expected:Long?=null)=body("skuId" to c.skuId,"quantity" to c.qty,"urgent" to c.rush,
-        "expectedCents" to expected,"playerId" to c.playerId,"fromCart" to c.cart,
-        "addonIds" to if(demo)JsonArray(c.extras.map{JsonPrimitive(it)}) else null)
-    private var quoteJob:Job?=null
-    fun quote(c:CheckoutDraft) {
-        quoteJob?.cancel();priced=null
-        quoteJob=scope.launch {
-            try {
-                val price=api.write("$path/quote",item(c))
-                if(checkout==c) {
-                    priceCents=price.num("payAmountCents"); priced=c;submission=UUID.randomUUID().toString()
-                }
-            } catch(e:CancellationException){throw e}
-              catch(e:Exception){showToast((e as? Rejected)?.message ?: "报价失败")}
-        }
-    }
-    fun create(done:()->Unit)=run("create") {
-        val expected=quoteCents ?: return@run quote(checkout)
-        val result=api.write(path,item(checkout,expected),key=submission)
-        lastOrderNo=result.str("orderId")
-        lastPayAmount=result.num(if(demo) "amountCents" else "payAmountCents")
-        priced=null;loadCart();loadOrders();done()
-    }
     fun confirm(done:()->Unit)=run("confirm") {
         if(!demo) {
+            if(paymentBatch!=null) return@run showToast("请在订单列表逐单确认支付")
             api.write(API+"pay/prepay",body("orderId" to lastOrderNo.toLong()))
             return@run showToast("请在微信完成支付后刷新订单")
         }
-        val r=api.write("$path/$lastOrderNo/confirm")
+        val endpoint=paymentBatch?.let { API+"demo/batches/$it/confirm" } ?: "$path/$lastOrderNo/confirm"
+        val r=api.write(endpoint,key="demo-confirm-"+(paymentBatch?.toString() ?: lastOrderNo))
         if(r.str("channel")=="DEMO_SIMULATED" && r.str("status")=="WAIT_GRAB"){ loadOrders();done() }
     }
     fun loadOrders()=read(path){ data->
@@ -513,21 +505,25 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         merchant.write(MERCHANT+"cs-locks",body("bossShortId" to bid))
         showToast("已锁定 $name")
     }
-    fun inbox()=read(API+"conversations"){ d->
-        recentChats.replaceAllWith(d.rows().map{ ConversationPreview(it.str("conversationId"),it.str("name"),image,it.str("preview"),it.str("lastAt"),online=false) })
-    }
-    fun messages() {
-        chatId=recentChats.find{it.name==chatTarget}?.id.orEmpty()
-        if(chatId.isBlank()){chatMessages.clear();return}
-        val id=chatId
-        read(API+"conversations/$id/messages"){ d->
-            if(id==chatId)chatMessages.replaceAllWith(d.rows().map { ChatMessage(it.flag("mine"),it.str("body")) })
+    fun inbox() {
+        inboxJob?.cancel()
+        inboxJob=scope.launch {
+            try {
+                val rows=api.get(API+"conversations").rows()
+                currentCoroutineContext().ensureActive()
+                recentChats.replaceAllWith(rows.map {
+                    ConversationPreview(it.str("conversationId"),it.str("name"),image,it.str("preview"),
+                        it.str("lastAt").take(16).replace("T"," "),it.num("unread").toInt(),online=false)
+                })
+                unreadMsg=rows.any { it.num("unread")>0 }
+            } catch(e:CancellationException){ throw e }
+              catch(_:Exception){ /* Keep the last successful inbox during reconnection. */ }
         }
     }
-    fun send(text:String)=run("send") {
-        if(chatId.isBlank()) return@run showToast("当前无可用会话")
-        api.write(API+"conversations/$chatId/messages",body("body" to text,"clientMessageId" to UUID.randomUUID().toString()))
-        messages()
+    fun markAllRead()=run("read-all") {
+        api.write(API+"conversations/read-all")
+        inbox()
+        showToast("已全部标为已读",ToastTone.SUCCESS)
     }
     fun unavailable() = showToast("该功能暂未开通")
 }

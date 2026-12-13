@@ -26,6 +26,9 @@ UNION ALL SELECT club_id,5,'侯爵',6000,'SAPPHIRE MARQUIS','苍穹蓝钻翼' FR
 UNION ALL SELECT club_id,6,'公爵',12000,'AMETHYST DUKE','紫晶星皇冕' FROM club_tenant
 UNION ALL SELECT club_id,7,'帝皇',25000,'OBSIDIAN SOVEREIGN','黑金红宝龙冕' FROM club_tenant;
 INSERT INTO club_fee_rebate_account (club_id) SELECT club_id FROM club_tenant;
+INSERT INTO store_coupon(club_id,coupon_id,title,threshold_cents,discount_cents,expires_at)
+SELECT club_id,1001,'体验满 9 元减 1 元',900,100,UTC_TIMESTAMP(3)+INTERVAL 90 DAY
+FROM club_tenant WHERE club_id=1 AND is_official_demo=1;
 INSERT INTO club_invite_code (club_id,invite_code_display,invite_code_norm,created_by) VALUES
 (2,'潮汐Ab8','潮汐AB8',102),(3,'山岚66','山岚66',108);
 

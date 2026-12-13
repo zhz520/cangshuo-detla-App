@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -165,7 +166,7 @@ private data class HomeBannerSlide(
 /* ==================== T1 俱乐部首页（顶部柔雾光晕层次 + 店铺权益公告轮播 + 立体浮雕卡片） ==================== */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
+fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: LazyListState) {
     val active = LocalTabActive.current
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -315,6 +316,7 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                 modifier = Modifier.weight(1f)
             ) {
                 LazyColumn(
+                    state = homeList,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 24.dp)
                 ) {

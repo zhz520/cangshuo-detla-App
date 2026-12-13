@@ -54,7 +54,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -328,20 +330,23 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
         val visibleEntries by navController.visibleEntries.collectAsState()
         val placeStore = inStore || visibleEntries.any { it.destination.route == SHELL_PLAYER }
         Box(Modifier.fillMaxSize().modalDepthBlur(store.activeDialog != null)) {
-            Column(Modifier.fillMaxSize().layout { measurable, constraints ->
-                val page = measurable.measure(constraints)
-                layout(page.width, page.height) {
-                    if (placeStore) page.place(0, 0)
-                }
+            // 详情完全覆盖后只隐藏渲染层。取消放置会使 LazyColumn 返回时重跑子组合和绘制。
+            val visibility = if (inStore) Modifier else Modifier.clearAndSetSemantics {}
+            Column(Modifier.fillMaxSize().then(visibility).graphicsLayer {
+                alpha = if (placeStore) 1f else 0f
             }) {
-                // 首屏加载后错开首访布局，避免点击首帧集中创建所有卡片和图标。
+                val homeList = rememberLazyListState()
                 val ready = store.services.isNotEmpty() && store.talents.isNotEmpty()
                 LaunchedEffect(ready, activePlayerTab, inStore) {
                     if (!inStore || !ready || activePlayerTab != AppRoutes.T1) return@LaunchedEffect
-                    for (tab in listOf(AppRoutes.T2, AppRoutes.T3, AppRoutes.T4, AppRoutes.T5)) {
-                        if (visitedPlayerTabs[tab] == true) continue
-                        delay(420)
-                        visitedPlayerTabs[tab] = true
+                    // 列表静止后再分批准备首访；用户开始拖动或惯性滚动时立即取消。
+                    snapshotFlow { homeList.isScrollInProgress }.collectLatest { scrolling ->
+                        if (scrolling) return@collectLatest
+                        for (tab in listOf(AppRoutes.T2, AppRoutes.T3, AppRoutes.T4, AppRoutes.T5)) {
+                            if (visitedPlayerTabs[tab] == true) continue
+                            delay(520)
+                            visitedPlayerTabs[tab] = true
+                        }
                     }
                 }
                 Box(Modifier.weight(1f)) {
@@ -352,7 +357,7 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
                         tabs = listOf(AppRoutes.T1, AppRoutes.T2, AppRoutes.T3, AppRoutes.T4, AppRoutes.T5)
                     ) { tab ->
                         when (tab) {
-                            AppRoutes.T1 -> HomeTabScreen(store, navigateTo)
+                            AppRoutes.T1 -> HomeTabScreen(store, navigateTo, homeList)
                             AppRoutes.T2 -> CategoryTabScreen(store, navigateTo)
                             AppRoutes.T3 -> TalentTabScreen(store, navigateTo)
                             AppRoutes.T4 -> MessageTabScreen(store, navigateTo)

@@ -3,7 +3,6 @@ package cn.zhanxingge.club.core.designsystem.components
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -112,9 +111,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.MutableIntState
@@ -137,7 +133,6 @@ import cn.zhanxingge.club.core.model.ConfirmDialogState
 import cn.zhanxingge.club.core.model.ImageKey
 import cn.zhanxingge.club.core.model.ServiceItem
 import cn.zhanxingge.club.core.model.toYuan
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -1132,10 +1127,7 @@ private data class MorphItemGeo(
 )
 
 /**
- * 1:1 复刻 grid-to-list-layout-morph.tsx 的无盒子 120fps 连续布局形变舞台：
- * - 无任何白色外层套盒，内容直接平铺于纯白页面之上，封面采用克制自然的 10→8dp 圆角
- * - 零帧内文字重测（固定字宽 + 纯 GPU graphicsLayer 变换）+ Canvas 视口裁剪 + 零逐帧对象分配，彻底消除卡顿
- * - 完整保留 FLIGHT(102.7, 15.0) / CONTROL(246.7, 25.1) / PRESS(584, 33.8) / STAGGER(55ms) 弹簧、对称弧线、视差文字呼吸感与轻扫手势
+ * 每个 LazyColumn 分组独立绘制封面和文字，保留横扫、按压及错峰弹簧形变。
  */
 @Composable
 fun GridToListMorphStage(
@@ -1148,24 +1140,27 @@ fun GridToListMorphStage(
     if (items.isEmpty()) return
 
     val density = LocalDensity.current
-    val config = LocalConfiguration.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val isDark = AppColors.darkMode
 
     val targetVal = if (isGrid) 0f else 1f
-    val modeP = remember { Animatable(targetVal) }
+    val ids = remember(items) { items.map { it.id } }
+    val modeP = remember(ids) { Animatable(targetVal) }
+    val flights = remember(ids) { List(items.size) { Animatable(targetVal) } }
+    val presses = remember(ids) { List(items.size) { Animatable(0f) } }
 
-    val flights = remember { mutableMapOf<String, Animatable<Float, AnimationVector1D>>() }
-    val presses = remember { mutableMapOf<String, Animatable<Float, AnimationVector1D>>() }
-    items.forEach { item ->
-        if (!flights.containsKey(item.id)) flights[item.id] = Animatable(targetVal)
-        if (!presses.containsKey(item.id)) presses[item.id] = Animatable(0f)
+    // 首次挂载直接使用当前布局，滚动创建新组时不启动入场动画或逐项 snapTo。
+    LaunchedEffect(ids, isGrid) {
+        if (modeP.value == targetVal && flights.all { it.value == targetVal }) return@LaunchedEffect
+        launch { modeP.animateTo(targetVal, MotionSpecs.MorphControl) }
+        flights.forEachIndexed { i, flight ->
+            launch {
+                delay((if (isGrid) flights.lastIndex - i else i) * MotionSpecs.MorphStaggerMs)
+                flight.animateTo(targetVal, MotionSpecs.MorphFlight)
+            }
+        }
     }
-
-    // Store window Y in non-State FloatArray so scroll updates NEVER trigger recomposition!
-    val stageWindowYRef = remember { FloatArray(1) }
-    val screenHeightPx = with(density) { config.screenHeightDp.dp.toPx() }
 
     // Geometry constants (2 * ROW_H == CELL_H + GRID_GAP so grid & list bands stay vertically locked!)
     val gridGapPx = with(density) { 12.dp.toPx() }
@@ -1178,97 +1173,14 @@ fun GridToListMorphStage(
     val listTextXPx = with(density) { 76.dp.toPx() }
     val swipeThresholdPx = with(density) { 36.dp.toPx() }
 
-    var hasInitialized by remember { mutableStateOf(false) }
-    var isMorphAnimating by remember { mutableStateOf(false) }
-    val activeScrollBucket = remember { mutableIntStateOf(0) }
-
-    val itemIdsKey = remember(items) { items.map { it.id } }
-    LaunchedEffect(itemIdsKey) {
-        val idSet = itemIdsKey.toHashSet()
-        flights.keys.retainAll(idSet)
-        presses.keys.retainAll(idSet)
-        items.forEach { item ->
-            val anim = flights[item.id]
-            if (anim != null && !anim.isRunning && abs(anim.value - targetVal) > 0.001f) {
-                anim.snapTo(targetVal)
-            }
-        }
-    }
-
-    // Interruptible staggered FLIGHT spring orchestration (exact 55ms forward / reverse wave across visible items)
-    LaunchedEffect(isGrid) {
-        if (!hasInitialized) {
-            hasInitialized = true
-            modeP.snapTo(targetVal)
-            items.forEach { flights[it.id]?.snapTo(targetVal) }
-            return@LaunchedEffect
-        }
-        isMorphAnimating = true
-        val toList = !isGrid
-        val target = if (toList) 1f else 0f
-
-        val winY = stageWindowYRef[0]
-        val visTop = (-winY - rowHPx * 1.5f).coerceAtLeast(0f)
-        val visBottom = (screenHeightPx - winY + rowHPx * 1.5f).coerceAtLeast(rowHPx * 6f)
-        val visibleIndices = mutableListOf<Int>()
-        val offscreenIndices = mutableListOf<Int>()
-        items.indices.forEach { i ->
-            val itemY = if (toList) {
-                floor(i / 2f) * (cellHPx + gridGapPx)
-            } else {
-                i * rowHPx
-            }
-            if (items.size <= 8 || (itemY + cellHPx >= visTop && itemY <= visBottom)) {
-                visibleIndices.add(i)
-            } else {
-                offscreenIndices.add(i)
-            }
-        }
-        if (visibleIndices.isEmpty()) {
-            visibleIndices.addAll(items.indices.take(8))
-        }
-
-        val ordered = if (toList) visibleIndices else visibleIndices.asReversed()
-        coroutineScope {
-            launch { modeP.animateTo(target, MotionSpecs.MorphControl) }
-            ordered.forEachIndexed { waveIdx, itemIdx ->
-                val item = items.getOrNull(itemIdx) ?: return@forEachIndexed
-                val anim = flights[item.id] ?: return@forEachIndexed
-                val delayMs = waveIdx.coerceAtMost(8) * MotionSpecs.MorphStaggerMs
-                launch {
-                    if (delayMs > 0L) delay(delayMs)
-                    anim.animateTo(target, MotionSpecs.MorphFlight)
-                }
-            }
-            offscreenIndices.forEach { itemIdx ->
-                val item = items.getOrNull(itemIdx) ?: return@forEach
-                val anim = flights[item.id] ?: return@forEach
-                launch { anim.snapTo(target) }
-            }
-        }
-        // Only flips to false when the latest toggle settles completely, recording the full HWUI RenderNode once
-        isMorphAnimating = false
-    }
-
-    // Borderless stage directly on pure white canvas (ZERO outer white box!)
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .onGloballyPositioned { coords ->
-                val y = coords.positionInWindow().y
-                stageWindowYRef[0] = y
-                if (isMorphAnimating) {
-                    val b = (y / (cellHPx * 1.5f)).toInt()
-                    if (activeScrollBucket.intValue != b) activeScrollBucket.intValue = b
-                }
-            }
-    ) {
+    // 可见性由 LazyColumn 管理，无需每个分组每帧回查窗口坐标。
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val stageWPx = with(density) { maxWidth.toPx() }
         val cellWPx = (stageWPx - gridGapPx) / 2f
         val gridRows = (items.size + 1) / 2
         val gridStageHPx = gridRows * cellHPx + (gridRows - 1).coerceAtLeast(0) * gridGapPx
         val listStageHPx = items.size * rowHPx
-        // Fixed stable stage height eliminates per-frame layout passes across all 60 items!
+        // 两个布局使用相同分组高度，切换时避免逐帧重新测量。
         val fixedStageHDp = with(density) { max(gridStageHPx, listStageHPx).toDp() }
 
         val pad2Px = with(density) { 2.dp.toPx() }
@@ -1356,7 +1268,7 @@ fun GridToListMorphStage(
                             if (idx in items.indices) idx else -1
                         }
 
-                        val pressedAnim = items.getOrNull(hitIdx)?.let { presses[it.id] }
+                        val pressedAnim = presses.getOrNull(hitIdx)
                         if (pressedAnim != null) {
                             scope.launch { pressedAnim.animateTo(1f, MotionSpecs.MorphPress) }
                         }
@@ -1402,25 +1314,11 @@ fun GridToListMorphStage(
                     }
                 }
         ) {
-            // Layer 1 & 2: Idle full-list HWUI RenderNode + Flight-only viewport culling (zero blank scroll & 120fps morph!)
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val animating = isMorphAnimating
-                if (animating) {
-                    @Suppress("UNUSED_VARIABLE")
-                    val scrollTick = activeScrollBucket.intValue
-                }
                 val mc = modeP.value.coerceIn(0f, 1f)
-                val winY = stageWindowYRef[0]
-                val visTop = -winY - cellHPx * 2f
-                val visBottom = screenHeightPx - winY + cellHPx * 2f
-
-                // Dividers & Chevrons (viewport culled during flight; full HWUI RenderNode at rest)
                 for (i in items.indices) {
                     val rowTop = i * rowHPx
-                    if (animating && (rowTop + rowHPx < visTop || rowTop > visBottom)) continue
-                    val item = items[i]
-                    val t = flights[item.id]?.value ?: targetVal
-                    val tc = t.coerceIn(0f, 1f)
+                    val tc = flights[i].value.coerceIn(0f, 1f)
 
                     if (i < items.lastIndex && mc > 0.01f) {
                         val yLine = rowTop + rowHPx - hairStrokePx
@@ -1447,16 +1345,12 @@ fun GridToListMorphStage(
                     }
                 }
 
-                // Flying covers (viewport culled during flight; full HWUI RenderNode at rest so scrolling never drops images!)
                 for (i in items.indices) {
-                    val item = items[i]
                     val geo = geos[i]
-                    val t = flights[item.id]?.value ?: targetVal
+                    val t = flights[i].value
                     val fy = geo.coverG.y + (geo.coverL.y - geo.coverG.y) * t
-                    if (animating && (fy + coverHPx < visTop || fy > visBottom)) continue
-
                     val bmp = covers[i].value
-                    val pr = presses[item.id]?.value ?: 0f
+                    val pr = presses[i].value
                     val dir = if (i % 2 == 0) 1f else -1f
                     val s = sin(PI * t).toFloat()
 
@@ -1562,10 +1456,8 @@ fun GridToListMorphStage(
             items.forEachIndexed { i, item ->
                 val geo = geos[i]
                 val dir = if (i % 2 == 0) 1f else -1f
-                val flightAnim = flights[item.id]
-                val pressAnim = presses[item.id]
-                val readT: () -> Float = { flightAnim?.value ?: targetVal }
-                val readPress: () -> Float = { pressAnim?.value ?: 0f }
+                val readT: () -> Float = { flights[i].value }
+                val readPress: () -> Float = { presses[i].value }
 
                 MorphStageText(
                     text = item.title,

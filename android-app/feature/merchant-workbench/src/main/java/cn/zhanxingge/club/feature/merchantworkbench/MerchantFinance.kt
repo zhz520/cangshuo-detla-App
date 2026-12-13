@@ -22,14 +22,19 @@ fun MerchantFinanceScreen(store:AppLiveStore,onNavigate:(String)->Unit) {
     val path=when(tab) {
         "提现" -> "withdraws"
         "退押" -> "deposits"
-        "员工" -> "staff"
+        "员工","角色" -> MerchantRbac.PATH
         "排班" -> "shifts"
-        "角色" -> "rbac/roles"
         "推广" -> "promoter/dashboard"
         else -> "finance"
     }
-    val state=merchantData(store,if(store.demo)"" else path)
+    val state=key(store.api,if(path==MerchantRbac.PATH)tab else "") {
+        merchantData(store,if(store.demo)"" else path)
+    }
     val data=state.data
+    val editor=remember(state,data) {
+        if(state.path==MerchantRbac.PATH && state.loaded) runCatching { MerchantRbac(state.client,data) }.getOrNull()
+        else null
+    }
     MerchantPage(state,"财务与设置",trailing={
         RoleSwitchCapsule(currentRole=store.accountRole,onClick={store.showRoleSwitcherSheet=true})
     },tabs={
@@ -132,37 +137,7 @@ fun MerchantFinanceScreen(store:AppLiveStore,onNavigate:(String)->Unit) {
                     }
                 }
             }
-            "角色" -> items(listOf(body())+data.rows(),key={it.str("roleId").ifBlank{"new"}}){r->
-                SurfaceCard {
-                    Heading(r.str("name").ifBlank { "新角色" }+" · ID "+r.str("roleId"))
-                    val name=FormField("角色名",r.str("name"))
-                    val subscriptions=FormField("推送事件 · chat、dispatch，用逗号分隔",r.str("pushEvents").values().joinToString(","))
-                    val grants=FormField("权限码 · 以逗号分隔",r.str("permissions").values().joinToString(","))
-                    PrimaryButton("保存权限",{
-                        state.send("rbac/roles"+(if(r.isEmpty())"" else "/"+r.str("roleId")),
-                            body("name" to name,"permissions" to JsonArray(grants.values().map{JsonPrimitive(it)}),
-                                "pushEvents" to JsonArray(subscriptions.values().map{JsonPrimitive(it)})),if(r.isEmpty())"POST" else "PUT")
-                    },compact=true)
-                }
-            }
-            "员工" -> items(listOf(body())+data.rows(),key={it.str("staffId").ifBlank{"new"}}){r->
-                SurfaceCard {
-                    val id=r.str("staffId")
-                    Heading(r.str("name").ifBlank { "添加员工" }+" · "+id)
-                    if(id.isNotBlank())Caption(r.str("status")+" · "+if(r.str("dutyStatus")=="ON_DUTY")"在岗" else "离线")
-                    val name=if(id.isBlank())FormField("员工名称")else ""
-                    val boss=if(id.isBlank())FormField("老板短 ID")else ""
-                    val roles=FormField("角色 ID · 多角色以逗号分隔",r.str("roleIds"))
-                    Options(if(id.isBlank())listOf("新增员工") else listOf("更新角色","停用员工")){choice->
-                        val ids=roles.values().mapNotNull{it.toLongOrNull()}
-                        if(choice=="停用员工")store.showConfirm("停用员工？","将立即失去本店后台权限。",danger=true,onConfirm={
-                            state.send("staff/"+id,method="DELETE")
-                        }) else if(ids.size!=roles.values().size || ids.isEmpty())store.showToast("请检查角色 ID")
-                        else if(id.isBlank())state.send("staff",body("bossShortId" to boss,"name" to name,"roleIds" to ids.ids()))
-                        else state.send("staff/"+id+"/roles",body("roleIds" to ids.ids()),"PUT")
-                    }
-                }
-            }
+            "角色","员工" -> rbacItems(state,editor,tab=="员工")
             "排班" -> {
                 item{
                     SurfaceCard {

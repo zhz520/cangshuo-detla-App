@@ -17,8 +17,9 @@ class MerchantController {
     private final Writes writes;
     private final ObjectMapper json;
     private final BoosterWallet wallet;
-    MerchantController(Session s,Db db,Writes writes,ObjectMapper json,BoosterWallet wallet) {
-        this.s=s;this.db=db;this.writes=writes;this.json=json;this.wallet=wallet;
+    private final MerchantRbac rbac;
+    MerchantController(Session s,Db db,Writes writes,ObjectMapper json,BoosterWallet wallet,MerchantRbac rbac) {
+        this.s=s;this.db=db;this.writes=writes;this.json=json;this.wallet=wallet;this.rbac=rbac;
     }
     record Boss(@NotNull @Pattern(regexp="[0-9]{7,8}") String bossShortId) {}
     record Role(@NotBlank @Size(max=64) String name,@NotEmpty Set<@NotBlank String> permissions,
@@ -221,21 +222,28 @@ class MerchantController {
     @GetMapping("/rbac/grants") @Access(value=MERCHANT,permission="staff.read")
     Api<?> grants(){return ok(Map.of("staffId",s.staff(),"permissions",new TreeSet<>(s.permissions())));}
 
+    @GetMapping("/rbac/editor") @Access(value=MERCHANT,permission="rbac.manage")
+    Api<?> editor(){return ok(rbac.editor());}
+
     @GetMapping("/rbac/roles") @Access(value=MERCHANT,permission="rbac.manage")
     Api<?> roles() {
         return ok(db.list("SELECT role_id roleId,role_name name,permissions_json permissions,push_event_scopes_json pushEvents FROM club_role WHERE club_id=?",s.club()));
     }
     @PostMapping("/rbac/roles") @Access(value=MERCHANT,permission="rbac.manage",write=true)
-    Api<?> createRole(@RequestBody @Valid Role body)throws Exception {return role(null,body);}
+    Api<?> createRole(@RequestBody @Valid Role body,@RequestParam(required=false) String revision)throws Exception {
+        return role(null,body,revision);
+    }
     @PutMapping("/rbac/roles/{id}") @Access(value=MERCHANT,permission="rbac.manage",write=true)
-    Api<?> editRole(@PathVariable long id,@RequestBody @Valid Role body)throws Exception {return role(id,body);}
+    Api<?> editRole(@PathVariable long id,@RequestBody @Valid Role body,@RequestParam(required=false) String revision)throws Exception {
+        return role(id,body,revision);
+    }
     private Set<String> grantsOf(Object permissions){
         try { return new TreeSet<>(Arrays.asList(json.readValue(permissions.toString(),String[].class))); }
         catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}
     }
     // All RBAC mutations lock the tenant first, then actor roles, then the target.
     // The gateway snapshot alone can go stale while a concurrent revocation commits.
-    private Set<String> lockGrants(){
+    private Set<String> lockGrants(String revision){
         db.one("SELECT 1 FROM club_tenant WHERE club_id=? AND club_status='ACTIVE' FOR UPDATE",s.club());
         var roles=db.list("""
             SELECT r.permissions_json FROM club_staff st JOIN club_staff_role_rel sr USING(club_id,staff_id)
@@ -245,17 +253,26 @@ class MerchantController {
         Set<String> held=new TreeSet<>();
         for(var role:roles)held.addAll(grantsOf(role.get("permissions_json")));
         require(held.contains("rbac.manage"),40302);
+        // Older clients do not send a revision. M5-5 sends it on every mutation. Verify
+        // only after locking this club and rechecking live grants, not on idempotent replay.
+        if(revision!=null) {
+            var view=rbac.editor();
+            require(view.revision().equals(revision),40907);
+            held.retainAll(view.grantable());
+        }
         return held;
     }
-    private Api<?> role(Long roleId,Role body)throws Exception {
+    private Object versioned(Object input,String revision) {
+        return revision==null?input:List.of(input,revision);
+    }
+    private Api<?> role(Long roleId,Role body,String revision)throws Exception {
         String permissions=json.writeValueAsString(new TreeSet<>(body.permissions()));
         Set<String> scopes=body.pushEvents()==null?Set.of():new TreeSet<>(body.pushEvents());
-        require(scopes.isEmpty() || body.permissions().contains("staff.duty") &&
-            (!scopes.contains("chat") || body.permissions().contains("cs.lock")) &&
-            (!scopes.contains("dispatch") || body.permissions().contains("dispatch.write")),40302);
+        require(MerchantRbac.validEvents(scopes,body.permissions()),40302);
         String events=json.writeValueAsString(scopes);
-        return writes.run(List.of(roleId==null?0:roleId,body.name(),permissions,body.pushEvents()==null?"keep":events),()->{
-            var held=lockGrants();
+        var input=List.of(roleId==null?0:roleId,body.name(),permissions,body.pushEvents()==null?"keep":events);
+        return writes.run(versioned(input,revision),()->{
+            var held=lockGrants(revision);
             require(held.containsAll(body.permissions()),40302);
             long id=roleId==null?id():roleId;
             if(roleId==null) db.update("""
@@ -271,7 +288,7 @@ class MerchantController {
                     AND (sr.staff_id=? OR st.user_id=t.owner_user_id) LIMIT 1 FOR UPDATE
                     """,s.club(),id,s.staff())==null,40302);
                 require(db.update("UPDATE club_role SET role_name=?,permissions_json=?,"+
-                    "push_event_scopes_json=COALESCE(?,push_event_scopes_json) WHERE club_id=? AND role_id=? AND is_system_preset=0",
+                    "push_event_scopes_json=COALESCE(?,push_event_scopes_json) WHERE club_id=? AND role_id=? AND is_system_preset=0 AND role_code<>'OWNER'",
                     body.name(),permissions,body.pushEvents()==null?null:events,s.club(),id)==1,40400);
             }
             return Map.of("roleId",id);
@@ -301,15 +318,15 @@ class MerchantController {
         checkTarget(staff,held);
         db.update("DELETE FROM club_staff_role_rel WHERE club_id=? AND staff_id=?",s.club(),staff);
         for(long role:new TreeSet<>(roles)) {
-            var r=db.one("SELECT permissions_json,role_code FROM club_role WHERE club_id=? AND role_id=? FOR SHARE",s.club(),role);
-            require(!"OWNER".equals(r.get("role_code")) && held.containsAll(grantsOf(r.get("permissions_json"))),40302);
+            var r=db.one("SELECT permissions_json,role_code='OWNER' owner_role FROM club_role WHERE club_id=? AND role_id=? FOR SHARE",s.club(),role);
+            require(!flag(r,"owner_role") && held.containsAll(grantsOf(r.get("permissions_json"))),40302);
             db.update("INSERT INTO club_staff_role_rel(club_id,staff_id,role_id,assigned_by) VALUES(?,?,?,?)",s.club(),staff,role,s.staff());
         }
     }
     @PostMapping("/staff") @Access(value=MERCHANT,permission="rbac.manage",write=true)
-    Api<?> addStaff(@Valid @RequestBody Hire body){
-        return writes.run(body,()->{
-            var held=lockGrants();
+    Api<?> addStaff(@Valid @RequestBody Hire body,@RequestParam(required=false) String revision){
+        return writes.run(versioned(body,revision),()->{
+            var held=lockGrants(revision);
             long uid=num(boss(body.bossShortId(),true),"uid"),staff=id();
             require(uid!=s.user(),40302);
             db.update("INSERT INTO club_staff(staff_id,club_id,user_id,staff_name,created_by) VALUES(?,?,?,?,?)",
@@ -319,14 +336,17 @@ class MerchantController {
         });
     }
     @PutMapping("/staff/{id}/roles") @Access(value=MERCHANT,permission="rbac.manage",write=true)
-    Api<?> roles(@PathVariable long id,@Valid @RequestBody Grant grant){
-        return writes.run(List.of(id,new TreeSet<>(grant.roleIds())),()->{assign(id,grant.roleIds(),lockGrants());return Map.of("staffId",id);});
+    Api<?> roles(@PathVariable long id,@Valid @RequestBody Grant grant,@RequestParam(required=false) String revision){
+        return writes.run(versioned(List.of(id,new TreeSet<>(grant.roleIds())),revision),()->{
+            assign(id,grant.roleIds(),lockGrants(revision));
+            return Map.of("staffId",id);
+        });
     }
     @DeleteMapping("/staff/{id}") @Access(value=MERCHANT,permission="rbac.manage",write=true)
-    Api<?> remove(@PathVariable long id) {
-        return writes.run(id,()->{
+    Api<?> remove(@PathVariable long id,@RequestParam(required=false) String revision) {
+        return writes.run(versioned(id,revision),()->{
             require(id!=s.staff(),40302);
-            checkTarget(id,lockGrants());
+            checkTarget(id,lockGrants(revision));
             require(db.update("UPDATE club_staff SET staff_status='INACTIVE',work_duty_status='OFF_DUTY' WHERE club_id=? AND staff_id=?",
                 s.club(),id)==1,40400);
             return Map.of("staffId",id);

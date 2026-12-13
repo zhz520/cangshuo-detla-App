@@ -52,7 +52,10 @@ internal class MerchantData(
             loaded = true
             error = ""
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { error = message(e) }
+        catch (e: Exception) {
+            if (path == MerchantRbac.PATH) { data = body(); loaded = false }
+            error = message(e)
+        }
         finally { fetching = false }
     }
 
@@ -62,7 +65,13 @@ internal class MerchantData(
         scope.launch {
             try { work() }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { store.showToast(message(e)) }
+            catch (e: Exception) {
+                if (path == MerchantRbac.PATH && e is Rejected && e.code in setOf(40100,40301,40302,40907)) {
+                    data = body()
+                    loaded = false
+                    error = message(e)
+                } else store.showToast(message(e))
+            }
             finally { busy = false }
         }
     }

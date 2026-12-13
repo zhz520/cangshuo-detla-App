@@ -12,3 +12,10 @@
 - 开发库回退：停止服务后切回原有连接或新建空库重跑迁移，不在生产库执行清库。
 
 本地支付联调需同时启用 local（不能含 prod）及 DELTA_LOCAL_PAY=true。仅在此模式下，预支付会返回 localConfirmation，并允许原买家通过 POST /api/v1/local/pay/{paymentAttemptId}/confirm 确认实付分与结果。生产未安装 wechatpay-java 通道适配器时拒绝发起支付，不返回模拟成功。不得用本地种子配置开通真实商户。
+
+## V026：P28-F 申请与 A11 单工单演练
+
+- 本人通过 `/api/v1/account/delete-check` 全店预检，密码或短信验真后 `POST /api/v1/account/delete-request`。审核前可以 `POST /api/v1/account/delete-request/withdraw` 撤回。15 天是最短等待时间，不会自动审批。历史申请缺少验真快照、协议版本或账号状态变化须重新申请。
+- 审批仅限本机合成夹具：`local` 且无 `prod`，`delta.account-closure.enabled=true`，`server.address=127.0.0.1`，`server.forward-headers-strategy=none`，MySQL 必须为 `127.0.0.1` 上独立的 `*_test` 或 `*_dev`。仅配置专用 RSA 公钥 `delta.account-closure.public-key`（Base64 X.509，至少 2048 位）；不复用财务读取凭据。迁移不创建任何审核员或授权。隔离演练见 `AccountClosureTest`，不使用真实账号。
+- `GET /platform-api/v1/account-closures/{requestId}` 预检；`POST` 同路径加 `/approve` 或 `/reject`，无请求体，带 `Idempotency-Key`。仅直连，`X-Client-Type: PLATFORM_WEB`，不带店铺、工作台或转发头。独立 RS256 票据最长 5 分钟，绑定操作、申请号、平台主体和可撤销的单次工单授权；无 App、商家、财务读取或仅凭来源地址的审批权限。
+- 审批时再次锁定账号、核对验真快照与全店债务。查退权利、签约档案或公开素材未分离时保留申请并返回阻断项，不能强制放行。通过仅永久停用身份、撤销会话及推送路由、移除可逆登录资料和当前资料中的个人字段。保留防重复注册的手机号 HMAC、年龄与风控摘要、交易/投诉等历史证据和统计；不删账号主键、共享附件、账本或合同。

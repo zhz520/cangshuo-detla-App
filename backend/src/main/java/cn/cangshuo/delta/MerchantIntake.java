@@ -60,6 +60,10 @@ class MerchantIntake implements AccountClosureCheck {
     public boolean blocked(long userId) {
         // 注销前必须实际擦除已过期密文；仅时间过滤、仍有存量数据时不可放行。
         expiry.purgeFor(userId);
+        return reviewBlocked(userId);
+    }
+
+    @Override public boolean reviewBlocked(long userId) {
         return db.find("SELECT 1 FROM usr_merchant_intake WHERE pending_user_id=?",userId)!=null;
     }
 

@@ -22,13 +22,13 @@ class AccountSecurity {
     private final HttpServletRequest request;
     private final AccountSecrets secrets;
     private final SmsVerification verification;
-    private final List<AccountClosureCheck> checks;
+    private final AccountClosureRules rules;
     private final BCryptPasswordEncoder passwords=new BCryptPasswordEncoder();
 
     AccountSecurity(Db db,Session s,Tokens tokens,HttpServletRequest request,AccountSecrets secrets,
-                    SmsVerification verification,List<AccountClosureCheck> checks) {
+                    SmsVerification verification,AccountClosureRules rules) {
         this.db=db; this.s=s; this.tokens=tokens; this.request=request; this.secrets=secrets;
-        this.verification=verification; this.checks=checks;
+        this.verification=verification; this.rules=rules;
     }
 
     private long current() {
@@ -95,60 +95,6 @@ class AccountSecurity {
     @Transactional(isolation=Isolation.READ_COMMITTED)
     Api<?> logout() { return revoke(current()); }
 
-    // 不从会员绑定表枚举门店：已退店的余额、官方体验单、角色身份都必须纳入。
-    private List<String> blockers() {
-        var row=db.one("""
-            WITH me AS (SELECT CAST(? AS UNSIGNED) uid),
-              players AS (SELECT p.* FROM club_player_profile p JOIN me ON p.user_id=me.uid),
-              orders_for_me AS (
-                SELECT o.club_id,o.order_id,o.order_status,o.settled_status,o.refund_pending_cents
-                FROM trd_order o JOIN me WHERE o.customer_user_id=me.uid OR EXISTS (
-                    SELECT 1 FROM players p WHERE p.club_id=o.club_id AND
-                    (p.player_profile_id=o.primary_player_profile_id OR EXISTS(
-                      SELECT 1 FROM order_player x WHERE x.club_id=o.club_id AND x.order_id=o.order_id
-                        AND x.player_profile_id=p.player_profile_id AND x.state<>'REPLACED')))),
-              demos AS (SELECT d.* FROM demo_order d JOIN me WHERE d.buyer=me.uid OR d.worker=me.uid),
-              promoters AS (SELECT p.* FROM plat_promoter p JOIN me ON p.user_id=me.uid)
-            SELECT
-              EXISTS(SELECT 1 FROM orders_for_me WHERE order_status NOT IN ('COMPLETED','CANCELLED','REFUNDED')
-                OR (order_status='COMPLETED' AND settled_status<>'SETTLED') OR refund_pending_cents>0) openOrder,
-              EXISTS(SELECT 1 FROM orders_for_me JOIN payment_attempt USING(club_id,order_id)
-                WHERE state='PENDING_CONFIRM') pendingPayment,
-              EXISTS(SELECT 1 FROM orders_for_me JOIN fin_action USING(club_id,order_id)
-                WHERE state IN ('READY','SENT','UNKNOWN','DISPUTED')) pendingFinance,
-              EXISTS(SELECT 1 FROM orders_for_me JOIN trd_order_refund USING(club_id,order_id)
-                WHERE refund_status NOT IN ('SUCCEEDED','REJECTED','FAILED')) pendingRefund,
-              EXISTS(SELECT 1 FROM orders_for_me JOIN order_complaint USING(club_id,order_id)
-                WHERE state<>'CLOSED') complaint,
-              EXISTS(SELECT 1 FROM demos d WHERE d.status NOT IN ('COMPLETED','CANCELLED','REFUNDED')
-                OR d.reserved_cents>0 OR EXISTS(SELECT 1 FROM demo_refund r WHERE r.club_id=d.club_id
-                  AND r.order_id=d.order_id AND r.status NOT IN ('REJECTED','RETURNED'))) demoOrder,
-              EXISTS(SELECT 1 FROM club_customer_prepaid_wallet WHERE user_id=me.uid AND balance_cents>0) wallet,
-              EXISTS(SELECT 1 FROM players WHERE withdrawable_cents>0 OR pending_settle_cents>0
-                OR frozen_withdraw_cents>0) playerFunds,
-              (EXISTS(SELECT 1 FROM players WHERE deposit_paid_cents>0) OR EXISTS(
-                SELECT 1 FROM player_deposit JOIN players USING(club_id,player_profile_id)
-                WHERE state NOT IN ('REFUNDED','CLOSED'))) deposit,
-              EXISTS(SELECT 1 FROM fin_player_withdraw WHERE player_user_id=me.uid AND
-                withdraw_status NOT IN ('SUCCEEDED','REJECTED','FAILED','CANCELLED','PAID') AND NOT
-                (withdraw_status='MANUAL_PAID' AND payout_method='MANUAL' AND TRIM(manual_voucher_private_key)<>'')) withdrawal,
-              EXISTS(SELECT 1 FROM player_earning JOIN players USING(club_id,player_profile_id)
-                WHERE recovery_due_cents>0) recovery,
-              EXISTS(SELECT 1 FROM usr_player_global_busy_state WHERE user_id=me.uid AND active_serving_count>0) serving,
-              EXISTS(SELECT 1 FROM players WHERE audit_status NOT IN ('REJECTED','TERMINATED')) playerRole,
-              EXISTS(SELECT 1 FROM club_staff WHERE user_id=me.uid AND staff_status='ACTIVE') staffRole,
-              EXISTS(SELECT 1 FROM club_tenant WHERE owner_user_id=me.uid AND club_status<>'CLOSED') ownerRole,
-              (EXISTS(SELECT 1 FROM promoters WHERE promoter_status NOT IN ('REJECTED','TERMINATED'))
-                OR EXISTS(SELECT 1 FROM promoters JOIN promoter_receivable USING(promoter_id) WHERE recovery_cents>0)
-                OR EXISTS(SELECT 1 FROM promoters JOIN fin_promoter_commission_ledger USING(promoter_id)
-                    WHERE payout_status NOT IN ('PAID','CREDITED_TO_REBATE') AND commission_delta_cents<>0)) promoter
-            FROM me
-            """,s.user());
-        var result=new ArrayList<String>();
-        row.forEach((key,value)->{if(flag(row,key)) result.add(key);});
-        for(var check:checks) if(check.blocked(s.user())) result.add("relatedBusiness");
-        return result.stream().distinct().toList();
-    }
     private Map<String,Object> pending() {
         return db.find("""
             SELECT CAST(request_id AS CHAR) requestId,state,DATE_FORMAT(review_after,'%Y-%m-%dT%H:%i:%sZ') reviewAfter
@@ -157,10 +103,13 @@ class AccountSecurity {
     }
     @GetMapping("/account/delete-check")
     Api<?> check() {
-        var reasons=blockers();
         var open=pending();
+        var reasons=open==null?rules.blockers(s.user()):rules.review(s.user(),Long.parseLong(open.get("requestId").toString()));
+        var last=open==null?db.find("""
+            SELECT state FROM usr_delete_request WHERE user_id=? ORDER BY requested_at DESC,request_id DESC LIMIT 1
+            """,s.user()):open;
         return ok(Map.of("canApply",reasons.isEmpty() && open==null,"blockers",reasons,
-            "pending",open==null?Map.of():open));
+            "lastState",last==null?"":last.get("state"),"pending",open==null?Map.of():open));
     }
 
     record DeleteRequest(@Size(max=72) String password,@Size(max=6) String code) {}
@@ -178,16 +127,27 @@ class AccountSecurity {
             require(user.get("phone_hash")!=null,40100);
             verification.verify(user.get("phone_hash").toString(),"DELETE",input.code());
         } else verifyPassword(user,input.password());
-        require(blockers().isEmpty(),40906);
+        require(rules.blockers(s.user()).isEmpty(),40906);
         // 只进入人工审核队列；冷静期后仍须重新清账获批，不删除账务历史。
+        long requestId=id(), sessionId=current();
         db.update("""
             INSERT INTO usr_delete_request(request_id,user_id,request_key,requested_at,review_after)
             VALUES(?,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3)+INTERVAL 15 DAY)
-            """,id(),s.user(),s.key());
+            """,requestId,s.user(),s.key());
+        // The authenticated action and privacy-version snapshot are evidence, not a new login permission.
+        require(db.update("""
+            INSERT INTO usr_delete_consent(request_id,user_id,session_id,proof_method,age_status,
+                account_updated_at,policy_digest,verified_at)
+            SELECT r.request_id,r.user_id,l.session_id,?,u.age_status,u.updated_at,UNHEX(SHA2(p.config_value,256)),r.requested_at
+            FROM usr_delete_request r JOIN usr_account u USING(user_id) JOIN usr_login_session l USING(user_id)
+              JOIN plat_system_config p ON p.config_key='privacy_version'
+            WHERE r.request_id=? AND r.user_id=? AND l.session_id=? AND l.revoked_at IS NULL
+              AND l.login_at<=r.requested_at AND l.expires_at>r.requested_at AND u.account_status='ACTIVE'
+            """,user.get("password_hash").toString().isEmpty()?"SMS":"PASSWORD",requestId,s.user(),sessionId)==1,40907);
         db.update("""
             UPDATE usr_login_session SET revoked_at=UTC_TIMESTAMP(3)
             WHERE user_id=? AND session_id<>? AND revoked_at IS NULL
-            """,s.user(),current());
+            """,s.user(),sessionId);
         return ok(pending());
     }
 

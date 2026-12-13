@@ -117,12 +117,14 @@ class MerchantController {
 
     private Map<String,Object> boss(String shortId,boolean lock) {
         require(shortId.matches("[0-9]{7,8}"),40000);
-        return db.one("""
+        var target=db.one("""
             SELECT b.user_id uid,u.boss_short_id bossShortId,b.club_nickname nickname,
               CONCAT('/api/v1/club/media/',b.club_id,'/',b.avatar_media_id) avatarUrl
             FROM club_member_binding b JOIN usr_account u USING(user_id) WHERE b.club_id=? AND u.boss_short_id=?
             AND b.member_status='JOINED' AND u.account_status='ACTIVE'
             """+(lock?" FOR UPDATE":""),s.club(),shortId);
+        require(db.find("SELECT 1 FROM usr_delete_request WHERE pending_user_id=?",num(target,"uid"))==null,40907);
+        return target;
     }
     @GetMapping("/cs-locks/lookup-boss") @Access(value=MERCHANT,permission="cs.lock")
     Api<?> lookupBoss(@RequestParam String bossShortId) {

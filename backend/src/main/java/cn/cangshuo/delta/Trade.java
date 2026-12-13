@@ -66,6 +66,7 @@ class Trade {
             SELECT 1 FROM usr_account u JOIN club_member_binding b USING(user_id)
             WHERE b.club_id=? AND b.user_id=? AND b.member_status='JOINED' AND u.account_status='ACTIVE' FOR SHARE
             """,s.club(),buyerUid);
+        require(db.find("SELECT 1 FROM usr_delete_request WHERE pending_user_id=?",buyerUid)==null,40907);
         return createLine(buyerUid,item,quoteFor(buyerUid,item),null,0);
     }
     Map<String,Object> createLine(long buyer,Item item,Quote q,Long batch,long discount) {

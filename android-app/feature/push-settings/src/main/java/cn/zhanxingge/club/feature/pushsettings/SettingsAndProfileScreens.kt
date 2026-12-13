@@ -643,7 +643,16 @@ private val blockingItems = mapOf(
     "recovery" to "达人追偿欠款未结清", "serving" to "仍有跨店服务在进行",
     "playerRole" to "请先处理达人签约或入驻申请", "staffRole" to "请先办理员工离职",
     "ownerRole" to "请先完成门店负责人交接或闭店", "promoter" to "推广员身份或分润待结清",
-    "relatedBusiness" to "另有投诉或结算申请未处理"
+    "relatedBusiness" to "另有投诉、结算或入驻申请未处理",
+    "teamWork" to "协同履约或换人申请未结束",
+    "consentChanged" to "身份或协议已变化，请撤回后重新确认",
+    "historicalClaims" to "需先确认历史订单的查单与原路退费渠道",
+    "sharedMedia" to "需核对仍在使用的公开图片或语音",
+    "identityArchive" to "需人工核对签约或经营身份档案",
+    "pendingVoice" to "达人名片语音仍待审核",
+    "activeAttribution" to "本店客户归属计时尚未结束",
+    "delivering" to "设备通知正在发送，请稍后再查",
+    "withdrawalProof" to "提现凭据或打款状态待核验"
 )
 
 private fun localTime(value: String): String = runCatching {
@@ -673,7 +682,7 @@ fun AccountSecurityScreen(
         check = null
         try {
             security = store.api.get(API + "account/security").jsonObject
-            check = store.api.get(API + "account/delete-check").jsonObject
+            check = AccountClosureApi(store.api).check().jsonObject
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = (e as? Rejected)?.message ?: "账号状态读取失败，请重试" }
     }
@@ -682,7 +691,11 @@ fun AccountSecurityScreen(
         busy = true
         scope.launch {
             try {
-                val result = store.api.write(API + "account/" + path, input)
+                val result = when (path) {
+                    "delete-request" -> AccountClosureApi(store.api).request(input.str("password"), input.str("code"))
+                    "delete-request/withdraw" -> AccountClosureApi(store.api).withdraw(input.str("requestId"))
+                    else -> store.api.write(API + "account/" + path, input)
+                }
                 if (result.flag("loginRequired")) store.logout() else {
                     section = ""
                     revision++
@@ -757,11 +770,19 @@ fun AccountSecurityScreen(
                 Spacer(Modifier.height(10.dp))
                 val status = check
                 val pending = status?.child("pending")?.takeIf { it.str("state") == "PENDING" }
+                if (status?.str("lastState") == "REJECTED") {
+                    Text("上次申请未通过，账号仍可正常使用。", fontSize = 13.sp, lineHeight = 20.sp)
+                }
                 when {
                     pending != null -> {
                         Text("申请已提交，最早于 " + localTime(pending.str("reviewAfter")) +
                             " 审核。期间暂停新业务，可查单或撤回。", fontSize = 13.sp, lineHeight = 20.sp)
                         Spacer(Modifier.height(10.dp))
+                        (status?.get("blockers") as? JsonArray)?.forEach { item ->
+                            Text("· " + (blockingItems[item.jsonPrimitive.content] ?: "仍需人工核对"),
+                                fontSize = 13.sp, lineHeight = 22.sp, color = AppColors.InkSecondary)
+                        }
+                        OutlineButton("刷新进度", onClick = { revision++ })
                         OutlineButton("撤回注销申请", onClick = {
                             store.showConfirm("撤回申请？", "将恢复正常业务操作。", "确认撤回",
                                 onConfirm = { submit("delete-request/withdraw", body("requestId" to pending.str("requestId"))) })

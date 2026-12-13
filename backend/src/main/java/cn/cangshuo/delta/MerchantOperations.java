@@ -18,7 +18,10 @@ class MerchantOperations {
     private final BoosterTeam team;
     private final BoosterWallet wallet;
     private final BoosterShifts shifts;
-    MerchantOperations(Session s,Db db,Writes writes,Trade trade,BoosterTeam team,BoosterWallet wallet,BoosterShifts shifts){
+    private final OriginalRefundPolicy refunds;
+    MerchantOperations(Session s,Db db,Writes writes,Trade trade,BoosterTeam team,BoosterWallet wallet,BoosterShifts shifts,
+                       OriginalRefundPolicy refunds){
+        this.refunds=refunds;
         this.s=s;this.db=db;this.writes=writes;this.trade=trade;this.team=team;this.wallet=wallet;this.shifts=shifts;
     }
 
@@ -209,27 +212,40 @@ class MerchantOperations {
             """,s.club()));
     }
     record Verdict(@NotBlank @Size(max=255) String reason,@Positive Long refundCents){}
+    record PrivateVerdict(@NotBlank @Size(max=255) String reason,com.fasterxml.jackson.databind.JsonNode refundCents){}
     @PostMapping("/complaints/{id}/resolve") @Access(value=MERCHANT,permission="orders.manage",write=true)
-    Api<?> verdict(@PathVariable long id,@RequestBody @Valid Verdict v){
+    Api<?> verdict(@PathVariable long id,@RequestBody @Valid PrivateVerdict v){
+        var value=v.refundCents();
+        boolean monetary=value!=null && !value.isNull();
+        if(monetary) require(value.isIntegralNumber() && value.canConvertToLong() && value.longValue()>0,40000);
         return writes.run(List.of(id,v),()->{
-            var order=trade.order(id,false);
+            // Closing a complaint without money does not depend on payment
+            // credentials or a legacy order having an online payment contract.
+            var order=db.one("""
+                SELECT o.* FROM trd_order o JOIN club_tenant t ON t.club_id=o.club_id
+                WHERE o.club_id=? AND o.order_id=? AND o.paid_at IS NOT NULL
+                  AND t.club_status='ACTIVE' AND t.is_official_demo=0 FOR UPDATE
+                """,s.club(),id);
             var complaint=db.one("""
                 SELECT * FROM order_complaint WHERE club_id=? AND order_id=? AND state IN ('OPEN','APPEALED') FOR UPDATE
                 """,s.club(),id);
-            require(num(complaint,"customer_user_id")!=s.user(),40302);
+            long buyer=num(order,"customer_user_id");
+            require(num(complaint,"customer_user_id")==buyer && buyer!=s.user(),40302);
             independent(id);
+            // Close this dispute inside the same transaction before checking for
+            // other unresolved items. A failed refund check rolls back the close.
+            require(db.update("UPDATE order_complaint SET state='CLOSED' WHERE club_id=? AND order_id=?",s.club(),id)==1,40907);
             long rid=0;
-            if(v.refundCents()!=null){
-                require(order.get("paid_attempt_no")!=null && order.get("paid_at")!=null,40907);
-                require(v.refundCents()<=num(order,"pay_amount_cents")-num(order,"refunded_online_cents")
+            if(monetary){
+                require(refunds.withVerdict(s.club(),id,buyer),40907);
+                require(value.longValue()<=num(order,"pay_amount_cents")-num(order,"refunded_online_cents")
                     -num(order,"refund_pending_cents"),40905);
                 rid=id();
                 db.update("""
                     INSERT INTO trd_order_refund(refund_id,club_id,refund_no,order_id,customer_user_id,refund_amount_cents,
                         reason_category,reason_detail) VALUES(?,?,?,?,?,?,'COMPLAINT',?)
-                    """,rid,s.club(),"R"+rid,id,order.get("customer_user_id"),v.refundCents(),v.reason());
+                    """,rid,s.club(),"R"+rid,id,buyer,value.longValue(),v.reason());
             }
-            db.update("UPDATE order_complaint SET state='CLOSED' WHERE club_id=? AND order_id=?",s.club(),id);
             audit("VERDICT",id,complaint.get("state"),rid==0?"CLOSED":"WAIT_CS_REVIEW:"+rid,v.reason());
             return Map.of("orderId",id,"refundId",rid,"state","CLOSED");
         });

@@ -157,6 +157,7 @@ import cn.zhanxingge.club.feature.pushsettings.EditProfileScreen
 import cn.zhanxingge.club.feature.pushsettings.EditUsernameScreen
 import cn.zhanxingge.club.feature.pushsettings.FeedbackScreen
 import cn.zhanxingge.club.feature.pushsettings.PrivacyPolicyScreen
+import cn.zhanxingge.club.feature.pushsettings.OrderArchiveScreen
 import cn.zhanxingge.club.feature.pushsettings.PushSettingsScreen
 import cn.zhanxingge.club.feature.pushsettings.SettingsScreen
 import cn.zhanxingge.club.feature.pushsettings.SystemPermsScreen
@@ -604,6 +605,7 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
                 composable(AppRoutes.P28_BDAY) { EditBirthdayScreen(store, goBack) }
                 composable(AppRoutes.P28_CITY) { EditCityScreen(store, goBack) }
                 composable(AppRoutes.P28_BIO) { EditBioScreen(store, goBack) }
+                composable(AppRoutes.P28_ARCHIVE) { OrderArchiveScreen(store, goBack) { navigateTo(AppRoutes.P28_FB) } }
                 composable(AppRoutes.P28_G) { PushSettingsScreen(store, goBack) }
                 composable(AppRoutes.P28_F) {
                     AccountSecurityScreen(store, goBack, { navigateTo("account_reset") }) { phone, code, update ->

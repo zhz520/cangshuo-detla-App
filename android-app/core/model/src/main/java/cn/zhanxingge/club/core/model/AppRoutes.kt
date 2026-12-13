@@ -56,6 +56,7 @@ object AppRoutes {
     const val P24 = "P24"
     const val P25_VIP = "P25-VIP"
     const val P28 = "P28"
+    const val P28_ARCHIVE = "P28-ARCHIVE"
     const val P28_G = "P28-G"
     const val P28_F = "P28-F"
     const val P28_PERM = "P28-PERM"
@@ -146,6 +147,7 @@ object AppRoutes {
         PageDirectoryEntry(P24, "P24", "排行榜", "交易 / 榜单 / 合规设置"),
         PageDirectoryEntry(P25_VIP, "P25-VIP", "贵族等级与权益", "交易 / 榜单 / 合规设置", "尊享"),
         PageDirectoryEntry(P28, "P28", "应用设置中心", "交易 / 榜单 / 合规设置"),
+        PageDirectoryEntry(P28_ARCHIVE, "P28-ARCHIVE", "全局历史账单", "交易 / 榜单 / 合规设置"),
         PageDirectoryEntry(P28_G, "P28-G", "推送与勿扰", "交易 / 榜单 / 合规设置"),
         PageDirectoryEntry(P28_F, "P28-F", "账号安全与注销", "交易 / 榜单 / 合规设置"),
         PageDirectoryEntry(P28_PERM, "P28-PERM", "系统权限管理", "交易 / 榜单 / 合规设置"),

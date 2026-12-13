@@ -82,6 +82,8 @@ private interface Endpoints {
     @PUT suspend fun put(@Url url: String, @Header("Idempotency-Key") key: String, @Body data: JsonObject): retrofit2.Response<JsonObject>
     @PATCH suspend fun patch(@Url url: String, @Header("Idempotency-Key") key: String, @Body data: JsonObject): retrofit2.Response<JsonObject>
     @DELETE suspend fun delete(@Url url: String, @Header("Idempotency-Key") key: String): retrofit2.Response<JsonObject>
+    @Multipart @POST suspend fun archiveComplaint(@Url url: String, @Header("Idempotency-Key") key: String,
+        @Part("reason") reason: RequestBody, @Part file: MultipartBody.Part?): retrofit2.Response<JsonObject>
     @Multipart @POST suspend fun upload(@Url url: String, @Header("Idempotency-Key") key: String,
         @Part part: MultipartBody.Part): retrofit2.Response<JsonObject>
 }
@@ -150,6 +152,15 @@ class ClubApi(
             "DELETE" -> service.delete(path, key)
             else -> error(method)
         })
+    }
+    internal suspend fun archiveComplaint(order: Long, reason: String, image: ByteArray?, mime: String, key: String): JsonElement {
+        require(signedIn && club > 0 && mode == Mode.PLAYER_MODE && order > 0 && reason.isNotBlank() && reason.length <= 1000)
+        val part = image?.let {
+            require(mime in setOf("image/png","image/jpeg") && it.size in 1..5*1024*1024)
+            MultipartBody.Part.createFormData("file","asset",it.toRequestBody(mime.toMediaType()))
+        }
+        return unpack(service.archiveComplaint(API+"orders/$order/complaints?scope=archive",key,
+            reason.toRequestBody("text/plain; charset=utf-8".toMediaType()),part))
     }
     suspend fun upload(bytes: ByteArray, mime: String, avatar: Boolean = false, scope: String? = null): JsonElement {
         require(scope == null || scope in setOf("AVATAR","CHAT","EVIDENCE","VOICE","REVIEW"))

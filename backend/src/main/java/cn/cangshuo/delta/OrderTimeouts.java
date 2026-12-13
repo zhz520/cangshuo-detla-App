@@ -40,11 +40,8 @@ class OrderTimeouts {
     private static final String UNPAID="""
         FROM trd_order o WHERE o.club_id=? AND o.order_status='WAIT_PAY'
           AND o.created_at<=UTC_TIMESTAMP(3)-INTERVAL 15 MINUTE
-          AND o.paid_at IS NULL AND o.paid_attempt_no IS NULL AND o.channel_trade_no=''
           AND NOT EXISTS (SELECT 1 FROM payment_attempt p WHERE p.club_id=o.club_id AND p.order_id=o.order_id AND p.occupied=1)
-          AND NOT EXISTS (SELECT 1 FROM fin_action f WHERE f.club_id=o.club_id AND f.order_id=o.order_id
-                          AND f.kind='PAY' AND f.state NOT IN ('FAILED','CLOSED'))
-        """;
+        """+Trade.NO_OPEN_PAY_SQL;
     private static final String DEMO_UNPAID="""
         FROM demo_order o WHERE o.club_id=? AND o.channel='DEMO_SIMULATED' AND o.status='WAIT_PAY'
           AND o.paid_at IS NULL AND o.created_at<=UTC_TIMESTAMP(3)-INTERVAL 15 MINUTE
@@ -55,8 +52,14 @@ class OrderTimeouts {
         candidates(club,false,UNPAID,order->{
             long oid=num(order,"order_id");
             if(db.find("SELECT 1 FROM payment_attempt WHERE club_id=? AND order_id=? AND occupied=1 FOR UPDATE",club,oid)!=null) return;
-            db.update("UPDATE trd_order SET order_status='CANCELLED' WHERE club_id=? AND order_id=?",club,oid);
-            Trade.releaseCoupon(db,club,oid,false);
+            int changed=db.update("""
+                UPDATE trd_order o SET order_status='CANCELLED'
+                WHERE o.club_id=? AND o.order_id=? AND o.order_status='WAIT_PAY'
+                  AND o.created_at<=UTC_TIMESTAMP(3)-INTERVAL 15 MINUTE
+                  AND NOT EXISTS (SELECT 1 FROM payment_attempt p WHERE p.club_id=o.club_id
+                                  AND p.order_id=o.order_id AND p.occupied=1)
+                """+Trade.NO_OPEN_PAY_SQL,club,oid);
+            if(changed==1) Trade.releaseCoupon(db,club,oid,false);
         });
         if(club==1) candidates(club,true,DEMO_UNPAID,order->{
             long oid=num(order,"order_id");

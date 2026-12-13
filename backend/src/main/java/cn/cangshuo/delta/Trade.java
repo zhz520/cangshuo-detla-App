@@ -112,6 +112,7 @@ class Trade {
     }
     private long actionForClub(long club,Map<String,Object> order,String kind,String business,String parent,long cents,boolean internal) {
         require(club==num(order,"club_id"),40907);
+        if(gateway.orElse(null) instanceof LocalIsv) rejectLocalOverride(club,num(order,"order_id"));
         long aid=id();
         var instruction=new WeChatIsv.Instruction(kind,business,cents,num(order,"config_version"),
             order.get("receiver_ref").toString(),parent);
@@ -126,10 +127,26 @@ class Trade {
         return aid;
     }
 
+    // An order claimed by the authenticated journal can never be switched
+    // to synthetic local confirmations, refunds or settlement instructions.
+    private void rejectLocalOverride(long club,long order) {
+        require(db.find("SELECT 1 FROM wx_app_attempt WHERE club_id=? AND order_id=? LIMIT 1 FOR SHARE",
+            club,order)==null,40907);
+    }
+
     static final String NO_OPEN_PAY_SQL="""
          AND o.paid_at IS NULL AND o.paid_attempt_no IS NULL AND o.channel_trade_no=''
          AND NOT EXISTS (SELECT 1 FROM fin_action f WHERE f.club_id=o.club_id AND f.order_id=o.order_id
                          AND f.kind='PAY' AND f.state NOT IN ('FAILED','CLOSED'))
+         AND NOT EXISTS (
+             SELECT 1 FROM wx_app_attempt x LEFT JOIN wx_app_dispatch d USING(club_id,action_id)
+             LEFT JOIN wx_app_resolution y USING(club_id,action_id)
+             LEFT JOIN wx_app_review z USING(club_id,action_id)
+             WHERE x.club_id=o.club_id AND x.order_id=o.order_id
+              AND (d.state IS NULL OR d.state<>'CLOSED_EVIDENCE' OR d.conflict_digest IS NOT NULL
+                OR y.outcome IS NULL OR y.outcome<>'CLOSED_UNPAID' OR z.action_id IS NOT NULL
+                OR EXISTS (SELECT 1 FROM wx_app_receipt extra WHERE extra.club_id=x.club_id AND extra.action_id=x.action_id
+                     AND extra.outcome<>'PENDING' AND extra.receipt_key<>y.receipt_key)))
         """;
 
     Object prepay(long oid) {
@@ -169,6 +186,7 @@ class Trade {
     Map<String,Object> status(String attempt,Long orderId) {
         var data=db.one("""
             SELECT a.order_id orderId,a.attempt_no paymentAttemptId,a.state attemptState,o.order_status orderStatus,a.amount_cents amountCents,
+              NOT EXISTS (SELECT 1 FROM wx_app_attempt x WHERE x.club_id=a.club_id AND x.order_id=a.order_id) localEligible,
               (a.state IN ('CLOSED_UNPAID','FAILED_PRE_SEND') AND o.order_status='WAIT_PAY'
                 AND o.created_at>UTC_TIMESTAMP(3)-INTERVAL 15 MINUTE
                 """+NO_OPEN_PAY_SQL+"""
@@ -178,8 +196,11 @@ class Trade {
             WHERE a.club_id=? AND o.customer_user_id=? AND (? IS NULL OR a.attempt_no=?) AND (? IS NULL OR a.order_id=?)
             ORDER BY a.occupied DESC,a.created_at DESC,a.attempt_no DESC LIMIT 1
             """,s.club(),s.user(),attempt,attempt,orderId,orderId);
-        data.put("canRetryPay",flag(data,"canRetryPay"));
-        data.put("localConfirmation",gateway.orElse(null) instanceof LocalIsv);
+        boolean local=gateway.orElse(null) instanceof LocalIsv;
+        boolean eligible=flag(data,"localEligible");
+        data.remove("localEligible");
+        data.put("canRetryPay",flag(data,"canRetryPay") && (!local || eligible));
+        data.put("localConfirmation",local && eligible);
         data.put("nextPollAfterMs","PENDING_CONFIRM".equals(data.get("attemptState"))?2000:0);
         return data;
     }
@@ -188,6 +209,7 @@ class Trade {
         var info=status(attempt,null);
         long oid=num(info,"orderId");
         var o=order(oid,true);
+        rejectLocalOverride(s.club(),oid);
         var a=db.one("""
             SELECT a.state,a.amount_cents,a.action_id,f.config_version,f.receiver_ref FROM payment_attempt a
             JOIN fin_action f USING(club_id,order_id,action_id) WHERE a.club_id=? AND a.order_id=? AND a.attempt_no=? FOR UPDATE

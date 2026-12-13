@@ -50,6 +50,10 @@ class PushController {
                   player_min_amount_cents=n.player_min_amount_cents,player_listen_games_json=n.player_listen_games_json,
                   manager_off_duty_critical=n.manager_off_duty_critical,category_settings_json=n.category_settings_json
                 """,s.club(),s.user(),role,v.enabled(),v.dnd(),v.start(),v.end(),v.voice(),v.minCents(),games,v.critical(),settings);
+            if(!v.enabled()) db.update("""
+                UPDATE push_device SET revoked_at=UTC_TIMESTAMP(3),registration_cipher=NULL
+                 WHERE club_id=? AND user_id=? AND role_scope=? AND revoked_at IS NULL
+                """,s.club(),s.user(),role);
             return v;
         });
     }

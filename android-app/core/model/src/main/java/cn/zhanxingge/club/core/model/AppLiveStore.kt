@@ -59,9 +59,6 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     val invitePreviewName get() = entryState.name
     val invitePreviewMeta get() = entryState.clubId?.let { "俱乐部 ID $it" }.orEmpty()
     var personalRec by mutableStateOf(true)
-    var pushMaster by mutableStateOf(true)
-    var pushDnd by mutableStateOf(true)
-    var dndRange by mutableStateOf("23:00–09:00")
     var homeGameFilter by mutableStateOf("全部")
     var homePlatformFilter by mutableStateOf("全部端")
     var homePriceFilter by mutableStateOf("不限")
@@ -150,7 +147,6 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     val lockedBosses = mutableStateListOf<LockedBoss>()
     val staffList = mutableStateListOf<StaffMember>()
     val sysPerms = mutableStateMapOf<String,Boolean>()
-    val bossPushModes = mutableStateMapOf<String,String>()
     val w13EventModes = mutableStateMapOf<String,String>()
     fun triggerInkDropThemeFlip(originX: Float = -1f, originY: Float = -1f) {
         themeFlipOriginX = originX.toDouble()

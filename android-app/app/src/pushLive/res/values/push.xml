@@ -1,0 +1,3 @@
+<resources>
+    <string name="delta_push_disclosure">仅在您登录并单独开启本机通知后，极光推送及华为、小米、OPPO、vivo、荣耀对应厂商通道会处理设备与网络信息、应用标识、推送注册标识和送达回执。仅投递通用提醒，不发送聊天正文、订单号或金额。可在消息推送与勿扰中撤销。</string>
+</resources>

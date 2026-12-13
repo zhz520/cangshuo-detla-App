@@ -1,17 +1,12 @@
 package cn.cangshuo.delta;
 
 import com.fasterxml.jackson.databind.*;
-import java.io.IOException;
 import java.net.*;
-import java.nio.ByteBuffer;
-import java.nio.file.*;
-import javax.net.ssl.SSLContext;
 import java.net.http.*;
 import java.security.*;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
-import java.util.concurrent.*;
 import java.util.stream.Collectors;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -52,24 +47,10 @@ final class AliyunSmsGateway implements SmsGateway {
             && !env.getProperty("delta.sms.sign","").isBlank()
             && List.of("login","reset","delete").stream().allMatch(p->
                 env.getProperty("delta.sms.template."+p,"").matches("SMS_[0-9]{1,30}"))
-            && safeTransport(System.getProperties()) && safeRuntimeDefaults();
+            && safeTransport(System.getProperties()) && ProviderHttp.safeRuntimeDefaults();
     }
 
-    // JDK 21 把无值 -D 视为开启；重试开关还可由 conf/net.properties 提供。
-    static boolean safeTransport(Properties source) {
-        for(String key:List.of("jdk.httpclient.enableAllMethodRetry",
-                "jdk.internal.httpclient.disableHostnameVerification","jdk.internal.httpclient.debug")) {
-            if(!"false".equalsIgnoreCase(source.getProperty(key,"false"))) return false;
-        }
-        return source.getProperty("jdk.httpclient.HttpClient.log","").isBlank();
-    }
-    private static boolean safeRuntimeDefaults() {
-        var defaults=new Properties();
-        try(var input=Files.newInputStream(Path.of(System.getProperty("java.home"),"conf","net.properties"))) {
-            defaults.load(input);
-            return safeTransport(defaults);
-        } catch(IOException | RuntimeException e) { return false; }
-    }
+    static boolean safeTransport(Properties source) { return ProviderHttp.safeTransport(source); }
 
     // 地址不从配置或请求读取。仅测试可注入回环端点。
     AliyunSmsGateway(Environment env,ObjectMapper json,URI endpoint,Duration timeout) {
@@ -83,16 +64,7 @@ final class AliyunSmsGateway implements SmsGateway {
         templates=Map.of("LOGIN",env.getRequiredProperty("delta.sms.template.login"),
             "RESET",env.getRequiredProperty("delta.sms.template.reset"),
             "DELETE",env.getRequiredProperty("delta.sms.template.delete"));
-        try {
-            var tls=SSLContext.getInstance("TLS");
-            tls.init(null,null,null);
-            var settings=tls.getDefaultSSLParameters();
-            settings.setEndpointIdentificationAlgorithm("HTTPS");
-            client=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
-                .sslContext(tls).sslParameters(settings)
-                .version(HttpClient.Version.HTTP_1_1).followRedirects(HttpClient.Redirect.NEVER)
-                .proxy(HttpClient.Builder.NO_PROXY).build();
-        } catch(GeneralSecurityException unavailable) { throw fail(50300); }
+        client=ProviderHttp.client();
     }
 
     @Override public String send(String requestId,String phone,String purpose,String code) {
@@ -132,7 +104,6 @@ final class AliyunSmsGateway implements SmsGateway {
     }
 
     private JsonNode call(String action,Map<String,String> arguments) {
-        CompletableFuture<HttpResponse<byte[]>> call=null;
         try {
             var query=new TreeMap<>(arguments).entrySet().stream()
                 .map(e->e.getKey()+"="+encode(e.getValue())).collect(Collectors.joining("&"));
@@ -157,47 +128,16 @@ final class AliyunSmsGateway implements SmsGateway {
                     ",Signature="+HexFormat.of().formatHex(signature));
             headers.remove("host"); // JDK 根据 URI 自动发送 Host
             headers.forEach(request::header);
-            require(safeTransport(System.getProperties()),50300);
-            call=client.sendAsync(request.build(),ignored->new LimitedBody());
-            var response=call.get(timeout.toMillis(),TimeUnit.MILLISECONDS);
+            var response=ProviderHttp.send(client,request.build(),timeout);
             require(response.statusCode()==200,50300);
             JsonNode body=json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                 .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).readTree(response.body());
             require(body!=null && body.isObject() && !body.path("RequestId").asText("").isBlank(),50300);
             return body;
-        } catch(InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw fail(50300);
         } catch(Exception e) {
             // 绝不透传底层异常、URI、原始回执或 Content 字段。
             throw fail(50300);
-        } finally {
-            if(call!=null && !call.isDone()) call.cancel(true);
         }
-    }
-
-    // 同时限制分块和定长响应；超过 256 KiB 立即取消，不能先完整缓存后判断。
-    private static final class LimitedBody implements HttpResponse.BodySubscriber<byte[]> {
-        private final HttpResponse.BodySubscriber<byte[]> bytes=HttpResponse.BodySubscribers.ofByteArray();
-        private Flow.Subscription subscription;
-        private int remaining=256*1024;
-
-        public CompletionStage<byte[]> getBody() { return bytes.getBody(); }
-        public void onSubscribe(Flow.Subscription sub) { subscription=sub; bytes.onSubscribe(sub); }
-        public void onNext(List<ByteBuffer> chunks) {
-            if(remaining<0) return;
-            for(ByteBuffer chunk:chunks) {
-                remaining-=chunk.remaining();
-                if(remaining<0) {
-                    subscription.cancel();
-                    bytes.onError(new IOException("Oversized SMS response"));
-                    return;
-                }
-            }
-            bytes.onNext(chunks);
-        }
-        public void onError(Throwable error) { if(remaining>=0) bytes.onError(error); }
-        public void onComplete() { if(remaining>=0) bytes.onComplete(); }
     }
 
     private static String encode(String value) {

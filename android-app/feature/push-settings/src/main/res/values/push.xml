@@ -1,0 +1,3 @@
+<resources>
+    <string name="delta_push_disclosure">本版本不含第三方登录、人脸核验或离线推送 SDK。</string>
+</resources>

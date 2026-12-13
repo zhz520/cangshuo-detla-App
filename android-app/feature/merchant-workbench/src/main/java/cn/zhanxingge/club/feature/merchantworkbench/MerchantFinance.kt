@@ -136,10 +136,12 @@ fun MerchantFinanceScreen(store:AppLiveStore,onNavigate:(String)->Unit) {
                 SurfaceCard {
                     Heading(r.str("name").ifBlank { "新角色" }+" · ID "+r.str("roleId"))
                     val name=FormField("角色名",r.str("name"))
+                    val subscriptions=FormField("推送事件 · chat、dispatch，用逗号分隔",r.str("pushEvents").values().joinToString(","))
                     val grants=FormField("权限码 · 以逗号分隔",r.str("permissions").values().joinToString(","))
                     PrimaryButton("保存权限",{
                         state.send("rbac/roles"+(if(r.isEmpty())"" else "/"+r.str("roleId")),
-                            body("name" to name,"permissions" to JsonArray(grants.values().map{JsonPrimitive(it)})),if(r.isEmpty())"POST" else "PUT")
+                            body("name" to name,"permissions" to JsonArray(grants.values().map{JsonPrimitive(it)}),
+                                "pushEvents" to JsonArray(subscriptions.values().map{JsonPrimitive(it)})),if(r.isEmpty())"POST" else "PUT")
                     },compact=true)
                 }
             }

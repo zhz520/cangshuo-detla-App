@@ -130,7 +130,7 @@ fun SettingsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("账号安全与注销", onClick = { onNavigate(AppRoutes.P28_F) })
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("消息推送与勿扰", trailingText = if (store.pushDnd) store.dndRange else "已开启", onClick = { onNavigate(AppRoutes.P28_G) })
+                SettingRowItem("消息推送与勿扰", onClick = { onNavigate(AppRoutes.P28_G) })
             }
 
             HorizontalDivider(thickness = 6.dp, color = AppColors.BgSoftField)
@@ -221,8 +221,9 @@ fun SettingsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                     store.showConfirm("个人信息收集清单", "① 手机号或短 ID（登录）；② 本次登录的设备型号、客户端类型与版本；③ 您主动提交的反馈及联系信息。", "知道了", null)
                 })
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
+                val sdkInfo = androidx.compose.ui.res.stringResource(R.string.delta_push_disclosure)
                 SettingRowItem("第三方 SDK 共享清单", onClick = {
-                    store.showConfirm("第三方 SDK 清单", "本版本未接入第三方登录、人脸核验或离线推送 SDK。", "知道了", null)
+                    store.showConfirm("第三方 SDK 清单", sdkInfo, "知道了", null)
                 })
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("意见反馈与违规举报", onClick = { onNavigate(AppRoutes.P28_FB) })
@@ -516,33 +517,110 @@ fun EditBioScreen(store: AppLiveStore, onBack: () -> Unit) {
 
 /* ==================== P28-G 推送与勿扰 ==================== */
 @Composable
-fun PushSettingsScreen(store: AppLiveStore, onBack: () -> Unit) {
-    val ranges = listOf("22:00–08:00", "23:00–09:00", "00:00–08:00")
-    val evs = listOf("order" to "订单进度与发车提醒", "refund" to "原路退款审核结果", "chat" to "客服与达人私聊消息", "promo" to "俱乐部赛季优惠通知", "banner" to "应用内顶部横幅提示")
-    val seq = listOf("响铃震动", "静默通知", "关闭")
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
+fun PushSettingsScreen(
+    store: AppLiveStore, onBack: () -> Unit,
+    device: @Composable (Mode, Boolean) -> Unit
+) {
+    val scopes = listOf(Mode.PLAYER_MODE to "玩家", Mode.BOOSTER_MODE to "达人", Mode.MERCHANT_MODE to "商家")
+        .filter { it.first == Mode.PLAYER_MODE || it.first.name in store.grants }
+    var mode by remember(store) { mutableStateOf(scopes.first().first) }
+    Column(Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("消息推送与勿扰", onBack = onBack, grayBg = true)
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SurfaceCard {
-                SettingRowItem("接收系统推送通知", showChevron = false, trailingContent = { PrecisionSwitch(store.pushMaster, { store.pushMaster = it }) })
-                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("夜间勿扰模式", showChevron = false, trailingContent = { PrecisionSwitch(store.pushDnd, { store.pushDnd = it }) })
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ranges.forEach { r ->
-                        SoftTag(r, bg = if (store.dndRange == r) AppColors.Obsidian else AppColors.BgInput, fg = if (store.dndRange == r) Color.White else AppColors.InkSecondary, modifier = Modifier.clickable { store.dndRange = r })
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(14.dp).navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!store.api.signedIn || store.api.club <= 0) {
+                Text("请先登录并进入俱乐部，再设置消息提醒。", color = AppColors.InkMuted)
+            } else {
+                if (scopes.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    scopes.forEach { (target, label) ->
+                        SoftTag(label, bg = if (mode == target) AppColors.Obsidian else AppColors.BgInput,
+                            fg = if (mode == target) Color.White else AppColors.InkSecondary,
+                            modifier = Modifier.clickable { mode = target })
                     }
                 }
-            }
-            SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
-                evs.forEachIndexed { idx, (k, title) ->
-                    if (idx > 0) HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                    val cur = store.bossPushModes[k] ?: "响铃震动"
-                    SettingRowItem(title, showChevron = false, trailingContent = {
-                        SoftTag("$cur ↻", modifier = Modifier.clickable {
-                            store.bossPushModes[k] = seq[(seq.indexOf(cur) + 1) % seq.size]
+                androidx.compose.runtime.key(store, mode) {
+                    val scope = rememberCoroutineScope()
+                    val client = remember { PushContract(store.api, mode) }
+                    var saved by remember { mutableStateOf<JsonObject?>(null) }
+                    var draft by remember { mutableStateOf(body()) }
+                    var busy by remember { mutableStateOf(false) }
+                    var failed by remember { mutableStateOf(false) }
+                    var attempt by remember { mutableIntStateOf(0) }
+                    LaunchedEffect(attempt) {
+                        failed = false
+                        try {
+                            val prefs = client.preferences()
+                            saved = prefs
+                            draft = prefs
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { failed = true }
+                    }
+                    if (saved == null) {
+                        if (failed) OutlineButton("暂时无法获取此身份设置，重试", { attempt++ })
+                        else Text("正在获取通知设置…", color = AppColors.InkMuted)
+                    } else {
+                        fun edit(fields: JsonObject) { if (!busy) draft = JsonObject(draft + fields) }
+                        SurfaceCard {
+                            SettingRowItem("消息提醒总开关", showChevron = false, trailingContent = {
+                                PrecisionSwitch(draft.flag("enabled"), { edit(body("enabled" to it)) })
+                            })
+                            SettingRowItem("夜间勿扰（北京时间）", showChevron = false, trailingContent = {
+                                PrecisionSwitch(draft.flag("dnd"), { edit(body("dnd" to it)) })
+                            })
+                            if (draft.flag("dnd")) {
+                                val range = draft.str("start") + "–" + draft.str("end")
+                                Text(range, color = AppColors.InkSecondary, fontSize = 13.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("22:00–08:00", "23:00–09:00", "00:00–08:00").forEach { r ->
+                                        SoftTag(r, bg = if (range == r) AppColors.Obsidian else AppColors.BgInput,
+                                            fg = if (range == r) Color.White else AppColors.InkSecondary,
+                                            modifier = Modifier.clickable {
+                                                edit(body("start" to r.substringBefore("–"), "end" to r.substringAfter("–")))
+                                            })
+                                    }
+                                }
+                            }
+                        }
+                        val events = when (mode) {
+                            Mode.PLAYER_MODE -> listOf("order" to "订单进度", "refund" to "退款结果", "chat" to "客服与达人私聊")
+                            Mode.BOOSTER_MODE -> listOf("hall" to "接单大厅", "assign" to "指定订单")
+                            Mode.MERCHANT_MODE -> listOf("chat" to "分配给我的客服会话", "dispatch" to "未接单升级提醒")
+                        }
+                        val labels = linkedMapOf("SOUND_VIBRATE" to "响铃震动", "SILENT_BANNER" to "静默", "OFF" to "关闭")
+                        if (mode == Mode.BOOSTER_MODE) labels["VOICE_TTS"] = "前台语音"
+                        SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
+                            events.forEach { (key, title) ->
+                                val categories = draft.child("categories")
+                                val current = categories.str(key).ifBlank {
+                                    if (mode == Mode.BOOSTER_MODE) "VOICE_TTS" else "SOUND_VIBRATE"
+                                }
+                                SettingRowItem(title, showChevron = false, trailingContent = {
+                                    SoftTag(labels[current] ?: "未设置", modifier = Modifier.clickable {
+                                        val next = labels.keys.elementAt((labels.keys.indexOf(current) + 1) % labels.size)
+                                        edit(body("categories" to JsonObject(categories + (key to JsonPrimitive(next)))))
+                                    })
+                                })
+                            }
+                        }
+                        if (mode == Mode.MERCHANT_MODE)
+                            Text("仅接收在岗、已分配、角色授权且订阅的消息。", color = AppColors.InkMuted, fontSize = 13.sp)
+                        if (mode == Mode.BOOSTER_MODE)
+                            Text("听单游戏、金额和前台语音总开关可在达人工作台调整。", color = AppColors.InkMuted, fontSize = 13.sp)
+                        PrimaryButton(if (busy) "正在保存…" else "保存此身份的提醒设置", {
+                            if (!busy) scope.launch {
+                                busy = true
+                                try {
+                                    val result = client.save(draft)
+                                    saved = result
+                                    draft = result
+                                    store.showToast("提醒设置已保存", ToastTone.SUCCESS)
+                                } catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { store.showToast("保存失败，请重试", ToastTone.WARN) }
+                                finally { busy = false }
+                            }
                         })
-                    })
+                        device(mode, saved?.flag("enabled") == true)
+                    }
                 }
             }
         }
@@ -862,7 +940,7 @@ fun PrivacyPolicyScreen(onBack: () -> Unit) {
             Text("更新日期：2026 年 4 月 1 日 · 版本 v2.0", fontSize = 11.5.sp, color = AppColors.InkMuted)
             LegalSection("一、最小必要信息采集原则", "我们仅在您主动使用对应功能时采集必要信息：登录注册需采集手机号；签约达人及合规防沉迷需进行 18+ 实名核验；语音名片仅在您点击录制时申请麦克风权限。")
             LegalSection("二、私域数据隔离承诺", "您在任意俱乐部的聊天记录、订单偏好及消费明细均实行逻辑与权限隔离，绝不向第三方俱乐部或未经授权的外部机构共享。")
-            LegalSection("三、第三方 SDK 使用说明", "本版本未接入第三方登录、人脸核验或离线推送 SDK。为保护账号安全，登录时记录设备型号、客户端版本与登录时间。您可在账号安全页查看和撤销会话。")
+            LegalSection("三、第三方 SDK 使用说明", androidx.compose.ui.res.stringResource(R.string.delta_push_disclosure) + "为保护账号安全，登录时记录设备型号、客户端版本与登录时间。您可在账号安全页查看和撤销会话。")
             LegalSection("四、您的隐私控制权利", "您可随时在「设置 - 系统权限管理」关闭单项授权，在「设置 - 排行榜隐身保护」隐藏消费记录，或在「账号安全与注销」申请 15 天冷静期永久注销。")
         }
     }

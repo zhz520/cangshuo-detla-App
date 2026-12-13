@@ -183,6 +183,7 @@ fun XingGeAppRoot(
     var accepted by remember { mutableStateOf(prefs.getString("accepted", null)) }
     var justAccepted by remember { mutableStateOf(false) }
     if (accepted != required) {
+        LaunchedEffect(Unit) { DevicePush.reset(app) }
         // 不构建 TokenVault、ClubApi、AppLiveStore 或图片加载器，协议全文也只来自本地。
         var document by remember { mutableStateOf("") }
         var error by remember { mutableStateOf("") }
@@ -217,6 +218,7 @@ fun XingGeAppRoot(
     }
     SessionRoot(onUpdateStatusBarLightContent, justAccepted, invitation, consumeInvitation) { version ->
         if (version != required) {
+            DevicePush.reset(app)
             prefs.edit().putString("required", version).remove("accepted").apply()
             required = version
             accepted = null
@@ -269,6 +271,7 @@ private fun SessionRoot(
                     val api = client.at(init.num("lastActiveClubId"))
                     val modes = init.rows("identities").filter { it.num("clubId") == api.club }.map { it.str("mode") }.toSet()
                     store = AppLiveStore(context.applicationContext, api, scope, { next ->
+                        DevicePush.reset(context.applicationContext)
                         if (next != null) {
                             if (!client.signedIn && next.isNotBlank() && fromLogin != null) pendingInvite = fromLogin
                             if (next.isBlank()) pendingInvite = null
@@ -288,11 +291,17 @@ private fun SessionRoot(
                             }
                         }
                     }, init.officialVisit(api.club), modes).also {
-                        if (maintenance == null) { AppImageCache.bind(api); it.start(init) }
+                        if (maintenance == null) {
+                            AppImageCache.bind(api)
+                            it.start(init)
+                            val currentStore = it
+                            scope.launch { DevicePush.restore(context.applicationContext, currentStore, revision) }
+                        }
                     }
                     return@LaunchedEffect
                 } catch (e: Rejected) {
                     if (e.code == 40100 && token.isNotBlank()) {
+                        DevicePush.reset(context.applicationContext)
                         vault.save(""); token = ""; generation++
                         return@LaunchedEffect
                     }
@@ -672,7 +681,11 @@ private fun LiveRoot(
                 composable(AppRoutes.P28_CITY) { EditCityScreen(store, goBack) }
                 composable(AppRoutes.P28_BIO) { EditBioScreen(store, goBack) }
                 composable(AppRoutes.P28_ARCHIVE) { OrderArchiveScreen(store, goBack) { navigateTo(AppRoutes.P28_FB) } }
-                composable(AppRoutes.P28_G) { PushSettingsScreen(store, goBack) }
+                composable(AppRoutes.P28_G) {
+                    PushSettingsScreen(store, goBack) { mode, enabled ->
+                        DevicePush.Controls(store, mode, enabled)
+                    }
+                }
                 composable(AppRoutes.P28_F) {
                     AccountSecurityScreen(store, goBack, { navigateTo("account_reset") }) { phone, code, update ->
                         SmsCodeField(store, phone, "DELETE", code, update)

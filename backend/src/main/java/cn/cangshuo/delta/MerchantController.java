@@ -21,7 +21,8 @@ class MerchantController {
         this.s=s;this.db=db;this.writes=writes;this.json=json;this.wallet=wallet;
     }
     record Boss(@NotNull @Pattern(regexp="[0-9]{7,8}") String bossShortId) {}
-    record Role(@NotBlank @Size(max=64) String name,@NotEmpty Set<@NotBlank String> permissions) {}
+    record Role(@NotBlank @Size(max=64) String name,@NotEmpty Set<@NotBlank String> permissions,
+                @Size(max=2) Set<@NotBlank @Pattern(regexp="chat|dispatch") String> pushEvents) {}
     record Grant(@NotEmpty Set<@Positive Long> roleIds) {}
     record Hire(@NotNull @Pattern(regexp="[0-9]{7,8}") String bossShortId,@NotBlank @Size(max=64) String name,
                 @NotEmpty Set<@Positive Long> roleIds) {}
@@ -222,7 +223,7 @@ class MerchantController {
 
     @GetMapping("/rbac/roles") @Access(value=MERCHANT,permission="rbac.manage")
     Api<?> roles() {
-        return ok(db.list("SELECT role_id roleId,role_name name,permissions_json permissions FROM club_role WHERE club_id=?",s.club()));
+        return ok(db.list("SELECT role_id roleId,role_name name,permissions_json permissions,push_event_scopes_json pushEvents FROM club_role WHERE club_id=?",s.club()));
     }
     @PostMapping("/rbac/roles") @Access(value=MERCHANT,permission="rbac.manage",write=true)
     Api<?> createRole(@RequestBody @Valid Role body)throws Exception {return role(null,body);}
@@ -248,14 +249,19 @@ class MerchantController {
     }
     private Api<?> role(Long roleId,Role body)throws Exception {
         String permissions=json.writeValueAsString(new TreeSet<>(body.permissions()));
-        return writes.run(List.of(roleId==null?0:roleId,body.name(),permissions),()->{
+        Set<String> scopes=body.pushEvents()==null?Set.of():new TreeSet<>(body.pushEvents());
+        require(scopes.isEmpty() || body.permissions().contains("staff.duty") &&
+            (!scopes.contains("chat") || body.permissions().contains("cs.lock")) &&
+            (!scopes.contains("dispatch") || body.permissions().contains("dispatch.write")),40302);
+        String events=json.writeValueAsString(scopes);
+        return writes.run(List.of(roleId==null?0:roleId,body.name(),permissions,body.pushEvents()==null?"keep":events),()->{
             var held=lockGrants();
             require(held.containsAll(body.permissions()),40302);
             long id=roleId==null?id():roleId;
             if(roleId==null) db.update("""
                 INSERT INTO club_role(role_id,club_id,role_code,role_name,permissions_json,push_event_scopes_json,created_by)
-                VALUES(?,?,?,?,?,JSON_ARRAY(),?)
-                """,id,s.club(),"CUSTOM_"+id,body.name(),permissions,s.staff());
+                VALUES(?,?,?,?,?,?,?)
+                """,id,s.club(),"CUSTOM_"+id,body.name(),permissions,events,s.staff());
             else {
                 var previous=db.one("SELECT permissions_json FROM club_role WHERE club_id=? AND role_id=? FOR UPDATE",s.club(),id);
                 require(held.containsAll(grantsOf(previous.get("permissions_json"))),40302);
@@ -264,8 +270,9 @@ class MerchantController {
                     JOIN club_tenant t USING(club_id) WHERE sr.club_id=? AND sr.role_id=?
                     AND (sr.staff_id=? OR st.user_id=t.owner_user_id) LIMIT 1 FOR UPDATE
                     """,s.club(),id,s.staff())==null,40302);
-                require(db.update("UPDATE club_role SET role_name=?,permissions_json=? WHERE club_id=? AND role_id=? AND is_system_preset=0",
-                    body.name(),permissions,s.club(),id)==1,40400);
+                require(db.update("UPDATE club_role SET role_name=?,permissions_json=?,"+
+                    "push_event_scopes_json=COALESCE(?,push_event_scopes_json) WHERE club_id=? AND role_id=? AND is_system_preset=0",
+                    body.name(),permissions,body.pushEvents()==null?null:events,s.club(),id)==1,40400);
             }
             return Map.of("roleId",id);
         });

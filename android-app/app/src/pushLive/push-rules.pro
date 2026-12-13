@@ -1,0 +1,7 @@
+-keep class cn.jiguang.** { *; }
+-keep class cn.jpush.** { *; }
+-keep class com.huawei.hms.** { *; }
+-keep class com.hihonor.push.** { *; }
+-keep class com.xiaomi.** { *; }
+-keep class com.heytap.** { *; }
+-keep class com.vivo.push.** { *; }

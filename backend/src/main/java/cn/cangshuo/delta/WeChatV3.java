@@ -102,18 +102,43 @@ final class WeChatV3 {
         return sign(app+"\n"+time+"\n"+nonce+"\n",prepay.getBytes(UTF_8));
     }
 
-    Response exchange(String path,Map<String,Object> body,int expectedStatus) {
-        String method=body==null?"GET":"POST";
-        require(path.startsWith("/v3/") && path.matches("[A-Za-z0-9_/?=&-]+"));
+    private Request signed(String method,String path,byte[] json) {
         String random=nonce();
         long ts=now();
+        String signature=sign(method+"\n"+path+"\n"+ts+"\n"+random+"\n",json);
+        String authorization="WECHATPAY2-SHA256-RSA2048 mchid=\""+merchant+"\",nonce_str=\""+random+
+            "\",timestamp=\""+ts+"\",serial_no=\""+serial+"\",signature=\""+signature+"\"";
+        return new Request(method,URI.create(ORIGIN+path),authorization,json);
+    }
+
+    Response exchange(String path,Map<String,Object> body,int expectedStatus) {
+        require(path.startsWith("/v3/") && path.matches("[A-Za-z0-9_/?=&-]+"));
         try {
             byte[] json=body==null?new byte[0]:JSON.writeValueAsBytes(body);
-            String signature=sign(method+"\n"+path+"\n"+ts+"\n"+random+"\n",json);
-            String authorization="WECHATPAY2-SHA256-RSA2048 mchid=\""+merchant+"\",nonce_str=\""+random+
-                "\",timestamp=\""+ts+"\",serial_no=\""+serial+"\",signature=\""+signature+"\"";
-            var reply=transport.exchange(new Request(method,URI.create(ORIGIN+path),authorization,json));
-            require(reply!=null && reply.status()==expectedStatus);
+            return send(signed(body==null?"GET":"POST",path,json),expectedStatus,false);
+        } catch(IOException ex) { throw new Unconfirmed(); }
+    }
+
+    Response billManifest(boolean split,String day,String subMerchant) {
+        require(day.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}") && subMerchant.matches("[0-9]{8,12}"));
+        String path=(split?"/v3/profitsharing/bills":"/v3/bill/tradebill")
+            +"?bill_date="+day+"&sub_mchid="+subMerchant+(split?"":"&bill_type=ALL");
+        return send(signed("GET",path,new byte[0]),200,true);
+    }
+
+    // Only the two official file paths. No scheme override, extra fields,
+    // URL decoding, fragments, secondary origins, ports or redirects.
+    Request billRequest(String url) {
+        require(url.startsWith(ORIGIN+"/") && url.length()<=2048);
+        String path=url.substring(ORIGIN.length());
+        require(path.matches("/v3/(billdownload/file|bill/downloadurl)\\?token=[A-Za-z0-9._~+/=-]+"));
+        return signed("GET",path,new byte[0]);
+    }
+
+    private Response send(Request request,int expectedStatus,boolean acceptBillError) {
+        try {
+            var reply=transport.exchange(request);
+            require(reply!=null && (reply.status()==expectedStatus || (acceptBillError && reply.status()==400)));
             verify(reply.headers(),reply.body);
             return reply;
         } catch(InterruptedException ex) {

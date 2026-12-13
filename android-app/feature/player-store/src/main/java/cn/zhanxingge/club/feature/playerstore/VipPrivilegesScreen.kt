@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.zhanxingge.club.core.designsystem.components.Client3DIcon
+import cn.zhanxingge.club.core.designsystem.components.AppTopBar
 import cn.zhanxingge.club.core.designsystem.components.Client3DIconType
 import cn.zhanxingge.club.core.designsystem.components.ConstellationTierSelector
 import cn.zhanxingge.club.core.designsystem.components.MotionSpecs
@@ -93,7 +94,17 @@ fun VipPrivilegesScreen(
         cn.zhanxingge.club.core.designsystem.components.NOBLE_TIERS.getOrNull(t.num("level").toInt()-1)?.copy(
             title=t.str("title"),englishTag=t.str("englishTag"),emblemName=t.str("emblemName"),requiredExp=t.num("requiredExp").toInt())
     }
-    if(NOBLE_TIERS.isEmpty())return
+    if (NOBLE_TIERS.isEmpty()) {
+        Column(Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
+            AppTopBar(title = "贵族等级与权益", onBack = onBack)
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                androidx.compose.material3.TextButton(onClick = { store.profile() }) {
+                    Text("重新加载会员权益", color = AppColors.InkSecondary)
+                }
+            }
+        }
+        return
+    }
     androidx.compose.runtime.LaunchedEffect(Unit){store.rank()}
     val pagerState = rememberPagerState(initialPage = (currentLevel - 1).coerceIn(NOBLE_TIERS.indices)) { NOBLE_TIERS.size }
     val activeTier = NOBLE_TIERS[pagerState.currentPage]

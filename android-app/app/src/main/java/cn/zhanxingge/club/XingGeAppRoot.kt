@@ -262,7 +262,7 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
         nav@{ route ->
             val work=route.startsWith("W") && route!=AppRoutes.W0
             val staff=route.startsWith("M")
-            if (!store.api.signedIn && (work || staff || route in setOf(AppRoutes.P12,AppRoutes.P13,AppRoutes.P14,AppRoutes.P17,AppRoutes.P22,AppRoutes.P26,AppRoutes.P26_GAME) || route.startsWith("P28-") && route !in setOf(AppRoutes.P28_AGREE,AppRoutes.P28_PRIV))) {
+            if (!store.api.signedIn && (work || staff || route in setOf(AppRoutes.P12,AppRoutes.P13,AppRoutes.P14,AppRoutes.P17,AppRoutes.P22,AppRoutes.P25_VIP,AppRoutes.P26,AppRoutes.P26_GAME) || route.startsWith("P28-") && route !in setOf(AppRoutes.P28_AGREE,AppRoutes.P28_PRIV))) {
                 navController.navigate(AppRoutes.P03){launchSingleTop=true};return@nav
             }
             if(work && "BOOSTER_MODE" !in store.grants || staff && "MERCHANT_MODE" !in store.grants) {
@@ -336,16 +336,28 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
                 alpha = if (placeStore) 1f else 0f
             }) {
                 val homeList = rememberLazyListState()
+                var preparedTalents by remember { mutableIntStateOf(0) }
                 val ready = store.services.isNotEmpty() && store.talents.isNotEmpty()
                 LaunchedEffect(ready, activePlayerTab, inStore) {
+                    if (activePlayerTab == AppRoutes.T3) {
+                        preparedTalents = Int.MAX_VALUE
+                        return@LaunchedEffect
+                    }
                     if (!inStore || !ready || activePlayerTab != AppRoutes.T1) return@LaunchedEffect
                     // 列表静止后再分批准备首访；用户开始拖动或惯性滚动时立即取消。
                     snapshotFlow { homeList.isScrollInProgress }.collectLatest { scrolling ->
                         if (scrolling) return@collectLatest
                         for (tab in listOf(AppRoutes.T2, AppRoutes.T3, AppRoutes.T4, AppRoutes.T5)) {
-                            if (visitedPlayerTabs[tab] == true) continue
-                            delay(520)
-                            visitedPlayerTabs[tab] = true
+                            if (visitedPlayerTabs[tab] != true) {
+                                delay(520)
+                                visitedPlayerTabs[tab] = true
+                            }
+                            // 首次隐藏准备只逐帧填充一屏；滚动时暂停，真正切入时始终提供全量列表。
+                            if (tab == AppRoutes.T3) {
+                                while (preparedTalents < minOf(store.talents.size, 6)) {
+                                    withFrameNanos { preparedTalents++ }
+                                }
+                            }
                         }
                     }
                 }
@@ -359,7 +371,7 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
                         when (tab) {
                             AppRoutes.T1 -> HomeTabScreen(store, navigateTo, homeList)
                             AppRoutes.T2 -> CategoryTabScreen(store, navigateTo)
-                            AppRoutes.T3 -> TalentTabScreen(store, navigateTo)
+                            AppRoutes.T3 -> TalentTabScreen(store, navigateTo, preparedTalents)
                             AppRoutes.T4 -> MessageTabScreen(store, navigateTo)
                             AppRoutes.T5 -> MineTabScreen(store, navigateTo)
                         }

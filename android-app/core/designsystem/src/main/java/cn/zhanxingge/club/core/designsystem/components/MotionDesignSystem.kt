@@ -271,7 +271,6 @@ fun OnDemandRefreshBox(
         onRefresh = onRefresh,
         state = state,
         modifier = modifier
-            .background(bgColor)
             .clipToBounds(),
         indicator = {
             if (showHeader) {
@@ -1271,8 +1270,12 @@ fun GridToListMorphStage(
                         }
 
                         val pressedAnim = presses.getOrNull(hitIdx)
-                        if (pressedAnim != null) {
-                            scope.launch { pressedAnim.animateTo(1f, MotionSpecs.MorphPress) }
+                        // 先分辨滚动与按压，不为每次甩动启动整组封面和文字的回弹。
+                        val pressJob = pressedAnim?.let { anim ->
+                            scope.launch {
+                                delay(80)
+                                anim.animateTo(1f, MotionSpecs.MorphPress)
+                            }
                         }
 
                         val touchSlop = viewConfiguration.touchSlop
@@ -1281,29 +1284,32 @@ fun GridToListMorphStage(
                         var totalDx = 0f
                         var totalDy = 0f
 
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            totalDx = change.position.x - down.position.x
-                            totalDy = change.position.y - down.position.y
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                totalDx = change.position.x - down.position.x
+                                totalDy = change.position.y - down.position.y
 
-                            if (!horizontalLocked) {
-                                if (change.isConsumed || abs(totalDy) > touchSlop) {
-                                    canceledByScroll = true
-                                    break
-                                }
-                                if (onSwipeToggle != null && abs(totalDx) > touchSlop && abs(totalDx) > abs(totalDy) * 1.25f) {
-                                    horizontalLocked = true
+                                if (!horizontalLocked) {
+                                    if (change.isConsumed || abs(totalDy) > touchSlop) {
+                                        canceledByScroll = true
+                                        break
+                                    }
+                                    if (onSwipeToggle != null && abs(totalDx) > touchSlop && abs(totalDx) > abs(totalDy) * 1.25f) {
+                                        horizontalLocked = true
+                                        change.consume()
+                                    }
+                                } else {
                                     change.consume()
                                 }
-                            } else {
-                                change.consume()
                             }
-                        }
-
-                        if (pressedAnim != null) {
-                            scope.launch { pressedAnim.animateTo(0f, MotionSpecs.MorphPress) }
+                        } finally {
+                            pressJob?.cancel()
+                            if (pressedAnim != null && pressedAnim.value != 0f) {
+                                scope.launch { pressedAnim.animateTo(0f, MotionSpecs.MorphPress) }
+                            }
                         }
 
                         if (horizontalLocked && abs(totalDx) > swipeThresholdPx && onSwipeToggle != null) {

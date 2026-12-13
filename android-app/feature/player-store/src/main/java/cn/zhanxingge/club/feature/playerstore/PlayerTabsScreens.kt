@@ -50,6 +50,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
@@ -203,7 +204,7 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
         if (!active || isBannerDragged || banners.size <= 1) return@LaunchedEffect
         while (currentCoroutineContext().isActive) {
             delay(4000)
-            if (!bannerPagerState.isScrollInProgress) {
+            if (!homeList.isScrollInProgress && homeList.firstVisibleItemIndex == 0 && !bannerPagerState.isScrollInProgress) {
                 try {
                     val target = (bannerPagerState.currentPage + 1).coerceAtMost(bannerVirtualCount - 1)
                     bannerPagerState.animateScrollToPage(
@@ -222,7 +223,9 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
     LaunchedEffect(active, noticeItems.size) {
         while (active && noticeItems.size > 1) {
             delay(3600)
-            noticeIdx = (noticeIdx + 1) % noticeItems.size.coerceAtLeast(1)
+            if (!homeList.isScrollInProgress && homeList.firstVisibleItemIndex == 0) {
+                noticeIdx = (noticeIdx + 1) % noticeItems.size.coerceAtLeast(1)
+            }
         }
     }
 
@@ -333,14 +336,14 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                                     .padding(horizontal = 16.dp)
                                     .padding(top = 4.dp)
                                     .aspectRatio(2.35f)
-                                    .clip(IosRoundedShape(10.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                             ) {
                                 if(banners.isNotEmpty()) HorizontalPager(state = bannerPagerState, modifier = Modifier.fillMaxSize()) { page ->
                                     val b = banners[page % banners.size.coerceAtLeast(1)]
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .tactileClickable(shape = IosRoundedShape(10.dp), pressedScale = 0.99f, showHighlight = false) {
+                                            .tactileClickable(shape = RoundedCornerShape(10.dp), showHighlight = false) {
                                                 if(b.actionKey.isNotBlank()){store.currentProductId=b.actionKey;onNavigate(AppRoutes.P11)}
                                             }
                                     ) {
@@ -649,6 +652,7 @@ fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
     val recVirtualCount = if (recSize > 1) 10_000 else 1
     val recStartPage = remember(recSize) { if (recSize > 1) (recVirtualCount / 2 / recSize) * recSize else 0 }
     val recPagerState = rememberPagerState(initialPage = recStartPage, pageCount = { recVirtualCount })
+    val categoryList = rememberLazyListState()
     val isRecDragged by recPagerState.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(store.t2Game) {
         if (recSize > 1) recPagerState.scrollToPage(recStartPage)
@@ -657,7 +661,7 @@ fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
         if (!active || isRecDragged || recSize <= 1 || !store.showT2Recommendations) return@LaunchedEffect
         while (currentCoroutineContext().isActive) {
             delay(4000)
-            if (!recPagerState.isScrollInProgress) {
+            if (!categoryList.isScrollInProgress && categoryList.firstVisibleItemIndex == 0 && !recPagerState.isScrollInProgress) {
                 try {
                     val target = (recPagerState.currentPage + 1).coerceAtMost(recVirtualCount - 1)
                     recPagerState.animateScrollToPage(
@@ -791,6 +795,7 @@ fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
             LazyColumn(
+                state = categoryList,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = 10.dp, bottom = 22.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -831,7 +836,7 @@ fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(IosRoundedShape(12.dp))
+                                        .clip(RoundedCornerShape(12.dp))
                                 ) {
                                     HorizontalPager(
                                         state = recPagerState,
@@ -844,13 +849,12 @@ fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(94.dp)
-                                                .clip(IosRoundedShape(12.dp))
-                                                .background(AppColors.BgSoftField)
-                                                .tactileClickable(shape = IosRoundedShape(12.dp), pressedScale = 0.99f) {
+                                                .tactileClickable(shape = RoundedCornerShape(12.dp)) {
                                                     store.currentProductId = rec.id
                                                     store.p11BasePrice = rec.price
                                                     onNavigate(AppRoutes.P11)
                                                 }
+                                                .background(AppColors.BgSoftField)
                                                 .padding(10.dp),
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                             verticalAlignment = Alignment.CenterVertically
@@ -981,7 +985,7 @@ fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
 
 /* ==================== T3 达人（真实打手名录 · 原创墨玉声线胶囊 · 去掉按小时计价与地区 · 指定打手可选商品） ==================== */
 @Composable
-fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
+fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, preparedRows: Int) {
     val filters = remember(store.talents.toList()) {
         listOf("全部") + store.talents.map { it.group }.filter { it.isNotBlank() }.distinct() + "仅看在线"
     }
@@ -996,7 +1000,9 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
         }
     }
     val feedState = rememberLazyListState()
-    if (LocalTabActive.current) LaunchedEffect(list, feedState) {
+    val active = LocalTabActive.current
+    val rowCount = if (active) list.size else minOf(preparedRows, list.size)
+    if (active) LaunchedEffect(list, feedState) {
         snapshotFlow { feedState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }.collectLatest { last ->
             if (last == null || last !in list.indices) return@collectLatest
             delay(90)
@@ -1049,11 +1055,11 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
             ) {
                 LazyColumn(
                     state = feedState,
-                    modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas),
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
-                    items(list.size, key = { list[it].id }) { idx ->
+                    items(rowCount, key = { list[it].id }) { idx ->
                         val t = list[idx]
                         val liked = store.likedTalents.contains(t.id)
                         TalentFeedRow(
@@ -1124,7 +1130,6 @@ private fun TalentFeedRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(AppColors.BgCanvas)
             .tactileClickable(shape = IosRoundedShape(0.dp), onClick = onOpenProfile)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1134,10 +1139,10 @@ private fun TalentFeedRow(
         Box(
             modifier = Modifier
                 .size(96.dp)
-                .clip(IosRoundedShape(10.dp))
+                .clip(RoundedCornerShape(10.dp))
         ) {
             if (t.avatarUrl.isBlank()) NicknameAvatar(t.name, 96.dp)
-            else AppImage(t.avatar, t.name, imageUrl = t.avatarUrl, modifier = Modifier.fillMaxSize())
+            else AppImage(t.avatar, t.name, imageUrl = t.avatarUrl, modifier = Modifier.fillMaxSize(), thumbnail = true)
             // Original Frosted Obsidian + Mint-Teal Voice Pill (ZERO blue-purple screenshot copy!)
             if(t.voiceSec>0 && t.voiceUrl.isNotBlank()) Row(
                 modifier = Modifier
@@ -1229,8 +1234,7 @@ private fun TalentFeedRow(
             ) {
                 Box(
                     modifier = Modifier
-                        .clip(IosRoundedShape(5.dp))
-                        .background(if (isDark) AppColors.BgInput else roleColors.first)
+                        .background(if (isDark) AppColors.BgInput else roleColors.first, IosShapes.Chip)
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(
@@ -1243,8 +1247,7 @@ private fun TalentFeedRow(
                 }
                 Row(
                     modifier = Modifier
-                        .clip(IosRoundedShape(5.dp))
-                        .background(AppColors.BgInput)
+                        .background(AppColors.BgInput, IosShapes.Chip)
                         .padding(horizontal = 5.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp)

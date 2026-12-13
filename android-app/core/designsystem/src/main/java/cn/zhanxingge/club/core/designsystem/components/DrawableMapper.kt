@@ -156,18 +156,20 @@ fun AppImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
-    imageUrl: String? = null
+    imageUrl: String? = null,
+    thumbnail: Boolean = false
 ) {
-    var targetSize by remember { mutableIntStateOf(0) }
+    var targetSize by remember(thumbnail) { mutableIntStateOf(if (thumbnail) 360 else 0) }
     var bitmap by remember(imageUrl) { mutableStateOf(AppImageCache.preview(imageUrl)) }
     val active = LocalTabActive.current
     LaunchedEffect(imageUrl, targetSize, active) {
         if (!active || targetSize == 0 || imageUrl.isNullOrBlank()) return@LaunchedEffect
         AppImageCache.loadRemote(imageUrl, targetSize)?.let { bitmap = it }
     }
-    Box(modifier.onSizeChanged {
+    val sized = if (thumbnail) modifier else modifier.onSizeChanged {
         targetSize = if (maxOf(it.width, it.height) > 520) 960 else 360
-    }) {
+    }
+    Box(sized) {
         val bmp = bitmap
         if (bmp != null) Image(bmp, contentDescription, Modifier.fillMaxSize(), contentScale = contentScale)
         else if (!imageUrl.isNullOrBlank()) ShimmerImagePlaceholder(Modifier.fillMaxSize())

@@ -953,8 +953,7 @@ fun SoftTag(
 ) {
     Box(
         modifier = modifier
-            .clip(IosShapes.Chip)
-            .background(bg)
+            .background(bg, IosShapes.Chip)
             .padding(horizontal = 8.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center
     ) {

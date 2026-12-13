@@ -29,7 +29,13 @@ class MediaController {
         this.db=db; this.s=s; this.mapper=mapper; this.writes=writes;
     }
 
-    record Asset(String mime,byte[] bytes) {}
+    record Asset(String mime,byte[] bytes,Integer voiceSec) {}
+    static void requireImage(Db db,long club,long owner,Long id,String scope) {
+        if(id!=null) db.one("""
+            SELECT 1 FROM media_file WHERE club_id=? AND media_id=? AND owner_user_id=? AND scope=?
+            AND mime_type IN ('image/jpeg','image/png') AND public_path IS NULL FOR SHARE
+            """,club,id,owner,scope);
+    }
     static Asset validate(MultipartFile file) {
         require(!file.isEmpty(),40000);
         try (var in=new BufferedInputStream(file.getInputStream());var out=new ByteArrayOutputStream()) {
@@ -41,7 +47,7 @@ class MediaController {
                         && audio.getFrameLength()>0 && audio.getFrameLength()<=f.getFrameRate()*9,40000);
                     AudioSystem.write(audio,AudioFileFormat.Type.WAVE,out);
                     require(out.size()>=audio.getFrameLength()*2+44,40000);
-                    return new Asset("audio/wav",out.toByteArray());
+                    return new Asset("audio/wav",out.toByteArray(),(int)Math.ceil(audio.getFrameLength()/f.getFrameRate()));
                 }
             }
             try(var input=new javax.imageio.stream.MemoryCacheImageInputStream(in)) {
@@ -57,7 +63,7 @@ class MediaController {
                         require(ImageIO.write(reader.read(0),fmt,encoded),40000);
                     }
                     require(out.size()<=5*1024*1024,41300);
-                    return new Asset("image/"+fmt,out.toByteArray());
+                    return new Asset("image/"+fmt,out.toByteArray(),null);
                 } finally { reader.dispose(); }
             }
         } catch(IOException | UnsupportedAudioFileException e) { throw fail(40000); }
@@ -68,10 +74,24 @@ class MediaController {
             require(Set.of("image/png","image/jpeg").contains(Objects.toString(file.getContentType(),"")),40000);
             return save(file,"STORE");
         }
-        require(Set.of("CHAT","EVIDENCE").contains(scope),40000);
+        if("VOICE".equals(scope)) {
+            require("audio/wav".equals(file.getContentType()),40000);
+            return save(file,"STORE");
+        }
+        if("REVIEW".equals(scope)) require(Objects.toString(file.getContentType(),"").startsWith("image/"),40000);
+        require(Set.of("CHAT","EVIDENCE","REVIEW").contains(scope),40000);
         return save(file,scope);
     }
-    @PostMapping("/merchant-api/v1/media") @Access(value=MERCHANT,permission="catalog.write",write=true)
+    @PostMapping("/api/v1/player/media") @Access(value=BOOSTER,write=true)
+    Api<?> progress(@RequestPart MultipartFile file) throws Exception {
+        require(Objects.toString(file.getContentType(),"").startsWith("image/"),40000);
+        return save(file,"EVIDENCE");
+    }
+    @PostMapping(value="/merchant-api/v1/media",params="scope=CHAT") @Access(value=MERCHANT,permission="cs.lock",write=true)
+    Api<?> support(@RequestPart MultipartFile file) throws Exception { return save(file,"CHAT"); }
+    @PostMapping(value="/merchant-api/v1/media",params="scope=EVIDENCE") @Access(value=MERCHANT,permission="orders.read",write=true)
+    Api<?> voucher(@RequestPart MultipartFile file) throws Exception { return save(file,"EVIDENCE"); }
+    @PostMapping(value="/merchant-api/v1/media",params="!scope") @Access(value=MERCHANT,permission="catalog.write",write=true)
     Api<?> publish(@RequestPart MultipartFile file) throws Exception { return save(file,"STORE"); }
     private Api<?> save(MultipartFile file,String scope) throws Exception {
         Asset asset=validate(file);
@@ -94,11 +114,38 @@ class MediaController {
                 } catch(IOException e) { throw fail(50300); }
             }
             db.update("""
-                INSERT INTO media_file(club_id,media_id,owner_user_id,scope,mime_type,content,public_path,sha256,bytes_count)
-                VALUES(?,?,?,?,?,?,?,?,?)
-                """,s.club(),id,s.user(),scope,asset.mime(),path==null?asset.bytes():null,path,digest,asset.bytes().length);
-            return Map.of("mediaId",id,"url",path==null?"/api/v1/club/media/"+s.club()+"/"+id:PUBLIC+path,"mime",asset.mime());
+                INSERT INTO media_file(club_id,media_id,owner_user_id,scope,mime_type,content,public_path,sha256,bytes_count,voice_sec)
+                VALUES(?,?,?,?,?,?,?,?,?,?)
+                """,s.club(),id,s.user(),scope,asset.mime(),path==null?asset.bytes():null,path,digest,asset.bytes().length,asset.voiceSec());
+            return Map.of("mediaId",id,"url",path==null?(s.access().value()==MERCHANT && !scope.equals("STORE")?"/merchant-api/v1":"/api/v1")+"/club/media/"+s.club()+"/"+id:PUBLIC+path,"mime",asset.mime(),"voiceSec",Objects.requireNonNullElse(asset.voiceSec(),0));
         });
+    }
+    @GetMapping("/merchant-api/v1/complaints/{id}/evidence") @Access(value=MERCHANT,permission="orders.read")
+    void complaint(@PathVariable long id,HttpServletRequest req,HttpServletResponse res) throws IOException {
+        evidence(id,false,req,res);
+    }
+    @GetMapping("/merchant-api/v1/demo/complaints/{id}/evidence") @Access(value=MERCHANT,permission="demo.read")
+    void demoComplaint(@PathVariable long id,HttpServletRequest req,HttpServletResponse res) throws IOException {
+        evidence(id,true,req,res);
+    }
+    private void evidence(long id,boolean demo,HttpServletRequest req,HttpServletResponse res) throws IOException {
+        require(demo==(db.find("SELECT 1 FROM club_tenant WHERE club_id=? AND is_official_demo=1",s.club())!=null),40400);
+        var row=db.one("SELECT evidence_media_id FROM "+(demo?"demo_complaint":"order_complaint")+
+            " WHERE club_id=? AND order_id=? AND evidence_media_id IS NOT NULL",s.club(),id);
+        long assetId=Db.num(row,"evidence_media_id");
+        var asset=mapper.media(s.club(),assetId);
+        require(asset!=null && "EVIDENCE".equals(asset.get("scope")),40400);
+        stream(s.club(),assetId,asset,req,res);
+    }
+    @GetMapping("/merchant-api/v1/club/media/{club}/{id}") @Access(value=MERCHANT,permission="cs.lock")
+    void staff(@PathVariable long club,@PathVariable long id,HttpServletRequest req,HttpServletResponse res) throws IOException {
+        require(s.club()==club,40400);
+        var asset=mapper.media(club,id);
+        require(asset!=null && "CHAT".equals(asset.get("scope")) && (Db.num(asset,"owner")==s.user() || db.find("""
+            SELECT 1 FROM chat_message m JOIN chat_conversation c USING(club_id,conversation_id)
+            WHERE m.club_id=? AND m.media_id=? AND c.staff_user_id=? LIMIT 1
+            """,club,id,s.user())!=null),40400);
+        stream(club,id,asset,req,res);
     }
     @GetMapping("/api/v1/club/media/{club}/{id}") @Access(STORE)
     void get(@PathVariable long club,@PathVariable long id,HttpServletRequest req,HttpServletResponse res) throws IOException {
@@ -109,15 +156,36 @@ class MediaController {
         if(!allowed && "CHAT".equals(asset.get("scope"))) {
             allowed=db.find("""
                 SELECT 1 FROM chat_message m JOIN chat_participant p USING(club_id,conversation_id)
-                WHERE m.club_id=? AND m.media_id=? AND p.user_id=? AND p.left_at IS NULL LIMIT 1
+                JOIN chat_conversation c USING(club_id,conversation_id)
+                WHERE m.club_id=? AND m.media_id=? AND p.user_id=? AND p.left_at IS NULL
+                AND (c.customer_id IS NULL OR c.customer_id=p.user_id) LIMIT 1
                 """,club,id,s.viewer())!=null;
         }
+        if(!allowed && "EVIDENCE".equals(asset.get("scope")) && s.viewer()>0) {
+            allowed=db.find("""
+                SELECT 1 FROM order_progress p JOIN trd_order o USING(club_id,order_id)
+                WHERE p.club_id=? AND p.media_id=? AND o.customer_user_id=?
+                UNION ALL SELECT 1 FROM demo_event e JOIN demo_order d USING(club_id,order_id)
+                WHERE e.club_id=? AND e.media_id=? AND d.buyer=? LIMIT 1
+                """,club,id,s.user(),club,id,s.user())!=null;
+        }
+        if(!allowed && "REVIEW".equals(asset.get("scope"))) {
+            allowed=db.find("""
+                SELECT 1 FROM player_review WHERE club_id=? AND published_at<=UTC_TIMESTAMP(3)
+                AND JSON_CONTAINS(photos,JSON_ARRAY(?))
+                UNION ALL SELECT 1 FROM demo_review WHERE club_id=? AND published_at<=UTC_TIMESTAMP(3)
+                AND JSON_CONTAINS(photos,JSON_ARRAY(?)) LIMIT 1
+                """,club,id,club,id)!=null;
+        }
         require(allowed,40400);
+        stream(club,id,asset,req,res);
+    }
+    private void stream(long club,long id,Map<String,Object> asset,HttpServletRequest req,HttpServletResponse res) throws IOException {
         res.setHeader("X-Content-Type-Options","nosniff");
         if(asset.get("path")!=null) { res.sendRedirect(PUBLIC+asset.get("path")); return; }
         String tag="\""+asset.get("digest")+"\"";
         res.setHeader("ETag",tag);
-        res.setHeader("Cache-Control","private, no-cache, must-revalidate");
+        res.setHeader("Cache-Control","STORE".equals(asset.get("scope"))?"private, no-cache, must-revalidate":"private, no-store");
         res.setHeader("Vary","Authorization, X-Club-Id");
         if(Arrays.stream(Objects.toString(req.getHeader("If-None-Match"),"").split(","))
             .map(String::trim).anyMatch(v->v.equals(tag)||v.equals("W/"+tag)||v.equals("*"))) {

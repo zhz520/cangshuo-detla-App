@@ -66,6 +66,7 @@ class Rejected(val code: Int) : IOException(when (code) {
     40901 -> "正在其他店服务"
     40902 -> "该老板已在锁客期内"
     40903 -> "上次未成交，仍在冷却期内"
+    40904 -> "不能推广自己或同一主体的俱乐部"
     40905 -> "请检查可退额度及双人复核要求"
     40906 -> "余额不足或仍有未结事项"
     40907 -> "状态已变化，请刷新"
@@ -150,8 +151,10 @@ class ClubApi(
             else -> error(method)
         })
     }
-    suspend fun upload(bytes: ByteArray, mime: String, avatar: Boolean = false): JsonElement {
-        val url = root + "media" + if (avatar) "?scope=AVATAR" else ""
+    suspend fun upload(bytes: ByteArray, mime: String, avatar: Boolean = false, scope: String? = null): JsonElement {
+        require(scope == null || scope in setOf("AVATAR","CHAT","EVIDENCE","VOICE","REVIEW"))
+        val kind = scope ?: if (avatar) "AVATAR" else null
+        val url = root + "media" + if (kind != null) "?scope=$kind" else ""
         return unpack(service.upload(url, UUID.randomUUID().toString(),
             MultipartBody.Part.createFormData("file","asset",bytes.toRequestBody(mime.toMediaType()))))
     }
@@ -160,7 +163,10 @@ class ClubApi(
             require(url.removePrefix(origin+"media/public/").matches(Regex("[a-f0-9]{64}[.](jpg|png|m4a|wav)")))
             Request.Builder().url(url).build()
         } else {
-            require(url.matches(Regex("/api/v1/club/media/$club/[0-9]+")))
+            require(url.matches(Regex("/api/v1/club/media/$club/[0-9]+")) ||
+                (mode == Mode.MERCHANT_MODE && (url.matches(Regex("/merchant-api/v1/club/media/$club/[0-9]+")) ||
+                  url.matches(Regex("/merchant-api/v1/(demo/)?complaints/[0-9]+/evidence")) ||
+                  url.matches(Regex("/merchant-api/v1/players/[0-9]+/proof")))))
             signed(Request.Builder().url(origin.dropLast(1)+url).build())
         }
         var lastErr: IOException? = null

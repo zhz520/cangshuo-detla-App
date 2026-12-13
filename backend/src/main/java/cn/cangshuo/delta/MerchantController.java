@@ -26,7 +26,7 @@ class MerchantController {
                 @NotEmpty Set<@Positive Long> roleIds) {}
     record Policy(@NotNull @Pattern(regexp="ALL_INSTANT|TIERED_PRIORITY") String mode,
         @Min(5) @Max(3600) int escalateSeconds,@PositiveOrZero long highValueCents,boolean urgent,boolean highValue,
-        @NotBlank @Size(max=255) String voiceTemplate,List<@Positive Long> tiers) {}
+        @NotBlank @Size(max=255) String voiceTemplate,@Size(max=20) List<@NotNull @Positive Long> tiers) {}
 
     @GetMapping("/orders") @Access(value=MERCHANT,permission="orders.read")
     Api<?> orders() {
@@ -35,14 +35,28 @@ class MerchantController {
     @GetMapping("/refunds") @Access(value=MERCHANT,permission="orders.read")
     Api<?> refunds(){
         return ok(db.list("""
-            SELECT refund_id refundId,order_id orderId,refund_status status,refund_amount_cents amountCents,
-             reason_detail reason,cs_reviewer_staff_id reviewerId FROM trd_order_refund WHERE club_id=? ORDER BY created_at DESC LIMIT 100
+            SELECT r.refund_id refundId,r.order_id orderId,r.refund_status status,r.refund_amount_cents amountCents,
+             r.reason_detail reason,r.cs_reviewer_staff_id reviewerId,x.player_profile_id responsiblePlayerId,
+             x.reason responsibilityReason,x.confirmed_staff_id confirmedStaffId,p.stage_nickname responsibleName,
+             CASE
+               WHEN NOT EXISTS(SELECT 1 FROM player_earning e WHERE e.club_id=r.club_id AND e.order_id=r.order_id)
+                 THEN 'NONE'
+               WHEN (SELECT COUNT(*) FROM order_player op WHERE op.club_id=r.club_id AND op.order_id=r.order_id)=1
+                 THEN 'SOLO_AUTO'
+               ELSE 'TEAM_CONFIRMED'
+             END recoveryRule,
+             (SELECT GROUP_CONCAT(CONCAT(ep.stage_nickname,' #',e.player_profile_id) ORDER BY e.player_profile_id SEPARATOR '、')
+                FROM player_earning e JOIN club_player_profile ep USING(club_id,player_profile_id)
+                WHERE e.club_id=r.club_id AND e.order_id=r.order_id AND e.earned_cents>0) participants
+            FROM trd_order_refund r LEFT JOIN merchant_refund_responsibility x USING(club_id,order_id,refund_id)
+            LEFT JOIN club_player_profile p ON p.club_id=x.club_id AND p.player_profile_id=x.player_profile_id
+            WHERE r.club_id=? ORDER BY r.created_at DESC LIMIT 100
             """,s.club()));
     }
     @GetMapping("/withdraws") @Access(value=MERCHANT,permission="withdraw.approve")
     Api<?> withdrawals(){
         return ok(db.list("""
-            SELECT withdraw_id withdrawId,apply_amount_cents amountCents,withdraw_status status,player_profile_id playerId
+            SELECT withdraw_id withdrawId,apply_amount_cents amountCents,withdraw_status status,player_profile_id playerId,payout_method method
             FROM fin_player_withdraw WHERE club_id=? ORDER BY created_at DESC LIMIT 100
             """,s.club()));
     }
@@ -51,7 +65,7 @@ class MerchantController {
         return writes.run(List.of(id,body),()->{
             var w=db.one("SELECT * FROM fin_player_withdraw WHERE club_id=? AND withdraw_id=? FOR UPDATE",s.club(),id);
             require(num(w,"player_user_id")!=s.user(),40302);
-            require("PENDING_AUDIT".equals(w.get("withdraw_status")) && "AUTO".equals(w.get("payout_method")),40907);
+            require("PENDING_AUDIT".equals(w.get("withdraw_status")) && (!body.approve() || "AUTO".equals(w.get("payout_method"))),40907);
             String status=body.approve()?"AUTO_PENDING":"REJECTED";
             long amount=num(w,"apply_amount_cents");
             if(!body.approve()) {
@@ -95,13 +109,21 @@ class MerchantController {
     }
     @GetMapping("/cs-locks/lookup-boss") @Access(value=MERCHANT,permission="cs.lock")
     Api<?> lookupBoss(@RequestParam String bossShortId) {
-        var row=boss(bossShortId,false);row.remove("uid");return ok(row);
+        var row=boss(bossShortId,false);
+        row.put("cooldownSeconds",db.number("""
+            SELECT GREATEST(0,COALESCE(TIMESTAMPDIFF(SECOND,UTC_TIMESTAMP(3),MAX(CASE
+              WHEN x.lock_status='ACTIVE' AND x.expire_at<=UTC_TIMESTAMP(3) AND x.matched_order_count=0
+                THEN x.expire_at+INTERVAL t.cs_lock_cooldown_minutes MINUTE ELSE x.cooldown_until END)),0))
+            FROM cs_boss_lock_record x JOIN club_tenant t USING(club_id)
+            WHERE x.club_id=? AND x.boss_user_id=? AND x.cs_staff_id=?
+            """,s.club(),row.remove("uid"),s.staff()));
+        return ok(row);
     }
     @PostMapping("/cs-locks") @Access(value=MERCHANT,permission="cs.lock",write=true)
     Api<?> lockBoss(@Valid @RequestBody Boss body) {
         return writes.run(body,()->{
             var staff=db.one("""
-                SELECT st.work_duty_status,t.cs_max_active_locks FROM club_staff st JOIN club_tenant t USING(club_id)
+                SELECT st.work_duty_status,t.cs_max_active_locks,t.cs_lock_cooldown_minutes FROM club_staff st JOIN club_tenant t USING(club_id)
                 WHERE st.club_id=? AND st.staff_id=? AND st.staff_status='ACTIVE' FOR UPDATE
                 """,s.club(),s.staff());
             require("ON_DUTY".equals(staff.get("work_duty_status")),40302);
@@ -109,11 +131,16 @@ class MerchantController {
             require(uid!=s.user(),40302);
             var now=db.jdbcTime();
             db.update("""
-                UPDATE cs_boss_lock_record SET lock_status='EXPIRED'
+                UPDATE cs_boss_lock_record SET lock_status='EXPIRED',
+                    cooldown_until=IF(matched_order_count=0,expire_at+INTERVAL ? MINUTE,NULL)
                 WHERE club_id=? AND boss_user_id=? AND lock_status='ACTIVE' AND expire_at<=?
-                """,s.club(),uid,now);
+                """,staff.get("cs_lock_cooldown_minutes"),s.club(),uid,now);
             var prior=db.find("SELECT * FROM cs_boss_lock_record WHERE club_id=? AND boss_user_id=? AND lock_status='ACTIVE' FOR UPDATE",s.club(),uid);
             require(prior==null,40902);
+            require(db.find("""
+                SELECT 1 FROM cs_boss_lock_record WHERE club_id=? AND boss_user_id=? AND cs_staff_id=?
+                AND cooldown_until>? LIMIT 1 FOR UPDATE
+                """,s.club(),uid,s.staff(),now)==null,40903);
             require(db.number("SELECT COUNT(*) FROM cs_boss_lock_record WHERE club_id=? AND cs_staff_id=? AND lock_status='ACTIVE' AND expire_at>?",
                 s.club(),s.staff(),now)<num(staff,"cs_max_active_locks"),40907);
             long lid=id();
@@ -143,7 +170,7 @@ class MerchantController {
         };
         return ok(db.list("""
             SELECT st.staff_id staffId,st.staff_name name,SUM(l.amount_delta_cents) netCents,
-              SUM(l.event_type='ORDER_PAID') orders FROM cs_performance_ledger l JOIN club_staff st
+              SUM(CASE WHEN l.event_type IN ('ORDER_PAID','ADJUST_IN') THEN 1 WHEN l.event_type='ADJUST_OUT' THEN -1 ELSE 0 END) orders FROM cs_performance_ledger l JOIN club_staff st
               ON st.club_id=l.club_id AND st.staff_id=l.cs_staff_id WHERE l.club_id=?
             """+during+" GROUP BY st.staff_id,st.staff_name ORDER BY netCents DESC,st.staff_id",s.club()));
     }
@@ -158,17 +185,25 @@ class MerchantController {
     }
     @PutMapping("/dispatch-push-policy") @Access(value=MERCHANT,permission="dispatch.write",write=true)
     Api<?> policy(@Valid @RequestBody Policy body) throws Exception {
+        require(body.tiers()==null || body.tiers().stream().distinct().count()==body.tiers().size(),40000);
         String tiers=json.writeValueAsString(body.tiers()==null?List.of():body.tiers());
         require(!body.mode().equals("TIERED_PRIORITY") || body.tiers()!=null && !body.tiers().isEmpty(),40000);
         return writes.run(body,()->{
             db.update("""
-                UPDATE club_dispatch_push_policy SET dispatch_mode=?,ungrabbed_escalate_sec=?,high_value_threshold_cents=?,
-                 urgent_remind_enabled=?,high_value_remind_enabled=?,voice_template=?,tiers_json=?,updated_by=? WHERE club_id=?
-                """,body.mode(),body.escalateSeconds(),body.highValueCents(),body.urgent(),body.highValue(),
-                body.voiceTemplate(),tiers,s.staff(),s.club());
+                INSERT INTO club_dispatch_push_policy(club_id,dispatch_mode,ungrabbed_escalate_sec,high_value_threshold_cents,
+                    urgent_remind_enabled,high_value_remind_enabled,voice_template,tiers_json,updated_by)
+                VALUES(?,?,?,?,?,?,?,?,?) AS n ON DUPLICATE KEY UPDATE dispatch_mode=n.dispatch_mode,
+                    ungrabbed_escalate_sec=n.ungrabbed_escalate_sec,high_value_threshold_cents=n.high_value_threshold_cents,
+                    urgent_remind_enabled=n.urgent_remind_enabled,high_value_remind_enabled=n.high_value_remind_enabled,
+                    voice_template=n.voice_template,tiers_json=n.tiers_json,updated_by=n.updated_by
+                """,s.club(),body.mode(),body.escalateSeconds(),body.highValueCents(),body.urgent(),body.highValue(),
+                body.voiceTemplate(),tiers,s.staff());
             return body;
         });
     }
+
+    @GetMapping("/rbac/grants") @Access(value=MERCHANT,permission="staff.read")
+    Api<?> grants(){return ok(Map.of("staffId",s.staff(),"permissions",new TreeSet<>(s.permissions())));}
 
     @GetMapping("/rbac/roles") @Access(value=MERCHANT,permission="rbac.manage")
     Api<?> roles() {
@@ -178,17 +213,42 @@ class MerchantController {
     Api<?> createRole(@RequestBody @Valid Role body)throws Exception {return role(null,body);}
     @PutMapping("/rbac/roles/{id}") @Access(value=MERCHANT,permission="rbac.manage",write=true)
     Api<?> editRole(@PathVariable long id,@RequestBody @Valid Role body)throws Exception {return role(id,body);}
+    private Set<String> grantsOf(Object permissions){
+        try { return new TreeSet<>(Arrays.asList(json.readValue(permissions.toString(),String[].class))); }
+        catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}
+    }
+    // All RBAC mutations lock the tenant first, then actor roles, then the target.
+    // The gateway snapshot alone can go stale while a concurrent revocation commits.
+    private Set<String> lockGrants(){
+        db.one("SELECT 1 FROM club_tenant WHERE club_id=? AND club_status='ACTIVE' FOR UPDATE",s.club());
+        var roles=db.list("""
+            SELECT r.permissions_json FROM club_staff st JOIN club_staff_role_rel sr USING(club_id,staff_id)
+            JOIN club_role r USING(club_id,role_id) WHERE st.club_id=? AND st.user_id=? AND st.staff_id=?
+              AND st.staff_status='ACTIVE' ORDER BY r.role_id FOR UPDATE
+            """,s.club(),s.user(),s.staff());
+        Set<String> held=new TreeSet<>();
+        for(var role:roles)held.addAll(grantsOf(role.get("permissions_json")));
+        require(held.contains("rbac.manage"),40302);
+        return held;
+    }
     private Api<?> role(Long roleId,Role body)throws Exception {
         String permissions=json.writeValueAsString(new TreeSet<>(body.permissions()));
-        require(s.permissions().containsAll(body.permissions()),40302);
         return writes.run(List.of(roleId==null?0:roleId,body.name(),permissions),()->{
+            var held=lockGrants();
+            require(held.containsAll(body.permissions()),40302);
             long id=roleId==null?id():roleId;
             if(roleId==null) db.update("""
                 INSERT INTO club_role(role_id,club_id,role_code,role_name,permissions_json,push_event_scopes_json,created_by)
                 VALUES(?,?,?,?,?,JSON_ARRAY(),?)
                 """,id,s.club(),"CUSTOM_"+id,body.name(),permissions,s.staff());
             else {
-                require(db.find("SELECT 1 FROM club_staff_role_rel WHERE club_id=? AND role_id=? AND staff_id=?",s.club(),id,s.staff())==null,40302);
+                var previous=db.one("SELECT permissions_json FROM club_role WHERE club_id=? AND role_id=? FOR UPDATE",s.club(),id);
+                require(held.containsAll(grantsOf(previous.get("permissions_json"))),40302);
+                require(db.find("""
+                    SELECT 1 FROM club_staff_role_rel sr JOIN club_staff st USING(club_id,staff_id)
+                    JOIN club_tenant t USING(club_id) WHERE sr.club_id=? AND sr.role_id=?
+                    AND (sr.staff_id=? OR st.user_id=t.owner_user_id) LIMIT 1 FOR UPDATE
+                    """,s.club(),id,s.staff())==null,40302);
                 require(db.update("UPDATE club_role SET role_name=?,permissions_json=? WHERE club_id=? AND role_id=? AND is_system_preset=0",
                     body.name(),permissions,s.club(),id)==1,40400);
             }
@@ -201,36 +261,50 @@ class MerchantController {
           GROUP_CONCAT(sr.role_id ORDER BY sr.role_id) roleIds FROM club_staff st LEFT JOIN club_staff_role_rel sr USING(club_id,staff_id)
         WHERE st.club_id=? GROUP BY st.staff_id ORDER BY st.staff_id
         """,s.club()));}
-    private void assign(long staff,Set<Long> roles) {
+    private void protectOwner(long staff) {
+        db.one("""
+            SELECT st.staff_id FROM club_staff st JOIN club_tenant t USING(club_id)
+            WHERE st.club_id=? AND st.staff_id=? AND st.user_id<>t.owner_user_id AND st.staff_status='ACTIVE' FOR UPDATE
+            """,s.club(),staff);
+    }
+    private void checkTarget(long staff,Set<String> held){
+        protectOwner(staff);
+        for(var role:db.list("""
+            SELECT r.permissions_json FROM club_staff_role_rel sr JOIN club_role r USING(club_id,role_id)
+            WHERE sr.club_id=? AND sr.staff_id=? ORDER BY r.role_id FOR UPDATE
+            """,s.club(),staff))require(held.containsAll(grantsOf(role.get("permissions_json"))),40302);
+    }
+    private void assign(long staff,Set<Long> roles,Set<String> held) {
         require(staff!=s.staff(),40302);
-        db.one("SELECT 1 FROM club_staff WHERE club_id=? AND staff_id=? AND staff_status='ACTIVE' FOR UPDATE",s.club(),staff);
+        checkTarget(staff,held);
         db.update("DELETE FROM club_staff_role_rel WHERE club_id=? AND staff_id=?",s.club(),staff);
-        for(long role:roles) {
-            var r=db.one("SELECT permissions_json FROM club_role WHERE club_id=? AND role_id=? FOR SHARE",s.club(),role);
-            try { require(s.permissions().containsAll(Arrays.asList(json.readValue(r.get("permissions_json").toString(),String[].class))),40302); }
-            catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}
+        for(long role:new TreeSet<>(roles)) {
+            var r=db.one("SELECT permissions_json,role_code FROM club_role WHERE club_id=? AND role_id=? FOR SHARE",s.club(),role);
+            require(!"OWNER".equals(r.get("role_code")) && held.containsAll(grantsOf(r.get("permissions_json"))),40302);
             db.update("INSERT INTO club_staff_role_rel(club_id,staff_id,role_id,assigned_by) VALUES(?,?,?,?)",s.club(),staff,role,s.staff());
         }
     }
     @PostMapping("/staff") @Access(value=MERCHANT,permission="rbac.manage",write=true)
     Api<?> addStaff(@Valid @RequestBody Hire body){
         return writes.run(body,()->{
+            var held=lockGrants();
             long uid=num(boss(body.bossShortId(),true),"uid"),staff=id();
             require(uid!=s.user(),40302);
             db.update("INSERT INTO club_staff(staff_id,club_id,user_id,staff_name,created_by) VALUES(?,?,?,?,?)",
                 staff,s.club(),uid,body.name(),s.staff());
-            assign(staff,body.roleIds());
+            assign(staff,body.roleIds(),held);
             return Map.of("staffId",staff);
         });
     }
     @PutMapping("/staff/{id}/roles") @Access(value=MERCHANT,permission="rbac.manage",write=true)
     Api<?> roles(@PathVariable long id,@Valid @RequestBody Grant grant){
-        return writes.run(List.of(id,new TreeSet<>(grant.roleIds())),()->{assign(id,grant.roleIds());return Map.of("staffId",id);});
+        return writes.run(List.of(id,new TreeSet<>(grant.roleIds())),()->{assign(id,grant.roleIds(),lockGrants());return Map.of("staffId",id);});
     }
     @DeleteMapping("/staff/{id}") @Access(value=MERCHANT,permission="rbac.manage",write=true)
     Api<?> remove(@PathVariable long id) {
         return writes.run(id,()->{
             require(id!=s.staff(),40302);
+            checkTarget(id,lockGrants());
             require(db.update("UPDATE club_staff SET staff_status='INACTIVE',work_duty_status='OFF_DUTY' WHERE club_id=? AND staff_id=?",
                 s.club(),id)==1,40400);
             return Map.of("staffId",id);

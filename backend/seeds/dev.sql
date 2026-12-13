@@ -42,7 +42,9 @@ INSERT INTO club_role (role_id,club_id,role_code,role_name,permissions_json,push
 (301,2,'CS','客服',JSON_ARRAY('staff.read','staff.duty','cs.lock','cs.rank','refund.review','refund.approve','orders.read',
  'rbac.manage','dispatch.write','withdraw.approve'),JSON_ARRAY()),
 (302,2,'OPS','运营',JSON_ARRAY('staff.read','staff.duty','cs.lock','catalog.read','catalog.write','refund.approve','orders.read'),JSON_ARRAY());
-INSERT INTO club_staff_role_rel (club_id,staff_id,role_id) VALUES (2,201,301),(2,201,302),(2,202,302);
+INSERT INTO club_role (role_id,club_id,role_code,role_name,permissions_json,push_event_scopes_json) VALUES
+(303,2,'OWNER','店长',JSON_ARRAY('orders.manage','players.manage','finance.read','promo.manage','cs.adjust'),JSON_ARRAY());
+INSERT INTO club_staff_role_rel (club_id,staff_id,role_id) VALUES (2,201,301),(2,201,302),(2,201,303),(2,202,302);
 
 -- 自制 PNG 测试样本，二进制保存在各自店内。
 INSERT INTO media_file (club_id,media_id,owner_user_id,scope,mime_type,content) VALUES

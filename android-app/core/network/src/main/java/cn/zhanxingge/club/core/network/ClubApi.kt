@@ -158,6 +158,11 @@ class ClubApi(
         return unpack(service.upload(url, UUID.randomUUID().toString(),
             MultipartBody.Part.createFormData("file","asset",bytes.toRequestBody(mime.toMediaType()))))
     }
+    suspend fun uploadWithdrawalEvidence(withdrawId: Long, bytes: ByteArray, mime: String): JsonElement {
+        require(mode == Mode.MERCHANT_MODE && withdrawId > 0 && mime in setOf("image/png", "image/jpeg"))
+        return unpack(service.upload(MERCHANT+"withdraws/$withdrawId/evidence", UUID.randomUUID().toString(),
+            MultipartBody.Part.createFormData("file","asset",bytes.toRequestBody(mime.toMediaType()))))
+    }
     suspend fun media(url: String): ByteArray = withContext(Dispatchers.IO) {
         val req = if (url.startsWith(origin+"media/public/")) {
             require(url.removePrefix(origin+"media/public/").matches(Regex("[a-f0-9]{64}[.](jpg|png|m4a|wav)")))

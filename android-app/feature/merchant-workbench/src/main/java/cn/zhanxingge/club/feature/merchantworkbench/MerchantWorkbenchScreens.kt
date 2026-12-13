@@ -11,15 +11,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import cn.zhanxingge.club.core.designsystem.theme.IosRoundedShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -33,27 +29,19 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cn.zhanxingge.club.core.designsystem.components.AppBottomSheet
-import cn.zhanxingge.club.core.designsystem.components.AppImage
 import cn.zhanxingge.club.core.designsystem.components.AppTopBar
-import cn.zhanxingge.club.core.designsystem.components.Client3DIcon
-import cn.zhanxingge.club.core.designsystem.components.Client3DIconType
-import cn.zhanxingge.club.core.designsystem.components.InlineRegionSkeleton
-import cn.zhanxingge.club.core.designsystem.components.OnDemandRefreshBox
 import cn.zhanxingge.club.core.designsystem.components.OutlineButton
 import cn.zhanxingge.club.core.designsystem.components.PrecisionSwitch
 import cn.zhanxingge.club.core.designsystem.components.PrimaryButton
@@ -62,21 +50,13 @@ import cn.zhanxingge.club.core.designsystem.components.SettingRowItem
 import cn.zhanxingge.club.core.designsystem.components.SlidingUnderlineTabs
 import cn.zhanxingge.club.core.designsystem.components.SoftTag
 import cn.zhanxingge.club.core.designsystem.components.SoftTextArea
-import cn.zhanxingge.club.core.designsystem.components.SoftTextField
 import cn.zhanxingge.club.core.designsystem.components.SurfaceCard
-import cn.zhanxingge.club.core.designsystem.components.UnderlineTextField
 import cn.zhanxingge.club.core.designsystem.theme.AppColors
 import cn.zhanxingge.club.core.model.AppLiveStore
 import cn.zhanxingge.club.core.model.AppRoutes
-import cn.zhanxingge.club.core.model.ChatMessage
-import cn.zhanxingge.club.core.model.ImageKey
-import cn.zhanxingge.club.core.model.OrderItem
-import cn.zhanxingge.club.core.model.ServiceItem
-import cn.zhanxingge.club.core.model.TalentItem
-import cn.zhanxingge.club.core.model.ToastTone
 import cn.zhanxingge.club.core.model.toYuan
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import cn.zhanxingge.club.core.network.*
+import kotlinx.serialization.json.*
 
 /* ==================== M0 商家入驻 ==================== */
 @Composable
@@ -100,6 +80,10 @@ fun MerchantOnboardingScreen(onBack: () -> Unit, onNavigate: (String) -> Unit) {
 /* ==================== M1 商家工作台（纯白概览卡，零黑底厚块） ==================== */
 @Composable
 fun MerchantDashboardScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
+    val summary=merchantData(store,if(store.demo)"demo/refunds" else "dashboard")
+    val rows=summary.data.rows("days")
+    val today=rows.lastOrNull()
+    val pending=if(store.demo) store.merchantRefunds.size.toLong() else summary.data.num("pending")
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar(
             title = "工作台",
@@ -123,10 +107,10 @@ fun MerchantDashboardScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                 HorizontalDivider(thickness = 0.8.dp, color = AppColors.BorderHairline, modifier = Modifier.padding(vertical = 11.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     listOf(
-                    Triple("—","今日实收",AppColors.InkPrimary),
-                    Triple("—","有效单",AppColors.InkPrimary),
-                    Triple(store.staffList.count { it.online }.toString(),"在岗",AppColors.EmeraldText),
-                        Triple("${store.merchantRefunds.size}", "待审", AppColors.Crimson)
+                    Triple(today?.num("netCents")?.toYuan()?:"—","今日实收",AppColors.InkPrimary),
+                    Triple(today?.str("paid")?:"—","有效单",AppColors.InkPrimary),
+                    Triple(summary.data.str("onDuty").ifBlank { "—" },"在岗",AppColors.EmeraldText),
+                        Triple("${pending}", "待审", AppColors.Crimson)
                     ).forEach { (v, l, col) ->
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
                             Text(v, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = col)
@@ -165,17 +149,18 @@ fun MerchantDashboardScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                 }
             }
             SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
-                SettingRowItem("${store.merchantRefunds.size} 笔${if(store.demo) "模拟退回" else "原路退款"}待审", showChevron = false, trailingContent = { SoftTag("处理 ›", bg = AppColors.TintRed, fg = AppColors.Crimson) }, onClick = { store.m2Tab = "原路退款"; onNavigate(AppRoutes.M2) })
+                SettingRowItem("${pending} 笔${if(store.demo) "模拟退回" else "原路退款"}待审", showChevron = false, trailingContent = { SoftTag("处理 ›", bg = AppColors.TintRed, fg = AppColors.Crimson) }, onClick = { store.m2Tab = "原路退款"; onNavigate(AppRoutes.M2) })
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("${store.csQueue.size} 位老板待接待", showChevron = false, trailingContent = { SoftTag("接待 ›", bg = AppColors.TintBlue, fg = AppColors.VoiceBlue) }, onClick = { store.m3Tab = "接待队列"; onNavigate(AppRoutes.M3) })
+                SettingRowItem("${summary.data.num("chats")} 位老板待接待", showChevron = false, trailingContent = { SoftTag("接待 ›", bg = AppColors.TintBlue, fg = AppColors.VoiceBlue) }, onClick = { store.m3Tab = "接待队列"; onNavigate(AppRoutes.M3) })
             }
             SurfaceCard {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("近 7 日成交趋势", fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    Text(if(store.demo)"模拟订单不计入成交统计" else "近 7 日成交趋势", fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
 
                 }
                 Spacer(Modifier.height(14.dp))
-                val dailySales=emptyList<Pair<String,Float>>()
+                val peak=(rows.maxOfOrNull { it.num("netCents") } ?: 0L).coerceAtLeast(1L)
+                val dailySales=rows.map { it.str("dayLabel") to (it.num("netCents").toFloat()/peak) }
                 Row(
                     modifier = Modifier.fillMaxWidth().height(92.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -209,504 +194,128 @@ fun MerchantDashboardScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
     }
 }
 
-/* ==================== M1-2 邀请码与海报 ==================== */
 @Composable
-fun MerchantInviteScreen(store: AppLiveStore, onBack: () -> Unit) {
-    var code by remember { mutableStateOf(store.clubProfile.inviteCode) }
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar("邀请码与海报", onBack = onBack, grayBg = true)
-        Column(modifier = Modifier.padding(14.dp)) {
+fun MerchantInviteScreen(store:AppLiveStore,onBack:()->Unit) {
+    val state=merchantData(store,"invite-codes")
+    var selected by remember { mutableStateOf<JsonObject?>(null) }
+    MerchantPage(state,"邀请码与招募码",onBack) {
+        item { key(selected) {
             SurfaceCard {
-                Text("俱乐部专属邀请码", fontSize = 11.5.sp, color = AppColors.InkMuted)
-                UnderlineTextField(code, { code = it }, "邀请码", trailing = {
-                    PrimaryButton("保存", compact = true, onClick = {
-                    store.unavailable()
-                    })
-                })
-                Spacer(Modifier.height(10.dp))
-                Box(modifier = Modifier.fillMaxWidth().clip(IosRoundedShape(10.dp)).background(AppColors.BgCanvas).padding(10.dp)) {
-                    Text(store.clubProfile.inviteCode, fontSize = 12.sp, color = AppColors.InkSecondary)
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlineButton("复制链接", compact = true, modifier = Modifier.weight(1f), onClick = { store.unavailable() })
-                    PrimaryButton("生成海报", compact = true, modifier = Modifier.weight(1f), onClick = { store.unavailable() })
-                }
-            }
-        }
-    }
-}
-
-/* ==================== M1-3 门店装修 ==================== */
-@Composable
-fun MerchantDecorScreen(store: AppLiveStore, onBack: () -> Unit) {
-    var name by remember { mutableStateOf(store.clubProfile.name) }
-    var hours by remember { mutableStateOf(store.clubProfile.hours) }
-    var notice by remember { mutableStateOf(store.clubProfile.notice) }
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar("门店装修", onBack = onBack, grayBg = true)
-        Column(modifier = Modifier.padding(14.dp)) {
-            SurfaceCard {
-                Text("俱乐部名称", fontSize = 11.5.sp, color = AppColors.InkMuted)
-                UnderlineTextField(name, { name = it }, "俱乐部名称")
-                Spacer(Modifier.height(10.dp))
-                Text("营业时段", fontSize = 11.5.sp, color = AppColors.InkMuted)
-                UnderlineTextField(hours, { hours = it }, "营业时段")
-                Spacer(Modifier.height(10.dp))
-                SoftTextArea(notice, { notice = it }, "门店公告")
-                Spacer(Modifier.height(14.dp))
-                PrimaryButton("保存并同步前台", onClick = {
-                    store.unavailable()
-                    onBack()
+                val edit=selected
+                val code=FormField("邀请码 · 2 至 16 个汉字、字母或数字",edit?.str("code").orEmpty())
+                val channel=FormField("渠道名称",edit?.str("channel")?:"默认渠道")
+                val max=FormField("人数上限 · 0 不限",edit?.str("maxUses")?:"0")
+                val days=FormField("有效天数 · 0 永久，自保存时重新计算","0")
+                var recruit by remember { mutableStateOf(edit?.str("target")=="BOOSTER") }
+                Toggle("达人招募码",recruit){recruit=it}
+                if(edit!=null) OutlineButton("取消编辑",{selected=null},compact=true)
+                PrimaryButton(if(edit==null)"新建" else "保存并启用",{
+                    val limit=max.toIntOrNull()
+                    val validity=days.toIntOrNull()
+                    if(limit==null || validity==null) store.showToast("请输入有效的上限和天数")
+                    else state.send("invite-codes"+(edit?.let{"/"+it.str("codeId")}?:""),body(
+                        "code" to code,"channel" to channel,"target" to if(recruit)"BOOSTER" else "CUSTOMER",
+                        "maxUses" to limit,"validDays" to validity,"active" to true),if(edit==null)"POST" else "PUT") {selected=null}
                 })
             }
-        }
-    }
-}
-
-/* ==================== M1-5 阶梯语音策略 ==================== */
-@Composable
-fun MerchantVoicePolicyScreen(store: AppLiveStore, onBack: () -> Unit) {
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar("阶梯语音策略", onBack = onBack, grayBg = true)
-        Column(modifier = Modifier.padding(14.dp)) {
+        } }
+        items(state.data.rows(),key={it.str("codeId")}) { row ->
             SurfaceCard {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
-                    if (store.m15Mode == "tiered") PrimaryButton("阶梯优先", compact = true, modifier = Modifier.weight(1f), onClick = {})
-                    else OutlineButton("阶梯优先", compact = true, modifier = Modifier.weight(1f), onClick = { store.m15Mode = "tiered" })
-                    if (store.m15Mode == "all") PrimaryButton("全员秒推", compact = true, modifier = Modifier.weight(1f), onClick = {})
-                    else OutlineButton("全员秒推", compact = true, modifier = Modifier.weight(1f), onClick = { store.m15Mode = "all" })
-                }
-                SettingRowItem("T+0s 锁客客服优先", showChevron = false, trailingContent = { PrecisionSwitch(store.m15T0, { store.m15T0 = it }) })
-                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("T+30s 在岗全员广播", showChevron = false, trailingContent = { PrecisionSwitch(store.m15T30, { store.m15T30 = it }) })
-                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("T+60s 店长兜底提醒", showChevron = false, trailingContent = { PrecisionSwitch(store.m15T60, { store.m15T60 = it }) })
-                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("高价单阈值 (¥)", showChevron = false, trailingContent = {
-                    SoftTextField(store.m15HighThreshold, { store.m15HighThreshold = it }, "300", modifier = Modifier.width(86.dp))
-                })
-                Spacer(Modifier.height(12.dp))
-                PrimaryButton("保存并试听", onClick = { store.unavailable() })
-            }
-        }
-    }
-}
-
-/* ==================== M2 订单与原路退款 ==================== */
-@Composable
-fun MerchantOrdersScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
-    var refreshing by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar(if(store.demo) "模拟退款审核" else "订单与售后", largeTitle = true, bordered = true, trailing = {
-            if (!store.demo) PrimaryButton("+ 代客建单", compact = true, onClick = { onNavigate(AppRoutes.M2_NEW) })
-        })
-        if (!store.demo) Box(modifier = Modifier.background(AppColors.BgSurface)) {
-            SlidingUnderlineTabs(listOf("原路退款", "全部订单"), store.m2Tab, { store.m2Tab = it }, showBottomDivider = true)
-        }
-        OnDemandRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = { scope.launch { refreshing = true; store.refresh(); delay(680); refreshing = false } },
-            modifier = Modifier.weight(1f)
-        ) {
-            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (store.demo || store.m2Tab == "原路退款") {
-                items(store.merchantRefunds, key = { it.id }) { r ->
-                    SurfaceCard {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            SoftTag(if(r.firstReview) "待初审" else "待异人终审", bg = AppColors.TintRed, fg = AppColors.Crimson)
-                            Text("¥${r.amount.toYuan()}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AppColors.Crimson)
-                        }
-                        Text(r.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
-                        Text("订单 ${r.orderId} · ${r.reason}", fontSize = 11.5.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 3.dp, bottom = 10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlineButton("驳回", compact = true, modifier = Modifier.weight(1f), onClick = {
-                                store.showConfirm("确认驳回退款申请？", "驳回后订单将继续保持履约状态，并通知老板审核结果。", "确认驳回", danger = true, onConfirm = {
-                                        store.review(r,false)
-                                })
-                            })
-                            PrimaryButton(if(store.demo) "同意模拟退回" else "同意原路退", compact = true, modifier = Modifier.weight(1.2f), onClick = {
-                                store.showConfirm(if(store.demo) "同意模拟退回 ¥${r.amount.toYuan()}？" else "确认同意原路退款？", if(store.demo)store.simulation else "终审通过后将通过微信服务商通道原路退回 ¥${r.amount.toYuan()} 至老板账户。", "确认", onConfirm = {
-                                        store.review(r,true)
-                                })
-                            })
-                        }
-                    }
-                }
-            } else {
-                items(store.orders, key = { it.id }) { o ->
-                    SurfaceCard {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            SoftTag(o.status, bg = AppColors.TintBlue, fg = AppColors.VoiceBlue)
-                            Text("¥${o.amount.toYuan()}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AppColors.Crimson)
-                        }
-                        Text(o.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
-                        Text("达人 ${o.talent} · 客服 ${o.csOwner}", fontSize = 11.5.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 3.dp, bottom = 10.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            OutlineButton("换人", compact = true, onClick = {
-
-                                store.unavailable()
-                            })
-                            Spacer(Modifier.width(8.dp))
-                            OutlineButton("改归属", compact = true, onClick = {
-
-                                store.unavailable()
-                            })
-                        }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/* ==================== M2-NEW 人工代客建单（独立页） ==================== */
-@Composable
-fun MerchantCreateProxyOrderScreen(store: AppLiveStore, onBack: () -> Unit) {
-    var bossId by remember { mutableStateOf("") }
-    var title by remember { mutableStateOf("") }
-    var price by remember { mutableStateOf("") }
-    var talent by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("官方服 · 20:00 准时发车") }
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar("人工代客建单", onBack = onBack, grayBg = true)
-        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SurfaceCard {
-                Text("老板短 ID", fontSize = 11.5.sp, color = AppColors.InkMuted)
-                UnderlineTextField(bossId, { bossId = it }, "输入老板短 ID")
-                Spacer(Modifier.height(10.dp))
-                Text("服务内容与规格", fontSize = 11.5.sp, color = AppColors.InkMuted)
-                UnderlineTextField(title, { title = it }, "填写服务名称与要求")
-                Spacer(Modifier.height(10.dp))
-                Text("订单金额 (¥)", fontSize = 11.5.sp, color = AppColors.InkMuted)
-                UnderlineTextField(price, { price = it }, "输入实付金额")
-                Spacer(Modifier.height(10.dp))
-                Text("指派达人", fontSize = 11.5.sp, color = AppColors.InkMuted, modifier = Modifier.padding(bottom = 8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    store.talents.forEach { t ->
-                        SoftTag(t.name, bg = if (talent == t.name) AppColors.Obsidian else AppColors.BgInput, fg = if (talent == t.name) Color.White else AppColors.InkSecondary, modifier = Modifier.clickable { talent = t.name })
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                SoftTextArea(note, { note = it }, "补充区服、上号时间或特殊要求...")
-            }
-            PrimaryButton("生成代客支付单并推送老板", onClick = {
-                store.unavailable()
-            })
-        }
-    }
-}
-
-/* ==================== M3 客服与锁客 ==================== */
-@Composable
-fun MerchantCsScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
-    var bossInput by remember { mutableStateOf("") }
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar("客服与锁客", largeTitle = true, bordered = true)
-        Box(modifier = Modifier.background(AppColors.BgCanvas)) {
-            SlidingUnderlineTabs(listOf("接待队列", "5h 锁客", "业绩榜"), store.m3Tab, { store.m3Tab = it }, showBottomDivider = true)
-        }
-        LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            when (store.m3Tab) {
-                "接待队列" -> items(store.csQueue, key = { it.bossId }) { q ->
-                    SurfaceCard {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            SoftTag(q.type, bg = if (q.type == "售后") AppColors.TintRed else AppColors.TintBlue, fg = if (q.type == "售后") AppColors.Crimson else AppColors.VoiceBlue)
-                            Text(q.wait, fontSize = 11.sp, color = AppColors.InkMuted)
-                        }
-                        Text("${q.bossName} #${q.bossId}", fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
-                        Text(q.intent, fontSize = 12.sp, color = AppColors.InkSecondary, modifier = Modifier.padding(top = 3.dp, bottom = 10.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            OutlineButton("5h 锁客", compact = true, onClick = { store.lockBossId(q.bossId, q.bossName) })
-                            Spacer(Modifier.width(8.dp))
-                            PrimaryButton("接入", compact = true, onClick = { store.activeCsBossId = q.bossId; onNavigate(AppRoutes.M3_2) })
-                        }
-                    }
-                }
-                "5h 锁客" -> item {
-                    SurfaceCard {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            SoftTextField(bossInput, { bossInput = it }, "输入老板短 ID", modifier = Modifier.weight(1f))
-                            PrimaryButton("锁客", compact = true, onClick = { store.lockBossId(bossInput.trim().ifBlank { "" }, "新老板"); bossInput = "" })
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        store.lockedBosses.forEachIndexed { idx, b ->
-                            if (idx > 0) HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                            SettingRowItem("${b.name} #${b.id}", subtitle = "归属 ${b.cs}", showChevron = false, trailingContent = { SoftTag(b.remain, bg = AppColors.TintGreen, fg = AppColors.EmeraldText) })
-                        }
-                    }
-                }
-                else -> item {
-                    val mult = when (store.m3PerfPeriod) { "日榜" -> 0.14; "周榜" -> 0.45; else -> 1.0 }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 10.dp)) {
-                        listOf("日榜", "周榜", "月榜").forEach { p ->
-                            SoftTag(p, bg = if (store.m3PerfPeriod == p) AppColors.Obsidian else Color.White, fg = if (store.m3PerfPeriod == p) Color.White else AppColors.InkSecondary, modifier = Modifier.clickable { store.m3PerfPeriod = p })
-                        }
-                    }
-                    SurfaceCard {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("客服业绩榜（内部独占）", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                            SoftTag("导出", bg = AppColors.Obsidian, fg = Color.White, modifier = Modifier.clickable { store.unavailable() })
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        store.csRanking.forEachIndexed { i,(n,av,gmv)->
-                            if (i > 0) HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                            SettingRowItem("${i + 1}. $n", leading = { AppImage(av, n, modifier = Modifier.size(32.dp).clip(CircleShape)) }, trailingText = "¥$gmv", trailingColor = AppColors.Crimson, showChevron = false)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/* ==================== M3-2 客服接待台 ==================== */
-@Composable
-fun MerchantCsChatScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
-    val boss = store.csQueue.find { it.bossId == store.activeCsBossId } ?: return
-    val locked = store.lockedBosses.any { it.id == boss.bossId }
-    var input by remember { mutableStateOf("") }
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar(boss.bossName, onBack = onBack, bordered = true, trailing = {
-            if (locked) SoftTag("已锁客 5h", bg = AppColors.TintGreen, fg = AppColors.EmeraldText)
-            else PrimaryButton("一键锁客", compact = true, onClick = { store.lockBossId(boss.bossId, boss.bossName) })
-        })
-        Row(
-            modifier = Modifier.fillMaxWidth().background(AppColors.BgCanvas).padding(horizontal = 14.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("ID ${boss.bossId} · 历史消费 ${boss.history}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            OutlineButton("代客建单", compact = true, onClick = { onNavigate(AppRoutes.M2_NEW) })
-        }
-        LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(store.m32Messages) { m ->
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = if (m.fromMe) Arrangement.End else Arrangement.Start) {
-                    Box(modifier = Modifier.clip(IosRoundedShape(14.dp)).background(if (m.fromMe) AppColors.Obsidian else Color.White).padding(horizontal = 12.dp, vertical = 9.dp)) {
-                        Text(m.text, fontSize = 13.sp, color = if (m.fromMe) Color.White else AppColors.InkPrimary)
-                    }
-                }
-            }
-        }
-        Row(modifier = Modifier.fillMaxWidth().background(AppColors.BgCanvas).navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            SoftTextField(input, { input = it }, "回复老板...", modifier = Modifier.weight(1f))
-            PrimaryButton("发送", compact = true, onClick = {
-                if (input.isNotBlank()) { store.m32Messages.add(ChatMessage(true, input.trim())); input = "" }
-            })
-        }
-    }
-}
-
-/* ==================== M4 商品与达人管理 ==================== */
-@Composable
-fun MerchantCatalogScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar("商品与达人", largeTitle = true, bordered = true, trailing = {
-            PrimaryButton("+ 上架", compact = true, onClick = { onNavigate(AppRoutes.M4_NEW) })
-        })
-        Box(modifier = Modifier.background(AppColors.BgCanvas)) {
-            SlidingUnderlineTabs(listOf("商品", "达人", "审核"), store.m4Tab, { store.m4Tab = it }, showBottomDivider = true)
-        }
-        LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            when (store.m4Tab) {
-                "商品" -> {
-                    item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlineButton("全上架", compact = true, onClick = {
-                                store.showConfirm("确认全部上架？", "将把店内所有服务商品同步上架至前台。", "确认执行", onConfirm = {
-                        store.unavailable()
-                                })
-                            })
-                            OutlineButton("批量下架", compact = true, onClick = {
-                                store.showConfirm("确认批量下架商品？", "下架后前台玩家将无法看到除首项外的商品。", "确认下架", danger = true, onConfirm = {
-                        store.unavailable()
-                                })
-                            })
-                            OutlineButton("立减 ¥2", compact = true, onClick = {
-                                store.showConfirm("确认全店服务立减 ¥2？", "所有在售商品起步价将统一立减 ¥2（最低 ¥8）。", "确认调价", onConfirm = {
-                        store.unavailable()
-                                })
-                            })
-                        }
-                    }
-                    item {
-                        SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
-                            store.services.forEachIndexed { idx, s ->
-                                if (idx > 0) HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                                SettingRowItem(s.title, subtitle = "¥${s.price.toYuan()}", showChevron = false, trailingContent = {
-                                    PrecisionSwitch(s.onSale, { store.unavailable() })
-                                })
-                            }
-                        }
-                    }
-                }
-                "达人" -> item {
-                    SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
-                        store.talents.forEachIndexed { idx, t ->
-                            if (idx > 0) HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                            SettingRowItem(t.name, subtitle = t.status, leading = { AppImage(t.avatar, t.name, imageUrl = t.avatarUrl.ifBlank { null }, modifier = Modifier.size(32.dp).clip(CircleShape)) }, showChevron = false)
-                        }
-                    }
-                }
-                else -> items(store.pendingTalents, key = { it.id }) { pt ->
-                    SurfaceCard {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(pt.name, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-                            SoftTag("18+ 活体通过", bg = AppColors.TintGreen, fg = AppColors.EmeraldText)
-                        }
-                        Text("${pt.game} · ${pt.tier}", fontSize = 11.5.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlineButton("驳回", compact = true, modifier = Modifier.weight(1f), onClick = {
-                                store.showConfirm("确认驳回该达人申请？", "驳回后将通知申请人重新核对认证材料。", "确认驳回", danger = true, onConfirm = {
-                                    store.pendingTalents.remove(pt); store.showToast("已驳回入驻申请")
-                                })
-                            })
-                            PrimaryButton("通过上架", compact = true, modifier = Modifier.weight(1.2f), onClick = {
-                                store.showConfirm("确认通过达人入驻？", "通过后「${pt.name}」将正式签约并进入接单大厅。", "确认通过", onConfirm = {
-                                    store.unavailable()
-                                })
-                            })
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/* ==================== M4-NEW 发布新服务商品（独立页） ==================== */
-@Composable
-fun MerchantPublishSkuScreen(store: AppLiveStore, onBack: () -> Unit) {
-    val games = listOf("王者荣耀", "三角洲行动", "和平精英", "英雄联盟", "无畏契约")
-    var game by remember { mutableStateOf("三角洲行动") }
-    var title by remember { mutableStateOf("") }
-    var desc by remember { mutableStateOf("双护清图 · 百万物资保底撤离") }
-    var price by remember { mutableStateOf("") }
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar("发布新服务商品", onBack = onBack, grayBg = true)
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SurfaceCard {
-                Text("所属游戏类目", fontSize = 11.5.sp, color = AppColors.InkMuted, modifier = Modifier.padding(bottom = 8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    games.take(4).forEach { g ->
-                        SoftTag(g, bg = if (game == g) AppColors.Obsidian else AppColors.BgInput, fg = if (game == g) Color.White else AppColors.InkSecondary, modifier = Modifier.clickable { game = g })
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Text("商品标题", fontSize = 11.5.sp, color = AppColors.InkMuted)
-                UnderlineTextField(title, { title = it }, "输入服务名称")
-                Spacer(Modifier.height(10.dp))
-                Text("核心卖点", fontSize = 11.5.sp, color = AppColors.InkMuted)
-                UnderlineTextField(desc, { desc = it }, "简短描述服务保障")
-                Spacer(Modifier.height(10.dp))
-                Text("起步定价 (¥)", fontSize = 11.5.sp, color = AppColors.InkMuted)
-                UnderlineTextField(price, { price = it }, "输入价格")
-            }
-            PrimaryButton("立即发布并同步至前台", onClick = {
-                val pVal = runCatching { price.toBigDecimal().movePointRight(2).longValueExact() }.getOrDefault(0L)
-                store.showConfirm("确认发布新服务商品？", "发布「$title」（¥${pVal.toYuan()}起）后将立即同步至俱乐部前台。", "确认发布", onConfirm = {
-                store.unavailable()
-                    onBack()
-                })
-            })
-        }
-    }
-}
-
-/* ==================== M5 商家财务与设置 ==================== */
-@Composable
-fun MerchantFinanceScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
-    var showBizLedger by remember { mutableStateOf(false) }
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar("财务与设置", largeTitle = true, grayBg = true, trailing = {
-            RoleSwitchCapsule(currentRole = store.accountRole, onClick = { store.showRoleSwitcherSheet = true })
-        })
-        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
-                SettingRowItem("商业折扣抵扣金", trailingText = "—", trailingColor = AppColors.InkPrimary, onClick = { showBizLedger = true })
-                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("达人提现待审", trailingText = if (store.demo) "模拟单不结算" else "—", showChevron = false)
-                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("月度开票申请", onClick = { store.unavailable() })
-            }
-            SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
-                store.staffList.forEachIndexed { idx, sf ->
-                    if (idx > 0) HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                    SettingRowItem("${sf.name} · ${sf.roles}", showChevron = false, trailingContent = {
-                        PrecisionSwitch(sf.online, { store.staffList[idx] = sf.copy(online = it) })
+                Heading(row.str("code")+" · "+if(row.str("target")=="BOOSTER")"达人招募" else "顾客邀请")
+                Caption(row.str("channel")+" · 已加入 "+row.str("joined")+" 人"+if(row.flag("usable"))"" else " · 已失效")
+                if(row.flag("usable")) ShareCode(if(row.str("target")=="BOOSTER")row.str("code") else "/s/"+row.str("code"))
+                Options(if(row.flag("active"))listOf("编辑","停用") else listOf("编辑")) {
+                    if(it=="编辑")selected=row else store.showConfirm("停用邀请码？","已加入的成员不会退出。",onConfirm={
+                        state.send("invite-codes/"+row.str("codeId"),method="DELETE")
                     })
                 }
             }
-            SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
-                SettingRowItem("分账异常告警穿透", showChevron = false, trailingContent = { PrecisionSwitch(store.alertPenetrate, { store.alertPenetrate = it }) })
-                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("闭店清退预检", titleColor = AppColors.Crimson, onClick = {
-                    store.showConfirm("闭店清退预检", "待审原路退 ${store.merchantRefunds.size} 笔，需全部结清后方可申请闭店。", "知道了", null)
-                })
-            }
         }
     }
-    if (showBizLedger) {
-        AppBottomSheet("商业折扣抵扣金流水", onDismiss = { showBizLedger = false }) {
-            Text("商业折扣抵扣金（仅用于自动抵扣微信服务商分账手续费）", fontSize = 12.5.sp, color = AppColors.InkMuted, modifier = Modifier.padding(bottom = 10.dp))
-            emptyList<Triple<String,String,String>>().forEachIndexed { idx,(title,time,delta)->
-                if (idx > 0) HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem(
-                    title = title,
-                    subtitle = time,
-                    trailingText = delta,
-                    trailingColor = if (delta.startsWith("+")) AppColors.EmeraldText else AppColors.InkPrimary,
-                    showChevron = false
-                )
+}
+
+@Composable
+fun MerchantDecorScreen(store:AppLiveStore,onBack:()->Unit) {
+    var tab by remember { mutableStateOf("门店") }
+    val state=merchantData(store,if(tab=="门店")"storefront" else "catalog")
+    val d=state.data
+    MerchantPage(state,"门店装修",onBack,tabs={
+        SlidingUnderlineTabs(listOf("门店","轮播","公告"),tab,{tab=it})
+    }) {
+        if(tab=="门店") item {
+            SurfaceCard {
+                val name=FormField("俱乐部名称",d.str("name"))
+                val hours=FormField("营业时段",d.str("hours"))
+                val notice=FormField("门店公告",d.str("notice"))
+                val license=MerchantImageField(state,"执照留档 · 暂不公开",d.num("licenseId"),privateFile=true)
+                val price=MerchantImageField(state,"一页价目表",d.num("priceListId"))
+                PrimaryButton("同步到门店",{
+                    state.send("storefront",body("name" to name,"hours" to hours,"notice" to notice,
+                        "licenseId" to license,"priceListId" to price),"PUT") {store.refresh()}
+                })
+            }
+        } else {
+            val banner=tab=="轮播"
+            val key=if(banner)"bannerId" else "announcementId"
+            val path=if(banner)"banners" else "announcements"
+            items(listOf(body())+d.rows(path),key={it.str(key).ifBlank{"new"}}) { row ->
+                SurfaceCard {
+                    var edit by remember { mutableStateOf(false) }
+                    SettingRowItem(row.str("title").ifBlank { "+ 新建"+tab },onClick={edit=!edit})
+                    if(edit) {
+                        val title=FormField("标题",row.str("title"))
+                        var enabled by remember { mutableStateOf(row.isEmpty() || row.flag(if(banner)"active" else "published")) }
+                        val payload=if(banner) {
+                            val media=MerchantImageField(state,"轮播图",row.num("mediaId"))
+                            val product=FormField("跳转商品 ID",row.str("productId"))
+                            val sort=FormField("排序",row.str("sortOrder").ifBlank{"0"})
+                            body("title" to title,key to row.str(key).toLongOrNull(),"productId" to product.toLongOrNull(),
+                                "mediaId" to media,"active" to enabled,"sortOrder" to sort.toIntOrNull())
+                        } else {
+                            val summary=FormField("摘要",row.str("summary"))
+                            var content by remember { mutableStateOf(row.str("body")) }
+                            var pinned by remember { mutableStateOf(row.flag("pinned")) }
+                            SoftTextArea(content,{content=it},"公告正文")
+                            Toggle("置顶",pinned){pinned=it}
+                            body("title" to title,key to row.str(key).toLongOrNull(),"summary" to summary,
+                                "body" to content,"pinned" to pinned,"published" to enabled)
+                        }
+                        Toggle("发布",enabled){enabled=it}
+                        PrimaryButton("保存",{state.send(path,payload,"PUT"){edit=false;store.refresh()}})
+                    }
+                }
             }
         }
     }
 }
 
-/* ==================== PR1 推广员看板 ==================== */
 @Composable
-fun PromoterDashboardScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar("推广员", onBack = onBack, grayBg = true, trailing = {
-            RoleSwitchCapsule(currentRole = store.accountRole, onClick = { store.showRoleSwitcherSheet = true })
-        })
-        Box(modifier = Modifier.background(AppColors.BgCanvas)) {
-            SlidingUnderlineTabs(listOf("总览", "俱乐部", "月结发票"), store.prTab, { store.prTab = it }, showBottomDivider = true)
-        }
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            when (store.prTab) {
-                "总览" -> {
-                    Box(modifier = Modifier.fillMaxWidth().clip(IosRoundedShape(16.dp)).background(Brush.horizontalGradient(listOf(Color(0xFF272B35), Color(0xFF13151A)))).padding(16.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column {
-                                Text("战略合作伙伴 · 终身抽佣", fontSize = 12.sp, color = AppColors.GoldSoft)
-                                Text("—", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(top = 4.dp))
-                            }
-                            Client3DIcon(Client3DIconType.CROWN, 38.dp)
-                        }
-                    }
-                    SurfaceCard {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("—", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            PrimaryButton("复制招商码", compact = true, onClick = { store.unavailable() })
-                        }
-                    }
-                }
-                "俱乐部" -> SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
-                        Text("暂无分润记录")
-                }
-                else -> SurfaceCard {
-                        Text("暂无月结记录")
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlineButton("上传发票", compact = true, modifier = Modifier.weight(1f), onClick = { store.unavailable() })
-                        PrimaryButton("打款凭证", compact = true, modifier = Modifier.weight(1f), onClick = {
-                            store.unavailable()
-                        })
-                    }
-                }
+fun MerchantVoicePolicyScreen(store:AppLiveStore,onBack:()->Unit) {
+    val state=merchantData(store,"dispatch-push-policy")
+    MerchantPage(state,"阶梯语音策略",onBack) {
+        item {
+            val d=state.data
+            SurfaceCard {
+                var tiered by remember { mutableStateOf(d.str("mode")=="TIERED_PRIORITY") }
+                var urgent by remember { mutableStateOf(d.flag("urgent")) }
+                var high by remember { mutableStateOf(d.flag("highValue")) }
+                Options(listOf("阶梯优先","全员秒推"),if(tiered)"阶梯优先" else "全员秒推"){tiered=it=="阶梯优先"}
+                val levels=FormField("依次开放的等级 ID · 逗号分隔",d.str("tiers").values().joinToString(","))
+                val seconds=FormField("逐级等待秒数 · 5 至 3600",d.str("escalateSeconds"))
+                Toggle("加急单强提醒",urgent){urgent=it}
+                Toggle("高价单强提醒",high){high=it}
+                val amount=FormField("高价阈值（元）",d.num("highValueCents").toYuan())
+                var voice by remember { mutableStateOf(d.str("voiceTemplate")) }
+                SoftTextArea(voice,{voice=it},"播报模板")
+                Caption("变量：{clubName}、{gameName}、{amountYuan}。下班或免打扰期间不播报。")
+                PrimaryButton("保存策略",{
+                    val tiers=levels.values().mapNotNull { it.toLongOrNull() }
+                    if(tiers.size!=levels.values().size || amount.cents()==null || seconds.toIntOrNull()==null)
+                        store.showToast("请检查时间、金额与等级 ID")
+                    else state.send("dispatch-push-policy",body("mode" to if(tiered)"TIERED_PRIORITY" else "ALL_INSTANT",
+                        "escalateSeconds" to seconds.toInt(),"tiers" to tiers.ids(),"urgent" to urgent,
+                        "highValue" to high,"highValueCents" to amount.cents(),"voiceTemplate" to voice),"PUT")
+                })
             }
         }
     }

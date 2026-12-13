@@ -59,6 +59,10 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
         String header=req.getHeader("Authorization");
         long uid=header==null?0:tokens.verify(header);
         if(uid==0) require(a.value()==PUBLIC || a.value()==STORE,40100);
+        if(method.getBeanType()==StoreController.class && method.getMethod().getName().equals("search")) {
+            // Searches must not consume the sign-in or SMS budget, even for a guest.
+            limit(uid==0?"search-ip:"+req.getRemoteAddr():"search-user:"+uid);
+        }
         checkAvailability(uid,req);
         session.init(uid,client,method.getBeanType().getSimpleName()+"."+method.getMethod().getName());
         if(a.write()) session.writeKey(req.getHeader("Idempotency-Key"));
@@ -85,6 +89,10 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
         if(route.matches("/api/v1/(demo/)?orders/[^/]+/complaints") ||
             (route.equals("/api/v1/media") && Arrays.equals(req.getParameterValues("scope"),new String[]{"EVIDENCE"}))) return;
         require(!maintenance(),50300);
+    }
+    void recheckSearch() {
+        if(session.viewer()!=0) require(tokens.verify(request.getHeader("Authorization"))==session.viewer(),40100);
+        require(canVisit(session.viewer(),session.club()),40301);
     }
     void recheckWrite(long uid) {
         // 与撤销令牌、提交注销的账号行锁相同；旧会话即使已通过网关也不能排队穿透。

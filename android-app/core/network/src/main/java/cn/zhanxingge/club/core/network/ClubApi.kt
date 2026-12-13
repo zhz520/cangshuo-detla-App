@@ -99,6 +99,14 @@ class ClubApi(
     val mode: Mode = Mode.PLAYER_MODE
 ) {
     val signedIn get() = token.isNotEmpty()
+    internal val canSearch get() = !supportClosed && club > 0 && mode == Mode.PLAYER_MODE
+    internal fun localSearchScope(namespace: String): String {
+        if (!signedIn && namespace.isEmpty()) return ""
+        if (!signedIn || !namespace.matches(Regex("[a-f0-9]{64}"))) throw Rejected(40301)
+        val bytes = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("$origin|$club|$namespace".encodeToByteArray())
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
     val root get() = mode.prefix
     fun at(id: Long, workspace: Mode = Mode.PLAYER_MODE) = ClubApi(origin, version, token, id, workspace)
     companion object {

@@ -201,7 +201,7 @@ class MemberController {
 
     @GetMapping("/favorites")
     Api<?> favorites() {
-        if(s.club()==1 && db.find("SELECT 1 FROM demo_talent WHERE club_id=? LIMIT 1",s.club())!=null)
+        if(StoreController.displayRoster(db,s.club()))
             return ok(db.list("""
                 SELECT p.player_id playerId,p.name,p.game,m.media_url avatarUrl
                 FROM demo_favorite f JOIN demo_talent p USING(club_id,player_id)
@@ -212,19 +212,18 @@ class MemberController {
             SELECT p.player_profile_id playerId,p.stage_nickname name,p.game,
              CONCAT('/api/v1/club/media/',p.club_id,'/',p.avatar_media_id) avatarUrl
             FROM player_favorite f JOIN club_player_profile p USING(club_id,player_profile_id)
-            JOIN usr_account u ON u.user_id=p.user_id
-            WHERE f.club_id=? AND f.user_id=? AND p.audit_status='APPROVED' AND u.account_status='ACTIVE'
-             AND u.age_status='ADULT_VERIFIED' ORDER BY f.created_at DESC
-            """,s.club(),s.user()));
+            """+StoreMapper.PUBLIC_PROFILE_JOINS+" WHERE f.club_id=? AND f.user_id=? AND "+
+            StoreMapper.PUBLIC_PROFILE+" ORDER BY f.created_at DESC",s.club(),s.user()));
     }
     @PutMapping("/favorites/{id}") @Access(value=MEMBER,write=true)
     Api<?> favorite(@PathVariable long id) {
         return writes.run(id,()->{
-            if(demoCard(id)) {
+            if(StoreController.displayRoster(db,s.club())) {
+                db.one("SELECT 1 FROM demo_talent WHERE club_id=? AND player_id=? FOR SHARE",s.club(),id);
                 db.update("INSERT INTO demo_favorite VALUES(?,?,?) ON DUPLICATE KEY UPDATE player_id=player_id",s.club(),s.user(),id);
                 return Map.of("playerId",id);
             }
-            db.one("SELECT 1 FROM club_player_profile WHERE club_id=? AND player_profile_id=? AND audit_status='APPROVED'",s.club(),id);
+            db.one(StoreMapper.VISIBLE_BY_ID,s.club(),id);
             db.update("""
                 INSERT INTO player_favorite(club_id,user_id,player_profile_id) VALUES(?,?,?)
                 ON DUPLICATE KEY UPDATE created_at=UTC_TIMESTAMP(3)
@@ -232,12 +231,11 @@ class MemberController {
             return Map.of("playerId",id);
         });
     }
-    private boolean demoCard(long id) {
-        return s.club()==1 && db.find("SELECT 1 FROM demo_talent WHERE club_id=? AND player_id=?",s.club(),id)!=null;
-    }
     @DeleteMapping("/favorites/{id}") @Access(value=MEMBER,write=true)
     Api<?> unfavorite(@PathVariable long id){
-        return writes.run(id,()->db.update(demoCard(id)?"DELETE FROM demo_favorite WHERE club_id=? AND user_id=? AND player_id=?":"DELETE FROM player_favorite WHERE club_id=? AND user_id=? AND player_profile_id=?",
+        return writes.run(id,()->db.update(StoreController.displayRoster(db,s.club())?
+            "DELETE FROM demo_favorite WHERE club_id=? AND user_id=? AND player_id=?":
+            "DELETE FROM player_favorite WHERE club_id=? AND user_id=? AND player_profile_id=?",
             s.club(),s.user(),id));
     }
 }

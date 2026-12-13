@@ -805,7 +805,10 @@ fun OfficialExperienceScreen(store: AppLiveStore, onNavigate: (String) -> Unit) 
                         ).forEach { (ico, lbl, route) ->
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.weight(1f).clickable { onNavigate(route) }
+                                modifier = Modifier.weight(1f).clickable {
+                                    if (route == AppRoutes.P22) store.chatTarget = ChatTarget.Presale
+                                    onNavigate(route)
+                                }
                             ) {
                                 Client3DIcon(ico, 44.dp)
                                 Spacer(Modifier.height(6.dp))

@@ -144,6 +144,7 @@ import cn.zhanxingge.club.core.network.STORE
 import cn.zhanxingge.club.core.network.flag
 import cn.zhanxingge.club.core.model.AccountRole
 import cn.zhanxingge.club.core.model.AppLiveStore
+import cn.zhanxingge.club.core.network.ChatTarget
 import cn.zhanxingge.club.core.model.AppRoutes
 import cn.zhanxingge.club.core.model.CartItem
 import cn.zhanxingge.club.core.model.CheckoutDraft
@@ -283,6 +284,7 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                             .size(40.dp)
                             .tactileClickable(shape = CircleShape, pressedScale = 0.90f) {
                                 iconTriggers["search"] = (iconTriggers["search"] ?: 0) + 1
+                                store.beginSearch()
                                 onNavigate(AppRoutes.P10)
                             },
                         contentAlignment = Alignment.Center
@@ -406,7 +408,8 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                                             .weight(1f)
                                             .tactileClickable(shape = IosRoundedShape(12.dp), pressedScale = 0.93f) {
                                                 iconTriggers[lbl] = (iconTriggers[lbl] ?: 0) + 1
-                                                if (lbl.contains("客服")) store.chatTarget = lbl
+                                                if (ico == Client3DIconType.PRESALE) store.chatTarget = ChatTarget.Presale
+                                                if (ico == Client3DIconType.AFTERSALE) store.chatTarget = ChatTarget.Aftersale
                                                 onNavigate(dest)
                                             }
                                             .padding(vertical = 5.dp),
@@ -773,7 +776,10 @@ fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                         .padding(horizontal = 16.dp)
                         .height(38.dp)
                         .background(AppColors.BgInput, IosShapes.Pill)
-                        .tactileClickable(shape = IosShapes.Pill, pressedScale = 0.985f) { onNavigate(AppRoutes.P10) }
+                        .tactileClickable(shape = IosShapes.Pill, pressedScale = 0.985f) {
+                            store.beginSearch()
+                            onNavigate(AppRoutes.P10)
+                        }
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1050,6 +1056,7 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, preparedR
                             .size(40.dp)
                             .tactileClickable(shape = CircleShape) {
                                 t3Triggers["search"] = (t3Triggers["search"] ?: 0) + 1
+                                store.beginSearch(players = true)
                                 onNavigate(AppRoutes.P10)
                             },
                         contentAlignment = Alignment.Center
@@ -1418,7 +1425,7 @@ fun MessageTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                                 unread = store.recentChats.any { it.name=="售前客服" && it.unreadCount>0 }
                             ) {
                                 msgTriggers["cs"] = (msgTriggers["cs"] ?: 0) + 1
-                                store.chatTarget = "售前客服"
+                                store.chatTarget = ChatTarget.Presale
                                 onNavigate(AppRoutes.P22)
                             }
                             HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle, modifier = Modifier.padding(start = 72.dp, end = 16.dp))
@@ -1431,7 +1438,7 @@ fun MessageTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                                 unread = store.recentChats.any { it.name=="售后客服" && it.unreadCount>0 }
                             ) {
                                 msgTriggers["guard"] = (msgTriggers["guard"] ?: 0) + 1
-                                store.chatTarget = "售后保障中心"
+                                store.chatTarget = ChatTarget.Aftersale
                                 onNavigate(AppRoutes.P22)
                             }
                             HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle, modifier = Modifier.padding(start = 72.dp, end = 16.dp))
@@ -1457,7 +1464,7 @@ fun MessageTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                                 .fillMaxWidth()
                                 .scrollReveal("msg_${c.id}", idx)
                                 .tactileClickable(shape = IosRoundedShape(0.dp), pressedScale = 0.988f) {
-                                    store.chatTarget = "room:${c.id}"
+                                    store.chatTarget = ChatTarget.Existing(c.id.toLong(), c.name)
                                     onNavigate(AppRoutes.P22)
                                 }
                                 .padding(horizontal = 16.dp, vertical = 13.dp),
@@ -1853,7 +1860,7 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                                     .weight(1f)
                                     .tactileClickable(shape = IosRoundedShape(12.dp), pressedScale = 0.93f) {
                                         mineTriggers["tool_$lbl"] = (mineTriggers["tool_$lbl"] ?: 0) + 1
-                                        if (lbl == "在线客服") store.chatTarget = "售前客服"
+                                        if (lbl == "在线客服") store.chatTarget = ChatTarget.Presale
                                         onNavigate(dest)
                                     }
                                     .padding(vertical = 5.dp),

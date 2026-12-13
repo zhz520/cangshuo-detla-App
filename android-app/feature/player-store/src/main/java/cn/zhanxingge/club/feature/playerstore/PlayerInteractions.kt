@@ -363,7 +363,7 @@ internal fun ServiceSheet(store:AppLiveStore,order:OrderItem,onDismiss:()->Unit,
                         }
                     }
                     OutlineButton("联系售后",modifier=Modifier.fillMaxWidth(),onClick={
-                        store.chatTarget="售后客服";store.contactCard="orderId" to order.id.toLong()
+                        store.chatTarget=ChatTarget.Aftersale;store.contactCard="orderId" to order.id.toLong()
                         onDismiss();onNavigate(AppRoutes.P22)
                     })
                 }
@@ -372,9 +372,9 @@ internal fun ServiceSheet(store:AppLiveStore,order:OrderItem,onDismiss:()->Unit,
     }
 }
 
-internal class Room(private val store:AppLiveStore,val target:String) {
+internal class Room(private val store:AppLiveStore,private val target:ChatTarget?) {
     var id by mutableStateOf("")
-    var name by mutableStateOf(store.recentChats.firstOrNull { it.id==target.removePrefix("room:") }?.name ?: target)
+    val name = target?.title ?: "会话"
     var info by mutableStateOf<JsonElement?>(null)
     var issue by mutableStateOf("")
     var revision by mutableIntStateOf(0)
@@ -388,25 +388,11 @@ internal class Room(private val store:AppLiveStore,val target:String) {
     suspend fun connect() {
         issue=""
         try {
-            if(target.startsWith("room:")) {
-                id=target.removePrefix("room:")
+            if(target==null) {
+                issue="会话不可用，请从消息列表进入"
                 return
             }
-            val channel=when(target) {
-                "售前客服"->"PRESALE"
-                "售后客服","售后保障中心"->"AFTERSALE"
-                else->null
-            }
-            val contact=if(channel!=null) body("channel" to channel) else {
-                val player=store.talents.firstOrNull {it.id==store.currentTalentId && it.name==target }
-                if(player==null) {
-                    val matched=store.recentChats.singleOrNull { it.name==target }
-                    if(matched!=null)id=matched.id else issue="会话不可用，请从消息列表进入"
-                    return
-                }
-                body("playerId" to player.id.toLong())
-            }
-            id=store.api.write(base,contact,key=key).str("conversationId")
+            id=store.api.openConversation(target,key).toString()
         } catch(e:CancellationException){throw e}
           catch(e:Exception){issue=if(e is Rejected && e.code==50300)"当前没有在线客服" else "暂时无法进入会话"}
     }

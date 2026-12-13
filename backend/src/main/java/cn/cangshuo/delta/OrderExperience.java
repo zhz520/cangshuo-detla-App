@@ -105,20 +105,23 @@ class OrderExperience implements AccountClosureCheck {
     @GetMapping("/{kind:products|players}/{id}/reviews") @Access(STORE)
     Api<?> published(@PathVariable String kind,@PathVariable long id) {
         boolean demo=official(),product="products".equals(kind);
+        boolean display=!product && demo && StoreController.displayRoster(db,s.club());
         if(product) db.one("SELECT 1 "+StoreController.ADMITTED+" AND p.product_id=? LIMIT 1",s.club(),s.client(),id);
-        else if(demo && db.find("SELECT 1 FROM demo_talent WHERE club_id=? LIMIT 1",s.club())!=null)
+        else if(display)
             db.one("SELECT 1 FROM demo_talent WHERE club_id=? AND player_id=?",s.club(),id);
-        else db.one("""
-            SELECT 1 FROM club_player_profile p JOIN usr_account u USING(user_id)
-            WHERE p.club_id=? AND p.player_profile_id=? AND p.audit_status='APPROVED'
-            AND u.account_status='ACTIVE' AND u.age_status='ADULT_VERIFIED'
-            """,s.club(),id);
+        else db.one(StoreMapper.VISIBLE_BY_ID,s.club(),id);
         String from=demo?"""
             FROM demo_review r JOIN demo_order o USING(club_id,order_id) JOIN product_sku sk USING(club_id,sku_id)
-            LEFT JOIN club_player_profile p ON p.club_id=o.club_id AND p.user_id=o.worker
             """:"FROM player_review r JOIN trd_order o USING(club_id,order_id) ";
-        String filter=product?(demo?"sk.product_id":"o.product_id"):
-            (demo?"COALESCE(r.talent_id,p.player_profile_id)":"r.player_profile_id");
+        String filter;
+        if(product) filter=demo?"sk.product_id":"o.product_id";
+        else if(!demo) filter="r.player_profile_id";
+        else if(display) filter="r.talent_id";
+        else {
+            // No display roster: only untargeted demo orders can identify a real worker.
+            from+=" JOIN club_player_profile p ON p.club_id=o.club_id AND p.user_id=o.worker ";
+            filter="r.talent_id IS NULL AND p.player_profile_id";
+        }
         var rows=db.list("""
             SELECT r.stars,r.body,r.tags,r.photos,r.published_at publishedAt,
                 IF(r.anonymous,'匿名玩家',COALESCE(b.club_nickname,'本店玩家')) nickname

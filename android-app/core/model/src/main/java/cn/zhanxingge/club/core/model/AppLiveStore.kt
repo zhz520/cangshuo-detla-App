@@ -80,7 +80,15 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     var p24Period by mutableStateOf("日榜")
     var p24TalentSub by mutableStateOf("接单")
     var p26Tab by mutableStateOf("动态")
+    val searchHistory = SearchHistory(context, api.signedIn)
     var searchQuery by mutableStateOf("")
+    var searchPlayers by mutableStateOf(false)
+    fun beginSearch(players: Boolean = false) {
+        searchQuery = ""
+        searchPlayers = players
+        p10PlatformFilter = "全部端"
+        p10SortMode = ServiceSortMode.RECOMMEND
+    }
     var unreadMsg by mutableStateOf(false)
     var currentAnnouncementId by mutableStateOf("")
     var showRoleSwitcherSheet by mutableStateOf(false)
@@ -94,11 +102,25 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         }
     var p11SkuName by mutableStateOf("")
     var p11BasePrice by mutableLongStateOf(0L)
-    var currentTalentId by mutableStateOf("")
+    private var selectedTalentId by mutableStateOf("")
+    private var searchedTalent by mutableStateOf<TalentItem?>(null)
+    var currentTalentId: String
+        get() = selectedTalentId
+        set(value) {
+            searchedTalent = null
+            selectedTalentId = value
+        }
+    val selectedTalent get() = searchedTalent ?: talents.find { it.id == currentTalentId }
     var checkout by mutableStateOf(CheckoutDraft())
     var lastPayAmount by mutableLongStateOf(0L)
     var lastOrderNo by mutableStateOf("")
-    var chatTarget by mutableStateOf("")
+    private var pendingChat by mutableStateOf<ChatTarget?>(null)
+    var chatTarget: ChatTarget?
+        get() = pendingChat
+        set(value) {
+            contactCard = null
+            pendingChat = value
+        }
     var talentOnline by mutableStateOf<Boolean?>(null)
     var w1Filter by mutableStateOf("全部")
     var w2Tab by mutableStateOf("进行中")
@@ -251,6 +273,8 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         savedProducts = emptyMap()
         savedPreview = null
         rosterJob?.cancel()
+        searchQuery = ""
+        searchedTalent = null
         likedTalents.clear()
         talents.clear()
         voiceJob?.cancel(); player?.release(); responses.evictAll()
@@ -499,13 +523,16 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         }
     }
 
-    // 收藏可能不在当前已加载的目录分页里。进入详情前重新读取本店商品与实际规格。
-    suspend fun openSavedProduct(id: String, open: () -> Unit) {
-        if (id !in likedServices || !running.add("open-saved-product")) return
+    // 收藏和搜索均可能命中目录首屏之外的商品。进入详情前重新读取本店商品与实际规格。
+    suspend fun openSavedProduct(id: String, open: () -> Unit) = openStoreProduct(id, true, open)
+    suspend fun openSearchProduct(id: String, open: () -> Unit) = openStoreProduct(id, false, open)
+    private suspend fun openStoreProduct(id: String, savedOnly: Boolean, open: () -> Unit) {
+        require(id.toLong() > 0)
+        if ((savedOnly && id !in likedServices) || !running.add("open-store-product")) return
         try {
             val product = api.get(STORE + "products/$id")
             currentCoroutineContext().ensureActive()
-            if (id !in likedServices) return
+            if (savedOnly && id !in likedServices) return
             val skus = product.rows("skus")
             val sku = skus.firstOrNull() ?: throw Rejected(40320)
             if (product.str("productId") != id || skus.any { it.str("productId") != id }) throw Rejected(40907)
@@ -519,11 +546,33 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
             p11BasePrice = sku.num("priceCents")
             open()
         } catch (e: Rejected) {
-            refreshSavedProducts()
+            if (savedOnly) refreshSavedProducts()
             throw e
         } finally {
-            running.remove("open-saved-product")
+            running.remove("open-store-product")
         }
+    }
+
+    private fun talentItem(it: JsonObject): TalentItem {
+        val group=it.str("groupName").ifBlank { it.str("title") }
+        return TalentItem(it.str("playerId"),it.str("name"),image,
+            it.str("status"),group,false,
+            it.str("game"),it.str("title"),it.str("specialty"),it.num("voiceSec").toInt(),"",
+            it.num("priceCents"),it.str("rating"),it.str("positiveBps").toIntOrNull()?.bpsText().orEmpty(),
+            it.str("orderCount"),it.str("bio"),verified=!it.flag("displayOnly"),
+            badgeTier=group,specialty=it.str("specialty"),designationBps=it.num("designationBps").toInt(),
+            avatarUrl=it.str("avatarUrl"),coverImageUrl=it.str("coverUrl"),voiceUrl=it.str("voiceUrl"),serviceTypes=it.str("game"))
+    }
+
+    // A search hit need not be on the roster's first page. Keep it out of the T3 collection.
+    suspend fun openSearchTalent(id: String, open: () -> Unit) {
+        require(id.toLong() > 0)
+        val profile = api.get(STORE + "players/$id").jsonObject
+        currentCoroutineContext().ensureActive()
+        if (profile.str("playerId") != id || profile.str("name").isBlank()) throw Rejected(40907)
+        currentTalentId = id
+        searchedTalent = talentItem(profile)
+        open()
     }
 
     fun refreshTalents() {
@@ -535,16 +584,7 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
             try {
                 val rows = api.playerRoster(wanted)
                 currentCoroutineContext().ensureActive()
-                talents.replaceAllWith(rows.map {
-                    val group=it.str("groupName").ifBlank { it.str("title") }
-                    TalentItem(it.str("playerId"),it.str("name"),image,
-                        it.str("status"),group,false,
-                        it.str("game"),it.str("title"),it.str("specialty"),it.num("voiceSec").toInt(),"",
-                        it.num("priceCents"),it.str("rating"),it.str("positiveBps").toIntOrNull()?.bpsText().orEmpty(),
-                        it.str("orderCount"),it.str("bio"),verified=!it.flag("displayOnly"),
-                        badgeTier=group,specialty=it.str("specialty"),designationBps=it.num("designationBps").toInt(),
-                        avatarUrl=it.str("avatarUrl"),coverImageUrl=it.str("coverUrl"),voiceUrl=it.str("voiceUrl"),serviceTypes=it.str("game"))
-                })
+                talents.replaceAllWith(rows.map(::talentItem))
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -565,7 +605,10 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     fun toggleVoice(id:String) {
         voiceJob?.cancel(); player?.release();player=null
         if(playingVoiceId==id) {playingVoiceId=null;return}
-        val url=talents.find{it.id==id.substringAfterLast('-')}?.voiceUrl.orEmpty()
+        val voiceId = id.substringAfterLast('-')
+        val source = if (id.startsWith("profile-t-")) selectedTalent?.takeIf { it.id == voiceId }
+            else talents.find { it.id == voiceId }
+        val url = source?.voiceUrl.orEmpty()
         if(url.isBlank())return showToast("暂无语音")
         playingVoiceId=id
         voiceJob=scope.launch {

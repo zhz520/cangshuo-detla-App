@@ -55,6 +55,7 @@ import cn.zhanxingge.club.core.designsystem.components.SoftTag
 import cn.zhanxingge.club.core.designsystem.components.SurfaceCard
 import cn.zhanxingge.club.core.designsystem.theme.AppColors
 import cn.zhanxingge.club.core.model.AppLiveStore
+import cn.zhanxingge.club.core.network.ChatTarget
 import cn.zhanxingge.club.core.model.toYuan
 import cn.zhanxingge.club.core.model.AppRoutes
 import kotlinx.coroutines.delay
@@ -220,7 +221,7 @@ fun BoosterMessagesScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
         })
         Column(modifier = Modifier.padding(horizontal = 15.dp)) {
             store.hallOrders.firstOrNull()?.let{ SettingRowItem("新单语音播报",subtitle=it.title,onClick={onNavigate(AppRoutes.W1)}) }
-            store.recentChats.forEach{ c-> SettingRowItem(c.name,subtitle=c.preview,onClick={store.chatTarget=c.name;onNavigate(AppRoutes.P22)}) }
+            store.recentChats.forEach{ c-> SettingRowItem(c.name,subtitle=c.preview,onClick={store.chatTarget=ChatTarget.Existing(c.id.toLong(), c.name);onNavigate(AppRoutes.P22)}) }
         }
     }
 }

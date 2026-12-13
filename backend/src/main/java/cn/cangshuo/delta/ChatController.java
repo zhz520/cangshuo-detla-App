@@ -43,7 +43,18 @@ class ChatController {
         Channel channel=body.channel()==null?Channel.DIRECT:body.channel();
         boolean support=channel!=Channel.DIRECT;
         require(support?body.playerId()==null && body.bossShortId()==null:(body.bossShortId()==null)!=(body.playerId()==null),40000);
-        return writes.run(body,()->{
+        return writes.run(()->{
+            if(body.playerId()!=null) {
+                // Recheck even on a retry, before returning a previous direct-conversation ID.
+                // Display-only official cards cannot be resolved to a same-numbered real account.
+                db.one(StoreMapper.VISIBLE_BY_ID+"""
+                    AND b.member_status='JOINED' AND NOT EXISTS (
+                        SELECT 1 FROM demo_talent d WHERE d.club_id=p.club_id AND t.is_official_demo=1
+                    ) FOR SHARE OF p,b
+                    """,s.club(),body.playerId());
+            }
+            return s.club();
+        },body,()->{
             long uid=s.user();
             Map<String,Object> other;
             if(support) {
@@ -58,7 +69,7 @@ class ChatController {
                 SELECT u.user_id FROM usr_account u JOIN club_member_binding b USING(user_id)
                 LEFT JOIN club_player_profile p USING(club_id,user_id)
                 WHERE b.club_id=? AND u.account_status='ACTIVE' AND b.member_status='JOINED' AND
-                 (u.boss_short_id=? OR (p.player_profile_id=? AND p.audit_status='APPROVED'))
+                 (u.boss_short_id=? OR (p.player_profile_id=? AND p.audit_status='APPROVED' AND u.age_status='ADULT_VERIFIED'))
                 """,s.club(),body.bossShortId(),body.playerId());
             long peer=num(other,"user_id");
             require(peer!=uid,40000);

@@ -18,7 +18,10 @@ class StoreController {
     }
     private final Db db;
     private final Session s;
-    StoreController(StoreMapper mapper,Db db,Session s) { this.mapper=mapper; this.db=db; this.s=s; }
+    private final Gateway gateway;
+    StoreController(StoreMapper mapper,Db db,Session s,Gateway gateway) {
+        this.mapper=mapper; this.db=db; this.s=s; this.gateway=gateway;
+    }
 
     static final String SOURCE="""
         FROM product p JOIN product_category c USING(club_id,category_id)
@@ -56,24 +59,28 @@ class StoreController {
     }
     private List<Map<String,Object>> catalog(Long id,Long category,String game,String platform,String keyword,
                                               Sort sort,int size,int start,long min,long max) {
+        return catalog(id,category,game,platform,keyword,sort,size,start,min,max,false);
+    }
+    private List<Map<String,Object>> catalog(Long id,Long category,String game,String platform,String keyword,
+                                              Sort sort,int size,int start,long min,long max,boolean search) {
         require(min>=0 && min<=max && keyword.length()<=100,40000);
         return db.list("""
             SELECT p.product_id productId,p.category_id categoryId,p.title,p.is_hot hot,p.description,p.game,p.platform,
               MAX(f.media_url) imageUrl,MIN(sk.price_cents) priceCents,MIN(sk.sku_id) skuId,
               p.display_sales+COALESCE(MAX(s.sales),0) salesCount
             """+SOURCE+"""
-            JOIN media_file f ON f.club_id=p.club_id AND f.media_id=p.cover_media_id
+            JOIN media_file f ON f.club_id=p.club_id AND f.media_id=p.cover_media_id AND f.scope='STORE'
             LEFT JOIN (SELECT product_id,club_id,COUNT(*) sales FROM trd_order WHERE club_id=?
                 AND paid_at IS NOT NULL AND pay_amount_cents>refunded_online_cents GROUP BY club_id,product_id) s
                 ON s.club_id=p.club_id AND s.product_id=p.product_id
             """+FILTER+"""
 
             AND (? IS NULL OR p.product_id=?) AND (? IS NULL OR p.category_id=? OR c.parent_id=?)
-            AND (? IS NULL OR p.game=?) AND (? IS NULL OR p.platform=?)
-            AND LOCATE(?,CONCAT_WS(' ',p.title,p.description,p.game))>0
+            AND (? IS NULL OR p.game=?) AND (? IS NULL OR p.platform=? OR (? AND p.platform='全平台'))
+            AND LOCATE(?,CONCAT_WS(' ',p.title,p.description,p.game,IF(?,p.platform,NULL)))>0
             GROUP BY p.club_id,p.product_id HAVING priceCents BETWEEN ? AND ? ORDER BY
             """+sort.sql+",p.product_id LIMIT ? OFFSET ?",s.club(),s.club(),s.client(),id,id,category,category,category,
-            game,game,platform,platform,keyword,min,max,size,start);
+            game,game,platform,platform,search,keyword,search,min,max,size,start);
     }
     @GetMapping("/products")
     Api<?> products(@RequestParam(required=false) Long categoryId,@RequestParam(required=false) String game,
@@ -131,8 +138,15 @@ class StoreController {
         result.put("paragraphs",result.get("body").toString().lines().filter(line->!line.isBlank()).toList());
         return ok(result);
     }
+    // A whole roster uses one identity space. A missing card must not resolve to a staff profile.
+    static boolean displayRoster(Db db,long club) {
+        return club==1 && db.find("""
+            SELECT 1 FROM demo_talent JOIN club_tenant USING(club_id)
+            WHERE club_id=? AND is_official_demo=1 LIMIT 1
+            """,club)!=null;
+    }
     private List<Map<String,Object>> roster(Long id,String game,String keyword,String status,String group,int size,int start) {
-        if(s.club()!=1 || db.find("SELECT 1 FROM demo_talent JOIN club_tenant USING(club_id) WHERE club_id=? AND is_official_demo=1 LIMIT 1",s.club())==null)
+        if(!displayRoster(db,s.club()))
             return mapper.players(id,game,keyword,status,size,start);
         var rows=db.list("""
             SELECT t.player_id playerId,t.name,t.game,t.group_name groupName,t.title,t.bio,t.specialty,t.rating,
@@ -149,6 +163,65 @@ class StoreController {
         rows.forEach(r->r.put("album",strings(r.get("album"))));
         return rows;
     }
+    // P10 is a read. Keep terms out of URLs, the idempotency ledger and responses.
+    private record Search(String keyword,int page,int pageSize,Sort sort,String platform,long minCents,Long maxCents) {
+        @Override public String toString() { return "Search[redacted]"; }
+    }
+    private static final Set<String> PLAYER_FIELDS=Set.of("playerId","name","game","status","avatarUrl","specialty");
+    private static final Set<String> PRODUCT_FIELDS=Set.of("productId","title","game","description","platform","priceCents","imageUrl");
+    private List<Map<String,Object>> previews(List<Map<String,Object>> rows,int size,Set<String> fields) {
+        return rows.stream().limit(size).map(row->{
+            Map<String,Object> preview=new LinkedHashMap<>(row);
+            preview.keySet().retainAll(fields);
+            return preview;
+        }).toList();
+    }
+    @PostMapping("/search")
+    Api<?> search(jakarta.servlet.http.HttpServletRequest request) throws Exception {
+        require(request.getQueryString()==null && request.getContentType()!=null &&
+            "application/json".equalsIgnoreCase(request.getContentType().split(";",2)[0].strip()),40000);
+        Search input;
+        try {
+            byte[] bytes=request.getInputStream().readNBytes(2049);
+            require(bytes.length<=2048,40000);
+            com.fasterxml.jackson.databind.JsonNode data=json.readerFor(com.fasterxml.jackson.databind.JsonNode.class)
+                .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                .readValue(bytes);
+            require(data!=null && data.isObject(),40000);
+            for(var field:data.properties()) {
+                var value=field.getValue();
+                require(switch(field.getKey()) {
+                    case "keyword","platform" -> value.isTextual();
+                    case "sort" -> value.isTextual() && Arrays.stream(Sort.values())
+                        .anyMatch(sort->sort.name().equals(value.textValue()));
+                    case "page","pageSize" -> value.isIntegralNumber() && value.canConvertToInt();
+                    case "minCents","maxCents" -> value.isIntegralNumber() && value.canConvertToLong();
+                    default -> false;
+                },40000);
+            }
+            input=json.treeToValue(data,Search.class);
+        } catch(java.io.IOException ex) { throw fail(40000); }
+        require(input!=null && input.keyword()!=null && input.keyword().length()<=64 &&
+            input.keyword().getBytes(java.nio.charset.StandardCharsets.UTF_8).length<=160 &&
+            input.keyword().codePoints().noneMatch(c->Character.isISOControl(c) ||
+                Character.getType(c)==Character.FORMAT || Character.getType(c)==Character.SURROGATE),40000);
+        require(input.page()>=1 && input.page()<=100 && input.pageSize()>=1 && input.pageSize()<=24,40000);
+        require(input.platform()==null || Set.of("手游","端游").contains(input.platform()),40000);
+        int size=input.pageSize(),start=offset(input.page(),size);
+        String term=input.keyword().strip();
+        var products=catalog(null,null,null,input.platform(),term,Objects.requireNonNullElse(input.sort(),Sort.RECOMMEND),
+            size+1,start,input.minCents(),Objects.requireNonNullElse(input.maxCents(),Long.MAX_VALUE),true);
+        var players=roster(null,null,term,null,null,size+1,start);
+        // Only preview fields. Details and checkout must re-read the actual player or available SKUs.
+        gateway.recheckSearch();
+        String namespace=s.viewer()==0?"":HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+            .digest(("P10:"+s.club()+":"+s.viewer()).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        return ok(Map.of("clubId",s.club(),"historyScope",namespace,"page",input.page(),
+            "products",previews(products,size,PRODUCT_FIELDS),"players",previews(players,size,PLAYER_FIELDS),
+            "moreProducts",products.size()>size,"morePlayers",players.size()>size));
+    }
+
     @GetMapping("/players")
     Api<?> players(@RequestParam(required=false) String game,@RequestParam(defaultValue="") String keyword,
        @RequestParam(required=false) String group,@RequestParam(required=false) String status,

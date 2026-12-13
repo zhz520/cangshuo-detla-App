@@ -571,6 +571,7 @@ fun SearchPillField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
+    onSearch: () -> Unit,
     modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null
 ) {
@@ -593,6 +594,8 @@ fun SearchPillField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onSearch() }),
                 textStyle = TextStyle(fontSize = 14.sp, color = AppColors.InkPrimary),
                 cursorBrush = SolidColor(AppColors.FocusBlue),
                 modifier = Modifier.fillMaxWidth()

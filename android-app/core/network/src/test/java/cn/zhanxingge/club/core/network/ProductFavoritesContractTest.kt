@@ -18,9 +18,9 @@ class ProductFavoritesContractTest {
             val buyer = ClubApi(origin, "1", session.str("accessToken"), 2)
             val other = buyer.at(3)
             try {
-                // 以单条分页复现关注项不在首页：本店 220 在第二页，第三店 310 不得出现。
+                // 220 尚未加入或已经离店；310 属于第三店。加入后的第二页由 StoreSearchContractTest 核验。
                 assertEquals(listOf("210"), buyer.playerRoster(emptySet(), 1).map { it.str("playerId") })
-                assertEquals(listOf("210", "220"),
+                assertEquals(listOf("210"),
                     buyer.playerRoster(setOf("220", "310"), 1).map { it.str("playerId") })
                 val key = UUID.randomUUID().toString()
                 buyer.setProductFavorite(211, true, key)

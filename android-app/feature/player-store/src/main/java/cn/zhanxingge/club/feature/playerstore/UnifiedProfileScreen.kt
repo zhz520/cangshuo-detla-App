@@ -81,6 +81,7 @@ import cn.zhanxingge.club.core.designsystem.theme.AppColors
 import cn.zhanxingge.club.core.designsystem.theme.IosRoundedShape
 import cn.zhanxingge.club.core.designsystem.theme.IosShapes
 import cn.zhanxingge.club.core.model.AppLiveStore
+import cn.zhanxingge.club.core.network.ChatTarget
 import cn.zhanxingge.club.core.model.AppRoutes
 import cn.zhanxingge.club.core.model.CheckoutDraft
 import cn.zhanxingge.club.core.model.ImageKey
@@ -102,7 +103,7 @@ fun UnifiedProfileScreen(
     onNavigate: (String) -> Unit
 ) {
     val u = store.userProfile
-    val talent=if(isTalent)store.talents.find{it.id==store.currentTalentId} ?: return
+    val talent=if(isTalent)store.selectedTalent ?: return
         else TalentItem("",u.nick,u.avatar,"","",false,"","","",0,"",0L,"","","",u.bio)
     val liked = isTalent && store.likedTalents.contains(talent.id)
     var showVisibilitySheet by remember { mutableStateOf(false) }
@@ -639,13 +640,14 @@ fun UnifiedProfileScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
+                    // The demo's display card has no direct-message identity.
+                    if (talent.verified) Row(
                         modifier = Modifier
                             .weight(0.85f)
                             .height(44.dp)
                             .background(AppColors.BgInput, IosShapes.Pill)
                             .tactileClickable(shape = IosShapes.Pill, pressedScale = 0.96f) {
-                                store.chatTarget = talent.name
+                                store.chatTarget = ChatTarget.Player(talent.id.toLong(), talent.name)
                                 onNavigate(AppRoutes.P22)
                             },
                         horizontalArrangement = Arrangement.Center,

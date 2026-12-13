@@ -25,11 +25,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import cn.zhanxingge.club.core.designsystem.theme.IosRoundedShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Favorite
@@ -75,7 +73,6 @@ import cn.zhanxingge.club.core.designsystem.components.OnDemandRefreshBox
 import cn.zhanxingge.club.core.designsystem.components.OutlineButton
 import cn.zhanxingge.club.core.designsystem.components.PrecisionSwitch
 import cn.zhanxingge.club.core.designsystem.components.PrimaryButton
-import cn.zhanxingge.club.core.designsystem.components.SearchPillField
 import cn.zhanxingge.club.core.designsystem.components.ServiceFilterSortBar
 import cn.zhanxingge.club.core.designsystem.components.serviceMorphRows
 import cn.zhanxingge.club.core.designsystem.components.rememberProductLimit
@@ -168,7 +165,7 @@ fun PriceSheetScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (Strin
                         onNavigate(AppRoutes.P13)
                     }
                     "CONSULT" -> {
-                        store.chatTarget = "售前客服"
+                        store.chatTarget = ChatTarget.Presale
                         store.contactCard = "productId" to selected.id.toLong()
                         onNavigate(AppRoutes.P22)
                     }
@@ -261,114 +258,6 @@ fun PriceSheetScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (Strin
     }
 }
 
-/* ==================== P10 店内搜索（多维筛选排序 + 网格/列表重排） ==================== */
-@Composable
-fun SearchScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
-    val q = store.searchQuery.trim()
-    var priceBracket by remember { mutableStateOf("不限") }
-    val results = remember(
-        store.services.toList(),
-        q,
-        store.p10PlatformFilter,
-        priceBracket,
-        store.p10SortMode
-    ) {
-        filterAndSortServices(
-            all = store.services.filter { it.onSale },
-            category = "全部",
-            platform = store.p10PlatformFilter,
-            priceBracket = priceBracket,
-            sortMode = store.p10SortMode,
-            keyword = q
-        )
-    }
-    val productLimit = rememberProductLimit(results)
-    var refreshing by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(AppColors.BgCanvas)
-                .statusBarsPadding()
-                .padding(top = 8.dp, bottom = 10.dp, start = 12.dp, end = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .tactileClickable(shape = CircleShape, onClick = onBack),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "返回", tint = AppColors.InkPrimary, modifier = Modifier.size(26.dp))
-            }
-            SearchPillField(
-                value = store.searchQuery,
-                onValueChange = { store.searchQuery = it },
-                placeholder = "搜保底单、趣味单、手游/端游...",
-                modifier = Modifier.weight(1f)
-            )
-            GridListMorphToggle(isGrid = store.p10GridMode, onToggle = { store.p10GridMode = it })
-        }
-        HorizontalDivider(thickness = 0.6.dp, color = AppColors.BorderHairline)
-        ServiceFilterSortBar(
-            sortMode = store.p10SortMode,
-            onSortChange = { store.p10SortMode = it },
-            platform = store.p10PlatformFilter,
-            onPlatformChange = { store.p10PlatformFilter = it },
-            priceBracket = priceBracket,
-            onPriceBracketChange = { priceBracket = it },
-            resultCount = results.size,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-        )
-        HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-        OnDemandRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = { scope.launch { refreshing = true; store.refresh(); delay(680); refreshing = false } },
-            modifier = Modifier.weight(1f)
-        ) {
-            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                item(key = "hot_kw") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        store.services.take(5).map{it.title}.forEach { kw ->
-                            SoftTag(
-                                kw,
-                                bg = AppColors.BgSoftField,
-                                modifier = Modifier.tactileClickable(shape = IosRoundedShape(999.dp)) { store.searchQuery = kw }
-                            )
-                        }
-                    }
-                }
-                if (results.isNotEmpty()) {
-                    serviceMorphRows(
-                        savedIds = store.likedServices,
-                        services = results,
-                        limit = productLimit,
-                        isGrid = store.p10GridMode,
-                        onServiceClick = { s ->
-                            store.currentProductId = s.id
-                            store.p11BasePrice = s.price
-                            onNavigate(AppRoutes.P11)
-                        },
-                        onSwipeToggle = { store.p10GridMode = it }
-                    )
-                } else {
-                    item(key = "p10_empty") {
-                        Text(
-                            "未找到与「$q」相关的服务商品",
-                            fontSize = 13.5.sp,
-                            color = AppColors.InkMuted,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
 /* ==================== P11 商品详情（无整体放大动效 · 真实商品海报 · 规格选择） ==================== */
 @Composable
 fun ProductDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
@@ -385,7 +274,7 @@ fun ProductDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (St
     var purchaseMode by remember(skuId) { mutableStateOf("") }
     LaunchedEffect(skuId) {store.request { purchaseMode=store.api.get(API+"checkout/$skuId").str("purchaseMode") }}
     fun support() {
-        store.chatTarget="售前客服";store.contactCard="productId" to prod.id.toLong()
+        store.chatTarget=ChatTarget.Presale;store.contactCard="productId" to prod.id.toLong()
         onNavigate(AppRoutes.P22)
     }
     val total=activeSku.second+detail?.extras.orEmpty().filter { it.id in store.p11Addons }.sumOf { it.cents }
@@ -647,7 +536,7 @@ fun CartScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> 
                                 val consult=store.cartDetails[item.uid]?.str("purchaseMode")=="CONSULT"
                                 Text(if(consult)"需联系售前客服" else "暂不可购买",fontSize=12.sp,color=AppColors.Crimson,
                                     modifier=Modifier.clickable(enabled=consult) {
-                                        store.chatTarget="售前客服";store.contactCard="productId" to item.serviceId.toLong();onNavigate(AppRoutes.P22)
+                                        store.chatTarget=ChatTarget.Presale;store.contactCard="productId" to item.serviceId.toLong();onNavigate(AppRoutes.P22)
                                     })
                             }
                             Text(item.sku, fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 2.dp))
@@ -754,7 +643,7 @@ fun CheckoutScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                 else->"重新报价"
             }
             PrimaryButton(label,pill=true,onClick={
-                if(consult){store.chatTarget="售前客服";onNavigate(AppRoutes.P22)}
+                if(consult){store.chatTarget=ChatTarget.Presale;onNavigate(AppRoutes.P22)}
                 else if(finalPrice==null)form.reload++
                 else scope.launch { form.submit(store,c) { onNavigate(if(!store.demo && form.lines.size>1)AppRoutes.P17 else AppRoutes.P14) } }
             })
@@ -1310,7 +1199,7 @@ fun AnnouncementDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate
             ) {
                 OutlineButton("返回公告箱", modifier = Modifier.weight(0.85f), onClick = onBack)
                 PrimaryButton(ctaText, pill = true, modifier = Modifier.weight(1.35f), onClick = {
-                    if (ctaTarget == AppRoutes.P22) store.chatTarget = "售前客服"
+                    if (ctaTarget == AppRoutes.P22) store.chatTarget = ChatTarget.Presale
                     onNavigate(ctaTarget)
                 })
             }

@@ -37,6 +37,7 @@ class SmsReceipts {
             UPDATE auth_sms_delivery SET state=?,biz_id=?,phone_cipher=IF(?,NULL,phone_cipher),
                 next_check_at=IF(?,NULL,UTC_TIMESTAMP(3)+INTERVAL 15 SECOND)
             WHERE issue_id=? AND state='SUBMITTING' AND check_seq=0
+              AND issued_at>UTC_TIMESTAMP(3)-INTERVAL 30 MINUTE
             """,state,accepted?biz:null,"FAILED".equals(state),"FAILED".equals(state),id);
         if(changed==0) return false;
         if(!accepted) {
@@ -51,12 +52,6 @@ class SmsReceipts {
 
     // 只查回执，不重发、不恢复失效验证码。查询无需接收无法独立验签的公网回调。
     void reconcile(SmsGateway gateway) {
-        db.update("""
-            UPDATE auth_sms_delivery SET state='EXPIRED',phone_cipher=NULL,next_check_at=NULL
-            WHERE next_check_at IS NOT NULL AND issued_at<=UTC_TIMESTAMP(3)-INTERVAL 30 MINUTE LIMIT 500
-            """);
-        db.update("DELETE FROM auth_sms_delivery WHERE issued_at<UTC_TIMESTAMP(3)-INTERVAL 7 DAY LIMIT 500");
-        db.update("DELETE FROM auth_sms_code WHERE expires_at<=UTC_TIMESTAMP(3) LIMIT 500");
         if(gateway==null) return;
         for(var row:db.list("""
             SELECT issue_id,purpose,biz_id,phone_cipher,check_seq,
@@ -94,6 +89,7 @@ class SmsReceipts {
             int updated=db.update("""
                 UPDATE auth_sms_delivery SET state=?,phone_cipher=NULL,next_check_at=NULL
                 WHERE issue_id=? AND check_seq=? AND next_check_at IS NOT NULL
+                  AND issued_at>UTC_TIMESTAMP(3)-INTERVAL 30 MINUTE
                 """,result.name(),id,seq+1);
             if(updated==1 && result==SmsGateway.Result.FAILED)
                 db.update("DELETE FROM auth_sms_code WHERE issue_id=?",id);
@@ -103,7 +99,7 @@ class SmsReceipts {
 
 @Component
 @Profile("prod & !local & !test")
-@ConditionalOnProperty(name="delta.jobs.enabled",havingValue="true")
+@ConditionalOnProperty(name={"delta.jobs.enabled","delta.sms.enabled"},havingValue="true")
 class SmsReceiptJob {
     private final SmsReceipts receipts;
     private final ObjectProvider<SmsGateway> gateways;

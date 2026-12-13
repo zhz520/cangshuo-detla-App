@@ -31,6 +31,7 @@ class AliyunSmsTest extends HttpSuite {
     }
     @Autowired Fixture fixture;
     @Autowired SmsReceipts receipts;
+    @Autowired SmsRetention retention;
     @Autowired SmsGateway gateway;
     @Autowired AccountSecrets secrets;
 
@@ -267,6 +268,8 @@ class AliyunSmsTest extends HttpSuite {
         assertEquals("UNKNOWN",state());
         db.update("UPDATE auth_sms_delivery SET issued_at=UTC_TIMESTAMP(3)-INTERVAL 31 MINUTE WHERE issue_id=?",fixture.id);
         due();
+        assertEquals(0,fixture.queries.get());
+        retention.purge();
         assertEquals("EXPIRED",state());
         assertEquals(0,db.number("SELECT COUNT(phone_cipher) FROM auth_sms_delivery WHERE issue_id=?",fixture.id));
         fixture.mode="NORMAL";

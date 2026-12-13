@@ -47,8 +47,39 @@ class ContractTest {
             val other = pro.at(club,Mode.MERCHANT_MODE)
             assertEquals(2,pro.at(club).get(API+"bootstrap").rows("identities").size)
             assertTrue(manager.get(MERCHANT+"me").str("name").isNotBlank())
+            val storefront = STORE + "storefront"
+            val decor = MERCHANT + "storefront"
+            val before = manager.get(decor)
+            assertTrue(buyer.get(storefront).str("priceListUrl").isEmpty())
+            val image = manager.upload(png, "image/png")
+            val evidence = manager.upload(png, "image/png", scope = "EVIDENCE")
+            fun settings(priceId: Long?) = body("name" to before.str("name"), "notice" to before.str("notice"),
+                "hours" to "10:00–23:00", "licenseId" to evidence.num("mediaId"), "priceListId" to priceId)
+            manager.write(decor, settings(image.num("mediaId")), "PUT")
+            val publicInfo = buyer.get(storefront)
+            assertEquals("10:00–23:00", publicInfo.str("hours"))
+            assertEquals(image.str("url"), publicInfo.str("priceListUrl"))
+            assertTrue(buyer.media(publicInfo.str("priceListUrl")).isNotEmpty())
+            assertTrue(runCatching { buyer.media(STORE + "media/$club/0") }.exceptionOrNull() is java.io.IOException)
+            assertTrue(runCatching { demo.media(publicInfo.str("priceListUrl")) }.exceptionOrNull() is IllegalArgumentException)
+            assertFalse(publicInfo.jsonObject.keys.any { it.contains("license", ignoreCase = true) })
+            assertTrue(runCatching { buyer.media(STORE + "media/$club/" + evidence.num("mediaId")) }.isFailure)
+            assertTrue(demo.get(storefront).str("priceListUrl").isEmpty())
+            assertEquals(40301, (runCatching { first.get(storefront) }.exceptionOrNull() as Rejected).code)
+            manager.write(decor, settings(null), "PUT")
+            assertTrue(buyer.get(storefront).str("priceListUrl").isEmpty())
+            val sheet = buyer.priceSheet()
+            val detail = buyer.get(STORE + "products/211")
+            val variants = sheet.filter { it.productId == "211" }
+            assertEquals(listOf(2101L to 1990L, 2102L to 5490L), variants.map { it.skuId to it.cents })
+            assertTrue(variants.all { it.title == detail.str("title") && it.name.isNotEmpty() })
+            val secondQuote = buyer.write(API + "orders/quote", body("skuId" to variants.last().skuId, "quantity" to 1))
+            assertEquals(5490L, secondQuote.num("payAmountCents"))
+            assertEquals(detail.rows("skus").map { it.num("skuId") to it.num("priceCents") },
+                variants.map { it.skuId to it.cents })
+            assertEquals("NORMAL", buyer.get(API + "checkout/" + variants.first().skuId).str("purchaseMode"))
             manager.write(MERCHANT+"cs-locks",body("bossShortId" to "7281946"))
-            val sku = buyer.get(STORE+"products/211").rows("skus").first().num("skuId")
+            val sku = variants.first().skuId
             buyer.write(API+"cart/$sku",body("quantity" to 1),"PUT")
             assertTrue(buyer.get(API+"cart").rows().single().flag("available"))
             val item = body("skuId" to sku,"quantity" to 1)
@@ -66,7 +97,15 @@ class ContractTest {
             val refund = buyer.write(API+"orders/$id/refunds",body("reason" to "退一半","amountCents" to amount/2)).num("refundId")
             val yes = body("approve" to true)
             manager.write(MERCHANT+"refunds/$refund/cs-review",yes)
-            other.write(MERCHANT+"refunds/$refund/approve-online",yes)
+            val approve = MERCHANT + "refunds/$refund/approve-online"
+            assertEquals(40302, (runCatching { other.write(approve, yes) }.exceptionOrNull() as Rejected).code)
+            val role = manager.write(MERCHANT + "rbac/roles", body("name" to "独立终审",
+                "permissions" to JsonArray(listOf(JsonPrimitive("refund.approve")))))
+            manager.write(MERCHANT + "staff", body("name" to "独立终审", "bossShortId" to "4893512",
+                "roleIds" to JsonArray(listOf(JsonPrimitive(role.num("roleId"))))))
+            val finalReviewer = login("4893512", Mode.MERCHANT_MODE)
+            finalReviewer.write(approve, yes)
+            finalReviewer.close()
             assertEquals("SUCCEEDED",buyer.get(API+"refunds/$refund").str("status"))
             val prefs = pro.get(BOOSTER+"push-preferences")
             pro.write(BOOSTER+"push-preferences",prefs.jsonObject,"PUT")

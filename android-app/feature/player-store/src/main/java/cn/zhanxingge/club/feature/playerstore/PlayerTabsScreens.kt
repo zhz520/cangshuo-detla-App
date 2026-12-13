@@ -259,12 +259,15 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "评分 ${store.clubProfile.score}",
+                        text = listOfNotNull(
+                            store.clubProfile.score.takeIf { it.isNotBlank() }?.let { "评分 $it" },
+                            store.clubProfile.hours.takeIf { it.isNotBlank() }?.let { "营业时间 $it" }
+                        ).joinToString("  ·  "),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         color = AppColors.InkMuted,
                         maxLines = 1,
-                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp)
                     )
                 }

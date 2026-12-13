@@ -98,6 +98,7 @@ import cn.zhanxingge.club.core.model.ChatMessage
 import cn.zhanxingge.club.core.model.CheckoutDraft
 import cn.zhanxingge.club.core.model.ImageKey
 import cn.zhanxingge.club.core.model.OrderItem
+import cn.zhanxingge.club.core.model.ServiceItem
 import cn.zhanxingge.club.core.model.ToastTone
 import cn.zhanxingge.club.core.model.toYuan
 import cn.zhanxingge.club.core.network.*
@@ -110,16 +111,41 @@ import kotlinx.coroutines.launch
 @Composable
 fun PriceSheetScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
     val games = store.categories
+    var showSkus by remember(store) { mutableStateOf(true) }
+    var revision by remember(store) { mutableIntStateOf(0) }
+    var prices by remember(store) { mutableStateOf<List<SheetPrice>?>(null) }
+    var failed by remember(store) { mutableStateOf(false) }
+    var pending by remember(store) { mutableStateOf<ServiceItem?>(null) }
+    LaunchedEffect(store, revision) {
+        prices = null
+        failed = false
+        store.request { prices = store.api.priceSheet() }
+        failed = prices == null
+    }
+    val products = store.services.toList()
+    val options = remember(showSkus, products, prices) {
+        if (!showSkus) products else {
+            val byId = products.associateBy { it.id }
+            // The price sheet is authoritative. A slow catalog only delays filter metadata and thumbnails.
+            prices.orEmpty().map { line ->
+                val product = byId[line.productId]
+                ServiceItem(id = line.productId, game = product?.game.orEmpty(), tag = product?.tag.orEmpty(),
+                    title = line.title, desc = line.name, price = line.cents, skuId = line.skuId, unit = line.unit,
+                    platform = product?.platform.orEmpty(), salesCount = product?.salesCount ?: 0,
+                    image = product?.image ?: ImageKey.HERO_OFFICIAL, imageUrl = product?.imageUrl.orEmpty())
+            }
+        }
+    }
     var priceBracket by remember { mutableStateOf("不限") }
     val list = remember(
-        store.services.toList(),
+        options,
         store.p09Game,
         store.p09PlatformFilter,
         priceBracket,
         store.p09SortMode
     ) {
         filterAndSortServices(
-            all = store.services.filter { it.onSale },
+            all = options.filter { it.onSale },
             category = store.p09Game,
             platform = store.p09PlatformFilter,
             priceBracket = priceBracket,
@@ -129,11 +155,34 @@ fun PriceSheetScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (Strin
     val productLimit = rememberProductLimit(list)
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(store, pending) {
+        val selected = pending ?: return@LaunchedEffect
+        try {
+            store.request {
+                when (store.api.get(API + "checkout/${selected.skuId}").str("purchaseMode")) {
+                    "NORMAL" -> {
+                        store.checkout = CheckoutDraft(selected.title, selected.desc, selected.image, selected.price,
+                            talentName = "系统派单", imageUrl = selected.imageUrl, skuId = selected.skuId)
+                        onNavigate(AppRoutes.P13)
+                    }
+                    "CONSULT" -> {
+                        store.chatTarget = "售前客服"
+                        store.contactCard = "productId" to selected.id.toLong()
+                        onNavigate(AppRoutes.P22)
+                    }
+                    else -> store.showToast("此规格暂停接单", ToastTone.WARN)
+                }
+            }
+        } finally { pending = null }
+    }
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding()) {
         AppTopBar(
             title = "一页价目表",
             onBack = onBack,
-            trailing = { GridListMorphToggle(isGrid = store.p09GridMode, onToggle = { store.p09GridMode = it }) }
+            trailing = {
+                Text(if (showSkus) "商品浏览" else "规格报价", fontSize = 14.sp, color = AppColors.VoiceBlue,
+                    modifier = Modifier.clickable(enabled = pending == null) { showSkus = !showSkus }.padding(8.dp))
+            }
         )
         SlidingUnderlineTabs(games, store.p09Game, { store.p09Game = it }, showBottomDivider = true)
         ServiceFilterSortBar(
@@ -144,16 +193,44 @@ fun PriceSheetScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (Strin
             priceBracket = priceBracket,
             onPriceBracketChange = { priceBracket = it },
             resultCount = list.size,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            trailing = { if (!showSkus) GridListMorphToggle(isGrid = store.p09GridMode, onToggle = { store.p09GridMode = it }) }
         )
         HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
         OnDemandRefreshBox(
             isRefreshing = refreshing,
-            onRefresh = { scope.launch { refreshing = true; store.refresh(); delay(680); refreshing = false } },
+            onRefresh = { scope.launch { refreshing = true; revision++; store.refresh(); delay(680); refreshing = false } },
             modifier = Modifier.weight(1f)
         ) {
             LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                if (list.isNotEmpty()) {
+                if (store.storefrontFailed) item(key = "retry_store") {
+                    Text("门店信息加载失败，点击重试", color = AppColors.VoiceBlue,
+                        modifier = Modifier.clickable { store.refreshStorefront() }.padding(vertical = 10.dp))
+                }
+                if (store.clubProfile.hours.isNotBlank()) item(key = "hours") {
+                    Text("营业时间  ${store.clubProfile.hours}", fontSize = 14.sp, color = AppColors.InkSecondary)
+                }
+                if (store.clubProfile.priceListUrl.isNotBlank()) item(key = "poster") {
+                    StorePricePoster(store, store.clubProfile.priceListUrl)
+                }
+                if (showSkus && prices == null) {
+                    item(key = "prices_status") {
+                        Text(if (failed) "规格报价加载失败，点击重试" else "正在读取规格报价…",
+                            color = AppColors.InkSecondary, modifier = Modifier.clickable(enabled = failed) { revision++ }.padding(vertical = 10.dp))
+                    }
+                } else if (showSkus && list.isNotEmpty()) {
+                    items(list, key = { it.skuId }) { sku ->
+                        Row(Modifier.fillMaxWidth().clickable(enabled = pending == null) { pending = sku }.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text(sku.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                Text(sku.desc, color = AppColors.InkMuted, fontSize = 13.sp)
+                            }
+                            Text(if (pending?.skuId == sku.skuId) "核对中…" else "¥${sku.price.toYuan()}/${sku.unit}",
+                                color = AppColors.Crimson, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else if (list.isNotEmpty()) {
                     serviceMorphRows(
                         services = list,
                         limit = productLimit,

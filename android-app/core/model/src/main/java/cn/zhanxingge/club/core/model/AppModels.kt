@@ -53,12 +53,11 @@ data class ConfirmDialogState(
 data class ClubProfile(
     val name: String = "",
     val hours: String = "",
+    val priceListUrl: String = "",
     val inviteCode: String = "",
     val intro: String = "",
     val notice: String = "",
-    val score: String = "",
-    val served: String = "",
-    val onlineCount: String = ""
+    val score: String = ""
 )
 
 @Immutable

@@ -26,7 +26,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -595,7 +594,8 @@ fun ClubHomeScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
     ) {
         item(key = "hero") {
             Box(modifier = Modifier.fillMaxWidth()) {
-                AppImage(ImageKey.HERO_OFFICIAL, "俱乐部主页", modifier = Modifier.matchParentSize())
+                AppImage(ImageKey.HERO_OFFICIAL, null, modifier = Modifier.matchParentSize(),
+                    imageUrl = store.banners.firstOrNull()?.imageUrl)
                 Box(modifier = Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0x700C101A), Color(0x9E0C101A), Color(0xE80C101A)))))
                 Column(
                     modifier = Modifier
@@ -630,36 +630,29 @@ fun ClubHomeScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                                 Icon(Icons.Rounded.SwapHoriz, null, tint = Color.White, modifier = Modifier.size(17.dp))
                                 Text("切换俱乐部", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                             }
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.22f))
-                                    .border(0.8.dp, Color.White.copy(alpha = 0.25f), CircleShape)
-                                    .clickable { store.unavailable() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Rounded.Share, "分享", tint = Color.White, modifier = Modifier.size(17.dp))
-                            }
+                            Text("价目表", color = Color.White, fontSize = 14.sp,
+                                modifier = Modifier.clickable { onNavigate(AppRoutes.P09) }.padding(8.dp))
                         }
                     }
                     Spacer(Modifier.height(26.dp))
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(store.clubProfile.name, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                        SoftTag("官方认证", bg = AppColors.Gold.copy(alpha = 0.28f), fg = AppColors.GoldSoft)
+                        Text(store.clubProfile.name, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color.White,
+                            modifier = Modifier.weight(1f, fill = false))
+                        if (store.demo) SoftTag("官方体验", bg = AppColors.Gold.copy(alpha = 0.28f), fg = AppColors.GoldSoft)
                     }
-                    Text(
+                    if (store.clubProfile.intro.isNotBlank()) Text(
                         store.clubProfile.intro,
                         fontSize = 13.sp,
                         color = Color.White.copy(alpha = 0.84f),
                         lineHeight = 20.sp,
                         modifier = Modifier.padding(top = 8.dp)
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp), modifier = Modifier.padding(top = 14.dp)) {
-                        Text("${store.clubProfile.score} 评分", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        Text("${store.clubProfile.served} 服务单", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        Text("${store.clubProfile.onlineCount} 在岗达人", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    }
+                    if (store.clubProfile.hours.isNotBlank()) Text("营业时间  ${store.clubProfile.hours}",
+                        fontSize = 14.sp, color = Color.White, modifier = Modifier.padding(top = 12.dp))
+                    if (store.storefrontFailed) Text("门店信息加载失败，点击重试", fontSize = 14.sp, color = Color.White,
+                        modifier = Modifier.clickable { store.refreshStorefront() }.padding(vertical = 10.dp))
+                    if (store.clubProfile.score.isNotBlank()) Text("评分 ${store.clubProfile.score}",
+                        fontSize = 13.sp, color = Color.White, modifier = Modifier.padding(top = 8.dp))
                 }
             }
         }
@@ -688,7 +681,7 @@ fun ClubHomeScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                     }
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        AppImage(s.image, s.title, modifier = Modifier.size(66.dp).clip(IosRoundedShape(12.dp)))
+                        AppImage(s.image, s.title, imageUrl = s.imageUrl, modifier = Modifier.size(66.dp).clip(IosRoundedShape(12.dp)))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(s.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(s.desc, fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 3.dp))
@@ -714,7 +707,7 @@ fun ClubHomeScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                     }
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        AppImage(t.avatar, t.name, modifier = Modifier.size(52.dp).clip(CircleShape))
+                        AppImage(t.avatar, t.name, imageUrl = t.avatarUrl, modifier = Modifier.size(52.dp).clip(CircleShape))
                         Column(modifier = Modifier.weight(1f)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(t.name, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -809,11 +802,11 @@ fun OfficialExperienceScreen(store: AppLiveStore, onNavigate: (String) -> Unit) 
                         .clip(IosRoundedShape(16.dp))
                         .clickable { onNavigate(AppRoutes.P05) }
                 ) {
-                    AppImage(ImageKey.HERO_OFFICIAL, "官方体验区", modifier = Modifier.fillMaxSize())
+                    AppImage(ImageKey.HERO_OFFICIAL, null, imageUrl = store.banners.firstOrNull()?.imageUrl, modifier = Modifier.fillMaxSize())
                     Box(modifier = Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xEB101219), Color(0x55101219)))))
                     Column(modifier = Modifier.align(Alignment.CenterStart).padding(18.dp)) {
                         Text("官方直营体验区", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        Text("输入邀请码解锁私域认证俱乐部", fontSize = 12.5.sp, color = Color.White.copy(alpha = 0.8f), modifier = Modifier.padding(top = 5.dp))
+                        if (store.clubProfile.hours.isNotBlank()) Text("营业时间  ${store.clubProfile.hours}", fontSize = 12.5.sp, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp))
                     }
                 }
             }
@@ -847,7 +840,7 @@ fun OfficialExperienceScreen(store: AppLiveStore, onNavigate: (String) -> Unit) 
                     onNavigate(AppRoutes.P11)
                 }) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        AppImage(s.image, s.title, modifier = Modifier.size(66.dp).clip(IosRoundedShape(12.dp)))
+                        AppImage(s.image, s.title, imageUrl = s.imageUrl, modifier = Modifier.size(66.dp).clip(IosRoundedShape(12.dp)))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(s.title, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             Text(s.desc, fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 3.dp))

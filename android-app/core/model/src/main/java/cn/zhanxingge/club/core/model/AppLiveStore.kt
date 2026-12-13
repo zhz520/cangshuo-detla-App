@@ -257,11 +257,38 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
             }
         }
     }
+    private var storefrontJob: Job? = null
+    var storefrontFailed by mutableStateOf(false)
+        private set
+
+    // A removed poster is not a fallback. Cancel stale reads, including those started before a merchant edit.
+    fun refreshStorefront() {
+        storefrontJob?.cancel()
+        storefrontFailed = false
+        storefrontJob = scope.launch {
+            try {
+                val info = api.get(STORE + "storefront")
+                currentCoroutineContext().ensureActive()
+                clubProfile = clubProfile.copy(
+                    hours = info.str("hours").trim(),
+                    priceListUrl = info.str("priceListUrl").trim()
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                clubProfile = clubProfile.copy(hours = "", priceListUrl = "")
+                storefrontFailed = true
+            }
+        }
+    }
+
     fun refresh() {
+        refreshStorefront()
         read(STORE+"home") { h ->
             val c=h.child("club")
             company=c.str("company"); credit=c.str("creditCode")
-            clubProfile=ClubProfile(name=c.str("clubName"),intro=c.str("notice"),notice=c.str("notice"),score=c.str("rating"))
+            clubProfile=clubProfile.copy(name=c.str("clubName"),intro=c.str("notice"),notice=c.str("notice"),score=c.str("rating"))
             banners=h.rows("banners").map { LiveBanner(it.str("title"),it.str("imageUrl"),it.str("productId")) }
             if (announcements.isEmpty()) announcements.replaceAllWith(h.rows("announcements").map(::announcement))
             val cats=h.rows("categories").associate { it.str("categoryId") to it.str("name") }

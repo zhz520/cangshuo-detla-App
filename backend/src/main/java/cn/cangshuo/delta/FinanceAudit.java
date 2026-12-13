@@ -196,6 +196,12 @@ class FinanceAudit {
                   OR EXISTS(SELECT 1 FROM fin_action f WHERE f.club_id=w.club_id AND f.kind='WITHDRAW'
                         AND (f.biz_no=w.withdraw_no OR f.order_id=w.withdraw_id)
                         AND f.state NOT IN ('FAILED','CLOSED'))))
+                OR (withdraw_status='MANUAL_CLAIMED' AND (payout_method<>'MANUAL' OR manual_claim_staff_id IS NULL
+                    OR manual_claimed_at IS NULL OR manual_payee_hint='' OR manual_voucher_private_key<>''
+                    OR EXISTS(SELECT 1 FROM fin_action f WHERE f.club_id=w.club_id AND f.kind='WITHDRAW'
+                        AND (f.biz_no=w.withdraw_no OR f.order_id=w.withdraw_id))))
+                OR (withdraw_status='MANUAL_PAID' AND manual_claim_staff_id IS NOT NULL
+                    AND (audit_manager_staff_id IS NULL OR audit_manager_staff_id=manual_claim_staff_id))
                 OR (withdraw_status IN ('AUTO_PENDING','UNKNOWN','AUTO_UNKNOWN') AND payout_method<>'AUTO')) bad
             FROM fin_player_withdraw w WHERE w.club_id=? GROUP BY player_profile_id
         ), observation AS (

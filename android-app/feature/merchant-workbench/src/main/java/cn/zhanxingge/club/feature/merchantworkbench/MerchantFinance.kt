@@ -83,17 +83,49 @@ fun MerchantFinanceScreen(store:AppLiveStore,onNavigate:(String)->Unit) {
                         val manual=withdrawal && row.str("method")=="MANUAL"
                         Heading("达人 "+row.str("playerId")+" · ¥"+row.num("amountCents").toYuan())
                         Caption(tab+"单号 "+id)
-                        if(withdrawal && status!="PENDING_AUDIT") {
+                        if(withdrawal && status!="PENDING_AUDIT" && !(manual && status=="MANUAL_CLAIMED")) {
                             Caption(if(status.contains("UNKNOWN")||status=="AUTO_PENDING")"渠道未明确结果，禁止线下补打" else status)
+                        } else if(manual) {
+                            val proof=row.num("evidenceId")
+                            if(row.num("claimStaffId")>0) {
+                                Caption("处理人 #"+row.str("claimStaffId")+" · "+row.str("claimedAt"))
+                                Caption("已核验收款账户 "+row.str("maskedAccount"))
+                            }
+                            if(proof<=0L && status=="PENDING_AUDIT") {
+                                PrimaryButton("认领线下处理",{
+                                    store.showConfirm("独占认领本单？","仅锁定处理权，不会转账。认领后不可驳回或转派，请先核对有无在途打款。",
+                                        onConfirm={state.send("withdraws/$id/claim",success="已认领，请核对原单，勿重复打款")})
+                                },compact=true)
+                                OutlineButton("驳回未付款申请",{
+                                    store.showConfirm("确认尚未付款？","驳回后将退回冻结余额。",danger=true,onConfirm={
+                                        state.send("withdraws/$id/approve",body("approve" to false))
+                                    })
+                                },compact=true)
+                            } else if(proof<=0L) {
+                                if(row.flag("canUpload")) {
+                                    Caption("请核对原单打款结果。只可上传已到账凭证，状态不明时不要补打。")
+                                    MerchantImageField(state,"上传已付款凭证",privateFile=true,withdrawalId=row.num("withdrawId"))
+                                } else Caption("已由其他财务人员认领，禁止重复打款。")
+                            } else if(!row.flag("canVerify")) {
+                                Caption("凭证已提交，等待其他财务人员核验。请勿重复付款。")
+                            } else {
+                                Caption("请核对实际到账记录、收款人和金额。请勿重复付款。")
+                                if(MerchantEvidence(state,MERCHANT+"withdraws/$id/evidence/$proof")) {
+                                    val reason=FormField("核验备注",reset=proof)
+                                    PrimaryButton("确认独立核验",{
+                                        if(reason.length !in 1..255) store.showToast("请填写 1 至 255 字核验备注")
+                                        else store.showConfirm("确认此笔已到账？","仅核销已付款凭证，不会发起转账。",onConfirm={
+                                            state.send("withdraws/$id/manual-voucher",body("mediaId" to proof,"reason" to reason),
+                                                success="独立核验完成")
+                                        })
+                                    },compact=true)
+                                }
+                            }
                         } else {
-                            val proof=if(manual)MerchantImageField(state,"已付款凭证",privateFile=true,withdrawalId=row.num("withdrawId")) else null
-                            val reason=if(manual)FormField("核验备注") else null
-                            val approveLabel=if(!withdrawal)"同意原路退押" else if(manual)"登记已打款凭证" else "通过自动提现"
+                            val approveLabel=if(withdrawal)"通过自动提现" else "同意原路退押"
                             Options(listOf("驳回",approveLabel)){ option ->
-                                val approve=option==approveLabel
-                                store.showConfirm(option+"？",if(manual&&approve)"只登记真实已付款凭证，不会发起转账。" else "请核对申请人和金额。",onConfirm={
-                                    if(manual&&approve)state.send("withdraws/"+id+"/manual-voucher",body("mediaId" to proof,"reason" to reason))
-                                    else state.send(path+"/"+id+(if(withdrawal)"/approve" else "/review"),body("approve" to approve))
+                                store.showConfirm(option+"？","请核对申请人和金额。",onConfirm={
+                                    state.send(path+"/"+id+(if(withdrawal)"/approve" else "/review"),body("approve" to (option==approveLabel)))
                                 })
                             }
                         }

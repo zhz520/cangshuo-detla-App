@@ -476,12 +476,32 @@ class MerchantOperations {
         require(id>0,40000);
         var w=db.one("SELECT * FROM fin_player_withdraw WHERE club_id=? AND withdraw_id=? FOR UPDATE",s.club(),id);
         require(num(w,"player_user_id")!=s.user(),40302);
-        require("PENDING_AUDIT".equals(w.get("withdraw_status")) && "MANUAL".equals(w.get("payout_method")),40907);
+        require(Set.of("PENDING_AUDIT","MANUAL_CLAIMED").contains(w.get("withdraw_status"))
+            && "MANUAL".equals(w.get("payout_method")),40907);
         require(db.find("""
             SELECT 1 FROM fin_action WHERE club_id=? AND kind='WITHDRAW'
             AND (biz_no=? OR order_id=?) LIMIT 1 FOR UPDATE
             """,s.club(),w.get("withdraw_no"),id)==null,40907);
         return w;
+    }
+
+    // No expiry or takeover: the external result may already be irreversible.
+    @PostMapping("/withdraws/{id}/claim") @Access(value=MERCHANT,permission="withdraw.approve",write=true)
+    Api<?> claim(@PathVariable long id){
+        return writes.run(id,()->{
+            var w=manual(id);
+            require("PENDING_AUDIT".equals(w.get("withdraw_status")) && db.find("""
+                SELECT 1 FROM media_file WHERE club_id=? AND withdrawal_id=? AND scope='WITHDRAW_EVIDENCE' LIMIT 1
+                """,s.club(),id)==null,40907);
+            String hint=wallet.authorizePayout(w);
+            require(db.update("""
+                UPDATE fin_player_withdraw SET withdraw_status='MANUAL_CLAIMED',manual_claim_staff_id=?,
+                    manual_claimed_at=UTC_TIMESTAMP(3),manual_payee_hint=?
+                WHERE club_id=? AND withdraw_id=? AND withdraw_status='PENDING_AUDIT' AND manual_claim_staff_id IS NULL
+                """,s.staff(),hint,s.club(),id)==1,40907);
+            audit("MANUAL_CLAIM",id,"PENDING_AUDIT","MANUAL_CLAIMED","仅锁定线下处理人，不产生转账");
+            return Map.of("withdrawId",id,"status","MANUAL_CLAIMED");
+        });
     }
 
     @PostMapping("/withdraws/{id}/evidence") @Access(value=MERCHANT,permission="withdraw.approve",write=true)
@@ -490,7 +510,19 @@ class MerchantOperations {
         var asset=MediaController.validate(file);
         String hash=HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(asset.bytes()));
         return writes.run(List.of(id,hash),()->{
-            manual(id);
+            var w=manual(id);
+            require("MANUAL_CLAIMED".equals(w.get("withdraw_status")),40907);
+            require(num(w,"manual_claim_staff_id")==s.staff(),40302);
+            // Serialise duplicate image checks across different withdrawals in this club.
+            db.one("SELECT 1 FROM club_tenant WHERE club_id=? AND is_official_demo=0 FOR UPDATE",s.club());
+            require(db.find("""
+                SELECT 1 FROM media_file WHERE club_id=? AND scope='WITHDRAW_EVIDENCE'
+                    AND (withdrawal_id=? OR sha256=?) LIMIT 1
+                """,s.club(),id,hash)==null,40907);
+            require(db.find("""
+                SELECT 1 FROM club_player_profile WHERE club_id=? AND player_profile_id=?
+                    AND frozen_withdraw_cents>=? FOR UPDATE
+                """,s.club(),w.get("player_profile_id"),w.get("apply_amount_cents"))!=null,40906);
             long media=id();
             db.update("""
                 INSERT INTO media_file(club_id,media_id,owner_user_id,scope,mime_type,content,sha256,bytes_count,withdrawal_id)
@@ -500,24 +532,33 @@ class MerchantOperations {
         });
     }
 
-    record Voucher(@Positive long mediaId,@NotBlank @Size(max=255) String reason){}
+    record Voucher(@NotNull com.fasterxml.jackson.databind.JsonNode mediaId,@NotBlank @Size(max=255) String reason){
+        long checkedId(){
+            require(mediaId.isIntegralNumber() && mediaId.canConvertToLong() && mediaId.longValue()>0,40000);
+            return mediaId.longValue();
+        }
+    }
     @PostMapping("/withdraws/{id}/manual-voucher") @Access(value=MERCHANT,permission="withdraw.approve",write=true)
     Api<?> voucher(@PathVariable long id,@Valid @RequestBody Voucher v){
+        long receipt=v.checkedId();
         return writes.run(List.of(id,v),()->{
             var w=manual(id);
-            db.one("""
-                SELECT 1 FROM media_file WHERE club_id=? AND media_id=? AND owner_user_id=?
+            var proof=db.one("""
+                SELECT owner_user_id,sha256 FROM media_file WHERE club_id=? AND media_id=?
                 AND withdrawal_id=? AND scope='WITHDRAW_EVIDENCE' AND public_path IS NULL
                 AND mime_type IN ('image/png','image/jpeg') FOR UPDATE
-                """,s.club(),v.mediaId(),s.user(),id);
+                """,s.club(),receipt,id);
+            require(num(proof,"owner_user_id")!=s.user() && num(proof,"owner_user_id")!=num(w,"player_user_id"),40302);
+            require(db.find("""
+                SELECT 1 FROM media_file WHERE club_id=? AND scope='WITHDRAW_EVIDENCE'
+                    AND media_id<>? AND (withdrawal_id=? OR sha256=?) LIMIT 1
+                """,s.club(),receipt,id,proof.get("sha256"))==null,40907);
             require(db.find("""
                 SELECT 1 FROM fin_player_withdraw WHERE club_id=? AND manual_voucher_private_key=? LIMIT 1 FOR UPDATE
-                """,s.club(),Long.toString(v.mediaId()))==null,40907);
+                """,s.club(),Long.toString(receipt))==null,40907);
             long pid=num(w,"player_profile_id"),cents=num(w,"apply_amount_cents");
-            db.one("SELECT 1 FROM club_player_profile WHERE club_id=? AND player_profile_id=? FOR UPDATE",s.club(),pid);
-            require(db.find("""
-                SELECT 1 FROM player_earning WHERE club_id=? AND player_profile_id=? AND recovery_due_cents>0 LIMIT 1 FOR UPDATE
-                """,s.club(),pid)==null,40906);
+            // This reconciles an already paid receipt. Debt incurred after the
+            // exclusive claim remains in the separate recovery ledger.
             require(db.update("""
                 UPDATE club_player_profile SET frozen_withdraw_cents=frozen_withdraw_cents-?
                 WHERE club_id=? AND player_profile_id=? AND frozen_withdraw_cents>=?
@@ -525,8 +566,8 @@ class MerchantOperations {
             db.update("""
                 UPDATE fin_player_withdraw SET withdraw_status='MANUAL_PAID',manual_voucher_private_key=?,
                     audit_manager_staff_id=?,audit_remark=?,completed_at=UTC_TIMESTAMP(3) WHERE club_id=? AND withdraw_id=?
-                """,Long.toString(v.mediaId()),s.staff(),v.reason(),s.club(),id);
-            audit("MANUAL_VOUCHER",id,"PENDING_AUDIT","MANUAL_PAID",v.reason());
+                """,Long.toString(receipt),s.staff(),v.reason(),s.club(),id);
+            audit("MANUAL_VOUCHER",id,w.get("withdraw_status"),"MANUAL_PAID",v.reason());
             return Map.of("withdrawId",id,"status","MANUAL_PAID");
         });
     }

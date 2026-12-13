@@ -120,6 +120,20 @@ class MediaController {
             return Map.of("mediaId",id,"url",path==null?(s.access().value()==MERCHANT && !scope.equals("STORE")?"/merchant-api/v1":"/api/v1")+"/club/media/"+s.club()+"/"+id:PUBLIC+path,"mime",asset.mime(),"voiceSec",Objects.requireNonNullElse(asset.voiceSec(),0));
         });
     }
+    @GetMapping("/merchant-api/v1/withdraws/{id}/evidence/{mediaId}") @Access(value=MERCHANT,permission="withdraw.approve")
+    void withdrawalReceipt(@PathVariable long id,@PathVariable long mediaId,HttpServletRequest req,HttpServletResponse res) throws IOException {
+        db.one("""
+            SELECT 1 FROM fin_player_withdraw w JOIN media_file m
+              ON m.club_id=w.club_id AND m.withdrawal_id=w.withdraw_id
+            WHERE w.club_id=? AND w.withdraw_id=? AND w.player_user_id<>?
+              AND w.payout_method='MANUAL' AND w.withdraw_status IN ('PENDING_AUDIT','MANUAL_CLAIMED')
+              AND m.media_id=? AND m.scope='WITHDRAW_EVIDENCE' AND m.public_path IS NULL
+              AND m.mime_type IN ('image/png','image/jpeg')
+            """,s.club(),id,s.user(),mediaId);
+        var asset=mapper.media(s.club(),mediaId);
+        require(asset!=null && "WITHDRAW_EVIDENCE".equals(asset.get("scope")),40400);
+        stream(s.club(),mediaId,asset,req,res);
+    }
     @GetMapping("/merchant-api/v1/complaints/{id}/evidence") @Access(value=MERCHANT,permission="orders.read")
     void complaint(@PathVariable long id,HttpServletRequest req,HttpServletResponse res) throws IOException {
         evidence(id,false,req,res);
@@ -151,7 +165,7 @@ class MediaController {
     void get(@PathVariable long club,@PathVariable long id,HttpServletRequest req,HttpServletResponse res) throws IOException {
         require(s.club()==club,40400);
         var asset=mapper.media(club,id);
-        require(asset!=null,40400);
+        require(asset!=null && !"WITHDRAW_EVIDENCE".equals(asset.get("scope")),40400);
         boolean allowed="STORE".equals(asset.get("scope")) || Db.num(asset,"owner")==s.viewer();
         if(!allowed && "CHAT".equals(asset.get("scope"))) {
             allowed=db.find("""

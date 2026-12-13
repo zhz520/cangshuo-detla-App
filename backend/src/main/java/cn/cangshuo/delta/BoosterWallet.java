@@ -51,10 +51,14 @@ class BoosterWallet {
         }catch(GeneralSecurityException|IllegalArgumentException e){throw fail(40318);}
     }
     private String context(){return s.club()+":"+s.player()+":"+s.user()+":";}
-    private void verify(String name,String account) {
-        var row=db.one("SELECT real_name_cipher,verified_wechat_cipher FROM usr_account WHERE user_id=? AND age_status='ADULT_VERIFIED'",s.user());
-        require(open("identity:"+s.user(),row.get("real_name_cipher")).equals(name) &&
-            open("wechat:"+s.user(),row.get("verified_wechat_cipher")).equals(account),40318);
+    private void verify(String name,String account) { verify(s.user(),name,account); }
+    private void verify(long user,String name,String account) {
+        var row=db.find("""
+            SELECT real_name_cipher,verified_wechat_cipher FROM usr_account WHERE user_id=?
+              AND age_status='ADULT_VERIFIED' AND account_status='ACTIVE' FOR SHARE
+            """,user);
+        require(row!=null && account.length()>=6 && open("identity:"+user,row.get("real_name_cipher")).equals(name)
+            && open("wechat:"+user,row.get("verified_wechat_cipher")).equals(account),40318);
     }
     Map<String,Object> bind(String name,String account) {
         verify(name,account);
@@ -66,10 +70,67 @@ class BoosterWallet {
             """,s.club(),s.player(),s.user(),seal(context()+"name",name),seal(context()+"account",account),masked);
         return Map.of("maskedAccount",masked);
     }
+    // Called under the profile lock on submission. Frozen balance alone cannot
+    // prove there is no older unresolved request from another payment method.
+    private boolean pending(long club,long profile) {
+        return db.find("""
+            SELECT 1 FROM fin_player_withdraw w
+            WHERE w.club_id=? AND w.player_profile_id=? AND (
+                (w.withdraw_status NOT IN ('SUCCEEDED','PAID','REJECTED','FAILED','CANCELLED')
+                 AND NOT (w.withdraw_status='MANUAL_PAID' AND w.payout_method='MANUAL'
+                          AND TRIM(w.manual_voucher_private_key)<>''))
+                OR EXISTS (SELECT 1 FROM fin_action a WHERE a.club_id=w.club_id AND a.kind='WITHDRAW'
+                    AND (a.order_id=w.withdraw_id OR a.biz_no=w.withdraw_no)
+                    AND a.state IN ('READY','SENT','UNKNOWN','DISPUTED')))
+            LIMIT 1
+            """,club,profile)!=null;
+    }
+    private boolean depositReady(long club,long profile,long required,long paid) {
+        if(required<0 || paid<required) return false;
+        var deposit=db.find("""
+            SELECT d.state, d.amount_cents, f.state confirmation FROM player_deposit d
+            LEFT JOIN fin_action f ON f.club_id=d.club_id AND f.action_id=d.payment_action_id
+                AND f.kind='DEPOSIT_PAY' AND f.channel='WECHAT_ISV_PS' AND f.biz_no=d.deposit_no
+                AND f.amount_cents=d.amount_cents
+            WHERE d.club_id=? AND d.active_profile=?
+            """,club,profile);
+        if(deposit==null) return paid==0;
+        return "PAID".equals(deposit.get("state")) && paid==num(deposit,"amount_cents")
+            && "SUCCESS".equals(deposit.get("confirmation"));
+    }
+    // The order payment channel is not proof of automatic payout support.
+    // Until a payout provider is available, only the isolated adapter may queue it.
+    private boolean autoReady(long club,boolean lock) {
+        return isolated && db.find("""
+            SELECT 1 FROM club_tenant t JOIN pay_config_version c ON t.club_id=c.club_id
+            JOIN club_payment_sub_merchant m ON m.club_id=c.club_id AND m.channel=c.channel AND m.sub_mchid=c.receiver_ref
+            WHERE t.club_id=? AND t.wechat_pay_enabled=1 AND t.is_official_demo=0
+                AND c.state='ACTIVE' AND c.is_verified=1 AND m.applyment_status='ACTIVE'
+            """+(lock?" FOR SHARE":""),club)!=null;
+    }
+    // Recheck the immutable recipient snapshot before anyone obtains the right
+    // to pay. Never copy the account or the identity into a response or audit.
+    String authorizePayout(Map<String,Object> w) {
+        long club=s.club(),profile=num(w,"player_profile_id"),user=num(w,"player_user_id");
+        require(club==num(w,"club_id") && user!=s.user(),40302);
+        String aad=club+":"+profile+":"+user+":"+num(w,"withdraw_id")+":";
+        String account=open(aad+"account",w.get("payee_account_cipher"));
+        verify(user,open(aad+"name",w.get("payee_real_name_cipher")),account);
+        var p=lock(club,profile);
+        require(!flag(p,"is_official_demo") && "APPROVED".equals(p.get("audit_status"))
+            && num(p,"user_id")==user && num(p,"frozen_withdraw_cents")==num(w,"apply_amount_cents")
+            && debt(club,profile)==0 && depositReady(club,profile,num(p,"requiredCents"),num(p,"deposit_paid_cents")),40906);
+        if("AUTO".equals(w.get("payout_method"))) require(autoReady(club,true),40203);
+        return "****"+account.substring(account.length()-4);
+    }
     Object withdraw(long amount,boolean manual){
         long club=s.club(),pid=s.player(),wid=id();
         var p=lock(club,pid);
-        require(!flag(p,"is_official_demo") && num(p,"withdrawable_cents")>=amount && debt(club,pid)==0,40906);
+        require(!flag(p,"is_official_demo") && num(p,"user_id")==s.user()
+            && amount>=num(p,"minimum_withdraw_cents") && num(p,"withdrawable_cents")>=amount
+            && num(p,"frozen_withdraw_cents")==0 && !pending(club,pid) && debt(club,pid)==0
+            && depositReady(club,pid,num(p,"requiredCents"),num(p,"deposit_paid_cents")),40906);
+        if(!manual) require(autoReady(club,true),40203);
         var payee=db.find("SELECT name_cipher,account_cipher FROM player_payee WHERE club_id=? AND player_profile_id=? AND user_id=? FOR UPDATE",club,pid,s.user());
         require(payee!=null,40318);
         String name=open(context()+"name",payee.get("name_cipher"));
@@ -77,7 +138,7 @@ class BoosterWallet {
         verify(name,account);
         require(db.update("""
             UPDATE club_player_profile SET withdrawable_cents=withdrawable_cents-?,frozen_withdraw_cents=frozen_withdraw_cents+?
-            WHERE club_id=? AND player_profile_id=? AND withdrawable_cents>=?
+            WHERE club_id=? AND player_profile_id=? AND frozen_withdraw_cents=0 AND withdrawable_cents>=?
             """,amount,amount,club,pid,amount)==1,40906);
         db.update("""
             INSERT INTO fin_player_withdraw(withdraw_id,club_id,withdraw_no,player_profile_id,player_user_id,apply_amount_cents,
@@ -92,14 +153,14 @@ class BoosterWallet {
     }
     private Map<String,Object> lock(long club,long pid) {
         return db.one("""
-            SELECT p.user_id,p.withdrawable_cents,p.frozen_withdraw_cents,p.deposit_paid_cents,t.is_official_demo,
+            SELECT p.user_id,p.audit_status,p.withdrawable_cents,p.frozen_withdraw_cents,p.deposit_paid_cents,t.is_official_demo,t.minimum_withdraw_cents,
                 IF(p.deposit_required_cents<0,t.default_deposit_cents,p.deposit_required_cents) requiredCents
             FROM club_player_profile p JOIN club_tenant t USING(club_id) WHERE p.club_id=? AND p.player_profile_id=? FOR UPDATE
             """,club,pid);
     }
     Object ledger() {
         var data=db.one("""
-            SELECT p.withdrawable_cents availableCents,p.pending_settle_cents pendingCents,
+            SELECT p.withdrawable_cents availableCents,p.pending_settle_cents pendingCents,t.minimum_withdraw_cents minimumWithdrawCents,
               p.frozen_withdraw_cents frozenCents,p.deposit_paid_cents depositPaidCents,w.masked_account maskedAccount,
               IF(p.deposit_required_cents<0,t.default_deposit_cents,p.deposit_required_cents) depositRequiredCents
             FROM club_player_profile p JOIN club_tenant t USING(club_id)
@@ -107,6 +168,9 @@ class BoosterWallet {
             WHERE p.club_id=? AND p.player_profile_id=?
             """,s.club(),s.player());
         data.put("recoveryCents",debt(s.club(),s.player()));
+        data.put("pendingWithdrawal",num(data,"frozenCents")>0 || pending(s.club(),s.player()));
+        data.put("autoWithdrawalEnabled",autoReady(s.club(),false));
+        data.put("depositReady",depositReady(s.club(),s.player(),num(data,"depositRequiredCents"),num(data,"depositPaidCents")));
         data.put("items",db.list("""
             SELECT o.order_id orderId,o.order_no orderNo,o.product_snapshot_json->>'$.title' title,
               o.completed_at completedAt,e.earned_cents earnedCents,e.recovered_cents recoveredCents,
@@ -118,19 +182,25 @@ class BoosterWallet {
         data.put("deposit",deposit("current"));
         return data;
     }
+    private static final String OWN_WITHDRAWALS="""
+        SELECT withdraw_id withdrawId,withdraw_no withdrawNo,apply_amount_cents amountCents,withdraw_status status,
+          created_at createdAt,payout_method method,channel_transfer_no transferNo,audit_remark remark,
+          (withdraw_status='MANUAL_PAID' AND payout_method='MANUAL' AND manual_voucher_private_key<>'') hasVoucher
+        FROM fin_player_withdraw WHERE club_id=? AND player_profile_id=? AND player_user_id=?
+        """;
     Object withdrawals() {
-        return db.list("""
-            SELECT withdraw_id withdrawId,withdraw_no withdrawNo,apply_amount_cents amountCents,withdraw_status status,
-              created_at createdAt,payout_method method,channel_transfer_no transferNo,audit_remark remark,
-              (withdraw_status='MANUAL_PAID' AND manual_voucher_private_key<>'') hasVoucher
-            FROM fin_player_withdraw WHERE club_id=? AND player_profile_id=? AND player_user_id=? ORDER BY created_at DESC LIMIT 100
-            """,s.club(),s.player(),s.user());
+        return db.list(OWN_WITHDRAWALS+" ORDER BY created_at DESC LIMIT 100",s.club(),s.player(),s.user());
+    }
+    Object withdrawal(String id) {
+        require(id.matches("W?[1-9][0-9]{0,18}"),40000);
+        if(id.startsWith("W")) return db.one(OWN_WITHDRAWALS+" AND withdraw_no=?",s.club(),s.player(),s.user(),id);
+        return db.one(OWN_WITHDRAWALS+" AND withdraw_id=?",s.club(),s.player(),s.user(),Long.parseLong(id));
     }
     Object voucher(long wid) {
         return db.one("""
             SELECT m.mime_type mime,m.content image FROM fin_player_withdraw w JOIN media_file m
                 ON w.club_id=m.club_id AND CAST(m.media_id AS CHAR)=w.manual_voucher_private_key
-            WHERE w.club_id=? AND w.player_profile_id=? AND w.player_user_id=? AND w.withdraw_id=?
+            WHERE w.club_id=? AND w.player_profile_id=? AND w.player_user_id=? AND w.withdraw_id=? AND m.withdrawal_id=w.withdraw_id
                 AND w.payout_method='MANUAL' AND w.withdraw_status='MANUAL_PAID'
                 AND m.scope='WITHDRAW_EVIDENCE' AND m.public_path IS NULL AND m.mime_type IN ('image/png','image/jpeg')
             """,s.club(),s.player(),s.user(),wid);
@@ -181,7 +251,8 @@ class BoosterWallet {
     Object refund(String no) {
         long club=s.club(),pid=s.player();
         var p=lock(club,pid);
-        require(!flag(p,"is_official_demo") && num(p,"deposit_paid_cents")>0 && num(p,"frozen_withdraw_cents")==0,40906);
+        require(!flag(p,"is_official_demo") && num(p,"deposit_paid_cents")>0 && num(p,"frozen_withdraw_cents")==0
+            && !pending(club,pid),40906);
         clear(club,pid);
         String rid="DR"+id();
         require(db.update("""

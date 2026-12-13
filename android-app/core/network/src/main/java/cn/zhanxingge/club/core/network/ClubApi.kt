@@ -159,7 +159,8 @@ class ClubApi(
             MultipartBody.Part.createFormData("file","asset",bytes.toRequestBody(mime.toMediaType()))))
     }
     suspend fun uploadWithdrawalEvidence(withdrawId: Long, bytes: ByteArray, mime: String): JsonElement {
-        require(mode == Mode.MERCHANT_MODE && withdrawId > 0 && mime in setOf("image/png", "image/jpeg"))
+        require(mode == Mode.MERCHANT_MODE && signedIn && club > 0 && withdrawId > 0)
+        require(mime in setOf("image/png", "image/jpeg") && bytes.size in 1..5*1024*1024)
         return unpack(service.upload(MERCHANT+"withdraws/$withdrawId/evidence", UUID.randomUUID().toString(),
             MultipartBody.Part.createFormData("file","asset",bytes.toRequestBody(mime.toMediaType()))))
     }
@@ -171,6 +172,7 @@ class ClubApi(
             require(url.matches(Regex("/api/v1/club/media/$club/[0-9]+")) ||
                 (mode == Mode.MERCHANT_MODE && (url.matches(Regex("/merchant-api/v1/club/media/$club/[0-9]+")) ||
                   url.matches(Regex("/merchant-api/v1/(demo/)?complaints/[0-9]+/evidence")) ||
+                  (signedIn && club > 0 && url.matches(Regex("/merchant-api/v1/withdraws/[1-9][0-9]*/evidence/[1-9][0-9]*"))) ||
                   url.matches(Regex("/merchant-api/v1/players/[0-9]+/proof")))))
             signed(Request.Builder().url(origin.dropLast(1)+url).build())
         }

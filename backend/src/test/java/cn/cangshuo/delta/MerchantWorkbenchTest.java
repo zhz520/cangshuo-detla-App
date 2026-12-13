@@ -104,8 +104,72 @@ class MerchantWorkbenchTest extends HttpSuite {
         db.update("UPDATE demo_order SET status='CANCELLED' WHERE club_id=1 AND order_id=?",oid);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired BoosterWallet wallet;
+    @org.springframework.beans.factory.annotation.Autowired org.springframework.transaction.support.TransactionTemplate tx;
+    private void revokeDuringClaim(User finance,long id) throws Exception {
+        var locked=new java.util.concurrent.CountDownLatch(1);
+        var resume=new java.util.concurrent.CountDownLatch(1);
+        var seconds=java.util.concurrent.TimeUnit.SECONDS;
+        try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var revoke=pool.submit(()->tx.executeWithoutResult(ignored->{
+                db.one("SELECT 1 FROM club_tenant WHERE club_id=2 FOR UPDATE");
+                db.update("UPDATE club_role SET permissions_json=JSON_ARRAY() WHERE club_id=2 AND role_id=97304");
+                locked.countDown();
+                try { assertTrue(resume.await(20,seconds)); }
+                catch(InterruptedException e){Thread.currentThread().interrupt();throw new AssertionError(e);}
+            }));
+            try {
+                assertTrue(locked.await(5,seconds));
+                var attempt=pool.submit(()->call(finance,"POST",M+"withdraws/"+id+"/claim",null,key(),40302));
+                // A short, separate transaction sees SKIP LOCKED only once the
+                // request has passed its HTTP permission check and locked this actor.
+                long deadline=System.nanoTime()+seconds.toNanos(10);
+                boolean entered=false;
+                while(!attempt.isDone() && System.nanoTime()<deadline) {
+                    if(Boolean.TRUE.equals(tx.execute(ignored->db.find(
+                        "SELECT 1 FROM usr_account WHERE user_id=97304 FOR UPDATE SKIP LOCKED")==null))) {
+                        entered=true;break;
+                    }
+                    Thread.sleep(15);
+                }
+                assertTrue(entered);
+                resume.countDown();
+                revoke.get(5,seconds);
+                attempt.get(10,seconds);
+                assertEquals(1,db.number("""
+                    SELECT COUNT(*) FROM fin_player_withdraw WHERE club_id=2 AND withdraw_id=?
+                      AND withdraw_status='PENDING_AUDIT' AND manual_claim_staff_id IS NULL
+                    """,id));
+            } finally { resume.countDown(); }
+        } finally {
+            db.update("UPDATE club_role SET permissions_json=JSON_ARRAY('withdraw.approve') WHERE club_id=2 AND role_id=97304");
+        }
+    }
+    private long manualRequest(User player,long user,long profile) {
+        db.update("UPDATE usr_account SET real_name_cipher=?,verified_wechat_cipher=? WHERE user_id=?",
+            wallet.seal("identity:"+user,"测试实名"),wallet.seal("wechat:"+user,"fixture"+user),user);
+        call(player,"PUT","/api/v1/player/payee",Map.of("name","测试实名","account","fixture"+user),key(),200);
+        db.update("UPDATE club_player_profile SET withdrawable_cents=1 WHERE club_id=2 AND player_profile_id=?",profile);
+        return post(player,"/api/v1/player/withdrawals",Map.of("amountCents",1,"method","MANUAL")).get("withdrawId").asLong();
+    }
+    private User concurrentClaim(String path,User first,User second) throws Exception {
+        var start=new java.util.concurrent.CyclicBarrier(2);
+        try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var actions=new ArrayList<java.util.concurrent.Callable<Integer>>();
+            for(var actor:List.of(first,second)) actions.add(()->{
+                var req=request(actor,path).header("Idempotency-Key",key()).timeout(java.time.Duration.ofSeconds(15))
+                    .POST(java.net.http.HttpRequest.BodyPublishers.noBody()).build();
+                start.await(5,java.util.concurrent.TimeUnit.SECONDS);
+                return json.readTree(http.send(req,java.net.http.HttpResponse.BodyHandlers.ofString()).body()).get("code").asInt();
+            });
+            var attempts=pool.invokeAll(actions,24,java.util.concurrent.TimeUnit.SECONDS);
+            var codes=List.of(attempts.getFirst().get(),attempts.getLast().get());
+            assertEquals(List.of(200,40907),codes.stream().sorted().toList());
+            return codes.getFirst()==200?first:second;
+        }
+    }
+
     @Test void financeOnlyEvidenceIsPrivateAndBoundToOneManualWithdrawal() throws Exception {
-        long a=Db.id(),b=Db.id();
         db.update("""
             INSERT INTO usr_account(user_id,boss_short_id,age_status,password_hash,last_active_club_id)
             SELECT 97304,'85597304','ADULT_VERIFIED',password_hash,2 FROM usr_account WHERE user_id=107
@@ -118,15 +182,35 @@ class MerchantWorkbenchTest extends HttpSuite {
         db.update("INSERT INTO club_staff_role_rel(club_id,staff_id,role_id) VALUES(2,97304,97304)");
         var finance=login("85597304").merchant(2);
         call(finance,"GET",M+"orders",null,null,40302);
-        for(long wid:List.of(a,b))db.update("""
-            INSERT INTO fin_player_withdraw(withdraw_id,club_id,withdraw_no,player_profile_id,player_user_id,
-                apply_amount_cents,payee_channel,payee_real_name_cipher,payee_account_cipher,payout_method)
-            VALUES(?,2,?,210,104,1,'WECHAT','','','MANUAL')
-            """,wid,"W"+wid);
+        var verifier=login("3902785").merchant(2);
+        User recipient=login("5371692").booster(2),other=login("2598374").booster(2);
+        long a=manualRequest(recipient,104,210),b=manualRequest(other,106,220);
+        String claim=M+"withdraws/"+a+"/claim",claimKey=key();
+        revokeDuringClaim(finance,a);
+        db.update("""
+            INSERT INTO player_earning(club_id,order_id,player_profile_id,rate_bps,earned_cents,recovery_due_cents)
+            VALUES(2,502,210,6000,50,1)
+            """);
+        call(finance,"POST",claim,null,key(),40906);
+        db.update("UPDATE player_earning SET recovery_due_cents=0 WHERE club_id=2 AND player_profile_id=210 AND order_id=502");
+        for(int i=0;i<2;i++)assertEquals("MANUAL_CLAIMED",call(finance,"POST",claim,null,claimKey,200).get("status").asText());
+        assertEquals(1,db.number("SELECT COUNT(*) FROM merchant_audit WHERE club_id=2 AND target_id=? AND action='MANUAL_CLAIM'",a));
+        assertEquals(1,db.number("""
+            SELECT COUNT(*) FROM fin_player_withdraw WHERE club_id=2 AND withdraw_id=? AND manual_claim_staff_id=97304
+                AND manual_claimed_at IS NOT NULL AND manual_payee_hint='****e104'
+            """,a));
+        call(verifier,"POST",claim,null,key(),40907);
+        call(verifier,"POST",M+"withdraws/"+a+"/approve",Map.of("approve",false),key(),40907);
+        var secondOwner=concurrentClaim(M+"withdraws/"+b+"/claim",finance,verifier);
         var out=new java.io.ByteArrayOutputStream();
         out.write("--boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"p.png\"\r\nContent-Type: image/png\r\n\r\n".getBytes());
         out.write((byte[])db.one("SELECT content FROM media_file WHERE club_id=2 AND media_id=21").get("content"));
         out.write("\r\n--boundary--\r\n".getBytes());
+        var wrong=http.send(request(verifier,M+"withdraws/"+a+"/evidence").header("Idempotency-Key",key())
+            .header("Content-Type","multipart/form-data; boundary=boundary")
+            .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(out.toByteArray())).build(),
+            java.net.http.HttpResponse.BodyHandlers.ofString());
+        assertEquals(40302,json.readTree(wrong.body()).path("code").asInt());
         var response=http.send(request(finance,M+"withdraws/"+a+"/evidence").header("Idempotency-Key",key())
             .header("Content-Type","multipart/form-data; boundary=boundary")
             .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(out.toByteArray())).build(),
@@ -139,9 +223,39 @@ class MerchantWorkbenchTest extends HttpSuite {
             """,media,a));
         var voucher=Map.of("mediaId",media,"reason","已核验");
         call(finance,"POST",M+"withdraws/"+b+"/manual-voucher",voucher,key(),40400);
-        db.update("UPDATE club_player_profile SET frozen_withdraw_cents=frozen_withdraw_cents+1 WHERE club_id=2 AND player_profile_id=210");
-        assertEquals("MANUAL_PAID",post(finance,M+"withdraws/"+a+"/manual-voucher",voucher).get("status").asText());
-        db.update("UPDATE fin_player_withdraw SET withdraw_status='REJECTED' WHERE club_id=2 AND withdraw_id=?",b);
+        String view=M+"withdraws/"+a+"/evidence/"+media;
+        var preview=http.send(request(verifier,view).GET().build(),java.net.http.HttpResponse.BodyHandlers.ofByteArray());
+        assertEquals(200,preview.statusCode());
+        assertTrue(preview.headers().firstValue("Cache-Control").orElseThrow().contains("no-store"));
+        assertArrayEquals((byte[])db.one("SELECT content FROM media_file WHERE club_id=2 AND media_id=?",media).get("content"),preview.body());
+        call(verifier.merchant(3),"GET",view,null,null,40302);
+        call(verifier,"GET",M+"withdraws/"+b+"/evidence/"+media,null,null,40400);
+        call(verifier.at(2),"GET","/api/v1/club/media/2/"+media,null,null,40400);
+        for(var actor:List.of(finance,verifier)) {
+            var list=get(actor,M+"withdraws");
+            var item=list.findParents("withdrawId").stream().filter(x->x.get("withdrawId").asLong()==a).findFirst().orElseThrow();
+            assertEquals(media,item.get("evidenceId").asLong());
+            assertEquals(actor==verifier,item.get("canVerify").asBoolean());
+        }
+        String verify=M+"withdraws/"+a+"/manual-voucher";
+        call(finance,"POST",verify,voucher,key(),40302);
+        call(verifier,"POST",M+"withdraws/"+a+"/approve",Map.of("approve",false),key(),40907);
+        var duplicate=http.send(request(secondOwner,M+"withdraws/"+b+"/evidence").header("Idempotency-Key",key())
+            .header("Content-Type","multipart/form-data; boundary=boundary")
+            .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(out.toByteArray())).build(),
+            java.net.http.HttpResponse.BodyHandlers.ofString());
+        assertEquals(40907,json.readTree(duplicate.body()).path("code").asInt());
+        call(verifier,"POST",verify,Map.of("mediaId",1.5,"reason","核验"),key(),40000);
+        // A later order dispute must not prevent reconciliation of an existing paid receipt.
+        db.update("UPDATE player_earning SET recovery_due_cents=1 WHERE club_id=2 AND player_profile_id=210 AND order_id=502");
+        String verifyKey=key();
+        for(int i=0;i<2;i++)assertEquals("MANUAL_PAID",call(verifier,"POST",verify,voucher,verifyKey,200).get("status").asText());
+        call(verifier,"GET",view,null,null,40400);
+        assertTrue(get(recipient,"/api/v1/player/withdraws/"+a+"/voucher").path("image").asText().length()>0);
+        call(other,"GET","/api/v1/player/withdraws/"+a+"/voucher",null,null,40400);
+        assertEquals(1,db.number("SELECT recovery_due_cents FROM player_earning WHERE club_id=2 AND player_profile_id=210 AND order_id=502"));
+        assertEquals(1,db.number("SELECT frozen_withdraw_cents FROM club_player_profile WHERE club_id=2 AND player_profile_id=220"));
+        assertEquals(0,db.number("SELECT frozen_withdraw_cents FROM club_player_profile WHERE club_id=2 AND player_profile_id=210"));
     }
 
     @Test void noVoucherAfterUnknownAndNoSelfReferral(){

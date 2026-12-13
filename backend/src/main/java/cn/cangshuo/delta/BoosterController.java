@@ -28,8 +28,8 @@ class BoosterController {
     enum Duty { ON_DUTY,OFF_DUTY }
     record Shift(@NotNull Duty status) {}
     record Update(@NotBlank @Size(max=1000) String detail,@Positive Long mediaId) {}
-    enum Method { AUTO, MANUAL }
-    record Withdrawal(@Positive long amountCents,Method method) {}
+    record Withdrawal(@NotNull com.fasterxml.jackson.databind.JsonNode amountCents,
+                      @Pattern(regexp="AUTO|MANUAL") String method) {}
     record Payee(@NotBlank @Size(max=40) String name,@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{6,64}") String account) {}
     record Invite(@Positive long playerId,@Min(1) @Max(9999) int shareBps,@Min(2) @Max(5) int size) {}
     record Replacement(@Positive Long targetId,@Min(0) @Max(9999) int retainedBps,@NotBlank @Size(max=500) String reason) {}
@@ -132,13 +132,18 @@ class BoosterController {
     Api<?> bind(@Valid @RequestBody Payee body){
         return writes.run(body,()->wallet.bind(body.name().strip(),body.account()));
     }
-    @GetMapping("/withdraws")
+    @GetMapping({"/withdraws","/withdrawals"})
     Api<?> withdrawals(){return ok(wallet.withdrawals());}
-    @GetMapping("/withdraws/{id}/voucher")
+    @GetMapping({"/withdraws/{id}","/withdrawals/{id}"})
+    Api<?> withdrawal(@PathVariable String id){return ok(wallet.withdrawal(id));}
+    @GetMapping({"/withdraws/{id}/voucher","/withdrawals/{id}/voucher"})
     Api<?> voucher(@PathVariable long id){return ok(wallet.voucher(id));}
-    @PostMapping("/withdraws") @Access(value=BOOSTER,write=true)
+    @PostMapping({"/withdraws","/withdrawals"}) @Access(value=BOOSTER,write=true)
     Api<?> withdraw(@Valid @RequestBody Withdrawal body){
-        return writes.run(body,()->wallet.withdraw(body.amountCents(),body.method()==Method.MANUAL));
+        // Do not allow Jackson's default decimal-to-long truncation on a payout request.
+        var cents=body.amountCents();
+        require(cents.isIntegralNumber() && cents.canConvertToLong() && cents.longValue()>0,40000);
+        return writes.run(body,()->wallet.withdraw(cents.longValue(),"MANUAL".equals(body.method())));
     }
     @GetMapping("/deposits/{no}")
     Api<?> deposit(@PathVariable String no){return ok(wallet.deposit(no));}

@@ -173,7 +173,7 @@ internal fun MerchantImageField(state:MerchantData, label:String, initial:Long=0
                     while(true) {
                         val n=src.read(buf)
                         if(n<0)break
-                        require(out.size()+n<=8*1024*1024)
+                        require(out.size()+n<=(if(withdrawalId==null)8 else 5)*1024*1024)
                         out.write(buf,0,n)
                     }
                     out.toByteArray()
@@ -183,17 +183,25 @@ internal fun MerchantImageField(state:MerchantData, label:String, initial:Long=0
             val asset=if(withdrawalId!=null)state.client.uploadWithdrawalEvidence(withdrawalId,bytes,mime)
                 else state.client.upload(bytes,mime,scope=if(privateFile)"EVIDENCE" else null)
             id=asset.num("mediaId")
+            if(withdrawalId!=null) {
+                state.store.showToast("凭证已提交，等待其他财务人员核验")
+                state.reload()
+            }
         }
     }
     SettingRowItem(label, subtitle=if(privateFile)"私密凭据，仅用于审核" else "公开展示，请先遮挡隐私信息",
-        trailingText=if(id==null)"选图" else "已上传",onClick={picker.launch("image/*")})
+        trailingText=if(id==null)"选图" else "已上传",onClick={
+            if(withdrawalId==null) picker.launch("image/*")
+            else if(id==null) state.store.showConfirm("上传已付款凭证？",
+                "请核对提现单号和金额。选图后将立即提交，不能撤销或再次打款，需由另一人核验。",onConfirm={picker.launch("image/*")})
+        })
     if(id!=null && !privateFile) OutlineButton("移除图片",{id=null},compact=true)
     return id
 }
 
 @Composable
-internal fun MerchantEvidence(state:MerchantData, url:String) {
-    var bitmap by remember(url) { mutableStateOf<android.graphics.Bitmap?>(null) }
+internal fun MerchantEvidence(state:MerchantData, url:String):Boolean {
+    var bitmap by remember(state,url) { mutableStateOf<android.graphics.Bitmap?>(null) }
     if(bitmap==null) OutlineButton("查看凭据",{
         state.run {
             val raw=state.client.media(url)
@@ -201,6 +209,7 @@ internal fun MerchantEvidence(state:MerchantData, url:String) {
         }
     },compact=true)
     else Image(bitmap!!.asImageBitmap(),"凭据",Modifier.fillMaxWidth().heightIn(max=300.dp).clickable { bitmap=null })
+    return bitmap!=null
 }
 
 @Composable

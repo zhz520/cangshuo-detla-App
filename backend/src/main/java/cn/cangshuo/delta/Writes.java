@@ -29,6 +29,8 @@ class Writes {
         long club=target.get();
         s.bind(club);
         if(s.access()!=null) {
+            if(s.access().value()==Access.Scope.MERCHANT && "withdraw.approve".equals(s.access().permission()))
+                lockWithdrawalGrant(club);
             try { gateway.authorize(s.access(),club,s.user()); }
             catch(Api.Failure denied){throw denied;}
             catch(Exception e){throw new IllegalStateException(e);}
@@ -54,5 +56,18 @@ class Writes {
             VALUES(?,?,?,?,?,?)
             """,club,s.user(),s.operation(),key,hash,encoded);
         return ok(result);
+    }
+
+    // Follow the role editor's lock order. A gateway snapshot taken before an
+    // in-flight revocation must not authorise a payout, approval or even a replay.
+    private void lockWithdrawalGrant(long club) {
+        require(db.find("SELECT 1 FROM club_tenant WHERE club_id=? AND club_status='ACTIVE' FOR UPDATE",club)!=null,40302);
+        require(db.find("""
+            SELECT r.role_id FROM club_staff st JOIN club_staff_role_rel sr USING(club_id,staff_id)
+            JOIN club_role r USING(club_id,role_id)
+            WHERE st.club_id=? AND st.user_id=? AND st.staff_id=? AND st.staff_status='ACTIVE'
+              AND JSON_CONTAINS(r.permissions_json,JSON_QUOTE('withdraw.approve'))
+            ORDER BY r.role_id LIMIT 1 FOR UPDATE
+            """,club,s.user(),s.staff())!=null,40302);
     }
 }

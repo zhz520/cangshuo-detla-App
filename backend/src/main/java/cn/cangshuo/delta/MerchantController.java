@@ -16,8 +16,9 @@ class MerchantController {
     private final Db db;
     private final Writes writes;
     private final ObjectMapper json;
-    MerchantController(Session s,Db db,Writes writes,ObjectMapper json) {
-        this.s=s;this.db=db;this.writes=writes;this.json=json;
+    private final BoosterWallet wallet;
+    MerchantController(Session s,Db db,Writes writes,ObjectMapper json,BoosterWallet wallet) {
+        this.s=s;this.db=db;this.writes=writes;this.json=json;this.wallet=wallet;
     }
     record Boss(@NotNull @Pattern(regexp="[0-9]{7,8}") String bossShortId) {}
     record Role(@NotBlank @Size(max=64) String name,@NotEmpty Set<@NotBlank String> permissions) {}
@@ -56,9 +57,19 @@ class MerchantController {
     @GetMapping("/withdraws") @Access(value=MERCHANT,permission="withdraw.approve")
     Api<?> withdrawals(){
         return ok(db.list("""
-            SELECT withdraw_id withdrawId,apply_amount_cents amountCents,withdraw_status status,player_profile_id playerId,payout_method method
-            FROM fin_player_withdraw WHERE club_id=? ORDER BY created_at DESC LIMIT 100
-            """,s.club()));
+            SELECT w.withdraw_id withdrawId,w.apply_amount_cents amountCents,w.withdraw_status status,
+                w.player_profile_id playerId,w.payout_method method,m.media_id evidenceId,
+                w.manual_claimed_at claimedAt,w.manual_claim_staff_id claimStaffId,w.manual_payee_hint maskedAccount,
+                (w.withdraw_status='MANUAL_CLAIMED' AND w.manual_claim_staff_id=? AND m.media_id IS NULL) canUpload,
+                (m.media_id IS NOT NULL AND m.owner_user_id<>? AND m.owner_user_id<>w.player_user_id) canVerify
+            FROM fin_player_withdraw w LEFT JOIN media_file m ON m.club_id=w.club_id
+                AND w.payout_method='MANUAL' AND w.withdraw_status IN ('PENDING_AUDIT','MANUAL_CLAIMED')
+                AND m.media_id=(SELECT MAX(f.media_id) FROM media_file f WHERE f.club_id=w.club_id
+                    AND f.withdrawal_id=w.withdraw_id AND f.scope='WITHDRAW_EVIDENCE' AND f.public_path IS NULL)
+            WHERE w.club_id=? AND w.player_user_id<>?
+            ORDER BY (w.withdraw_status='MANUAL_CLAIMED') DESC,(w.withdraw_status='PENDING_AUDIT') DESC,
+                w.created_at DESC,w.withdraw_id DESC LIMIT 100
+            """,s.staff(),s.user(),s.club(),s.user()));
     }
     @PostMapping("/withdraws/{id}/approve") @Access(value=MERCHANT,permission="withdraw.approve",write=true)
     Api<?> approve(@PathVariable long id,@Valid @RequestBody TradeController.Review body) {
@@ -66,6 +77,13 @@ class MerchantController {
             var w=db.one("SELECT * FROM fin_player_withdraw WHERE club_id=? AND withdraw_id=? FOR UPDATE",s.club(),id);
             require(num(w,"player_user_id")!=s.user(),40302);
             require("PENDING_AUDIT".equals(w.get("withdraw_status")) && (!body.approve() || "AUTO".equals(w.get("payout_method"))),40907);
+            require(db.find("""
+                SELECT 1 FROM fin_action WHERE club_id=? AND kind='WITHDRAW'
+                AND (biz_no=? OR order_id=?) LIMIT 1 FOR UPDATE
+                """,s.club(),w.get("withdraw_no"),id)==null,40907);
+            require(db.find("""
+                SELECT 1 FROM media_file WHERE club_id=? AND withdrawal_id=? AND scope='WITHDRAW_EVIDENCE' LIMIT 1
+                """,s.club(),id)==null,40907);
             String status=body.approve()?"AUTO_PENDING":"REJECTED";
             long amount=num(w,"apply_amount_cents");
             if(!body.approve()) {
@@ -74,10 +92,7 @@ class MerchantController {
                     WHERE club_id=? AND player_profile_id=? AND frozen_withdraw_cents>=?
                     """,amount,amount,s.club(),w.get("player_profile_id"),amount)==1,40906);
             } else {
-                db.one("SELECT 1 FROM club_player_profile WHERE club_id=? AND player_profile_id=? FOR UPDATE",
-                    s.club(),w.get("player_profile_id"));
-                require(db.number("SELECT COALESCE(SUM(recovery_due_cents),0) FROM player_earning WHERE club_id=? AND player_profile_id=?",
-                    s.club(),w.get("player_profile_id"))==0,40906);
+                wallet.authorizePayout(w);
                 require(db.update("""
                     INSERT INTO fin_action(action_id,club_id,order_id,kind,biz_no,channel,config_version,receiver_ref,cfg_verified,
                         amount_cents,request_digest,state)

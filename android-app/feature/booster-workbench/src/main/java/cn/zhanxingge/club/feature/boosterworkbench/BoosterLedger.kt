@@ -60,14 +60,31 @@ internal fun BoosterLedger(store: AppLiveStore) {
                     }
                 })
             }
-            if (payee.isNotBlank()) {
+            val pending = data.flag("pendingWithdrawal") || data.num("frozenCents") > 0
+            val minimum = data.num("minimumWithdrawCents")
+            val auto = data.flag("autoWithdrawalEnabled")
+            val blocked = when {
+                pending -> "提现处理中，结果明确前请勿重复申请或退押"
+                data.num("recoveryCents") > 0 -> "待追偿款结清后可申请提现"
+                minimum <= 0 -> "暂未取得本店提现规则，请刷新"
+                !data.flag("depositReady") -> "请先核实本店押金，退押期间暂停提现"
+                else -> ""
+            }
+            if (blocked.isNotEmpty()) Text(blocked, color = AppColors.InkMuted, fontSize = 13.sp)
+            if (payee.isNotBlank() && blocked.isEmpty()) {
+                Text("本店最低提现 ¥" + minimum.toYuan(), color = AppColors.InkMuted, fontSize = 13.sp)
                 UnderlineTextField(amount, { amount = it }, "提现金额（元）")
-                SettingRowItem("申请人工打款", subtitle = if (manual) "提交后等待财务核验" else "自动通道，处理中不可改为人工",
+                SettingRowItem("申请人工打款", subtitle = when {
+                        manual -> "线下打款后需由另一名财务人员核验"
+                        !auto -> "自动通道未启用，可选择人工打款"
+                        else -> "自动通道，处理中不可改为人工"
+                    },
                     showChevron = false, trailingContent = { PrecisionSwitch(manual, { manual = it }) })
                 PrimaryButton(if (live.busy) "正在提交" else "申请提现", {
                     val value = amount.cents()
                     val method = if (manual) "MANUAL" else "AUTO"
-                    if (value == null || value <= 0L || value > data.num("availableCents"))
+                    if (!manual && !auto) store.showToast("自动通道未启用，请确认打款方式")
+                    else if (value == null || value < minimum || value > data.num("availableCents"))
                         store.showToast("请核对可提现金额")
                     else store.showConfirm("确认申请提现？", "¥" + value.toYuan() + " · 微信 " + payee, "确认申请", onConfirm = {
                         live.submit("withdraws", body("amountCents" to value,"method" to method)) {
@@ -92,7 +109,7 @@ internal fun BoosterLedger(store: AppLiveStore) {
                 status == "WAIT_AUDIT" -> OutlineButton("撤销退押申请", {
                     live.submit("deposits/refunds/" + deposit.str("refundId") + "/cancel")
                 })
-                status == "PAID" -> OutlineButton("申请原路退押", {
+                status == "PAID" && !pending && data.num("recoveryCents") == 0L -> OutlineButton("申请原路退押", {
                     store.showConfirm("申请原路退押？","申请期间暂停接单。","确认申请", onConfirm = {
                         live.submit("deposits/" + deposit.str("depositId") + "/refund-apply")
                     })
@@ -108,10 +125,11 @@ internal fun BoosterLedger(store: AppLiveStore) {
         data.rows("withdrawals").forEach { row ->
             val label = when (row.str("status")) {
                 "PENDING_AUDIT" -> "待审核"
+                "MANUAL_CLAIMED" -> "财务处理中，待独立核验"
                 "MANUAL_PAID" -> "人工已打款"
                 "REJECTED" -> "未通过"
                 "SUCCEEDED","SUCCESS" -> "已到账"
-                "PROCESSING","PROCESSING_ONLINE","UNKNOWN" -> "渠道确认中"
+                "PROCESSING","PROCESSING_ONLINE","UNKNOWN","AUTO_PENDING","AUTO_UNKNOWN" -> "渠道确认中"
                 else -> row.str("status")
             }
             SettingRowItem("¥" + row.num("amountCents").toYuan() + " · " + label,

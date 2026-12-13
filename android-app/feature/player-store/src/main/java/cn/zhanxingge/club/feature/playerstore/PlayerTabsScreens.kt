@@ -605,6 +605,7 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                 // Keep list mounted during pull-to-refresh so scroll position never resets or jumps!
                 if (filteredServices.isNotEmpty()) {
                     serviceMorphRows(
+                        savedIds = store.likedServices,
                         services = filteredServices,
                         limit = productLimit,
                         isGrid = store.homeGridMode,
@@ -978,6 +979,7 @@ fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
 
                 if (list.isNotEmpty()) {
                     serviceMorphRows(
+                        savedIds = store.likedServices,
                         services = list,
                         limit = productLimit,
                         isGrid = store.t2GridMode,
@@ -1000,14 +1002,16 @@ fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
 @Composable
 fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, preparedRows: Int) {
     val filters = remember(store.talents.toList()) {
-        listOf("全部") + store.talents.map { it.group }.filter { it.isNotBlank() }.distinct() + "仅看在线"
+        val top = if (store.api.signedIn) listOf("全部", "已关注") else listOf("全部")
+        (top + store.talents.map { it.group }.filter { it.isNotBlank() } + "仅看在线").distinct()
     }
     LaunchedEffect(filters) { if (store.t3Filter !in filters) store.t3Filter = "全部" }
-    val list = remember(store.talents.toList(), store.t3Filter) {
+    val list = remember(store.talents.toList(), store.likedTalents.toList(), store.t3Filter) {
         store.talents.filter {
             when (store.t3Filter) {
                 "全部" -> true
                 "仅看在线" -> it.assignable
+                "已关注" -> it.id in store.likedTalents
                 else -> it.group == store.t3Filter
             }
         }
@@ -1015,6 +1019,10 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, preparedR
     val feedState = rememberLazyListState()
     val active = LocalTabActive.current
     val rowCount = if (active) list.size else minOf(preparedRows, list.size)
+    val following = store.api.signedIn && store.t3Filter == "已关注"
+    LaunchedEffect(active, following, store.likedTalents.toList()) {
+        if (active && following && store.likedTalents.isNotEmpty()) store.refreshTalents()
+    }
     if (active) LaunchedEffect(list, feedState) {
         snapshotFlow { feedState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }.collectLatest { last ->
             if (last == null || last !in list.indices) return@collectLatest
@@ -1075,6 +1083,16 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, preparedR
                     contentPadding = PaddingValues(bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
+                    if (following && (store.rosterLoading || store.rosterFailed || list.isEmpty() ||
+                            list.size < store.likedTalents.size)) item {
+                        val hint = when {
+                            store.rosterFailed -> "达人加载失败，请下拉重试"
+                            store.rosterLoading -> "正在同步本店关注…"
+                            store.likedTalents.isEmpty() -> "还没有关注本店达人"
+                            else -> "仅显示本店当前可见的关注达人"
+                        }
+                        Text(hint, fontSize = 13.sp, color = AppColors.InkMuted, modifier = Modifier.padding(16.dp))
+                    }
                     items(rowCount, key = { list[it].id }) { idx ->
                         val t = list[idx]
                         val liked = store.likedTalents.contains(t.id)
@@ -1698,7 +1716,8 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                 ) {
                     listOf(
                         Triple(store.cart.sumOf { it.qty }.toString(),"购物车",AppRoutes.P12),
-                        Triple(store.likedTalents.size.toString(),"收藏",AppRoutes.T3),
+                        Triple(if (store.savedProductsFailed) "—" else (store.likedTalents.size + store.likedServices.size).toString(),
+                            "收藏与关注",AppRoutes.P26_FAV),
                         Triple(store.orders.size.toString(),"订单",AppRoutes.P17),
                         Triple(store.points.toString(),"成长值",AppRoutes.P25_VIP)
                     ).forEach { (num, lbl, dest) ->

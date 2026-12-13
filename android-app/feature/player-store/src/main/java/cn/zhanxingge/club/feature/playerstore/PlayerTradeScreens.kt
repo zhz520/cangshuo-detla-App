@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -49,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,7 +69,6 @@ import cn.zhanxingge.club.core.designsystem.components.ElasticQuantityStepper
 import cn.zhanxingge.club.core.designsystem.components.FocusBlockPressCard
 import cn.zhanxingge.club.core.designsystem.components.FocusExpandEntrance
 import cn.zhanxingge.club.core.designsystem.components.GridListMorphToggle
-import cn.zhanxingge.club.core.designsystem.components.HeartParticleBurstButton
 import cn.zhanxingge.club.core.designsystem.components.InlineRegionSkeleton
 import cn.zhanxingge.club.core.designsystem.components.NaturalVoiceBar
 import cn.zhanxingge.club.core.designsystem.components.OnDemandRefreshBox
@@ -232,6 +234,7 @@ fun PriceSheetScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (Strin
                     }
                 } else if (list.isNotEmpty()) {
                     serviceMorphRows(
+                        savedIds = store.likedServices,
                         services = list,
                         limit = productLimit,
                         isGrid = store.p09GridMode,
@@ -339,6 +342,7 @@ fun SearchScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -
                 }
                 if (results.isNotEmpty()) {
                     serviceMorphRows(
+                        savedIds = store.likedServices,
                         services = results,
                         limit = productLimit,
                         isGrid = store.p10GridMode,
@@ -369,7 +373,8 @@ fun SearchScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -
 @Composable
 fun ProductDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
     LaunchedEffect(store.currentProductId) { store.product(store.currentProductId) }
-    val prod = store.services.find { it.id==store.currentProductId } ?: return
+    val prod = store.savedPreview?.takeIf { it.id == store.currentProductId }
+        ?: store.services.find { it.id == store.currentProductId } ?: return
     val detail=store.detail?.takeIf { it.id==prod.id }
     val gallery=detail?.photos ?: listOf(prod.imageUrl)
     val pagerState = if (gallery.size > 1) rememberPagerState { gallery.size } else null
@@ -385,22 +390,14 @@ fun ProductDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (St
     }
     val total=activeSku.second+detail?.extras.orEmpty().filter { it.id in store.p11Addons }.sumOf { it.cents }
     val liked = store.likedServices.contains(prod.id)
+    fun toggleFavorite() {
+        if (store.api.signedIn) store.setProductFavorite(prod.id, !liked)
+        else onNavigate(AppRoutes.P03)
+    }
     var csTrigger by remember { mutableIntStateOf(0) }
 
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar(
-            title = "服务详情",
-            onBack = onBack,
-            trailing = {
-                HeartParticleBurstButton(
-                    liked = liked,
-                    iconSize = 24.dp,
-                    onToggle = {
-                        store.unavailable()
-                    }
-                )
-            }
-        )
+        AppTopBar(title = "服务详情", onBack = onBack)
         Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             Box(
                 modifier = Modifier
@@ -521,7 +518,7 @@ fun ProductDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (St
                 }
             }
 
-        // Native E-commerce Sticky Bottom Action Bar (HeartParticleBurst + CS + Add Cart + Buy Now)
+        // 底栏的心形与文字共享一个可访问的收藏按钮。
         HorizontalDivider(thickness = 0.6.dp, color = AppColors.BorderHairline)
         Row(
             modifier = Modifier
@@ -532,15 +529,28 @@ fun ProductDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (St
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 2.dp)) {
-                HeartParticleBurstButton(
-                    liked = liked,
-                    iconSize = AppIconSizes.RowLeading,
-                    onToggle = {
-                        store.unavailable()
-                    }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp).clickable(
+                    enabled = !store.savedProductsLoading,
+                    role = Role.Button,
+                    onClickLabel = when {
+                        !store.api.signedIn -> "登录后收藏"
+                        store.savedProductsFailed -> "重新同步收藏"
+                        liked -> "取消收藏"
+                        else -> "收藏商品"
+                    },
+                    onClick = ::toggleFavorite
                 )
-                Text("收藏", fontSize = 10.5.sp, color = AppColors.InkSecondary)
+            ) {
+                Client3DIcon(if (liked) Client3DIconType.FAV else Client3DIconType.FAV_OFF, AppIconSizes.RowLeading)
+                Text(when {
+                    store.savedProductsFailed -> "重试"
+                    store.savedProductsLoading -> "同步中"
+                    liked -> "已收藏"
+                    else -> "收藏"
+                }, fontSize = 10.5.sp, color = AppColors.InkSecondary)
             }
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,

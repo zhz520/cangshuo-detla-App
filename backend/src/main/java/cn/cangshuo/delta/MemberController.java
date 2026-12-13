@@ -158,6 +158,47 @@ class MemberController {
     Api<?> deleteGame(@RequestParam String game) {
         return writes.run(game,()->db.update("DELETE FROM game_card WHERE club_id=? AND user_id=? AND game=?",s.club(),s.user(),game));
     }
+    // 与目录共用当前客户端的准入条件；不存商品快照，下架或撤销准入后不再可见。
+    private static final String VISIBLE_PRODUCT=StoreController.SOURCE+"""
+        JOIN media_file m ON m.club_id=p.club_id AND m.media_id=p.cover_media_id AND m.scope='STORE'
+        """;
+
+    @GetMapping("/product-favorites")
+    Api<?> savedProducts(@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="100") int pageSize) {
+        return ok(db.list("""
+            SELECT p.product_id productId,p.title,p.game,m.media_url imageUrl,MIN(sk.price_cents) priceCents
+            """+VISIBLE_PRODUCT+"""
+            JOIN product_favorite pf ON pf.club_id=p.club_id AND pf.product_id=p.product_id
+            """+StoreController.FILTER+"""
+            AND pf.user_id=?
+            GROUP BY p.product_id,p.title,p.game,m.media_url,pf.created_at
+            ORDER BY pf.created_at DESC,p.product_id DESC LIMIT ? OFFSET ?
+            """,s.club(),s.client(),s.user(),pageSize,StoreController.offset(page,pageSize)));
+    }
+
+    @PutMapping("/product-favorites/{id}") @Access(value=MEMBER,write=true)
+    Api<?> saveProduct(@PathVariable long id) {
+        return writes.run(id,()->{
+            db.one("SELECT 1 "+VISIBLE_PRODUCT+StoreController.FILTER+" AND p.product_id=? LIMIT 1 FOR SHARE",
+                s.club(),s.client(),id);
+            db.update("""
+                INSERT INTO product_favorite(club_id,user_id,product_id) VALUES(?,?,?)
+                ON DUPLICATE KEY UPDATE product_id=product_id
+                """,s.club(),s.user(),id);
+            return Map.of("productId",id,"saved",true);
+        });
+    }
+
+    @DeleteMapping("/product-favorites/{id}") @Access(value=MEMBER,write=true)
+    Api<?> unsaveProduct(@PathVariable long id) {
+        return writes.run(id,()->{
+            // 下架后仍可删除自己的收藏；不回显商品是否存在、是否曾收藏。
+            db.update("DELETE FROM product_favorite WHERE club_id=? AND user_id=? AND product_id=?",
+                s.club(),s.user(),id);
+            return Map.of("productId",id,"saved",false);
+        });
+    }
+
     @GetMapping("/favorites")
     Api<?> favorites() {
         if(s.club()==1 && db.find("SELECT 1 FROM demo_talent WHERE club_id=? LIMIT 1",s.club())!=null)

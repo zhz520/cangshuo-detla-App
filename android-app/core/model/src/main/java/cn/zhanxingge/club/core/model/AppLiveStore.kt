@@ -85,7 +85,13 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     var currentAnnouncementId by mutableStateOf("")
     var showRoleSwitcherSheet by mutableStateOf(false)
     var playingVoiceId by mutableStateOf<String?>(null)
-    var currentProductId by mutableStateOf("")
+    private var selectedProductId by mutableStateOf("")
+    var currentProductId: String
+        get() = selectedProductId
+        set(value) {
+            savedPreview = null
+            selectedProductId = value
+        }
     var p11SkuName by mutableStateOf("")
     var p11BasePrice by mutableLongStateOf(0L)
     var currentTalentId by mutableStateOf("")
@@ -122,9 +128,23 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     val devices = mutableStateListOf<LoginDevice>()
     val p11Addons = mutableStateListOf<Long>()
     val likedTalents = mutableStateListOf<String>()
-    val likedServices = mutableStateListOf<String>()
+    var savedProducts by mutableStateOf<Map<String, SavedProduct>>(emptyMap())
+        private set
+    val likedServices get() = savedProducts.keys
+    private var savedProductsJob: Job? = null
+    var savedProductsLoading by mutableStateOf(false)
+        private set
+    var savedProductsFailed by mutableStateOf(false)
+        private set
+    var savedPreview by mutableStateOf<ServiceItem?>(null)
+        private set
     val services = mutableStateListOf<ServiceItem>()
     val talents = mutableStateListOf<TalentItem>()
+    private var rosterJob: Job? = null
+    var rosterLoading by mutableStateOf(false)
+        private set
+    var rosterFailed by mutableStateOf(false)
+        private set
     val announcements = mutableStateListOf<AnnouncementItem>()
     val pendingTalents = mutableStateListOf<PendingTalent>()
     val cart = mutableStateListOf<CartItem>()
@@ -227,6 +247,12 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         }
     }
     fun close() {
+        savedProductsJob?.cancel()
+        savedProducts = emptyMap()
+        savedPreview = null
+        rosterJob?.cancel()
+        likedTalents.clear()
+        talents.clear()
         voiceJob?.cancel(); player?.release(); responses.evictAll()
         listOf(api,booster,merchant).forEach { it.close() }
     }
@@ -343,23 +369,12 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
                 products(rows.distinctBy { it.str("productId") })
             }
         }
-        read(STORE+"players?pageSize=100") { data ->
-            talents.replaceAllWith(data.rows().map {
-                val group=it.str("groupName").ifBlank { it.str("title") }
-                TalentItem(it.str("playerId"),it.str("name"),image,
-                    it.str("status"),group,false,
-                    it.str("game"),it.str("title"),it.str("specialty"),it.num("voiceSec").toInt(),"",
-                    it.num("priceCents"),it.str("rating"),it.str("positiveBps").toIntOrNull()?.bpsText().orEmpty(),
-                    it.str("orderCount"),it.str("bio"),verified=!it.flag("displayOnly"),
-                    badgeTier=group,specialty=it.str("specialty"),designationBps=it.num("designationBps").toInt(),
-                    avatarUrl=it.str("avatarUrl"),coverImageUrl=it.str("coverUrl"),voiceUrl=it.str("voiceUrl"),serviceTypes=it.str("game"))
-            })
-        }
+        refreshTalents()
         read(STORE+"announcements?pageSize=100") { data ->
             announcements.replaceAllWith(data.rows().map(::announcement))
         }
         if(api.signedIn) {
-            profile(); favorites(); loadCart(); loadOrders(); inbox()
+            profile(); favorites(); refreshSavedProducts(); loadCart(); loadOrders(); inbox()
             if(accountRole==AccountRole.TALENT) work()
             if(accountRole==AccountRole.MERCHANT) reviews()
         }
@@ -376,13 +391,16 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     }
     fun product(id:String) {
         p11Addons.clear()
+        // 收藏入口已经即时读取了同一份商品及规格，不能再用旧缓存覆盖。
+        if (savedPreview?.id == id) return
         read(STORE+"products/$id") { j->
-            if (currentProductId==id) detail=Detail(id,
-                j.rows("skus").map { Sku(it.num("skuId"),it.str("name"),it.num("priceCents")) },
-                (listOf(j.str("imageUrl"))+j.rows("photos").map { it.str("imageUrl") }).distinct(),
-                j.rows("addons").map { Sku(it.num("addonId"),it.str("name"),it.num("priceCents")) })
+            if (currentProductId == id && savedPreview == null) detail = productDetail(id, j)
         }
     }
+    private fun productDetail(id: String, j: JsonElement) = Detail(id,
+        j.rows("skus").map { Sku(it.num("skuId"),it.str("name"),it.num("priceCents")) },
+        (listOf(j.str("imageUrl"))+j.rows("photos").map { it.str("imageUrl") }).distinct(),
+        j.rows("addons").map { Sku(it.num("addonId"),it.str("name"),it.num("priceCents")) })
     fun rank() {
         val boss=p24Tab=="老板榜"
         val period=when(p24Period){"日榜"->"DAY";"周榜"->"WEEK";"月榜"->"MONTH";else->"ALL"}
@@ -442,6 +460,104 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     fun saveGame(name:String,area:String,tier:String,gameId:String)=run("game") {
         api.write(API+"game-cards",body("game" to name,"nickname" to gameId,"region" to area,"tier" to tier),"PUT");profile()
     }
+    fun refreshSavedProducts() {
+        if (!api.signedIn || api.club <= 0) return
+        savedProductsJob?.cancel()
+        savedProductsLoading = true
+        savedProductsFailed = false
+        savedProductsJob = scope.launch {
+            try {
+                val rows = api.savedProducts()
+                currentCoroutineContext().ensureActive()
+                savedProducts = rows
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                savedProducts = emptyMap()
+                savedProductsFailed = true
+            } finally {
+                if (isActive) savedProductsLoading = false
+            }
+        }
+    }
+
+    fun setProductFavorite(id: String, saved: Boolean) = run("save-product/$id") {
+        if (savedProductsFailed) {
+            refreshSavedProducts()
+            return@run showToast("正在更新收藏，请稍后重试")
+        }
+        if (savedProductsLoading) return@run showToast("收藏同步中")
+        savedProductsLoading = true
+        try {
+            api.setProductFavorite(id.toLong(), saved)
+            currentCoroutineContext().ensureActive()
+            showToast(if (saved) "已收藏" else "已取消收藏", ToastTone.SUCCESS)
+        } finally {
+            // 连接中断时写入结果可能不确定，一律以同店服务端列表为准。
+            if (currentCoroutineContext().isActive) refreshSavedProducts()
+        }
+    }
+
+    // 收藏可能不在当前已加载的目录分页里。进入详情前重新读取本店商品与实际规格。
+    suspend fun openSavedProduct(id: String, open: () -> Unit) {
+        if (id !in likedServices || !running.add("open-saved-product")) return
+        try {
+            val product = api.get(STORE + "products/$id")
+            currentCoroutineContext().ensureActive()
+            if (id !in likedServices) return
+            val skus = product.rows("skus")
+            val sku = skus.firstOrNull() ?: throw Rejected(40320)
+            if (product.str("productId") != id || skus.any { it.str("productId") != id }) throw Rejected(40907)
+            val fresh = productDetail(id, product)
+            currentProductId = id
+            savedPreview = ServiceItem(id, product.str("game"), product.str("platform"), product.str("title"),
+                product.str("description"), sku.num("priceCents"), image, skuId = sku.num("skuId"),
+                salesLabel = "已售 " + product.str("salesCount"), platform = product.str("platform"),
+                imageUrl = product.str("imageUrl"))
+            detail = fresh
+            p11BasePrice = sku.num("priceCents")
+            open()
+        } catch (e: Rejected) {
+            refreshSavedProducts()
+            throw e
+        } finally {
+            running.remove("open-saved-product")
+        }
+    }
+
+    fun refreshTalents() {
+        val wanted = if (api.signedIn && t3Filter == "已关注") likedTalents.toSet() else emptySet()
+        rosterJob?.cancel()
+        rosterLoading = true
+        rosterFailed = false
+        rosterJob = scope.launch {
+            try {
+                val rows = api.playerRoster(wanted)
+                currentCoroutineContext().ensureActive()
+                talents.replaceAllWith(rows.map {
+                    val group=it.str("groupName").ifBlank { it.str("title") }
+                    TalentItem(it.str("playerId"),it.str("name"),image,
+                        it.str("status"),group,false,
+                        it.str("game"),it.str("title"),it.str("specialty"),it.num("voiceSec").toInt(),"",
+                        it.num("priceCents"),it.str("rating"),it.str("positiveBps").toIntOrNull()?.bpsText().orEmpty(),
+                        it.str("orderCount"),it.str("bio"),verified=!it.flag("displayOnly"),
+                        badgeTier=group,specialty=it.str("specialty"),designationBps=it.num("designationBps").toInt(),
+                        avatarUrl=it.str("avatarUrl"),coverImageUrl=it.str("coverUrl"),voiceUrl=it.str("voiceUrl"),serviceTypes=it.str("game"))
+                })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                talents.clear()
+                rosterFailed = true
+                showToast("达人加载失败，请下拉重试", ToastTone.WARN)
+            } finally {
+                if (isActive) rosterLoading = false
+            }
+        }
+    }
+
     fun favorites()=read(API+"favorites"){ data->likedTalents.replaceAllWith(data.rows().map { it.str("playerId") }) }
     fun favorite(id:String)=run("favorite/$id") {
         api.write(API+"favorites/$id",method=if(id in likedTalents)"DELETE" else "PUT");favorites()

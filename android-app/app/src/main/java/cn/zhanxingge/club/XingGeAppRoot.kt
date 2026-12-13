@@ -135,6 +135,7 @@ import cn.zhanxingge.club.feature.playerstore.PersonalProfileScreen
 import cn.zhanxingge.club.feature.playerstore.PriceSheetScreen
 import cn.zhanxingge.club.feature.playerstore.ProductDetailScreen
 import cn.zhanxingge.club.feature.playerstore.RankingScreen
+import cn.zhanxingge.club.feature.playerstore.SavedProductsScreen
 import cn.zhanxingge.club.feature.playerstore.SearchScreen
 import cn.zhanxingge.club.feature.playerstore.TalentProfileScreen
 import cn.zhanxingge.club.feature.playerstore.TalentTabScreen
@@ -407,7 +408,7 @@ private fun LiveRoot(
         nav@{ route ->
             val work=route.startsWith("W") && route!=AppRoutes.W0
             val staff=route.startsWith("M") && route!=AppRoutes.M0
-            if (!store.api.signedIn && (work || staff || route in setOf(AppRoutes.W0,AppRoutes.M0,AppRoutes.PR1,AppRoutes.P12,AppRoutes.P13,AppRoutes.P14,AppRoutes.P17,AppRoutes.P22,AppRoutes.P25_VIP,AppRoutes.P26,AppRoutes.P26_GAME) || route.startsWith("P28-") && route !in setOf(AppRoutes.P28_AGREE,AppRoutes.P28_PRIV))) {
+            if (!store.api.signedIn && (work || staff || route in setOf(AppRoutes.W0,AppRoutes.M0,AppRoutes.PR1,AppRoutes.P12,AppRoutes.P13,AppRoutes.P14,AppRoutes.P17,AppRoutes.P22,AppRoutes.P25_VIP,AppRoutes.P26,AppRoutes.P26_GAME,AppRoutes.P26_FAV) || route.startsWith("P28-") && route !in setOf(AppRoutes.P28_AGREE,AppRoutes.P28_PRIV))) {
                 navController.navigate(AppRoutes.P03){launchSingleTop=true};return@nav
             }
             if (work && !store.allows(AccountRole.TALENT) || staff && !store.allows(AccountRole.MERCHANT) ||
@@ -669,6 +670,7 @@ private fun LiveRoot(
                 composable(AppRoutes.P25_VIP) { VipPrivilegesScreen(store, goBack, navigateTo) }
                 composable(AppRoutes.P26) { PersonalProfileScreen(store, goBack, navigateTo) }
                 composable(AppRoutes.P26_GAME) { GameCardsScreen(store, goBack) }
+                composable(AppRoutes.P26_FAV) { SavedProductsScreen(store, goBack, navigateTo) }
 
                 // 设置 / 资料逐项独立子页 / 合规独立页
                 composable(AppRoutes.P28) { SettingsScreen(store, goBack, navigateTo, BuildConfig.VERSION_NAME) }

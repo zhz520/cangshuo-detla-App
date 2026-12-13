@@ -31,6 +31,7 @@ object AppRoutes {
     const val P07_LIC = "P07-LIC"
     const val P26 = "P26"
     const val P26_GAME = "P26-GAME"
+    const val P26_FAV = "P26-FAV"
     const val P28_E = "P28-E"
     const val P28_AV = "P28-AV"
     const val P28_BG = "P28-BG"
@@ -123,6 +124,7 @@ object AppRoutes {
         PageDirectoryEntry(P07_LIC, "P07-LIC", "电子营业执照公示", "俱乐部与个人主页子页"),
         PageDirectoryEntry(P26, "P26", "个人主页", "俱乐部与个人主页子页"),
         PageDirectoryEntry(P26_GAME, "P26-GAME", "我的游戏名片", "俱乐部与个人主页子页"),
+        PageDirectoryEntry(P26_FAV, "P26-FAV", "本店收藏", "俱乐部与个人主页子页"),
         PageDirectoryEntry(P28_E, "P28-E", "编辑资料", "俱乐部与个人主页子页"),
         PageDirectoryEntry(P28_AV, "P28-AV", "更换头像", "俱乐部与个人主页子页"),
         PageDirectoryEntry(P28_BG, "P28-BG", "更换主页背景", "俱乐部与个人主页子页"),

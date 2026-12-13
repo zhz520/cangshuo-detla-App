@@ -39,6 +39,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -386,7 +387,8 @@ fun UnifiedProfileScreen(
                                     ProfileMetricItem(talent.winRate, "好评率")
                                     ProfileMetricItem(talent.orders, "累计接单")
                                 } else {
-                                    ProfileMetricItem(store.likedTalents.size.toString(),"收藏")
+                                    ProfileMetricItem(if (store.savedProductsFailed) "—" else
+                                        (store.likedTalents.size + store.likedServices.size).toString(),"收藏与关注")
                                     ProfileMetricItem("${store.orders.size}", "完成对局")
                                 }
                             }
@@ -536,11 +538,17 @@ fun UnifiedProfileScreen(
                                     }
                                 }
                                 activeTab == "收藏" -> {
+                                    LaunchedEffect(store) { store.refreshSavedProducts() }
                                     Text(
-                                        "已收藏 ${store.likedTalents.size} 位认证达人 · ${store.likedServices.size} 项精选服务",
-                                        fontSize = 13.5.sp,
-                                        color = AppColors.InkSecondary
+                                        if (store.savedProductsFailed) "查看本店收藏与关注 ›" else
+                                            "收藏商品 ${store.likedServices.size} · 关注达人 ${store.likedTalents.size} ›",
+                                        fontSize = 14.sp, color = AppColors.FocusBlue,
+                                        modifier = Modifier.fillMaxWidth().clickable { onNavigate(AppRoutes.P26_FAV) }
+                                            .padding(vertical = 8.dp)
                                     )
+                                    store.savedProducts.values.take(3).forEach { saved ->
+                                        SavedProductRow(store, saved, onNavigate)
+                                    }
                                 }
                                 else -> {
                                     Text("暂无动态",color=AppColors.InkMuted)

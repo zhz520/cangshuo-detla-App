@@ -1586,6 +1586,7 @@ fun LazyListScope.serviceMorphRows(
     limit: MutableIntState,
     isGrid: Boolean,
     onServiceClick: (ServiceItem) -> Unit,
+    savedIds: Set<String> = emptySet(),
     modifier: Modifier = Modifier,
     onSwipeToggle: (Boolean) -> Unit
 ) {
@@ -1597,8 +1598,11 @@ fun LazyListScope.serviceMorphRows(
     ) { group ->
         val start = group * 4
         val slice = services.subList(start, min(start + 4, count))
-        val models = remember(slice) {
-            slice.map { MorphStageItem(it.id, it.title, it.desc, "¥${it.price.toYuan()}", it.image, imageUrl = it.imageUrl) }
+        val models = remember(slice, savedIds) {
+            slice.map {
+                val detail = if (it.id in savedIds) "已收藏 · " + it.desc else it.desc
+                MorphStageItem(it.id, it.title, detail, "¥${it.price.toYuan()}", it.image, imageUrl = it.imageUrl)
+            }
         }
         GridToListMorphStage(
             items = models,

@@ -162,6 +162,13 @@ import cn.zhanxingge.club.feature.pushsettings.SettingsScreen
 import cn.zhanxingge.club.feature.pushsettings.SystemPermsScreen
 import cn.zhanxingge.club.feature.pushsettings.UserAgreementScreen
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import androidx.activity.compose.BackHandler
+import cn.zhanxingge.club.feature.invitegate.SmsCodeField
 import androidx.compose.runtime.*
 import cn.zhanxingge.club.core.network.*
 import kotlinx.serialization.json.*
@@ -171,17 +178,72 @@ private const val SHELL_TALENT = "shell_talent"
 private const val SHELL_MERCHANT = "shell_merchant"
 
 @Composable
-fun XingGeAppRoot(
-    onUpdateStatusBarLightContent: (Boolean) -> Unit
+fun XingGeAppRoot(onDecline: () -> Unit, onUpdateStatusBarLightContent: (Boolean) -> Unit) {
+    val app = LocalContext.current.applicationContext
+    val prefs = remember { app.getSharedPreferences("privacy.v1", android.content.Context.MODE_PRIVATE) }
+    var required by remember { mutableStateOf(prefs.getString("required", "1") ?: "1") }
+    var accepted by remember { mutableStateOf(prefs.getString("accepted", null)) }
+    var justAccepted by remember { mutableStateOf(false) }
+    if (accepted != required) {
+        // 不构建 TokenVault、ClubApi、AppLiveStore 或图片加载器，协议全文也只来自本地。
+        var document by remember { mutableStateOf("") }
+        var error by remember { mutableStateOf("") }
+        val scope = rememberCoroutineScope()
+        var saving by remember { mutableStateOf(false) }
+        val closeDoc = { document = "" }
+        BackHandler(enabled = document.isNotBlank(), onBack = closeDoc)
+        XingGeTheme {
+            Box(Modifier.fillMaxSize().background(Color.White)) {
+                when (document) {
+                    AppRoutes.P28_AGREE -> UserAgreementScreen(closeDoc)
+                    AppRoutes.P28_PRIV -> PrivacyPolicyScreen(closeDoc)
+                    else -> PrivacyConsentScreen({ document = it }, onAgree = {
+                        if (!saving) {
+                            saving = true
+                            scope.launch {
+                                val success = withContext(Dispatchers.IO) {
+                                    prefs.edit().putString("accepted", required).putString("required", required).commit()
+                                }
+                                if (success) {
+                                    justAccepted = true
+                                    accepted = required
+                                } else error = "无法保存授权，请检查存储空间后重试"
+                                saving = false
+                            }
+                        }
+                    }, onDecline = { if (!saving) onDecline() }, message = error)
+                }
+            }
+        }
+        return
+    }
+    SessionRoot(onUpdateStatusBarLightContent, justAccepted) { version ->
+        if (version != required) {
+            prefs.edit().putString("required", version).remove("accepted").apply()
+            required = version
+            accepted = null
+            false
+        } else true
+    }
+}
+
+@Composable
+private fun SessionRoot(
+    onUpdateStatusBarLightContent: (Boolean) -> Unit,
+    showFirstLogin: Boolean,
+    consentValid: (String) -> Boolean
 ) {
     val context = LocalContext.current
     val vault=remember { TokenVault(context.applicationContext) }
     var token by remember { mutableStateOf(vault.load()) }
     var generation by remember { mutableIntStateOf(0) }
+    val revocationScope = rememberCoroutineScope()
+    var offerLogin by remember { mutableStateOf(showFirstLogin && token.isBlank()) }
     key(generation) {
         val client=remember { ClubApi.configure(context.cacheDir);ClubApi(BuildConfig.API_BASE_URL,BuildConfig.VERSION_NAME,token) }
         val scope=rememberCoroutineScope()
         var store by remember { mutableStateOf<AppLiveStore?>(null) }
+        var maintenance by remember { mutableStateOf<JsonObject?>(null) }
         var errorMsg by remember { mutableStateOf<String?>(null) }
         DisposableEffect(Unit) { onDispose { store?.close(); AppImageCache.bind(null) } }
         LaunchedEffect(Unit) {
@@ -190,13 +252,29 @@ fun XingGeAppRoot(
                 attempt++
                 try {
                     val init = client.get(API + "bootstrap")
+                    val revision = init.str("privacyVersion")
+                    if (revision.isBlank()) {
+                        errorMsg = "暂时无法确认协议版本，请重试"
+                        return@LaunchedEffect
+                    }
+                    if (!consentValid(revision)) return@LaunchedEffect
+                    maintenance = init.child("maintenance").takeIf { it.flag("enabled") }
                     val api = client.at(init.num("lastActiveClubId"))
                     val modes = init.rows("identities").filter { it.num("clubId") == api.club }.map { it.str("mode") }.toSet()
-                    AppImageCache.bind(api)
                     store = AppLiveStore(context.applicationContext, api, scope, { next ->
-                        if (next != null) { vault.save(next); token = next }
+                        if (next != null) { vault.save(next); token = next; offerLogin = false }
                         generation++
-                    }, api.club == init.num("officialExperienceClubId"), modes).also { it.start(init) }
+                        if (next == "" && client.signedIn) {
+                            // 本地先退出。独立、限时的会话撤销不得阻塞离线退出。
+                            revocationScope.launch(Dispatchers.IO) {
+                                try { withTimeoutOrNull(3500) { client.write(API + "account/logout") } }
+                                catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { /* 网络不可用时由服务端到期失效 */ }
+                            }
+                        }
+                    }, api.club == init.num("officialExperienceClubId"), modes).also {
+                        if (maintenance == null) { AppImageCache.bind(api); it.start(init) }
+                    }
                     return@LaunchedEffect
                 } catch (e: Rejected) {
                     if (e.code == 40100 && token.isNotBlank()) {
@@ -214,7 +292,14 @@ fun XingGeAppRoot(
                 }
             }
         }
-        store?.let { LiveRoot(it, onUpdateStatusBarLightContent) } ?: Box(
+        store?.let { current ->
+            val policy = maintenance
+            when {
+                policy != null -> EntryRoot(current, policy) { generation++ }
+                offerLogin -> EntryRoot(current, null) { offerLogin = false }
+                else -> LiveRoot(current, onUpdateStatusBarLightContent) { generation++ }
+            }
+        } ?: Box(
             Modifier.fillMaxSize().background(AppColors.BgCanvas),
             contentAlignment = Alignment.Center
         ) {
@@ -232,7 +317,33 @@ fun XingGeAppRoot(
 }
 
 @Composable
-private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)->Unit) {
+private fun EntryRoot(store: AppLiveStore, policy: JsonObject?, proceed: () -> Unit) {
+    var page by remember { mutableStateOf(if (policy == null) AppRoutes.P03 else AppRoutes.P00) }
+    val back: () -> Unit = {
+        if (page == AppRoutes.P03 && policy == null) proceed()
+        else page = if (page == AppRoutes.P03) AppRoutes.P00 else AppRoutes.P03
+    }
+    BackHandler(enabled = page != AppRoutes.P00, onBack = back)
+    XingGeTheme {
+        Box(Modifier.fillMaxSize().background(Color.White)) {
+            when (page) {
+                AppRoutes.P28_AGREE -> UserAgreementScreen(back)
+                AppRoutes.P28_PRIV -> PrivacyPolicyScreen(back)
+                AppRoutes.P03 -> LoginScreen(store, back, {
+                    if (it == AppRoutes.T1 && policy == null) proceed() else page = it
+                }, maintenance = policy != null)
+                else -> if (policy != null) MaintenanceScreen(store, policy, proceed) { page = AppRoutes.P03 }
+            }
+            FrostedTopToastHost(toast = store.activeToast)
+            LaunchedEffect(store.activeToast?.id) {
+                if (store.activeToast != null) { delay(2000); store.dismissToast() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)->Unit,reload:()->Unit) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: SHELL_PLAYER
@@ -261,8 +372,8 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
     val navigateTo: (String) -> Unit = remember(navController, store) {
         nav@{ route ->
             val work=route.startsWith("W") && route!=AppRoutes.W0
-            val staff=route.startsWith("M")
-            if (!store.api.signedIn && (work || staff || route in setOf(AppRoutes.P12,AppRoutes.P13,AppRoutes.P14,AppRoutes.P17,AppRoutes.P22,AppRoutes.P25_VIP,AppRoutes.P26,AppRoutes.P26_GAME) || route.startsWith("P28-") && route !in setOf(AppRoutes.P28_AGREE,AppRoutes.P28_PRIV))) {
+            val staff=route.startsWith("M") && route!=AppRoutes.M0
+            if (!store.api.signedIn && (work || staff || route in setOf(AppRoutes.W0,AppRoutes.M0,AppRoutes.PR1,AppRoutes.P12,AppRoutes.P13,AppRoutes.P14,AppRoutes.P17,AppRoutes.P22,AppRoutes.P25_VIP,AppRoutes.P26,AppRoutes.P26_GAME) || route.startsWith("P28-") && route !in setOf(AppRoutes.P28_AGREE,AppRoutes.P28_PRIV))) {
                 navController.navigate(AppRoutes.P03){launchSingleTop=true};return@nav
             }
             if(work && "BOOSTER_MODE" !in store.grants || staff && "MERCHANT_MODE" !in store.grants) {
@@ -452,8 +563,10 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
                 }
 
                 // 启动与引导 + 俱乐部
-                composable(AppRoutes.P00) { MaintenanceScreen(store, navigateTo) }
-                composable(AppRoutes.P01) { PrivacyConsentScreen(store, navigateTo) }
+                composable(AppRoutes.P00) {
+                    MaintenanceScreen(store, body("message" to "维护公告预览，刷新可重新读取当前状态。"), reload) { navigateTo(AppRoutes.P03) }
+                }
+                composable(AppRoutes.P01) { PrivacyConsentScreen(navigateTo, { navigateTo(AppRoutes.P03) }, goBack, preview = true) }
                 composable(AppRoutes.P03) { LoginScreen(store, goBack, navigateTo) }
                 composable(AppRoutes.P03_A) { OnboardGenderScreen(store, goBack, navigateTo) }
                 composable(AppRoutes.P03_B) { OnboardGamesScreen(store, goBack) { navigateTo(AppRoutes.T1) } }
@@ -482,7 +595,7 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
                 composable(AppRoutes.P26_GAME) { GameCardsScreen(store, goBack) }
 
                 // 设置 / 资料逐项独立子页 / 合规独立页
-                composable(AppRoutes.P28) { SettingsScreen(store, goBack, navigateTo) }
+                composable(AppRoutes.P28) { SettingsScreen(store, goBack, navigateTo, BuildConfig.VERSION_NAME) }
                 composable(AppRoutes.P28_E) { EditProfileScreen(store, goBack, navigateTo) }
                 composable(AppRoutes.P28_AV) { EditAvatarScreen(store, goBack) }
                 composable(AppRoutes.P28_BG) { EditBgScreen(store, goBack) }
@@ -492,10 +605,15 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
                 composable(AppRoutes.P28_CITY) { EditCityScreen(store, goBack) }
                 composable(AppRoutes.P28_BIO) { EditBioScreen(store, goBack) }
                 composable(AppRoutes.P28_G) { PushSettingsScreen(store, goBack) }
-                composable(AppRoutes.P28_F) { AccountSecurityScreen(store, goBack) }
+                composable(AppRoutes.P28_F) {
+                    AccountSecurityScreen(store, goBack, { navigateTo("account_reset") }) { phone, code, update ->
+                        SmsCodeField(store, phone, "DELETE", code, update)
+                    }
+                }
+                composable("account_reset") { LoginScreen(store, goBack, navigateTo, resetOnly = true) }
                 composable(AppRoutes.P28_PERM) { SystemPermsScreen(store, goBack) }
                 composable(AppRoutes.P28_FB) { FeedbackScreen(store, goBack) }
-                composable(AppRoutes.P28_ABOUT) { AboutAppScreen(store, goBack, navigateTo) }
+                composable(AppRoutes.P28_ABOUT) { AboutAppScreen(store, goBack, navigateTo, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE) }
                 composable(AppRoutes.P28_AGREE) { UserAgreementScreen(goBack) }
                 composable(AppRoutes.P28_PRIV) { PrivacyPolicyScreen(goBack) }
 

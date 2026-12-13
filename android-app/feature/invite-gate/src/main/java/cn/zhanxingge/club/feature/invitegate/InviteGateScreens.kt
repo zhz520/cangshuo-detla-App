@@ -70,151 +70,263 @@ import cn.zhanxingge.club.core.model.BrandConfig
 import cn.zhanxingge.club.core.model.ImageKey
 import cn.zhanxingge.club.core.model.ToastTone
 import cn.zhanxingge.club.core.model.toYuan
-import kotlinx.coroutines.delay
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import cn.zhanxingge.club.core.network.*
+import kotlinx.serialization.json.JsonObject
+import kotlinx.coroutines.*
 
-/* ==================== P00 系统维护页 ==================== */
+/* ==================== P00 维护公告与紧急查单 ==================== */
 @Composable
-fun MaintenanceScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AppColors.BgCanvas)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Client3DIcon(Client3DIconType.SHIELD, size = 76.dp)
-        Spacer(Modifier.height(18.dp))
-        Text("系统例行维护中", fontSize = 21.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "预计 04:00 恢复，在途订单权益与微信直连分账不受任何影响。",
-            fontSize = 13.5.sp,
-            color = AppColors.InkSecondary,
-            textAlign = TextAlign.Center,
-            lineHeight = 21.sp
-        )
-        Spacer(Modifier.height(28.dp))
-        PrimaryButton("刷新状态", onClick = {
-            store.showToast("系统已恢复正常", ToastTone.SUCCESS)
-            onNavigate(AppRoutes.T1)
-        }, pill = true)
+fun MaintenanceScreen(store: AppLiveStore, policy: JsonObject, refresh: () -> Unit, login: () -> Unit) {
+    var showOrders by remember { mutableStateOf(false) }
+    var orders by remember { mutableStateOf<List<JsonObject>?>(null) }
+    var error by remember { mutableStateOf("") }
+    LaunchedEffect(showOrders) {
+        if (showOrders) try {
+            val path = if (store.demo) "demo/orders" else "orders"
+            orders = store.api.get(API + path).rows()
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { error = (e as? Rejected)?.message ?: "暂时无法查单，请重试" }
     }
-}
-
-/* ==================== P01 启动合规协议页 ==================== */
-@Composable
-fun PrivacyConsentScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AppColors.BgCanvas)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 20.dp)
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas).statusBarsPadding().navigationBarsPadding(),
+        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 60.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.height(20.dp))
-        Text(
-            text = "协议与隐私保护",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier.fillMaxWidth(),
-            textAlign = TextAlign.Center
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 28.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Client3DIcon(Client3DIconType.SHIELD, size = 88.dp)
+        item { Client3DIcon(Client3DIconType.SHIELD, size = 76.dp) }
+        item { Text("系统维护中", fontSize = 21.sp, fontWeight = FontWeight.Bold) }
+        item {
+            Text(policy.str("message"), fontSize = 14.sp, color = AppColors.InkSecondary,
+                textAlign = TextAlign.Center, lineHeight = 21.sp)
         }
-        Text(
-            text = "开始使用${BrandConfig.APP_NAME}前，请分别阅读并确认以下独立文件：",
-            fontSize = 14.sp,
-            color = AppColors.InkSecondary,
-            lineHeight = 21.sp
-        )
-        Spacer(Modifier.height(14.dp))
-        SurfaceCard(padding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
-            SettingRowItem(
-                title = "《用户服务协议》",
-                leading = { Client3DIcon(Client3DIconType.PRICE, 24.dp) },
-                onClick = { onNavigate(AppRoutes.P28_AGREE) }
-            )
-            HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-            SettingRowItem(
-                title = "《隐私政策》",
-                leading = { Client3DIcon(Client3DIconType.SHIELD, 24.dp) },
-                onClick = { onNavigate(AppRoutes.P28_PRIV) }
-            )
+        if (policy.str("recoveryAt").isNotBlank()) item { Text("预计恢复：" + policy.str("recoveryAt"), fontSize = 13.sp) }
+        item { PrimaryButton("刷新状态", onClick = refresh, pill = true) }
+        item {
+            OutlineButton(if (store.api.signedIn) "查询本店历史订单" else "登录查单", onClick = {
+                if (!store.api.signedIn) login() else showOrders = true
+            })
         }
-        Spacer(Modifier.weight(1f))
-        PrimaryButton("同意并继续", onClick = { onNavigate(AppRoutes.P03) }, pill = true)
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = "暂不同意，先浏览官方体验空间",
-            fontSize = 13.sp,
-            color = AppColors.InkMuted,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable {
-                    store.showConfirm(
-                        title = "暂不同意协议？",
-                        description = "未同意前将无法登录与下单，您可先浏览官方直营体验空间。",
-                        cancelText = "再看看",
-                        confirmText = "去体验空间",
-                        onConfirm = { onNavigate(AppRoutes.T1_OFF) }
-                    )
+        if (showOrders && orders.isNullOrEmpty()) item {
+            Text(error.ifBlank { if (orders == null) "查询中…" else "本店暂无订单" }, fontSize = 13.sp)
+        }
+        items(orders.orEmpty()) { order ->
+            SurfaceCard {
+                Text(order.str("title"), fontWeight = FontWeight.Bold)
+                Text("订单号：" + order.str("orderNo").ifBlank { order.str("orderId") }, fontSize = 12.sp)
+                val state = when (order.str("status")) {
+                    "WAIT_PAY" -> "待支付"
+                    "WAIT_GRAB" -> "待接单"
+                    "SERVING" -> "服务中"
+                    "WAIT_ACCEPT", "WAIT_CONFIRM" -> "待验收"
+                    "COMPLETED" -> "已完成"
+                    "CANCELLED" -> "已取消"
+                    "REFUNDED" -> "已退款"
+                    else -> order.str("status")
                 }
-                .padding(vertical = 10.dp)
-        )
+                Text("$state · ¥" + order.num("amountCents").toYuan(), fontSize = 13.sp)
+            }
+        }
     }
 }
 
-/* ==================== P03 账号登录注册（真实 60s 验证码倒计时） ==================== */
+/* ==================== P01 离线协议强弹窗：不依赖会话、网络或远程素材 ==================== */
 @Composable
-fun LoginScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
-    var code by remember { mutableStateOf("") }
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding()) {
+fun PrivacyConsentScreen(
+    onNavigate: (String) -> Unit, onAgree: () -> Unit, onDecline: () -> Unit,
+    message: String = "", preview: Boolean = false
+) {
+    Dialog(onDismissRequest = {}, properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)) {
+        Column(Modifier.clip(IosRoundedShape(24.dp)).background(AppColors.BgCanvas)
+            .verticalScroll(rememberScrollState()).padding(22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Client3DIcon(Client3DIconType.SHIELD, size = 58.dp)
+            Text("协议与隐私保护", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+            Text("使用${BrandConfig.APP_NAME}前，请阅读以下协议。登录时会处理手机号或短 ID，并记录本次登录的设备型号和应用版本。",
+                fontSize = 14.sp, lineHeight = 21.sp, color = AppColors.InkSecondary)
+            SettingRowItem("《用户服务协议》", onClick = { onNavigate(AppRoutes.P28_AGREE) })
+            SettingRowItem("《隐私政策》", onClick = { onNavigate(AppRoutes.P28_PRIV) })
+            if (message.isNotBlank()) Text(message, color = AppColors.Crimson, fontSize = 12.sp)
+            PrimaryButton("同意并继续", onClick = onAgree, pill = true)
+            Text(if (preview) "返回" else "不同意并退出", fontSize = 13.sp, color = AppColors.InkSecondary,
+                modifier = Modifier.clickable(onClick = onDecline).padding(8.dp))
+        }
+    }
+}
+
+private fun Throwable.authMessage(): String = when ((this as? Rejected)?.code) {
+    40100 -> "账号、密码或短信验证码不正确，或验证码已过期"
+    50300 -> "短信服务暂未开通，可切换短 ID 密码登录"
+    else -> (this as? Rejected)?.message ?: "连接失败，请重试"
+}
+
+@Composable
+fun SmsCodeField(store: AppLiveStore, phone: String, purpose: String, code: String, onCode: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var wait by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var captcha by remember { mutableStateOf<ImageBitmap?>(null) }
+    var challengeId by remember { mutableStateOf("") }
+    var answer by remember { mutableStateOf("") }
+    LaunchedEffect(wait > 0) {
+        while (wait > 0) { delay(1000); wait-- }
+    }
+    fun request() {
+        if (wait > 0 || busy) return
+        if (!phone.matches(Regex("1[3-9][0-9]{9}"))) {
+            error = "请先填写 11 位手机号"
+            return
+        }
+        if (captcha != null && answer.length != 5) {
+            error = "请输入 5 位图形验证码"
+            return
+        }
+        error = ""
+        busy = true
+        val recipient = phone
+        scope.launch {
+            try {
+                if (captcha == null) {
+                    val response = store.api.get(API + "auth/challenge")
+                    challengeId = response.str("challengeId")
+                    captcha = withContext(Dispatchers.Default) {
+                        val bytes = android.util.Base64.decode(response.str("imageBase64"), android.util.Base64.DEFAULT)
+                        requireNotNull(android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)).asImageBitmap()
+                    }
+                } else {
+                    val data = body("phone" to recipient, "purpose" to purpose, "challengeId" to challengeId, "answer" to answer)
+                    captcha = null
+                    answer = ""
+                    val result = store.api.write(API + "auth/sms-code", data)
+                    wait = result.num("retryAfter").toInt()
+                    store.showToast("验证码已发送，5 分钟内有效")
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                error = if ((e as? Rejected)?.code == 40000) "图形验证码错误或已失效，请重新获取" else e.authMessage()
+            } finally { busy = false }
+        }
+    }
+    captcha?.let { image ->
+        UnderlineTextField(answer, { answer = it.filter(Char::isDigit).take(5) }, "图形验证码", trailing = {
+            Image(image, "验证码，点击换一张", modifier = Modifier.width(114.dp).height(42.dp)
+                .clickable(enabled = !busy) { captcha = null; answer = ""; request() })
+        })
+    }
+    UnderlineTextField(code, { onCode(it.filter(Char::isDigit).take(6)) }, "短信验证码", trailing = {
+        Text(when {
+            busy -> "处理中…"
+            wait > 0 -> "${wait}s 后重发"
+            captcha != null -> "确认发送"
+            else -> "获取验证码"
+        }, color = AppColors.VoiceBlue, fontSize = 13.sp,
+            modifier = Modifier.clickable(enabled = wait == 0 && !busy) { request() }.padding(vertical = 12.dp))
+    })
+    if (error.isNotBlank()) Text(error, color = AppColors.Crimson, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+}
+
+private enum class Entry(val title: String) { SMS("短信登录"), PASSWORD("密码登录"), RESET("设置或找回密码") }
+
+@Composable
+fun LoginScreen(
+    store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit, resetOnly: Boolean = false,
+    maintenance: Boolean = false
+) {
+    val scope = rememberCoroutineScope()
+    var mode by remember { mutableStateOf(if (resetOnly) Entry.RESET else Entry.SMS) }
+    var phone by remember { mutableStateOf("") }
+    var shortId by remember { mutableStateOf("") }
+    var password by remember(mode) { mutableStateOf("") }
+    var repeat by remember(mode) { mutableStateOf("") }
+    var code by remember(phone, mode) { mutableStateOf("") }
+    var error by remember(mode) { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    fun submit() {
+        if (busy) return
+        error = when {
+            mode == Entry.PASSWORD && (!shortId.matches(Regex("[0-9]{7,8}")) || password.isBlank()) -> "请填写短 ID 和密码"
+            mode != Entry.PASSWORD && (!phone.matches(Regex("1[3-9][0-9]{9}")) || code.length != 6) -> "请填写手机号和 6 位短信验证码"
+            mode == Entry.RESET && (password.isBlank() || password.length < 8 || password.toByteArray().size > 72) -> "新密码至少 8 个字符，最多 72 字节"
+            mode == Entry.RESET && password != repeat -> "两次密码不一致"
+            else -> ""
+        }
+        if (error.isNotEmpty()) return
+        busy = true
+        scope.launch {
+            try {
+                val label = android.os.Build.MODEL.take(64)
+                val api = store.api
+                when (mode) {
+                    Entry.PASSWORD -> store.acceptLogin(api.write(API + "auth/password-login",
+                        body("bossShortId" to shortId, "password" to password, "deviceName" to label)).str("accessToken"))
+                    Entry.SMS -> store.acceptLogin(api.write(API + "auth/sms-login",
+                        body("phone" to phone, "code" to code, "deviceName" to label)).str("accessToken"))
+                    Entry.RESET -> {
+                        shortId = api.write(API + "auth/reset-password",
+                            body("phone" to phone, "code" to code, "newPassword" to password)).str("bossShortId")
+                        if (resetOnly) store.logout() else {
+                            mode = Entry.PASSWORD
+                            store.showToast("密码已更新，请重新登录", ToastTone.SUCCESS)
+                        }
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = e.authMessage() }
+            finally { busy = false }
+        }
+    }
+    Column(Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding().imePadding()) {
         AppTopBar(title = "", onBack = onBack)
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 16.dp)
-        ) {
-            Text("账号登录", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
-            Text(
-                "请输入短 ID 与口令",
-                fontSize = 13.sp,
-                color = AppColors.InkMuted,
-                modifier = Modifier.padding(top = 6.dp, bottom = 32.dp)
-            )
-            UnderlineTextField(
-                value = store.loginPhone,
-                onValueChange = { store.loginPhone = it },
-                placeholder = "请输入短 ID",
-                leading = { Icon(Icons.Rounded.PhoneAndroid, null, tint = AppColors.InkSecondary, modifier = Modifier.size(20.dp)) }
-            )
-            Spacer(Modifier.height(16.dp))
-            UnderlineTextField(
-                value = code,
-                onValueChange = { code = it },
-                placeholder="请输入口令", password=true
-            )
-            Spacer(Modifier.height(26.dp))
-            PrimaryButton("登录",onClick={store.login(code)},pill=true)
-            Spacer(Modifier.height(16.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                Text("登录即同意 ", fontSize = 12.sp, color = AppColors.InkMuted)
-                Text("《用户服务协议》", fontSize = 12.sp, color = AppColors.VoiceBlue, modifier = Modifier.clickable { onNavigate(AppRoutes.P28_AGREE) })
-                Text(" 与 ", fontSize = 12.sp, color = AppColors.InkMuted)
-                Text("《隐私政策》", fontSize = 12.sp, color = AppColors.VoiceBlue, modifier = Modifier.clickable { onNavigate(AppRoutes.P28_PRIV) })
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text(mode.title, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+            if (mode == Entry.PASSWORD) {
+                UnderlineTextField(shortId, { if (!busy) shortId = it.filter(Char::isDigit).take(8) }, "7 至 8 位短 ID",
+                    leading = { Icon(Icons.Rounded.PhoneAndroid, null, tint = AppColors.InkSecondary, modifier = Modifier.size(20.dp)) })
+                UnderlineTextField(password, { if (!busy) password = it.take(72) }, "请输入密码", password = true)
+            } else {
+                if (mode == Entry.SMS) Text(if (maintenance) "维护期间仅支持已注册账号登录查单" else "首次验证通过将自动注册，无需设置密码",
+                    fontSize = 13.sp, color = AppColors.InkMuted)
+                UnderlineTextField(phone, { if (!busy) phone = it.filter(Char::isDigit).take(11) }, "请输入手机号")
+                androidx.compose.runtime.key(mode) {
+                    SmsCodeField(store, phone, if (mode == Entry.RESET) "RESET" else "LOGIN", code) { code = it }
+                }
+                if (mode == Entry.RESET) {
+                    UnderlineTextField(password, { password = it.take(72) }, "新密码，至少 8 位", password = true)
+                    UnderlineTextField(repeat, { repeat = it.take(72) }, "再次输入新密码", password = true)
+                    Text("验证成功后所有设备会退出登录。", fontSize = 12.sp, color = AppColors.InkMuted)
+                }
             }
-            OutlineButton("浏览门店",onClick={onNavigate(AppRoutes.T1)})
+            if (error.isNotBlank()) Text(error, fontSize = 12.sp, color = AppColors.Crimson)
+            PrimaryButton(when {
+                busy -> "处理中…"
+                mode == Entry.RESET -> "确认重置"
+                mode == Entry.SMS && !maintenance -> "登录 / 自动注册"
+                else -> "登录"
+            }, onClick = { submit() }, pill = true)
+            if (!resetOnly) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(if (mode == Entry.PASSWORD) "短信登录" else "短 ID 密码登录",
+                        color = AppColors.VoiceBlue, fontSize = 13.sp,
+                        modifier = Modifier.clickable(enabled = !busy) { mode = if (mode == Entry.PASSWORD) Entry.SMS else Entry.PASSWORD }.padding(vertical = 8.dp))
+                    Text(if (mode == Entry.RESET) "短信登录" else "忘记密码？", fontSize = 13.sp,
+                        modifier = Modifier.clickable(enabled = !busy) { mode = if (mode == Entry.RESET) Entry.SMS else Entry.RESET }.padding(vertical = 8.dp))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    Text("已同意 ", fontSize = 12.sp, color = AppColors.InkMuted)
+                    Text("《用户服务协议》", fontSize = 12.sp, color = AppColors.VoiceBlue, modifier = Modifier.clickable { onNavigate(AppRoutes.P28_AGREE) })
+                    Text(" 与 ", fontSize = 12.sp, color = AppColors.InkMuted)
+                    Text("《隐私政策》", fontSize = 12.sp, color = AppColors.VoiceBlue, modifier = Modifier.clickable { onNavigate(AppRoutes.P28_PRIV) })
+                }
+                if (!maintenance) OutlineButton("浏览门店", onClick = { onNavigate(AppRoutes.T1) })
+            }
         }
     }
 }
@@ -627,8 +739,8 @@ fun ClubHomeScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Client3DIcon(Client3DIconType.SHIELD, 38.dp)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("电子营业执照与分账核验公示", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            Text("成都星阁互动电竞工作室 · 微信服务商直连分账", fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 3.dp))
+                            Text("门店主体与证照信息", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text(store.company.ifBlank { store.clubProfile.name }, fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 3.dp))
                         }
                         SoftTag("查看 ›", bg = AppColors.TintGreen, fg = AppColors.EmeraldText)
                     }
@@ -653,10 +765,10 @@ fun ClubLicenseScreen(store: AppLiveStore, onBack: () -> Unit) {
                     Client3DIcon(Client3DIconType.SHIELD, 40.dp)
                     Column(modifier = Modifier.weight(1f)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("营业执照与分账核验通过", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                            SoftTag("已核验", bg = AppColors.TintGreen, fg = AppColors.EmeraldText)
+                            Text("门店经营主体", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            SoftTag(if (store.demo) "体验空间" else "门店信息")
                         }
-                        Text("国家市场监管电子证照同步核验", fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 3.dp))
+                        Text("电子证照暂未开放在线查验", fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 3.dp))
                     }
                 }
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.BorderHairline)
@@ -666,7 +778,7 @@ fun ClubLicenseScreen(store: AppLiveStore, onBack: () -> Unit) {
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("经营门店", trailingText = store.clubProfile.name, trailingColor = AppColors.InkPrimary, showChevron = false)
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("结算通道", trailingText = if(store.demo)"模拟单" else "微信支付服务商直连分账", trailingColor = AppColors.InkPrimary, showChevron = false)
+                SettingRowItem("结算通道", trailingText = if(store.demo)"模拟单" else "微信支付分账（待开通）", trailingColor = AppColors.InkPrimary, showChevron = false)
             }
             if(store.demo)Text(store.simulation,fontSize=13.sp)
         }

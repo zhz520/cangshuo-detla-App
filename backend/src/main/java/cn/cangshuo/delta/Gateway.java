@@ -18,10 +18,12 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
     private final Session session;
     private final Tokens tokens;
     private final ObjectMapper json;
+    private final HttpServletRequest request;
     private final Map<String,AtomicInteger> limits=new ConcurrentHashMap<>();
     private volatile long minute;
 
-    Gateway(Db db,Session session,Tokens tokens,ObjectMapper json) {
+    Gateway(Db db,Session session,Tokens tokens,ObjectMapper json,HttpServletRequest request) {
+        this.request=request;
         this.db=db; this.session=session; this.tokens=tokens; this.json=json;
     }
     public void addInterceptors(InterceptorRegistry registry) { registry.addInterceptor(this); }
@@ -44,12 +46,13 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
         String client=req.getHeader("X-Client-Type");
         require(client!=null && Set.of("APP_ANDROID","APP_IOS","APP_HARMONY","H5_BROWSER","H5_WECHAT").contains(client),40000);
         require(req.getHeader("X-App-Version")!=null && req.getHeader("X-App-Version").matches("[0-9A-Za-z][0-9A-Za-z._-]{0,31}"),40000);
-        if(a.value()==PUBLIC && "POST".equals(req.getMethod()) || method.getMethod().getName().equals("lookupBoss"))
+        if((a.value()==PUBLIC && "POST".equals(req.getMethod())) || method.getMethod().getName().equals("lookupBoss") ||
+            (a.value()==ACCOUNT && Set.of("changePassword","requestDeletion","feedback").contains(method.getMethod().getName())))
             limit(req.getRemoteAddr());
         String header=req.getHeader("Authorization");
         long uid=header==null?0:tokens.verify(header);
-        if(uid!=0) require(db.find("SELECT 1 FROM usr_account WHERE user_id=? AND account_status='ACTIVE'",uid)!=null,40100);
-        else require(a.value()==PUBLIC || a.value()==STORE,40100);
+        if(uid==0) require(a.value()==PUBLIC || a.value()==STORE,40100);
+        checkAvailability(uid,req);
         session.init(uid,client,method.getBeanType().getSimpleName()+"."+method.getMethod().getName());
         if(a.write()) session.writeKey(req.getHeader("Idempotency-Key"));
         if(a.value()==PUBLIC || a.value()==ACCOUNT) return true;
@@ -60,6 +63,26 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
         session.access(a);
         authorize(a,club,uid);
         return true;
+    }
+    boolean maintenance() {
+        var policy=db.one("SELECT config_value FROM plat_system_config WHERE config_key='maintenance_enabled'");
+        return !Set.of("0","false").contains(policy.get("config_value").toString().toLowerCase(Locale.ROOT));
+    }
+    private void checkAvailability(long uid,HttpServletRequest req) {
+        // 不封锁查单、申诉、账号保护或撤回申请。匹配已解析的路由而非原始路径前缀。
+        if("GET".equals(req.getMethod()) || "HEAD".equals(req.getMethod())) return;
+        var route=String.valueOf(req.getAttribute(org.springframework.web.servlet.HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE));
+        if(route.startsWith("/api/v1/auth/") || route.startsWith("/api/v1/account/") ||
+           route.equals("/api/v1/feedback")) return;
+        require(uid==0 || db.find("SELECT 1 FROM usr_delete_request WHERE pending_user_id=?",uid)==null,40907);
+        if(route.matches("/api/v1/(demo/)?orders/[^/]+/complaints") ||
+            (route.equals("/api/v1/media") && Arrays.equals(req.getParameterValues("scope"),new String[]{"EVIDENCE"}))) return;
+        require(!maintenance(),50300);
+    }
+    void recheckWrite(long uid) {
+        // 与撤销令牌、提交注销的账号行锁相同；旧会话即使已通过网关也不能排队穿透。
+        require(tokens.verify(request.getHeader("Authorization"))==uid,40100);
+        checkAvailability(uid,request);
     }
     void authorize(Access a,long club,long uid) throws Exception {
         if(a.value()==MERCHANT) {

@@ -25,6 +25,7 @@ class Writes {
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public Api<?> run(Supplier<Long> target,Object input,Supplier<Object> work) {
         require(db.find("SELECT 1 FROM usr_account WHERE user_id=? AND account_status='ACTIVE' FOR UPDATE",s.user())!=null,40100);
+        gateway.recheckWrite(s.user());
         long club=target.get();
         s.bind(club);
         if(s.access()!=null) {

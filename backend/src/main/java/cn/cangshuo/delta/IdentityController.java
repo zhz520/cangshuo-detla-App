@@ -3,7 +3,10 @@ package cn.cangshuo.delta;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.util.*;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.springframework.transaction.annotation.*;
+import org.springframework.dao.DuplicateKeyException;
 import jakarta.validation.constraints.*;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -17,11 +20,18 @@ class IdentityController {
     private final Db db;
     private final Tokens tokens;
     private final Session s;
+    private final Gateway gateway;
+    private final HttpServletRequest request;
+    private final SmsVerification verification;
+    private final AccountSecrets secrets;
+    private final java.security.SecureRandom random=new java.security.SecureRandom();
     private final Writes writes;
     private final BCryptPasswordEncoder passwords=new BCryptPasswordEncoder();
     private final String dummy=passwords.encode(UUID.randomUUID().toString());
 
-    IdentityController(Db db,Tokens tokens,Session s,Writes writes) {
+    IdentityController(Db db,Tokens tokens,Session s,Writes writes,Gateway gateway,HttpServletRequest request,
+                       SmsVerification verification,AccountSecrets secrets) {
+        this.gateway=gateway; this.request=request; this.verification=verification; this.secrets=secrets;
         this.db=db; this.tokens=tokens; this.s=s; this.writes=writes;
     }
 
@@ -53,23 +63,109 @@ class IdentityController {
     Api<?> bootstrap() {
         var data=memberships(s.viewer());
         if(s.viewer()>0)data.put("identities",identities(s.viewer()));
-        data.put("privacyVersion",db.one("SELECT config_value FROM plat_system_config WHERE config_key='privacy_version'").get("config_value"));
+        var config=new HashMap<String,String>();
+        for(var row:db.list("""
+            SELECT config_key,config_value FROM plat_system_config WHERE config_key IN
+              ('privacy_version','maintenance_message','maintenance_recovery_at','android_latest_code','android_latest_name')
+            """)) config.put(row.get("config_key").toString(),row.get("config_value").toString());
+        data.put("privacyVersion",config.get("privacy_version"));
+        data.put("maintenance",Map.of("enabled",gateway.maintenance(),
+            "message",config.getOrDefault("maintenance_message","系统维护中"),
+            "recoveryAt",config.getOrDefault("maintenance_recovery_at","")));
+        data.put("version",Map.of("latestCode",config.getOrDefault("android_latest_code",""),
+            "latestName",config.getOrDefault("android_latest_name","")));
         return ok(data);
     }
 
-    record Login(@NotNull @Pattern(regexp="[0-9]{7,8}") String bossShortId,@NotBlank @Size(max=72) String password) {}
+    record Login(@NotNull @Pattern(regexp="[0-9]{7,8}") String bossShortId,@NotBlank @Size(max=72) String password,
+                 @Size(max=64) String deviceName) {}
     @PostMapping("/api/v1/auth/password-login") @Access(PUBLIC)
+    @Transactional(isolation=Isolation.READ_COMMITTED)
     Api<?> login(@Valid @RequestBody Login input) {
-        var user=db.find("SELECT user_id,password_hash FROM usr_account WHERE boss_short_id=? AND account_status='ACTIVE'",input.bossShortId());
-        require(input.password().getBytes(StandardCharsets.UTF_8).length<=72 && passwords.matches(input.password(),
-            user==null?dummy:user.get("password_hash").toString()) && user!=null,40100);
-        long uid=num(user,"user_id");
+        var user=db.find("""
+            SELECT user_id,password_hash FROM usr_account WHERE boss_short_id=? AND account_status='ACTIVE' FOR UPDATE
+            """,input.bossShortId());
+        String hash=user==null?"":user.get("password_hash").toString();
+        require(input.password().getBytes(StandardCharsets.UTF_8).length<=72 &&
+            passwords.matches(input.password(),hash.isEmpty()?dummy:hash) && !hash.isEmpty(),40100);
+        return signedIn(num(user,"user_id"),input.bossShortId(),"PASSWORD",input.deviceName());
+    }
+
+    private Api<?> signedIn(long uid,String shortId,String method,String device) {
+        String label=device==null || device.isBlank()?s.client():device.strip();
+        require(label.codePoints().noneMatch(c->Character.isISOControl(c) || Character.getType(c)==Character.FORMAT),40000);
+        long sessionId=id();
+        db.update("""
+            INSERT INTO usr_login_session(session_id,user_id,client_type,app_version,device_label,login_method,expires_at)
+            VALUES(?,?,?,?,?,?,UTC_TIMESTAMP(3)+INTERVAL 2 HOUR)
+            """,sessionId,uid,s.client(),request.getHeader("X-App-Version"),label,method);
         var data=memberships(uid);
         var identities=identities(uid);
-        data.put("accessToken",tokens.issue(uid,input.bossShortId(),identities));
+        data.put("accessToken",tokens.issue(uid,shortId,identities,sessionId));
         data.put("identities",identities);
-        data.put("bossShortId",input.bossShortId());
+        data.put("bossShortId",shortId);
         return ok(data);
+    }
+
+    record SmsRequest(@NotNull @Pattern(regexp="1[3-9][0-9]{9}") String phone,
+                      @NotNull @Pattern(regexp="LOGIN|RESET|DELETE") String purpose,
+                      @NotNull @Pattern(regexp="[a-f0-9-]{36}") String challengeId,
+                      @NotNull @Pattern(regexp="[0-9]{5}") String answer) {}
+    @GetMapping("/api/v1/auth/challenge") @Access(PUBLIC)
+    Api<?> challenge() { return ok(verification.challenge(request.getRemoteAddr())); }
+
+    @PostMapping("/api/v1/auth/sms-code") @Access(PUBLIC)
+    Api<?> smsCode(@Valid @RequestBody SmsRequest input) {
+        if("DELETE".equals(input.purpose())) {
+            require(db.find("SELECT 1 FROM usr_account WHERE user_id=? AND phone_hash=?",
+                s.user(),secrets.phoneHash(input.phone()))!=null,40100);
+        }
+        verification.send(request.getRemoteAddr(),input.phone(),input.purpose(),input.challengeId(),input.answer());
+        return ok(Map.of("retryAfter",60,"validFor",300));
+    }
+
+    record SmsLogin(@NotNull @Pattern(regexp="1[3-9][0-9]{9}") String phone,
+                    @NotNull @Pattern(regexp="[0-9]{6}") String code,@Size(max=64) String deviceName) {}
+    @PostMapping("/api/v1/auth/sms-login") @Access(PUBLIC)
+    @Transactional(isolation=Isolation.READ_COMMITTED)
+    Api<?> smsLogin(@Valid @RequestBody SmsLogin input) {
+        String hash=secrets.phoneHash(input.phone());
+        verification.verify(hash,"LOGIN",input.code());
+        for(int n=0;n<8;n++) {
+            var existing=db.find("SELECT user_id,boss_short_id,account_status FROM usr_account WHERE phone_hash=? FOR UPDATE",hash);
+            if(existing!=null) {
+                require("ACTIVE".equals(existing.get("account_status")),40100);
+                return signedIn(num(existing,"user_id"),existing.get("boss_short_id").toString(),"SMS",input.deviceName());
+            }
+            require(!gateway.maintenance(),50300);
+            String shortId=Integer.toString(random.nextInt(1000000,100000000));
+            if("1234567890".contains(shortId) || "9876543210".contains(shortId) || shortId.chars().distinct().count()==1) continue;
+            long uid=id();
+            try {
+                db.update("""
+                    INSERT INTO usr_account(user_id,boss_short_id,phone_hash,phone_cipher) VALUES(?,?,?,?)
+                    """,uid,shortId,hash,secrets.encrypt("phone:"+hash,input.phone()));
+            } catch(DuplicateKeyException collision) { continue; }
+            return signedIn(uid,shortId,"SMS",input.deviceName());
+        }
+        throw fail(50300);
+    }
+
+    record ResetPassword(@NotNull @Pattern(regexp="1[3-9][0-9]{9}") String phone,
+                         @NotNull @Pattern(regexp="[0-9]{6}") String code,
+                         @NotBlank @Size(min=8,max=72) String newPassword) {}
+    @PostMapping("/api/v1/auth/reset-password") @Access(PUBLIC)
+    @Transactional(isolation=Isolation.READ_COMMITTED)
+    Api<?> resetPassword(@Valid @RequestBody ResetPassword input) {
+        require(input.newPassword().getBytes(StandardCharsets.UTF_8).length<=72,40000);
+        String hash=secrets.phoneHash(input.phone());
+        verification.verify(hash,"RESET",input.code());
+        var user=db.find("SELECT user_id,boss_short_id FROM usr_account WHERE phone_hash=? AND account_status='ACTIVE' FOR UPDATE",hash);
+        require(user!=null,40100);
+        long uid=num(user,"user_id");
+        db.update("UPDATE usr_account SET password_hash=? WHERE user_id=?",passwords.encode(input.newPassword()),uid);
+        db.update("UPDATE usr_login_session SET revoked_at=UTC_TIMESTAMP(3) WHERE user_id=? AND revoked_at IS NULL",uid);
+        return ok(Map.of("bossShortId",user.get("boss_short_id")));
     }
     private List<Map<String,Object>> identities(long uid) {
         return db.list("""

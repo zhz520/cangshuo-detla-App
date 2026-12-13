@@ -16,7 +16,16 @@ final class LocalMysql {
     static final String URL=start();
 
     static void configure(DynamicPropertyRegistry r) {
-        r.add("spring.datasource.url",()->URL);
+        // 每次创建 Spring 上下文时只在本进程验证过的回环实例中新建独立空库。
+        // 不清表、不复用其他类的账号/门店，所有临时库随既有实例的 shutdown hook 一起清理。
+        if(process==null || !process.isAlive()) throw new IllegalStateException("Isolated MySQL is not running");
+        String name="delta_"+UUID.randomUUID().toString().replace("-","")+"_test";
+        try(var c=DriverManager.getConnection(URL,"root",PASSWORD); var st=c.createStatement()) {
+            st.execute("CREATE DATABASE "+name+" CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci");
+        } catch(SQLException e) { throw new IllegalStateException("Cannot create isolated test schema",e); }
+        String testUrl=URL.replace("/delta_test?","/"+name+"?");
+        if(URL.equals(testUrl)) throw new IllegalStateException("Unexpected test URL");
+        r.add("spring.datasource.url",()->testUrl);
         r.add("spring.datasource.username",()->"root");
         r.add("spring.datasource.password",()->PASSWORD);
         r.add("delta.seed-password",()->PASSWORD);

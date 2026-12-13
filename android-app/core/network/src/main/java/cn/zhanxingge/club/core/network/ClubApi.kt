@@ -117,6 +117,7 @@ class ClubApi(
                 .pingInterval(25, TimeUnit.SECONDS)
                 .build()
         }
+        fun diskBytes(): Long = http.cache?.size() ?: 0L
         fun clearDisk() = http.cache?.evictAll()
     }
     private fun signed(req: Request): Request {

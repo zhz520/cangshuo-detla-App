@@ -41,7 +41,6 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     var inviteInput by mutableStateOf("")
     var invitePreviewName by mutableStateOf("")
     var invitePreviewMeta by mutableStateOf("")
-    var cacheSizeMb by mutableDoubleStateOf(0.0)
     var personalRec by mutableStateOf(true)
     var pushMaster by mutableStateOf(true)
     var pushDnd by mutableStateOf(true)
@@ -219,6 +218,10 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     }
     fun login(password:String) = run("login") {
         reset(api.write(API+"auth/password-login",body("bossShortId" to loginPhone.trim(),"password" to password)).str("accessToken"))
+    }
+    fun acceptLogin(accessToken: String) {
+        require(accessToken.isNotBlank())
+        reset(accessToken)
     }
     fun logout() = reset("")
     fun resolve() = run("resolve") {
@@ -526,6 +529,5 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         api.write(API+"conversations/$chatId/messages",body("body" to text,"clientMessageId" to UUID.randomUUID().toString()))
         messages()
     }
-    fun clearCache()=run("cache"){withContext(Dispatchers.IO){ClubApi.clearDisk()};cacheSizeMb=0.0}
     fun unavailable() = showToast("该功能暂未开通")
 }

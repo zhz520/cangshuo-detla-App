@@ -7,11 +7,14 @@ import java.util.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("local")
+// 每个测试类独享真实网关与限流计数；不降低生产阈值，也不绕过登录。
+@DirtiesContext(classMode=DirtiesContext.ClassMode.AFTER_CLASS)
 abstract class HttpSuite {
     @DynamicPropertySource static void config(DynamicPropertyRegistry registry) { LocalMysql.configure(registry); }
     @LocalServerPort int port;

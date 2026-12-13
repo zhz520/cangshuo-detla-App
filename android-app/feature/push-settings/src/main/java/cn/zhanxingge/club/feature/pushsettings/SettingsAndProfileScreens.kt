@@ -66,10 +66,56 @@ import cn.zhanxingge.club.core.model.AppRoutes
 import cn.zhanxingge.club.core.model.BrandConfig
 import cn.zhanxingge.club.core.model.ImageKey
 import cn.zhanxingge.club.core.model.ToastTone
+import cn.zhanxingge.club.core.network.*
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.serialization.json.*
+import kotlinx.coroutines.*
+import java.util.UUID
+
+@Composable
+private fun CacheControl(store: AppLiveStore) {
+    val scope = rememberCoroutineScope()
+    var bytes by remember { mutableStateOf<Long?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    suspend fun read(clear: Boolean) {
+        if (busy) return
+        busy = true
+        try {
+            bytes = withContext(Dispatchers.IO) {
+                if (clear) ClubApi.clearDisk()
+                ClubApi.diskBytes()
+            }
+            if (clear) store.showToast("媒体磁盘缓存已清理", ToastTone.SUCCESS)
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { bytes = null; store.showToast("缓存操作失败，请重试", ToastTone.WARN) }
+        finally { busy = false }
+    }
+    LaunchedEffect(Unit) { read(false) }
+    val size = bytes
+    val label = when {
+        busy -> "处理中…"
+        size == null -> "重新统计"
+        size < 1024 -> "$size B"
+        else -> android.text.format.Formatter.formatShortFileSize(LocalContext.current, size)
+    }
+    SettingRowItem("清理媒体缓存", trailingText = label, onClick = {
+        when {
+            size == null -> scope.launch { read(false) }
+            size <= 0 -> store.showToast("当前暂无可清理缓存")
+            else -> store.showConfirm("确认清理本地缓存？", "清理媒体磁盘缓存（$label），不会移除登录信息、订单与聊天记录。",
+                "立即清理", onConfirm = { scope.launch { read(true) } })
+        }
+    })
+}
 
 /* ==================== P28 应用设置中心 ==================== */
 @Composable
-fun SettingsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
+fun SettingsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit, versionName: String) {
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("设置", onBack = onBack, bordered = true)
         Column(
@@ -80,7 +126,7 @@ fun SettingsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                 Text("账号与通知", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppColors.InkMuted, modifier = Modifier.padding(bottom = 4.dp))
                 SettingRowItem("个人资料编辑", trailingText = store.userProfile.nick, onClick = { onNavigate(AppRoutes.P28_E) })
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("账号安全与注销", trailingText = "已实名", onClick = { onNavigate(AppRoutes.P28_F) })
+                SettingRowItem("账号安全与注销", onClick = { onNavigate(AppRoutes.P28_F) })
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("消息推送与勿扰", trailingText = if (store.pushDnd) store.dndRange else "已开启", onClick = { onNavigate(AppRoutes.P28_G) })
             }
@@ -128,20 +174,12 @@ fun SettingsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                     )
                 })
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("清理本地缓存", trailingText = "${String.format("%.1f", store.cacheSizeMb)} MB", onClick = {
-                    if (store.cacheSizeMb <= 0.0) store.showToast("当前暂无可清理缓存")
-                    else store.showConfirm(
-                        title = "确认清理本地缓存？",
-                        description = "将清理临时图片与缓存文件（${String.format("%.1f", store.cacheSizeMb)} MB），不会影响订单与聊天记录。",
-                        confirmText = "立即清理",
-                            onConfirm={store.clearCache()}
-                    )
-                })
+                CacheControl(store)
             }
 
             HorizontalDivider(thickness = 6.dp, color = AppColors.BgSoftField)
 
-            // Simulated Role Switcher for reviewing Player / Talent / Merchant / Promoter workbenches
+            // 工作台入口，身份由实际授权和路由校验决定。
             Column(modifier = Modifier.scrollReveal(key = "set_role", index = 2)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("身份权限与工作台", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary)
@@ -154,13 +192,17 @@ fun SettingsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                         Triple(AccountRole.TALENT, "达人", AppRoutes.W1),
                         Triple(AccountRole.MERCHANT, "商家", AppRoutes.M1),
                         Triple(AccountRole.PROMOTER, "推广", AppRoutes.PR1)
-                    ).forEach { (role, lbl, dest) ->
+                    ).filter { (role, _, _) ->
+                        when (role) {
+                            AccountRole.MERCHANT -> "MERCHANT_MODE" in store.grants
+                            AccountRole.TALENT -> "BOOSTER_MODE" in store.grants
+                            else -> true
+                        }
+                    }.forEach { (role, lbl, dest) ->
                         if (store.accountRole == role) {
                             PrimaryButton(lbl, compact = true, modifier = Modifier.weight(1f), onClick = { onNavigate(dest) })
                         } else {
                             OutlineButton(lbl, compact = true, modifier = Modifier.weight(1f), onClick = {
-                                store.accountRole = role
-                                store.showToast("已切换身份：${role.label}", ToastTone.SUCCESS)
                                 onNavigate(dest)
                             })
                         }
@@ -178,16 +220,16 @@ fun SettingsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                 SettingRowItem("隐私政策", onClick = { onNavigate(AppRoutes.P28_PRIV) })
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("个人信息收集清单", onClick = {
-                    store.showConfirm("个人信息收集清单", "① 手机号（登录与通知）；② 18+ 实名信息（仅限签约达人及合规防沉迷）；③ 设备风控标识（防外挂）。", "知道了", null)
+                    store.showConfirm("个人信息收集清单", "① 手机号或短 ID（登录）；② 本次登录的设备型号、客户端类型与版本；③ 您主动提交的反馈及联系信息。", "知道了", null)
                 })
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("第三方 SDK 共享清单", onClick = {
-                    store.showConfirm("第三方 SDK 清单", "① 微信 OpenSDK（登录与分账支付）；② 腾讯云慧眼（达人活体核身）；③ 厂商系统级离线推送（HMS/MiPush/OPush/VPush）。", "知道了", null)
+                    store.showConfirm("第三方 SDK 清单", "本版本未接入第三方登录、人脸核验或离线推送 SDK。", "知道了", null)
                 })
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("意见反馈与违规举报", onClick = { onNavigate(AppRoutes.P28_FB) })
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("关于${BrandConfig.APP_NAME}", trailingText = "v${BrandConfig.VERSION_NAME}", onClick = { onNavigate(AppRoutes.P28_ABOUT) })
+                SettingRowItem("关于${BrandConfig.APP_NAME}", trailingText = "v$versionName", onClick = { onNavigate(AppRoutes.P28_ABOUT) })
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("体验首次注册引导流程", trailingText = "P01 → P03-B", onClick = { onNavigate(AppRoutes.P01) })
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
@@ -515,51 +557,169 @@ fun PushSettingsScreen(store: AppLiveStore, onBack: () -> Unit) {
 }
 
 /* ==================== P28-F 账号安全与注销 ==================== */
+private val blockingItems = mapOf(
+    "openOrder" to "订单尚未完成或分账未结清", "pendingPayment" to "支付结果待确认",
+    "pendingFinance" to "资金指令尚未核销", "pendingRefund" to "退款审核或原路退回中",
+    "complaint" to "订单投诉或申诉未结案", "demoOrder" to "体验订单或退款未完结",
+    "wallet" to "店内余额未清零", "playerFunds" to "达人收益、待结算或冻结款未清零",
+    "deposit" to "达人押金或退押流程未结清", "withdrawal" to "提现处理中",
+    "recovery" to "达人追偿欠款未结清", "serving" to "仍有跨店服务在进行",
+    "playerRole" to "请先处理达人签约或入驻申请", "staffRole" to "请先办理员工离职",
+    "ownerRole" to "请先完成门店负责人交接或闭店", "promoter" to "推广员身份或分润待结清",
+    "relatedBusiness" to "另有投诉或结算申请未处理"
+)
+
+private fun localTime(value: String): String = runCatching {
+    java.time.Instant.parse(value).atZone(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+}.getOrDefault(value)
+
 @Composable
-fun AccountSecurityScreen(store: AppLiveStore, onBack: () -> Unit) {
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
+fun AccountSecurityScreen(
+    store: AppLiveStore, onBack: () -> Unit, onReset: () -> Unit,
+    smsInput: @Composable (String, String, (String) -> Unit) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var revision by remember { mutableIntStateOf(0) }
+    var security by remember { mutableStateOf<JsonObject?>(null) }
+    var check by remember { mutableStateOf<JsonObject?>(null) }
+    var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var section by remember { mutableStateOf("") }
+    var proof by remember(section) { mutableStateOf("") }
+    var password by remember(section) { mutableStateOf("") }
+    var repeat by remember(section) { mutableStateOf("") }
+    var phone by remember(section) { mutableStateOf("") }
+    var code by remember(section, phone) { mutableStateOf("") }
+    LaunchedEffect(revision) {
+        error = ""
+        check = null
+        try {
+            security = store.api.get(API + "account/security").jsonObject
+            check = store.api.get(API + "account/delete-check").jsonObject
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { error = (e as? Rejected)?.message ?: "账号状态读取失败，请重试" }
+    }
+    fun submit(path: String, input: JsonObject = body()) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                val result = store.api.write(API + "account/" + path, input)
+                if (result.flag("loginRequired")) store.logout() else {
+                    section = ""
+                    revision++
+                    store.showToast(when (path) {
+                        "delete-request" -> "已提交注销申请，可在审核完成前撤回"
+                        "delete-request/withdraw" -> "注销申请已撤回"
+                        else -> "该登录会话已下线"
+                    }, ToastTone.SUCCESS)
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                val failure = (e as? Rejected)?.code
+                if (failure == 40906 || failure == 40907) revision++
+                store.showToast(if (failure == 40100) "请核对密码、验证码或重新登录"
+                    else (e as? Rejected)?.message ?: "操作结果未确认，请刷新", ToastTone.WARN)
+            } finally { busy = false }
+        }
+    }
+    Column(Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding().imePadding()) {
         AppTopBar("账号安全与注销", onBack = onBack, grayBg = true)
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) settings@{
+            if (error.isNotBlank()) OutlineButton("$error · 重试", onClick = { revision++ })
+            val data = security
+            if (data == null) {
+                if (error.isBlank()) Text("正在加载账号信息…")
+                return@settings
+            }
+            val hasPassword = data.flag("hasPassword")
             SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
-                SettingRowItem("绑定手机号", trailingText = "—", showChevron = false)
-                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("实名防沉迷核验", showChevron = false, trailingContent = { SoftTag("已认证 18+", bg = AppColors.TintGreen, fg = AppColors.EmeraldText) })
-                HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("微信授权登录", showChevron = false, trailingContent = { SoftTag("—", bg = AppColors.TintGreen, fg = AppColors.EmeraldText) })
+                SettingRowItem("短 ID", trailingText = data.str("bossShortId"), showChevron = false)
+                SettingRowItem("绑定手机号", trailingText = data.str("phone").ifBlank { "未绑定" }, showChevron = false)
+                SettingRowItem("实名防沉迷核验", showChevron = false, trailingText = when (data.str("ageStatus")) {
+                    "ADULT_VERIFIED" -> "已认证 18+"
+                    "MINOR" -> "未成年"
+                    else -> "未认证"
+                })
+                if (hasPassword) SettingRowItem("修改密码", onClick = { section = if (section == "change") "" else "change" })
+                if (data.str("phone").isNotBlank()) SettingRowItem(if (hasPassword) "短信找回密码" else "设置密码",
+                    onClick = onReset)
+            }
+            if (section == "change") SurfaceCard {
+                UnderlineTextField(proof, { proof = it.take(72) }, "当前密码", password = true)
+                UnderlineTextField(password, { password = it.take(72) }, "新密码，至少 8 位", password = true)
+                UnderlineTextField(repeat, { repeat = it.take(72) }, "确认新密码", password = true)
+                Spacer(Modifier.height(12.dp))
+                PrimaryButton("保存并退出所有设备", onClick = {
+                    if (proof.isBlank() || password.isBlank() || password.length < 8 || password.toByteArray().size > 72 ||
+                        password != repeat || proof == password) store.showToast("请检查原密码与两次新密码，新旧密码不能相同")
+                    else submit("password", body("oldPassword" to proof, "newPassword" to password))
+                })
             }
             SurfaceCard {
-                Text("登录设备管理", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 4.dp))
-                store.devices.forEachIndexed { idx, d ->
-                    if (idx > 0) HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                    SettingRowItem(
-                        title = d.name,
-                        subtitle = d.meta,
-                        showChevron = false,
-                        trailingContent = {
-                            if (d.current) SoftTag("当前设备", bg = AppColors.TintGold, fg = AppColors.GoldText)
-                            else OutlineButton("下线", compact = true, onClick = {
-                                store.showConfirm(
-                                    title = "确认下线该设备？",
-                                    description = "下线「${d.name}」后，该设备需重新通过手机号验证登录。",
-                                    confirmText = "确认下线",
-                                    danger = true,
-                                    onConfirm = { store.devices.remove(d); store.unavailable() }
-                                )
-                            })
-                        }
-                    )
+                Text("最近登录设备", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                data.rows("devices").forEach { device ->
+                    val name = device.str("deviceName")
+                    SettingRowItem(name, subtitle = localTime(device.str("loginAt")) + " · " + device.str("appVersion"),
+                        showChevron = false, trailingContent = {
+                            when {
+                                device.flag("isCurrent") -> SoftTag("当前设备", bg = AppColors.TintGold, fg = AppColors.GoldText)
+                                !device.flag("active") -> Text("已失效", fontSize = 12.sp, color = AppColors.InkMuted)
+                                else -> OutlineButton("下线", compact = true, onClick = {
+                                    store.showConfirm("确认下线该设备？", "「$name」的这次登录将失效。", "确认下线", danger = true,
+                                        onConfirm = { submit("devices/" + device.str("sessionId") + "/revoke") })
+                                })
+                            }
+                        })
                 }
             }
-            SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
-                SettingRowItem("申请永久注销账号（15天冷静期）", titleColor = AppColors.Crimson, onClick = {
-                    store.showConfirm(
-                        title = "确认申请永久注销？",
-                        description = "提交后进入 15 天冷静期（期间可撤回），到期后所有账号与私域绑定将永久清除。",
-                        confirmText = "确认注销",
-                        danger = true,
-                        onConfirm = { store.unavailable() }
-                    )
-                })
+            SurfaceCard {
+                Text("永久注销账号", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = AppColors.Crimson)
+                Spacer(Modifier.height(10.dp))
+                val status = check
+                val pending = status?.child("pending")?.takeIf { it.str("state") == "PENDING" }
+                when {
+                    pending != null -> {
+                        Text("申请已提交，最早于 " + localTime(pending.str("reviewAfter")) +
+                            " 审核。期间暂停新业务，可查单或撤回。", fontSize = 13.sp, lineHeight = 20.sp)
+                        Spacer(Modifier.height(10.dp))
+                        OutlineButton("撤回注销申请", onClick = {
+                            store.showConfirm("撤回申请？", "将恢复正常业务操作。", "确认撤回",
+                                onConfirm = { submit("delete-request/withdraw", body("requestId" to pending.str("requestId"))) })
+                        })
+                    }
+                    status == null -> Text(if (error.isBlank()) "正在核对全部门店…" else "清账状态未确认，暂不能申请")
+                    !status.flag("canApply") -> {
+                        Text("请先处理以下事项：", fontSize = 13.sp)
+                        (status["blockers"] as? JsonArray)?.forEach { item ->
+                            Text("· " + (blockingItems[item.jsonPrimitive.content] ?: "存在未结事项"),
+                                fontSize = 13.sp, lineHeight = 22.sp, color = AppColors.InkSecondary)
+                        }
+                        OutlineButton("重新检查", onClick = { revision++ })
+                    }
+                    else -> {
+                        Text("所有门店已通过预检。提交后进入 15 天冷静期，审核完成前可撤回。审核通过后账号将永久停用，依法留存必要的交易记录。",
+                            fontSize = 13.sp, lineHeight = 20.sp)
+                        if (section != "delete") {
+                            SettingRowItem("申请永久注销", titleColor = AppColors.Crimson, onClick = { section = "delete" })
+                        } else {
+                            if (hasPassword) UnderlineTextField(proof, { proof = it.take(72) }, "输入登录密码确认身份", password = true)
+                            else {
+                                UnderlineTextField(phone, { phone = it.filter(Char::isDigit).take(11) }, "完整绑定手机号")
+                                smsInput(phone, code) { code = it }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            OutlineButton("确认申请", textColor = AppColors.Crimson, onClick = {
+                                if ((hasPassword && proof.isBlank()) || (!hasPassword && code.length != 6)) store.showToast("请先验证身份")
+                                else store.showConfirm("确认申请永久注销？", "其他设备将下线。冷静期内可以撤回，不会立即删除账号。",
+                                    "确认提交", danger = true, onConfirm = { submit("delete-request",
+                                        if (hasPassword) body("password" to proof) else body("code" to code)) })
+                            })
+                        }
+                    }
+                }
             }
         }
     }
@@ -597,6 +757,9 @@ fun FeedbackScreen(store: AppLiveStore, onBack: () -> Unit) {
     var selectedType by remember { mutableStateOf(types.first()) }
     var content by remember { mutableStateOf("") }
     var contact by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    val key = remember(content, selectedType, contact) { UUID.randomUUID().toString() }
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("意见反馈与举报", onBack = onBack, grayBg = true)
         Column(modifier = Modifier.padding(14.dp)) {
@@ -609,15 +772,26 @@ fun FeedbackScreen(store: AppLiveStore, onBack: () -> Unit) {
                     }
                 }
                 Spacer(Modifier.height(14.dp))
-                SoftTextArea(content, { content = it }, "请详细描述您遇到的问题、违规行为或建议，涉及订单可附单号...", minHeight = 110.dp)
+                SoftTextArea(content, { if (!busy) content = it.take(2000) }, "请详细描述您遇到的问题、违规行为或建议，涉及订单可附单号...", minHeight = 110.dp)
                 Spacer(Modifier.height(10.dp))
-                UnderlineTextField(contact, { contact = it }, "选填：联系方式（手机号 / 微信号）")
-                Text("涉及私下转账、外挂代练与恶意言论的举报，风控团队将在 2 小时内核查响应。", fontSize = 11.sp, color = AppColors.InkMuted, modifier = Modifier.padding(vertical = 12.dp))
-                PrimaryButton("提交反馈", onClick = {
+                UnderlineTextField(contact, { if (!busy) contact = it.take(64) }, "选填：联系方式（手机号 / 微信号）")
+                Text("请勿填写密码、验证码或完整支付凭证。", fontSize = 11.sp, color = AppColors.InkMuted, modifier = Modifier.padding(vertical = 12.dp))
+                PrimaryButton(if (busy) "提交中…" else "提交反馈", onClick = {
                     if (content.isBlank()) store.showToast("请先填写具体反馈内容", ToastTone.WARN)
-                    else {
-                    store.unavailable()
-                        onBack()
+                    else if (!busy) {
+                        busy = true
+                        val payload = body("category" to selectedType, "content" to content.trim(), "contact" to contact.trim())
+                        scope.launch {
+                            try {
+                                val result = store.api.write(API + "feedback", payload, key = key)
+                                store.showToast("已收到反馈，编号 " + result.str("feedbackId"), ToastTone.SUCCESS)
+                                onBack()
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) {
+                                store.showToast(if ((e as? Rejected)?.code == 50300) "暂不能保存联系方式，可留空提交"
+                                    else (e as? Rejected)?.message ?: "提交未确认，请重试", ToastTone.WARN)
+                            } finally { busy = false }
+                        }
                     }
                 })
             }
@@ -627,7 +801,10 @@ fun FeedbackScreen(store: AppLiveStore, onBack: () -> Unit) {
 
 /* ==================== P28-ABOUT 关于应用 ==================== */
 @Composable
-fun AboutAppScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
+fun AboutAppScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit, versionName: String, versionCode: Int) {
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("关于${BrandConfig.APP_NAME}", onBack = onBack, grayBg = true)
         Column(modifier = Modifier.padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -635,9 +812,25 @@ fun AboutAppScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
             Client3DIcon(Client3DIconType.CROWN, 60.dp)
             Spacer(Modifier.height(10.dp))
             Text(BrandConfig.APP_NAME, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
-            Text("Version ${BrandConfig.VERSION_NAME} (Build ${BrandConfig.BUILD_CODE})", fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 4.dp, bottom = 20.dp))
+            Text("Version $versionName (Build $versionCode)", fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 4.dp, bottom = 20.dp))
             SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
-                SettingRowItem("检查新版本", showChevron = false, trailingContent = { SoftTag("最新", bg = AppColors.TintGreen, fg = AppColors.EmeraldText) }, onClick = { store.showToast("当前已是最新版本 v${BrandConfig.VERSION_NAME}", ToastTone.SUCCESS) })
+                SettingRowItem("检查新版本", trailingText = if (busy) "检查中…" else result, onClick = {
+                    if (!busy) {
+                        busy = true
+                        scope.launch {
+                            try {
+                                val latest = store.api.get(API + "bootstrap").child("version")
+                                result = when {
+                                    latest.num("latestCode") <= 0 || latest.str("latestName").isBlank() -> "未发布版本信息"
+                                    latest.num("latestCode") > versionCode -> "发现新版本 v" + latest.str("latestName")
+                                    else -> "已是最新版本"
+                                }
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { result = "检查失败，点击重试" }
+                            finally { busy = false }
+                        }
+                    }
+                })
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("用户服务协议", onClick = { onNavigate(AppRoutes.P28_AGREE) })
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
@@ -676,7 +869,7 @@ fun PrivacyPolicyScreen(onBack: () -> Unit) {
             Text("更新日期：2026 年 4 月 1 日 · 版本 v2.0", fontSize = 11.5.sp, color = AppColors.InkMuted)
             LegalSection("一、最小必要信息采集原则", "我们仅在您主动使用对应功能时采集必要信息：登录注册需采集手机号；签约达人及合规防沉迷需进行 18+ 实名核验；语音名片仅在您点击录制时申请麦克风权限。")
             LegalSection("二、私域数据隔离承诺", "您在任意俱乐部的聊天记录、订单偏好及消费明细均实行逻辑与权限隔离，绝不向第三方俱乐部或未经授权的外部机构共享。")
-            LegalSection("三、第三方 SDK 使用说明", "我们仅接入微信 OpenSDK（登录与分账支付）、腾讯云慧眼（达人活体核身）及主流手机厂商系统级离线推送 SDK，并已在设置页公示完整清单。")
+            LegalSection("三、第三方 SDK 使用说明", "本版本未接入第三方登录、人脸核验或离线推送 SDK。为保护账号安全，登录时记录设备型号、客户端版本与登录时间。您可在账号安全页查看和撤销会话。")
             LegalSection("四、您的隐私控制权利", "您可随时在「设置 - 系统权限管理」关闭单项授权，在「设置 - 排行榜隐身保护」隐藏消费记录，或在「账号安全与注销」申请 15 天冷静期永久注销。")
         }
     }

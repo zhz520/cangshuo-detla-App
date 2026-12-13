@@ -19,7 +19,13 @@ import android.content.Context
 @Stable
 class AppLiveStore(private val context: Context, val api: ClubApi, private val scope: CoroutineScope,
                    private val reset: (String?) -> Unit, val demo:Boolean, val grants:Set<String>) {
-    var accountRole by mutableStateOf(AccountRole.PLAYER)
+    private var currentRole by mutableStateOf(AccountRole.PLAYER)
+    var accountRole: AccountRole
+        get() = currentRole
+        set(value) {
+            if (value != currentRole) clearCashier()
+            currentRole = value
+        }
     private var externalPromoter by mutableStateOf(false)
     fun allows(role: AccountRole): Boolean = when (role) {
         AccountRole.PLAYER -> true
@@ -112,8 +118,10 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         }
     val selectedTalent get() = searchedTalent ?: talents.find { it.id == currentTalentId }
     var checkout by mutableStateOf(CheckoutDraft())
-    var lastPayAmount by mutableLongStateOf(0L)
-    var lastOrderNo by mutableStateOf("")
+    var cashier by mutableStateOf<PaymentTarget?>(null)
+        private set
+    var receipt by mutableStateOf<PaymentTarget?>(null)
+        private set
     private var pendingChat by mutableStateOf<ChatTarget?>(null)
     var chatTarget: ChatTarget?
         get() = pendingChat
@@ -175,7 +183,6 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     var chatRevision by mutableIntStateOf(0)
     var cartDetails by mutableStateOf<Map<String,JsonObject>>(emptyMap())
     var basket by mutableStateOf<List<CheckoutDraft>>(emptyList())
-    var paymentBatch by mutableStateOf<Long?>(null)
     var orderFocus by mutableStateOf("")
     var contactCard by mutableStateOf<Pair<String,Long>?>(null)
     val w13Days = mutableStateListOf<Int>()
@@ -269,6 +276,7 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         }
     }
     fun close() {
+        clearCashier()
         savedProductsJob?.cancel()
         savedProducts = emptyMap()
         savedPreview = null
@@ -642,15 +650,44 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         try { cart.toList().forEach{api.write(API+"cart/"+it.uid,method="DELETE")} } finally { loadCart() }
     }
     private val path get()=API+trade+"orders"
-    fun confirm(done:()->Unit)=run("confirm") {
-        if(!demo) {
-            if(paymentBatch!=null) return@run showToast("请在订单列表逐单确认支付")
-            api.write(API+"pay/prepay",body("orderId" to lastOrderNo.toLong()))
-            return@run showToast("请在微信完成支付后刷新订单")
-        }
-        val endpoint=paymentBatch?.let { API+"demo/batches/$it/confirm" } ?: "$path/$lastOrderNo/confirm"
-        val r=api.write(endpoint,key="demo-confirm-"+(paymentBatch?.toString() ?: lastOrderNo))
-        if(r.str("channel")=="DEMO_SIMULATED" && r.str("status")=="WAIT_GRAB"){ loadOrders();done() }
+    private fun clearCashier() {
+        cashier = null
+        receipt = null
+    }
+    fun openCashier(target: PaymentTarget) {
+        check(accountRole == AccountRole.PLAYER && target.belongsTo(api))
+        receipt = null
+        cashier = target
+    }
+    fun resumeCashier(order: OrderItem): Boolean {
+        val id = order.id.toLongOrNull() ?: return false
+        if (order.status != "待支付" || accountRole != AccountRole.PLAYER || order !in orders) return false
+        val target = try { PaymentTarget.resume(api, id, order.amount) }
+            catch (_: IllegalArgumentException) { return false }
+        openCashier(target)
+        return true
+    }
+    private fun paid(selected: PaymentTarget, verified: PaymentTarget): Boolean {
+        if (cashier !== selected || !verified.belongsTo(api) || accountRole != AccountRole.PLAYER) return false
+        receipt = verified
+        cashier = null
+        p17Tab = "全部"
+        loadOrders()
+        return true
+    }
+    fun confirmed(selected: PaymentTarget, result: WeChatCashier.Snapshot) =
+        !demo && result.phase == WeChatCashier.Phase.PAID &&
+            result.selection === selected && paid(selected, result.target)
+
+    suspend fun confirmDemo(target: PaymentTarget): Boolean {
+        check(demo && cashier === target && target.belongsTo(api) && accountRole == AccountRole.PLAYER)
+        val batch = target.batchId
+        val endpoint = batch?.let { API+"demo/batches/$it/confirm" } ?: "$path/${target.orderId}/confirm"
+        val r = api.write(endpoint, key = "demo-confirm-" + (batch ?: target.orderId))
+        currentCoroutineContext().ensureActive()
+        check(r.str("channel") == "DEMO_SIMULATED" && r.str("status") == "WAIT_GRAB" &&
+            (if (batch != null) r.num("batchId") == batch else r.num("orderId") == target.orderId))
+        return paid(target, target)
     }
     fun loadOrders()=read(path){ data->
         orders.replaceAllWith(data.rows().map { o->

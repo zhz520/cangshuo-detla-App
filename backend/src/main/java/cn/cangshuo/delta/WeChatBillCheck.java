@@ -55,7 +55,7 @@ final class WeChatBillCheck {
         catch(RuntimeException ex) { return new Result(State.NOT_VERIFIABLE,Problem.SNAPSHOT,null,null,null); }
     }
 
-    private Scope scope() {
+    Scope scope() {
         check(db.isolated(true),Problem.SNAPSHOT);
         // The manifest is scoped to a sub-merchant, NOT a club/config. Do
         // not silently partition a shared merchant or decide version reuse.
@@ -115,7 +115,7 @@ final class WeChatBillCheck {
                 WHERE o.club_id=? AND o.sub_mchid=? AND o.pay_channel='WECHAT_ISV_PS'
                   AND o.paid_at>=? AND o.paid_at<?
                 """,s.club(),s.sub(),start,end)!=originals.size();
-            unknown|=ambiguousAttempt(s,start,end);
+            unknown|=ambiguousAttempt(db,s,start,end);
             unknown|=db.find("""
                 SELECT 1 FROM fin_action f JOIN trd_order o USING(club_id,order_id)
                 LEFT JOIN wx_app_attempt a USING(club_id,order_id,action_id)
@@ -162,7 +162,7 @@ final class WeChatBillCheck {
     // day are half-open. A late signed payment can be outside that window.
     // Dispatch retains only the FIRST observed payment; cover each terminal
     // receipt independently, including a conflict after CLOSED_UNPAID.
-    private boolean ambiguousAttempt(Scope s,LocalDateTime start,LocalDateTime end) {
+    static boolean ambiguousAttempt(Db db,Scope s,LocalDateTime start,LocalDateTime end) {
         return db.find("""
             SELECT 1 FROM wx_app_attempt a
             JOIN payment_attempt p USING(club_id,order_id,action_id)
@@ -240,7 +240,7 @@ final class WeChatBillCheck {
             && e.amount()==num(row,"actual_split_cents");
     }
 
-    private static final String SOURCE="""
+    static final String SOURCE="""
         FROM wx_app_attempt a JOIN wx_app_resolution r USING(club_id,order_id,action_id,sp_mchid)
         JOIN wx_app_dispatch d USING(club_id,action_id)
         JOIN trd_order o USING(club_id,order_id)
@@ -249,8 +249,7 @@ final class WeChatBillCheck {
         JOIN fin_action f USING(club_id,order_id,action_id)
         LEFT JOIN wx_app_review w USING(club_id,action_id)
         """;
-    private static final String VALID="""
-        (BINARY a.app_id=BINARY ? AND BINARY a.sp_mchid=BINARY ? AND BINARY a.sub_mchid=BINARY ?
+    static final String EVIDENCE="""
          AND r.binding=a.binding AND w.action_id IS NULL AND r.transaction_id=d.transaction_id
          AND NOT EXISTS (SELECT 1 FROM wx_app_receipt q WHERE q.club_id=a.club_id AND q.action_id=a.action_id
               AND q.outcome<>'PENDING' AND (q.sp_mchid<>r.sp_mchid OR q.receipt_key<>r.receipt_key))
@@ -268,6 +267,9 @@ final class WeChatBillCheck {
          AND BINARY f.kind=BINARY 'PAY' AND BINARY f.currency=BINARY 'CNY' AND f.state='SUCCESS'
          AND f.parent_no IS NULL AND f.amount_cents=a.amount_cents AND BINARY f.biz_no=BINARY a.attempt_no
          AND BINARY f.channel_no=BINARY r.transaction_id
-         AND BINARY f.evidence_ref=BINARY CONCAT('WX_APP:',a.sp_mchid,':',r.receipt_key))
+         AND BINARY f.evidence_ref=BINARY CONCAT('WX_APP:',a.sp_mchid,':',r.receipt_key)
         """;
+    static final String VALID="""
+        (BINARY a.app_id=BINARY ? AND BINARY a.sp_mchid=BINARY ? AND BINARY a.sub_mchid=BINARY ?
+        """+EVIDENCE+")";
 }

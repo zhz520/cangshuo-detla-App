@@ -104,9 +104,17 @@ class ContractTest {
             val order = buyer.write(API+"orders",JsonObject(item + body("expectedCents" to amount,"fromCart" to true)))
             val id = order.num("orderId")
             assertTrue(id > 0)
-            val attempt = buyer.write(API+"pay/prepay",body("orderId" to id)).str("paymentAttemptId")
+            val cashier = WeChatCashier(PaymentTarget.resume(buyer, id, amount),
+                WxLabIdentity("wx1234567890abcd11", "1000000011")) { true }
+            val offer = cashier.refresh()
+            assertEquals(WeChatCashier.Phase.READY, offer.phase)
+            cashier.submit(offer, { _, _ -> fail("LocalIsv must not launch WeChat") }, { fail() })
+            val pending = cashier.refresh()
+            assertEquals(WeChatCashier.Phase.PENDING, pending.phase)
+            val attempt = requireNotNull(pending.attempt)
             assertTrue(buyer.get(API+"pay/attempts/$attempt").flag("localConfirmation"))
             buyer.write(API+"local/pay/$attempt/confirm",body("state" to "PAID_CONFIRMED","amountCents" to amount))
+            assertEquals(WeChatCashier.Phase.PAID, cashier.refresh().phase)
             val occupied = ClubEntry(buyer, {}, { fail("blocked exit reset the session") })
             val blockers = occupied.checkDeparture(club)
             assertTrue("openOrder" in blockers.blockers)
@@ -128,6 +136,10 @@ class ContractTest {
             finalReviewer.write(approve, yes)
             finalReviewer.close()
             assertEquals("SUCCEEDED",buyer.get(API+"refunds/$refund").str("status"))
+            val past = requireNotNull(PaymentHistory.forDetail(buyer, id, buyer.get(API+"orders/$id")))
+            val original = past.read { true }
+            assertEquals(PaymentHistory.State.PAID, original.state)
+            assertEquals(amount, original.originalCents)
             val push = PushContract(buyer, Mode.PLAYER_MODE)
             val defaults = push.preferences()
             val changes = JsonObject(defaults + body("enabled" to true, "dnd" to true, "start" to "22:15",

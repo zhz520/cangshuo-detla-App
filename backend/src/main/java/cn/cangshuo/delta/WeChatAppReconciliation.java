@@ -86,6 +86,7 @@ final class WeChatAppReconciliation {
     Result reconcile(long action) {
         require(!TransactionSynchronizationManager.isActualTransactionActive());
         require(db.isolated(false));
+        require(db.find("SELECT 1 FROM wx_pay_member WHERE club_id=? AND action_id=?",profile.club(),action)==null);
         Attempt a=snapshot(action);
         var stage=dispatch(action,false);
         if(stage.get("held")!=null) return Result.REVIEW;
@@ -329,6 +330,32 @@ final class WeChatAppReconciliation {
             """,a.clubId(),a.orderId(),a.buyerId(),a.actionId(),a.configVersion(),profile.credentialRef(),a.appId(),
             a.subMerchant(),a.amountCents(),a.attemptNo(),digest(instruction.getBytes(StandardCharsets.UTF_8)),
             a.expiresAt(),original.paid(),original.paid(),original.transaction())!=null;
+    }
+
+    boolean groupEligible(Attempt a,WeChatPayProvider.Line line) {
+        return eligible(a) && a.equals(snapshot(a.actionId()))
+            && source(a,new Observation(null,null,null,line.transaction(),line.paid()));
+    }
+
+    // Caller has authenticated a complete, ordered group twice, persisted its
+    // envelope proof and locked every child. Reuse the V022 business CAS.
+    void applyMember(WeChatPayProvider.Group group,Attempt a,WeChatPayProvider.Line line,
+                     String outcome,String receipt,String digest,String signature,
+                     WeChatPayProvider.Signature first,WeChatPayProvider.Signature second,
+                     Map<String,Object> lock) {
+        require(db.isolated(true) && db.find("""
+            SELECT 1 FROM wx_pay_member m JOIN wx_pay_proof y USING(club_id,group_no)
+            WHERE m.club_id=? AND m.action_id=? AND m.group_no=? AND y.outcome=?
+             AND y.signature_digest=UNHEX(?) AND y.second_signature_digest=UNHEX(?) FOR SHARE
+            """,a.clubId(),a.actionId(),group.number(),outcome,first.signature(),second.signature())!=null);
+        Proof notice=signature==null?null:new Proof(digest,signature,null,null,0,true);
+        var checks=new Checks(notice,childProof(group,a,first),childProof(group,a,second));
+        var original=new Observation(receipt,digest,outcome,line.transaction(),line.paid());
+        save(a,original,checks,line.paid()==null?null:LocalDateTime.ofEpochSecond(line.paid(),0,ZoneOffset.UTC),lock);
+    }
+
+    private static Proof childProof(WeChatPayProvider.Group group,Attempt a,WeChatPayProvider.Signature value) {
+        return new Proof(value.body(),value.forMember(group,a),value.nonce(),value.transcript(),value.signed(),true);
     }
 
     private boolean eligible(Attempt a) {

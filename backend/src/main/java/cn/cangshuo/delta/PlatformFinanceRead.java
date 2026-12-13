@@ -161,7 +161,9 @@ class PlatformFinanceRead {
             WHERE club_id=? AND business_day=? ORDER BY check_no
             """,q.club(),q.day());
         List<Signal> signals=new ArrayList<>();
-        boolean failed=false;
+        boolean failed=false,complete=saved.size()==9;
+        var verified=complete && saved.stream().allMatch(row->"PASS".equals(row.get("result")) && num(row,"anomaly_count")==0)
+            ?new FinanceAudit(db).inspect(q.club(),q.day()):null;
         for(int i=1,at=0;i<=9;i++) {
             if(at>=saved.size() || num(saved.get(at),"check_no")!=i) {
                 signals.add(new Signal(i,"NOT_VERIFIABLE",null,"SNAPSHOT_MISSING"));
@@ -173,12 +175,18 @@ class PlatformFinanceRead {
             if(count!=0 || "FAIL".equals(result)) {
                 failed=true;
                 result="FAIL";
+            } else if(verified!=null) {
+                var current=verified.checks().get(i-1);
+                count=current.anomalies();
+                result=current.result();
+                failed|="FAIL".equals(result);
             } else if(i==1 || !"PASS".equals(result)) result="NOT_VERIFIABLE";
             if(!"PASS".equals(result) || "REPORT".equals(q.operation()))
-                signals.add(new Signal(i,result,count,CODES.get(i-1)));
+                signals.add(new Signal(i,result,count,i==1 && "PASS".equals(result)?"CHANNEL_MATCH":CODES.get(i-1)));
         }
-        Snapshot snapshot=new Snapshot(q.club(),q.day(),"TENANT_SNAPSHOT",failed?"FAIL":"NOT_VERIFIABLE",
-            saved.size(),"NO_VERIFIED_CHANNEL_BILL",signals);
+        boolean matched=verified!=null && "PASS".equals(verified.result());
+        Snapshot snapshot=new Snapshot(q.club(),q.day(),"TENANT_SNAPSHOT",failed?"FAIL":matched?"PASS":"NOT_VERIFIABLE",
+            saved.size(),matched?"CHANNEL_THREE_WAY_MATCH":"NO_VERIFIED_CHANNEL_BILL",signals);
         if("REPORT".equals(q.operation())) return snapshot;
         var now=db.jdbcTime();
         long pending=db.number("""

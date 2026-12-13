@@ -413,7 +413,7 @@ private fun LiveRoot(
         nav@{ route ->
             val work=route.startsWith("W") && route!=AppRoutes.W0
             val staff=route.startsWith("M") && route!=AppRoutes.M0
-            if (!store.api.signedIn && (work || staff || route in setOf(AppRoutes.W0,AppRoutes.M0,AppRoutes.PR1,AppRoutes.P12,AppRoutes.P13,AppRoutes.P14,AppRoutes.P17,AppRoutes.P22,AppRoutes.P25_VIP,AppRoutes.P26,AppRoutes.P26_GAME,AppRoutes.P26_FAV) || route.startsWith("P28-") && route !in setOf(AppRoutes.P28_AGREE,AppRoutes.P28_PRIV))) {
+            if (!store.api.signedIn && (work || staff || route in setOf(AppRoutes.W0,AppRoutes.M0,AppRoutes.PR1,AppRoutes.P12,AppRoutes.P13,AppRoutes.P14,AppRoutes.P15,AppRoutes.P17,AppRoutes.P22,AppRoutes.P25_VIP,AppRoutes.P26,AppRoutes.P26_GAME,AppRoutes.P26_FAV) || route.startsWith("P28-") && route !in setOf(AppRoutes.P28_AGREE,AppRoutes.P28_PRIV))) {
                 navController.navigate(AppRoutes.P03){launchSingleTop=true};return@nav
             }
             if (work && !store.allows(AccountRole.TALENT) || staff && !store.allows(AccountRole.MERCHANT) ||
@@ -461,7 +461,15 @@ private fun LiveRoot(
                 else -> {
                     if (route == AppRoutes.PR1) store.accountRole = AccountRole.PROMOTER
                     if (route != curRoute) {
-                        navController.navigate(route) { launchSingleTop = true }
+                        navController.navigate(route) {
+                            launchSingleTop = true
+                            // Returning from a pending payment must not recreate the submitted basket.
+                            if ((route == AppRoutes.P14 && curRoute == AppRoutes.P13) ||
+                                (curRoute == AppRoutes.P14 && route in setOf(AppRoutes.P15, AppRoutes.P17)) ||
+                                (curRoute == AppRoutes.P15 && route == AppRoutes.P17)) {
+                                popUpTo(curRoute) { inclusive = true }
+                            }
+                        }
                     }
                 }
             }
@@ -664,7 +672,7 @@ private fun LiveRoot(
                 composable(AppRoutes.P11) { ProductDetailScreen(store, goBack, navigateTo) }
                 composable(AppRoutes.P12) { CartScreen(store, goBack, navigateTo) }
                 composable(AppRoutes.P13) { CheckoutScreen(store, goBack, navigateTo) }
-                composable(AppRoutes.P14) { CashierScreen(store, goBack, navigateTo) }
+                composable(AppRoutes.P14) { CashierScreen(store, goBack, navigateTo, paymentLab) }
                 composable(AppRoutes.P15) { PaySuccessScreen(store, navigateTo) }
                 composable(AppRoutes.P17) { MyOrdersScreen(store, goBack, navigateTo) }
                 composable(AppRoutes.P18) { TalentProfileScreen(store, goBack, navigateTo) }

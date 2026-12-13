@@ -90,6 +90,7 @@ import cn.zhanxingge.club.core.designsystem.components.parallaxHeader
 import cn.zhanxingge.club.core.designsystem.components.scrollReveal
 import cn.zhanxingge.club.core.designsystem.components.tactileClickable
 import cn.zhanxingge.club.core.designsystem.theme.AppColors
+import cn.zhanxingge.club.core.model.AccountRole
 import cn.zhanxingge.club.core.model.AppLiveStore
 import cn.zhanxingge.club.core.model.AppRoutes
 import cn.zhanxingge.club.core.model.CartItem
@@ -103,6 +104,12 @@ import cn.zhanxingge.club.core.model.toYuan
 import cn.zhanxingge.club.core.network.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import cn.zhanxingge.club.core.network.WeChatCashier.Phase
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -645,7 +652,7 @@ fun CheckoutScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
             PrimaryButton(label,pill=true,onClick={
                 if(consult){store.chatTarget=ChatTarget.Presale;onNavigate(AppRoutes.P22)}
                 else if(finalPrice==null)form.reload++
-                else scope.launch { form.submit(store,c) { onNavigate(if(!store.demo && form.lines.size>1)AppRoutes.P17 else AppRoutes.P14) } }
+                else scope.launch { form.submit(store,c) { onNavigate(AppRoutes.P14) } }
             })
         }
     }
@@ -675,38 +682,151 @@ fun CheckoutScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
 
 }
 
-/* ==================== P14 微信收银台（实时倒计时） ==================== */
+/* ==================== P14 微信收银台 ==================== */
 @Composable
-fun CashierScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
+fun CashierScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit, lab: WxLabIdentity?) {
+    val selected = store.cashier
+    if (selected == null || !selected.belongsTo(store.api) || store.accountRole != AccountRole.PLAYER) {
+        MissingReceipt(onNavigate)
+        return
+    }
+    val scope = rememberCoroutineScope()
+    val life = LocalLifecycleOwner.current.lifecycle
+    val active = { scope.isActive && life.currentState == Lifecycle.State.RESUMED &&
+        store.cashier === selected && store.accountRole == AccountRole.PLAYER && selected.belongsTo(store.api) }
+    val cashier = remember(selected, life, lab) {
+        if (store.demo) null else WeChatCashier(selected, lab, active)
+    }
+    var state by remember(selected) { mutableStateOf<WeChatCashier.Snapshot?>(null) }
+    var submitting by remember(selected) { mutableStateOf(false) }
+    var error by remember(selected) { mutableStateOf<String?>(null) }
+    var wake by remember(selected) { mutableIntStateOf(0) }
+    var returned by remember(selected) { mutableStateOf<(() -> Unit)?>(null) }
 
+    // Returning from another app or a temporary disconnect never replays the payment instruction.
+    LaunchedEffect(cashier, wake) {
+        if (cashier == null) return@LaunchedEffect
+        life.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            state = null
+            error = null
+            while (active()) {
+                val fresh = try { cashier.refresh() }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    error = (e as? Rejected)?.message ?: "暂时无法确认支付结果，请查询原订单"
+                    state = null
+                    return@repeatOnLifecycle
+                }
+                if (!active()) return@repeatOnLifecycle
+                if (store.confirmed(selected, fresh)) {
+                    onNavigate(AppRoutes.P15)
+                    return@repeatOnLifecycle
+                }
+                state = fresh
+                if (fresh.phase != Phase.PENDING) {
+                    returned = null
+                    return@repeatOnLifecycle
+                }
+                delay(fresh.pollMillis)
+            }
+        }
+    }
 
+    val shown = state
+    val target = if (store.demo) selected else shown?.target
+    val message = when {
+        submitting -> "正在提交…"
+        error != null -> error.orEmpty()
+        store.demo -> store.simulation
+        shown == null -> "正在核对订单…"
+        shown.phase == Phase.PENDING -> "支付结果正在确认中，请勿重复支付"
+        shown.phase == Phase.REVIEW -> "这笔交易待平台核验，请勿重复支付"
+        shown.phase == Phase.CLOSED -> "订单已不可支付，请查看订单详情"
+        cashier?.sandbox != true -> "当前安装包未开通微信支付"
+        else -> "仅限本地联调，不产生真实扣款"
+    }
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("收银台", onBack = onBack, grayBg = true)
-        Column(modifier = Modifier.weight(1f).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(20.dp))
-            if(store.demo) Text(store.simulation,color=AppColors.Crimson)
-            Text("¥${store.lastPayAmount.toYuan()}", fontSize = 38.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 8.dp, bottom = 26.dp))
+            if (target != null) {
+                Text(if (target.batchId != null) "合并支付 · ${target.orders.size} 笔订单" else "订单 ${target.orderId}",
+                    fontSize = 13.sp, color = AppColors.InkMuted)
+                Text("¥${target.amountCents.toYuan()}", fontSize = 38.sp, fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 26.dp))
+            }
             SurfaceCard {
                 SettingRowItem(
-                    title = if(store.demo)"DEMO_SIMULATED" else "微信支付（服务商直连分账）",
-                    subtitle = if(store.demo)store.simulation else "渠道原路退款",
+                    title = when {
+                        store.demo -> "官方体验模拟支付"
+                        cashier?.sandbox == true -> "微信支付 · 本地沙箱"
+                        else -> "微信支付"
+                    },
+                    subtitle = message,
                     leading = { Client3DIcon(Client3DIconType.SHIELD, 28.dp) },
-                    showChevron = false,
-                    trailingContent = { Icon(Icons.Rounded.CheckCircle, null, tint = AppColors.Emerald, modifier = Modifier.size(22.dp)) }
+                    showChevron = false
                 )
             }
         }
-        Box(modifier = Modifier.fillMaxWidth().background(AppColors.BgCanvas).navigationBarsPadding().padding(16.dp)) {
-            PrimaryButton(if(store.demo)"一键模拟支付确认" else "微信支付",pill=true,onClick={
-                store.confirm { onNavigate(AppRoutes.P15) }
-            })
+        Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp)) {
+            when {
+                submitting -> Unit
+                store.demo -> PrimaryButton("一键模拟支付确认", pill = true, onClick = {
+                    if (active() && !submitting) {
+                        submitting = true
+                        scope.launch {
+                            try { store.request { if (store.confirmDemo(selected)) onNavigate(AppRoutes.P15) } }
+                            finally { submitting = false }
+                        }
+                    }
+                })
+                error != null || shown?.phase == Phase.REVIEW ->
+                    OutlineButton("查询原订单", onClick = { wake++ })
+                shown == null -> Unit
+                shown.phase == Phase.PENDING -> {
+                    val signal = returned
+                    if (signal != null) OutlineButton("沙箱返回并查单", onClick = { returned = null; signal() })
+                }
+                cashier != null && cashier.sandbox && shown.phase in setOf(Phase.READY, Phase.RETRY) ->
+                    PrimaryButton(if (shown.phase == Phase.RETRY) "沙箱重新支付" else "发起沙箱支付", pill = true, onClick = {
+                        if (active() && !submitting && shown === state) {
+                            submitting = true
+                            state = null
+                            scope.launch {
+                                try {
+                                    store.request {
+                                        // A local handoff exposes only a wake-up signal, not the PayReq or a result code.
+                                        cashier.submit(shown, launch = { _, signal -> returned = signal }, synchronize = { wake++ })
+                                    }
+                                } finally {
+                                    submitting = false
+                                    wake++
+                                }
+                            }
+                        }
+                    })
+                else -> OutlineButton("查看订单", onClick = { onNavigate(AppRoutes.P17) })
+            }
         }
+    }
+}
+
+@Composable
+private fun MissingReceipt(onNavigate: (String) -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        OutlineButton("返回我的订单", onClick = { onNavigate(AppRoutes.P17) })
     }
 }
 
 /* ==================== P15 支付成功 ==================== */
 @Composable
 fun PaySuccessScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
+    val receipt = store.receipt
+    if (receipt == null || !receipt.belongsTo(store.api) || store.accountRole != AccountRole.PLAYER) {
+        MissingReceipt(onNavigate)
+        return
+    }
     Column(
         modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas).statusBarsPadding().navigationBarsPadding().padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -714,8 +834,8 @@ fun PaySuccessScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
     ) {
         Icon(Icons.Rounded.CheckCircle, null, tint = AppColors.Emerald, modifier = Modifier.size(82.dp))
         Spacer(Modifier.height(16.dp))
-        Text(if(store.demo)"模拟支付确认成功" else "支付成功", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-        Text("¥${store.lastPayAmount.toYuan()} · ${store.lastOrderNo}", fontSize = 13.5.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 6.dp))
+        Text(when { store.demo -> "模拟支付确认成功"; receipt.local -> "本地沙箱已确认"; else -> "支付成功" }, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+        Text("¥${receipt.amountCents.toYuan()} · " + (receipt.batchId?.let { "合并 ${receipt.orders.size} 笔" } ?: receipt.orderId.toString()), fontSize = 13.5.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(30.dp))
         PrimaryButton("查看订单", pill = true, onClick = { onNavigate(AppRoutes.P17) })
         Spacer(Modifier.height(12.dp))
@@ -777,7 +897,10 @@ fun MyOrdersScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             if(o.status=="待支付"){
                                 OutlineButton("取消",compact=true,onClick={store.action(o.id,"cancel")})
-                                PrimaryButton("去支付",compact=true,onClick={store.paymentBatch=null;store.lastOrderNo=o.id;store.lastPayAmount=o.amount;onNavigate(AppRoutes.P14)})
+                                PrimaryButton("查看收银台", compact = true, onClick = {
+                                    if (store.resumeCashier(o)) onNavigate(AppRoutes.P14)
+                                    else store.showToast("请切回玩家身份并刷新订单")
+                                })
                             } else if(o.refundable) {
                                 OutlineButton(if(store.demo) "申请模拟退回" else "申请原路退", compact = true, onClick = {
                                     store.showConfirm(

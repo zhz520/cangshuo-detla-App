@@ -99,6 +99,9 @@ class ClubApi(
     val mode: Mode = Mode.PLAYER_MODE
 ) {
     val signedIn get() = token.isNotEmpty()
+    internal val playerSession get() = signedIn && !supportClosed && club > 0 && mode == Mode.PLAYER_MODE
+    internal val localCashier get() = origin.matches(Regex("http://127[.]0[.]0[.]1:[1-9][0-9]{0,4}/")) &&
+        origin.substringAfterLast(':').dropLast(1).toInt() <= 65535
     fun currentBossId(profileValue: String): String? = profileValue.takeIf {
         signedIn && !supportClosed && club > 0 && mode == Mode.PLAYER_MODE &&
             it.length in 7..8 && it.all { digit -> digit in '0'..'9' }

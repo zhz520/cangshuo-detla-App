@@ -47,6 +47,14 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
             req.setAttribute(PlatformFinanceRead.ATTRIBUTE,reader.authenticate(req));
             return true;
         }
+        if(method.getBean() instanceof WeChatPayNotice) {
+            // A bounded, loopback-only channel webhook. It authenticates the raw
+            // envelope itself; neither app headers nor a JWT can authorize it.
+            require(req.getRemoteAddr().equals("127.0.0.1") || req.getRemoteAddr().equals("0:0:0:0:0:0:0:1")
+                || req.getRemoteAddr().equals("::1"),40400);
+            limit("wechat-notice:"+req.getRemoteAddr());
+            return true;
+        }
         require(!req.getRequestURI().startsWith("/platform-api/"),40400);
         Access a=method.getMethodAnnotation(Access.class);
         if(a==null) a=method.getBeanType().getAnnotation(Access.class);
@@ -98,6 +106,28 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
     void recheckSearch() {
         if(session.viewer()!=0) require(tokens.verify(request.getHeader("Authorization"))==session.viewer(),40100);
         require(canVisit(session.viewer(),session.club()),40301);
+    }
+    // Revalidate the original buyer under the live request after partner I/O.
+    // The lock remains held until the SDK release decision commits.
+    void recheckPayLaunch(long uid,long club) {
+        require(session.user()==uid && session.club()==club && "APP_ANDROID".equals(session.client())
+            && session.access()!=null && session.access().value()==MEMBER && session.access().write(),40301);
+        var auth=tokens.verified(request.getHeader("Authorization"));
+        require(auth.userId()==uid && db.find("""
+            SELECT 1 FROM usr_account u JOIN usr_login_session ls USING(user_id)
+            WHERE u.user_id=? AND u.account_status='ACTIVE' AND ls.session_id=?
+              AND ls.revoked_at IS NULL AND ls.expires_at>UTC_TIMESTAMP(3) FOR SHARE
+            """,uid,auth.sessionId())!=null,40100);
+        require(db.find("""
+            SELECT 1 FROM club_tenant t JOIN club_member_binding b USING(club_id) JOIN usr_account u USING(user_id)
+            WHERE t.club_id=? AND t.is_official_demo=0 AND t.club_status='ACTIVE' AND t.wechat_pay_enabled=1
+              AND b.user_id=? AND b.member_status='JOINED' AND u.last_active_club_id=t.club_id FOR SHARE
+            """,club,uid)!=null,40301);
+        require(db.find("""
+            SELECT 1 FROM plat_system_config WHERE config_key='maintenance_enabled'
+              AND LOWER(config_value) IN ('0','false') FOR SHARE
+            """)!=null,50300);
+        recheckWrite(uid);
     }
     void recheckWrite(long uid) {
         // 与撤销令牌、提交注销的账号行锁相同；旧会话即使已通过网关也不能排队穿透。

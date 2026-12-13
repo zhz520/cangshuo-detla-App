@@ -20,6 +20,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import cn.zhanxingge.club.core.designsystem.components.*
 import cn.zhanxingge.club.core.designsystem.theme.AppColors
 import cn.zhanxingge.club.core.designsystem.theme.IosRoundedShape
@@ -170,9 +172,10 @@ internal class BasketForm(val lines:List<CheckoutDraft>) {
                 val result=store.api.write(API+"checkout/batch",current,key=key)
                 val orders=result.values("orderIds")
                 check(orders.size==lines.size && result.str("channel")==if(store.demo)"DEMO_SIMULATED" else "WECHAT_ISV_PS")
-                store.paymentBatch=result.num("batchId").takeIf { orders.size>1 }
-                store.lastOrderNo=orders.first()
-                store.lastPayAmount=result.num("payAmountCents")
+                currentCoroutineContext().ensureActive()
+                check(result.num("payAmountCents") == priced.num("payAmountCents"))
+                store.openCashier(PaymentTarget.checkout(store.api, orders.map { it.toLong() },
+                    result.num("payAmountCents"), result.num("batchId").takeIf { orders.size > 1 }))
                 store.loadCart();store.loadOrders()
                 done()
             }
@@ -246,12 +249,48 @@ internal fun CouponPicker(store:AppLiveStore,form:BasketForm) {
 }
 
 @Composable
+private fun OrderPaymentRecord(store: AppLiveStore, order: OrderItem, detail: JsonElement) {
+    val history = remember(store.api, order.id, detail) {
+        order.id.toLongOrNull()?.let { PaymentHistory.forDetail(store.api, it, detail) }
+    } ?: return
+    key(history) {
+        val scope = rememberCoroutineScope()
+        val life = LocalLifecycleOwner.current.lifecycle
+        var checking by remember { mutableStateOf(false) }
+        var note by remember { mutableStateOf<String?>(null) }
+        val active = { life.currentState == Lifecycle.State.RESUMED && store.accountRole == AccountRole.PLAYER }
+        SettingRowItem(
+            title = if (checking) "正在查询支付记录…" else if (note == null) "查看支付记录" else "刷新支付记录",
+            subtitle = note, showChevron = false, onClick = {
+                if (!checking && active()) {
+                    checking = true
+                    note = null
+                    scope.launch {
+                        try {
+                            val record = history.read(active)
+                            val state = when (record.state) {
+                                PaymentHistory.State.REVIEW -> "待平台复核，请勿重复支付"
+                                PaymentHistory.State.PAID -> "原支付已确认"
+                                PaymentHistory.State.UNPAID -> "原支付未完成"
+                            }
+                            val group = if (record.count > 1) "合并 ${record.count} 笔" else "原单"
+                            note = "$state · $group ¥${record.originalCents.toYuan()}"
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { if (active()) note = "暂时无法核对，请重新查询" }
+                        finally { checking = false }
+                    }
+                }
+            })
+    }
+}
+
+@Composable
 internal fun ServiceSheet(store:AppLiveStore,order:OrderItem,onDismiss:()->Unit,onNavigate:(String)->Unit) {
     val path=API+(if(store.demo)"demo/" else "")+"orders/${order.id}"
-    var details by remember(order.id){mutableStateOf<JsonElement?>(null)}
+    var refresh by remember { mutableIntStateOf(0) }
+    var details by remember(store.api, order.id, refresh) { mutableStateOf<JsonElement?>(null) }
     var service by remember(order.id){mutableStateOf<JsonElement?>(null)}
     var step by remember {mutableStateOf("")}
-    var refresh by remember { mutableIntStateOf(0) }
     val scope=rememberCoroutineScope()
     var busy by remember {mutableStateOf(false)}
     var reason by remember(step) { mutableStateOf("") }
@@ -262,7 +301,7 @@ internal fun ServiceSheet(store:AppLiveStore,order:OrderItem,onDismiss:()->Unit,
     val images=remember { mutableStateListOf<JsonElement>() }
     val key=remember(step){UUID.randomUUID().toString()}
 
-    LaunchedEffect(order.id,refresh) {
+    LaunchedEffect(store.api,order.id,refresh) {
         store.request {
             details=store.api.get(path)
             service=store.api.get("$path/service")
@@ -327,6 +366,9 @@ internal fun ServiceSheet(store:AppLiveStore,order:OrderItem,onDismiss:()->Unit,
                 }
                 else -> {
                     Text("订单号  ${order.id}",color=AppColors.InkMuted,fontSize=12.sp)
+                    if (!store.demo && store.accountRole == AccountRole.PLAYER) {
+                        details?.let { OrderPaymentRecord(store, order, it) }
+                    }
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
                         Text("服务进度",fontWeight=FontWeight.Bold)
                         Text("刷新",color=AppColors.VoiceBlue,modifier=Modifier.clickable { refresh++ })

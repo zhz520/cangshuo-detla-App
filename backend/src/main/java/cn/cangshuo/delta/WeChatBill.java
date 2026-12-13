@@ -47,7 +47,7 @@ final class WeChatBill {
     enum Type { PAY, CUSTOMER_REFUND, SPLIT_AND_UNFREEZE, COMMISSION_RETURN, UNFREEZE }
     // Deliberately never retain names, payer IDs, device numbers or free text.
     record Entry(Type type,String transaction,String merchantOrder,String providerNo,String actionNo,
-                 String detail,String binding,long time,long amount,long face,long fee,boolean discounted) {
+                 String detail,String binding,long time,long amount,long face,long fee,boolean discounted,boolean eligible) {
         @Override public String toString() { return "WeChat bill entry"; }
     }
     record Verified(String manifestSha256,String fileSha256,List<Entry> entries) {
@@ -196,7 +196,7 @@ final class WeChatBill {
                 && f[14].equals("0") && f[15].equals("0") && refund==0 && prepaid==0 && request==0
                 && f[18].isEmpty() && f[19].isEmpty(),Problem.SHAPE);
             return new Entry(Type.PAY,transaction,order,transaction,order,null,f[21],time,settle,face,fee,
-                voucher>0 || face!=settle);
+                voucher>0 || face!=settle,true);
         }
         check(f[9].equals("REFUND") && Set.of("ORIGINAL","BALANCE","PLATFORM-ORIGINAL","PLATFORM-BALANCE").contains(f[18])
             && Set.of("SUCCESS","PROCESSING","FAIL","CHANGE").contains(f[19]),Problem.UNSUPPORTED);
@@ -204,7 +204,7 @@ final class WeChatBill {
             Problem.SHAPE);
         // The bill dates the application, not the refund outcome. Never infer finality here.
         return new Entry(Type.CUSTOMER_REFUND,transaction,order,id(f[14]),business(f[15]),null,f[21],
-            time,refund,request,fee,prepaid>0 || request!=refund);
+            time,refund,request,fee,prepaid>0 || request!=refund,"ORIGINAL".equals(f[18]) && "SUCCESS".equals(f[19]));
     }
 
     private static Entry sharing(String[] f,Scope scope,long time,long[] totals) {
@@ -220,6 +220,6 @@ final class WeChatBill {
         };
         check(f[8].equals(type==Type.UNFREEZE?scope.sub():scope.service()),Problem.SCOPE);
         add(totals,type==Type.SPLIT_AND_UNFREEZE?1:type==Type.UNFREEZE?3:4,amount);
-        return new Entry(type,id(f[3]),null,id(f[4]),business(f[6]),id(f[5]),null,time,amount,face,0,false);
+        return new Entry(type,id(f[3]),null,id(f[4]),business(f[6]),id(f[5]),null,time,amount,face,0,false,!"逾期解冻".equals(f[10]));
     }
 }

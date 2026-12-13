@@ -57,8 +57,12 @@ class FinanceReports {
             SELECT COUNT(*) FROM club_member_binding WHERE club_id=? AND joined_at>=? AND joined_at<?
             """,range));
         totals.put("refundedCents",db.number("""
-            SELECT COALESCE(SUM(refund_amount_cents),0) FROM trd_order_refund
-            WHERE club_id=? AND updated_at>=? AND updated_at<? AND refund_status='SUCCEEDED'
+            SELECT COALESCE(SUM(refund_amount_cents),0) FROM trd_order_refund r
+            LEFT JOIN refund_leg l ON l.club_id=r.club_id AND l.order_id=r.order_id AND l.refund_id=r.refund_id
+                AND l.leg='CUSTOMER_REFUND'
+            LEFT JOIN wx_settlement_proof w ON w.club_id=l.club_id AND w.action_id=l.action_id
+            WHERE r.club_id=? AND COALESCE(w.completed_at,r.updated_at)>=?
+              AND COALESCE(w.completed_at,r.updated_at)<? AND r.refund_status='SUCCEEDED'
             """,range));
         totals.putAll(db.one("""
             SELECT COALESCE(SUM(actual_split_cents),0) splitCashCents,COALESCE(SUM(rebate_offset_cents),0) rebateCents
@@ -69,7 +73,9 @@ class FinanceReports {
                    COALESCE(SUM(IF(l.leg='REBATE_RETURN',f.amount_cents,0)),0) rebateReturnCents
             FROM trd_order_refund r JOIN refund_leg l USING(club_id,order_id,refund_id)
             JOIN fin_action f USING(club_id,order_id,action_id)
-            WHERE r.club_id=? AND r.updated_at>=? AND r.updated_at<? AND r.refund_status='SUCCEEDED' AND f.state='SUCCESS'
+            LEFT JOIN wx_settlement_proof w ON w.club_id=f.club_id AND w.action_id=f.action_id
+            WHERE r.club_id=? AND COALESCE(w.completed_at,r.updated_at)>=? AND COALESCE(w.completed_at,r.updated_at)<?
+              AND r.refund_status='SUCCEEDED' AND f.state='SUCCESS'
             """,range));
         totals.put("csPerformanceCents",db.number("""
             SELECT COALESCE(SUM(amount_delta_cents),0) FROM cs_performance_ledger

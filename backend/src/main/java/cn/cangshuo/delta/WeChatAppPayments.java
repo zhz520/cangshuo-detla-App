@@ -91,6 +91,11 @@ final class WeChatAppPayments {
             "notify_url",notifyUrl.toASCIIString(),"attach",attempt.binding(),
             "amount",Map.of("total",attempt.amountCents(),"currency","CNY"),
             "settle_info",Map.of("profit_sharing",true)),200);
+        return verifiedPrepay(attempt,response);
+    }
+
+    Prepay verifiedPrepay(Attempt attempt,WeChatV3.Response response) {
+        check(attempt);
         var result=parse(response.body());
         String prepay=text(result,"prepay_id");
         require(result.size()==1 && prepay.matches("[A-Za-z0-9_-]{1,64}"));

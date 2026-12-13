@@ -43,7 +43,7 @@ class Trade {
             rate=num(player,"designation_bps");
         }
         var config=db.find("""
-            SELECT cfg.config_version,cfg.receiver_ref,m.max_profit_sharing_bps,
+            SELECT cfg.config_version,cfg.receiver_ref,cfg.app_ref,cfg.credential_ref,m.max_profit_sharing_bps,
                 COALESCE(t.custom_fee_rate_bps,CAST(d.config_value AS UNSIGNED)) bps
             FROM club_tenant t JOIN club_payment_sub_merchant m USING(club_id)
             JOIN pay_config_version cfg ON cfg.club_id=t.club_id AND cfg.channel=m.channel AND cfg.receiver_ref=m.sub_mchid
@@ -53,6 +53,12 @@ class Trade {
               AND m.last_ps_check_at>=UTC_TIMESTAMP(3)-INTERVAL 1 DAY AND d.config_value REGEXP '^[0-9]{1,5}$' FOR SHARE
             """,s.club());
         require(gateway.isPresent() && config!=null && num(config,"max_profit_sharing_bps")>=num(config,"bps"),40203);
+        if(gateway.get() instanceof WeChatPayProvider route) {
+            require(db.isolated(false) && "APP_ANDROID".equals(s.client()) && route.profile().club()==s.club()
+                && route.profile().version()==num(config,"config_version")
+                && route.profile().credentialRef().equals(config.get("credential_ref"))
+                && route.app().equals(config.get("app_ref")),40203);
+        }
         long base=Checkout.unit(db,s.club(),row,item.addonIds());
         long price=Math.addExact(base,Money.fee(base,rate));
         require(price>0 && price<=Integer.MAX_VALUE/item.quantity(),40000);
@@ -111,7 +117,7 @@ class Trade {
         return actionForClub(club,lockedOrder,cashCents==0?"UNFREEZE":"SPLIT_AND_UNFREEZE",
             "S"+num(lockedOrder,"order_id"),lockedOrder.get("paid_attempt_no").toString(),cashCents,false);
     }
-    private long actionForClub(long club,Map<String,Object> order,String kind,String business,String parent,long cents,boolean internal) {
+    long actionForClub(long club,Map<String,Object> order,String kind,String business,String parent,long cents,boolean internal) {
         require(club==num(order,"club_id"),40907);
         if(gateway.orElse(null) instanceof LocalIsv) rejectLocalOverride(club,num(order,"order_id"));
         long aid=id();
@@ -151,6 +157,12 @@ class Trade {
         """;
 
     Object prepay(long oid) {
+        require(channel() instanceof LocalIsv,40203);
+        require(WeChatPayStatus.basket(db,s.club(),s.user(),oid,null,true).size()==1,40907);
+        return reserve(oid);
+    }
+
+    Map<String,Object> reserve(long oid) {
         checkAge(s.user());
         var o=order(oid,true);
         require("WAIT_PAY".equals(o.get("order_status")) && db.find("""
@@ -185,7 +197,7 @@ class Trade {
         return data;
     }
     Map<String,Object> status(String attempt,Long orderId) {
-        var data=db.one("""
+        var data=db.find("""
             SELECT a.order_id orderId,a.attempt_no paymentAttemptId,a.state attemptState,o.order_status orderStatus,a.amount_cents amountCents,
               NOT EXISTS (SELECT 1 FROM wx_app_attempt x WHERE x.club_id=a.club_id AND x.order_id=a.order_id) localEligible,
               (a.state IN ('CLOSED_UNPAID','FAILED_PRE_SEND') AND o.order_status='WAIT_PAY'
@@ -194,19 +206,24 @@ class Trade {
                 AND NOT EXISTS(
                 SELECT 1 FROM payment_attempt b WHERE b.club_id=a.club_id AND b.order_id=a.order_id AND b.occupied=1)) canRetryPay
             FROM payment_attempt a JOIN trd_order o USING(club_id,order_id)
-            WHERE a.club_id=? AND o.customer_user_id=? AND (? IS NULL OR a.attempt_no=?) AND (? IS NULL OR a.order_id=?)
+            WHERE a.club_id=? AND o.customer_user_id=? AND (? IS NULL OR BINARY a.attempt_no=BINARY ?) AND (? IS NULL OR a.order_id=?)
             ORDER BY a.occupied DESC,a.created_at DESC,a.attempt_no DESC LIMIT 1
             """,s.club(),s.user(),attempt,attempt,orderId,orderId);
         boolean local=gateway.orElse(null) instanceof LocalIsv;
+        if(data==null) {
+            require(orderId!=null && attempt==null,40400);
+            return WeChatPayStatus.initial(db,s.club(),s.user(),orderId,gateway.orElse(null));
+        }
         boolean eligible=flag(data,"localEligible");
         data.remove("localEligible");
         data.put("canRetryPay",flag(data,"canRetryPay") && (!local || eligible));
         data.put("localConfirmation",local && eligible);
         data.put("nextPollAfterMs","PENDING_CONFIRM".equals(data.get("attemptState"))?2000:0);
-        return data;
+        return WeChatPayStatus.decorate(db,s.club(),s.user(),data,gateway.orElse(null));
     }
 
     Object confirm(String attempt,String state,long amount) {
+        require(channel() instanceof LocalIsv,40907);
         var info=status(attempt,null);
         long oid=num(info,"orderId");
         var o=order(oid,true);

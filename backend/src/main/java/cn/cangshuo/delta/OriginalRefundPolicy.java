@@ -10,9 +10,11 @@ class OriginalRefundPolicy {
     private final Db db;
     private final Gateway gateway;
     private final boolean isolated;
+    private final WeChatPayProvider signed;
 
-    OriginalRefundPolicy(Db db,Gateway gateway,Optional<LocalIsv> local) {
-        this.db=db;this.gateway=gateway;this.isolated=local.isPresent();
+    OriginalRefundPolicy(Db db,Gateway gateway,Optional<WeChatIsv> channel) {
+        this.db=db;this.gateway=gateway;this.isolated=channel.orElse(null) instanceof LocalIsv;
+        this.signed=channel.orElse(null) instanceof WeChatPayProvider p?p:null;
     }
 
     // A sales stop or configuration retirement must not reroute historical
@@ -56,13 +58,18 @@ class OriginalRefundPolicy {
               WHERE r.club_id=o.club_id AND r.order_id=o.order_id AND r.refund_status='SUCCEEDED' AND a.action_id IS NULL)
         """;
 
-    // PENDING settlement is never eligible. Before settlement no share or
+    // Pre-channel observation is not a pending split. Before acceptance no share or
     // earnings may have been allocated. Completed orders need split evidence.
     private static final String ALLOCATION="""
           AND (
             (o.order_status IN ('WAIT_GRAB','SERVING','WAIT_CONFIRM') AND o.settled_status='UNSETTLED'
              AND NOT EXISTS (SELECT 1 FROM trd_wechat_profit_sharing ps WHERE ps.club_id=o.club_id AND ps.order_id=o.order_id)
              AND NOT EXISTS (SELECT 1 FROM player_earning e WHERE e.club_id=o.club_id AND e.order_id=o.order_id)
+             AND NOT EXISTS (SELECT 1 FROM fin_action a WHERE a.club_id=o.club_id AND a.order_id=o.order_id
+                             AND a.kind IN ('UNFREEZE','SPLIT_AND_UNFREEZE','COMMISSION_RETURN','REBATE_RETURN')))
+            OR (o.order_status='COMPLETED' AND o.settled_status='PENDING' AND o.wx_share_after IS NOT NULL
+             AND EXISTS (SELECT 1 FROM wx_pay_member m WHERE m.club_id=o.club_id AND m.action_id=f.action_id)
+             AND NOT EXISTS (SELECT 1 FROM trd_wechat_profit_sharing ps WHERE ps.club_id=o.club_id AND ps.order_id=o.order_id)
              AND NOT EXISTS (SELECT 1 FROM fin_action a WHERE a.club_id=o.club_id AND a.order_id=o.order_id
                              AND a.kind IN ('UNFREEZE','SPLIT_AND_UNFREEZE','COMMISSION_RETURN','REBATE_RETURN')))
             OR (o.order_status='COMPLETED' AND o.settled_status='SETTLED'
@@ -97,7 +104,16 @@ class OriginalRefundPolicy {
     }
 
     private boolean eligible(long club,long order,long buyer,boolean lock,String state) {
-        return isolated && !gateway.maintenance()
+        if(!isolated) {
+            if(signed==null || !db.isolated(true)) return false;
+            var profile=signed.profile();
+            if(club!=profile.club() || db.find("SELECT 1 "+WeChatOriginal.SOURCE+"""
+                WHERE a.club_id=? AND a.order_id=? AND a.buyer_id=? AND a.config_version=?
+                  AND BINARY a.sp_mchid=BINARY ? AND BINARY v.credential_ref=BINARY ?
+                """+WeChatOriginal.VALID+(lock?" FOR SHARE":""),club,order,buyer,
+                profile.version(),profile.spMerchant(),profile.credentialRef())==null) return false;
+        }
+        return !gateway.maintenance()
             && db.find("SELECT 1 FROM usr_delete_request WHERE pending_user_id=?",buyer)==null
             && db.find(PAID+RECONCILED+ALLOCATION+state+(lock?" FOR SHARE":""),club,order,buyer)!=null;
     }

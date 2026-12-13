@@ -25,7 +25,10 @@ class FinanceAudit {
     }
 
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
-    public Report inspect(long club) {
+    public Report inspect(long club) { return inspect(club,FinanceReports.yesterday()); }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Report inspect(long club,LocalDate day) {
         var now=db.jdbcTime();
         var checks=new ArrayList<Check>();
         long pending=db.number("""
@@ -36,7 +39,7 @@ class FinanceAudit {
               AND paid_at<=UTC_TIMESTAMP(3)-INTERVAL 25 DAY AND settled_status<>'SETTLED' AND order_status<>'REFUNDED'
             """,club);
         long channel=db.number(CHANNEL,club,club,club)+overdue;
-        checks.add(new Check(1,channel>0?"FAIL":"NOT_VERIFIABLE",channel,"CHANNEL_BILL_NOT_VERIFIED"));
+        checks.add(new WeChatDayAudit(db,club,day).check(channel,pending));
         checks.add(check(2,db.number(AUTHORIZATION,club),"PROFIT_SHARING_AUTH"));
         checks.add(check(3,db.number(REBATE,club,club,club),"REBATE_CHAIN_AND_RESERVES"));
         checks.add(check(4,db.number(REFUNDS,club,club),"ORIGINAL_REFUND_AND_QUOTA"));
@@ -51,14 +54,15 @@ class FinanceAudit {
         boolean unverified=num(promo,"penalized")>0;
         checks.add(new Check(9,errors>0?"FAIL":unverified?"NOT_VERIFIABLE":"PASS",errors,
             unverified?"PENALTY_APPROVAL_NOT_VERIFIED":"CS_PERFORMANCE_AND_PROMOTION"));
-        String result=checks.stream().anyMatch(c->"FAIL".equals(c.result()))?"FAIL":"NOT_VERIFIABLE";
+        String result=checks.stream().anyMatch(c->"FAIL".equals(c.result()))?"FAIL":
+            checks.size()==9 && checks.stream().allMatch(c->"PASS".equals(c.result()))?"PASS":"NOT_VERIFIABLE";
         return new Report(now,result,checks,pending,overdue,num(promo,"earned"),num(promo,"penalty"),
             num(promo,"net"),num(promo,"frozen"),num(promo,"paid"),num(promo,"recovery"),num(promo,"available"));
     }
 
     @Transactional(isolation=Isolation.REPEATABLE_READ)
     public void save(long club,LocalDate day) {
-        Report audit=inspect(club);
+        Report audit=inspect(club,day);
         for(Check c:audit.checks()) {
             db.update("""
                 INSERT INTO club_finance_check(club_id,business_day,check_no,result,anomaly_count,reason,checked_at)

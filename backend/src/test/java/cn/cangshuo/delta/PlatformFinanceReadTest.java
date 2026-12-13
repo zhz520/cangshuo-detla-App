@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.web.ServerProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.dao.DataAccessException;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static cn.cangshuo.delta.PlatformFinanceRead.*;
@@ -183,6 +184,8 @@ class PlatformFinanceReadTest extends HttpSuite {
         assertEquals(0,db.number("SELECT COUNT(*) FROM club_daily_report WHERE business_day=? AND club_id=2",day));
     }
 
+    // This deliberate contract violation must not leak into unrelated snapshot checks.
+    @DirtiesContext(methodMode=DirtiesContext.MethodMode.AFTER_METHOD)
     @Test void pendingAndAgingAreCurrentSignalsNotCasesOrPostings() throws Exception {
         var r=admit("EXCEPTIONS");
         long oid=Db.id(), aid=Db.id();
@@ -196,12 +199,24 @@ class PlatformFinanceReadTest extends HttpSuite {
               amount_cents,request_digest,state)
             VALUES(?,2,?,'PAY',?,'WECHAT_ISV_PS',1,'LOCAL-2',1,10000,UNHEX(SHA2('isolated',256)),'UNKNOWN')
             """,aid,oid,"P"+oid);
-        var query=path(EXCEPTIONS,2,FinanceReports.yesterday().minusDays(21));
+        var day=FinanceReports.yesterday().minusDays(21);
+        var query=path(EXCEPTIONS,2,day);
         var current=read(r.token(),2,query,200);
         assertEquals(1,current.path("pendingActions").asLong());
         assertEquals(0,current.path("unsettled25Days").asLong(-1));
         assertEquals("UNKNOWN",db.one("SELECT state FROM fin_action WHERE action_id=?",aid).get("state"));
         assertEquals(0,db.number("SELECT COUNT(*) FROM fin_posting WHERE action_id=?",aid));
         assertEquals(0,db.number("SELECT COUNT(*) FROM payment_attempt WHERE action_id=?",aid));
+
+        // A saved all-green snapshot cannot mask the actual missing contract.
+        for(int n=1;n<=9;n++) db.update("""
+            INSERT INTO club_finance_check VALUES(2,?,?,'PASS',0,'PRIVATE_REASON',UTC_TIMESTAMP(3))
+            """,day,n);
+        var snapshot=read(r.token(),2,query,200).path("snapshot");
+        assertEquals("FAIL",snapshot.path("result").asText());
+        assertEquals("NOT_VERIFIABLE",snapshot.at("/checks/0/result").asText());
+        assertEquals(6,snapshot.at("/checks/1/checkNo").asInt());
+        assertEquals("FAIL",snapshot.at("/checks/1/result").asText());
+        assertEquals(1,snapshot.at("/checks/1/anomalies").asLong());
     }
 }

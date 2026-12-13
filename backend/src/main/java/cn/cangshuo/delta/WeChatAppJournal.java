@@ -127,7 +127,13 @@ final class WeChatAppJournal {
         });
     }
 
-    private Attempt snapshot(long action) {
+    String ready(Attempt a) {
+        var row=source(a.actionId(),true);
+        require(row!=null && flag(row,"actionable") && a.equals(from(row)));
+        return (String)row.get("description");
+    }
+
+    Attempt snapshot(long action) {
         var row=db.find("""
             SELECT club_id,order_id,buyer_id customer_user_id,action_id,config_version,app_id app_ref,
               sub_mchid receiver_ref,attempt_no,amount_cents,expires_at_s,LOWER(HEX(binding)) digest
@@ -149,7 +155,13 @@ final class WeChatAppJournal {
             """,profile.club(),action);
     }
 
+    private void detached(long action) {
+        require(db.find("SELECT 1 FROM wx_pay_member WHERE club_id=? AND action_id=?",
+            profile.club(),action)==null);
+    }
+
     private Lease claim(long action) {
+        detached(action);
         var a=snapshot(action);
         require(a!=null);
         var state=lock(action);
@@ -283,6 +295,7 @@ final class WeChatAppJournal {
     private Stage record(Evidence evidence,long queryRevision) {
         var a=evidence.attempt();
         long action=a.actionId();
+        detached(action);
         var row=lock(action);
         var stage=Stage.valueOf((String)row.get("state"));
         boolean stale=queryRevision!=0 && queryRevision!=num(row,"revision");

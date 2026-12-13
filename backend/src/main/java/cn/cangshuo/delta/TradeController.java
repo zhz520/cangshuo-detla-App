@@ -15,7 +15,9 @@ class TradeController {
     private final Trade trade;
     private final Writes writes;
     private final Settlement settlement;
-    TradeController(Trade trade,Writes writes,Settlement settlement) {
+    private final Optional<WeChatPayService> payments;
+    TradeController(Trade trade,Writes writes,Settlement settlement,Optional<WeChatPayService> payments) {
+        this.payments=payments;
         this.trade=trade; this.writes=writes; this.settlement=settlement;
     }
     record Item(@Positive long skuId,@Min(1) @Max(99) int quantity, @Positive Long playerId, boolean urgent,
@@ -26,7 +28,7 @@ class TradeController {
             this(skuId,quantity,playerId,urgent,expectedCents,fromCart,List.of(),Map.of());
         }
     }
-    record Prepay(@Positive long orderId) {}
+    record Prepay(@Positive Long orderId,@Positive Long batchId) {}
     record Refund(@Positive long amountCents,@NotBlank @Size(max=500) String reason) {}
     record Review(@NotNull Boolean approve,@Positive Long responsiblePlayerId,@Size(max=255) String reason) {
         Review(Boolean approve) { this(approve,null,null); }
@@ -39,7 +41,12 @@ class TradeController {
     Api<?> create(@RequestBody @Valid Item item) { return writes.run(item,()->trade.create(item)); }
 
     @PostMapping("/api/v1/pay/prepay")
-    Api<?> prepay(@RequestBody @Valid Prepay input) { return writes.run(input,()->trade.prepay(input.orderId())); }
+    Api<?> prepay(@RequestBody @Valid Prepay input) {
+        require((input.orderId()==null)!=(input.batchId()==null),40000);
+        if(payments.isPresent()) return payments.get().prepay(input);
+        require(input.orderId()!=null,40203);
+        return writes.run(input,()->trade.prepay(input.orderId()));
+    }
 
     @GetMapping("/api/v1/pay/attempts/{attempt}") @Access(MEMBER)
     Api<?> attempt(@PathVariable String attempt) { return ok(trade.status(attempt,null)); }

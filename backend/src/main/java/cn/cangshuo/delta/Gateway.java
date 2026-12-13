@@ -36,6 +36,13 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
     public boolean preHandle(HttpServletRequest req,HttpServletResponse res,Object handler) throws Exception {
         res.setHeader("Cache-Control","private, no-store");
         if(!(handler instanceof HandlerMethod method)) return true;
+        if(method.getBean() instanceof PlatformFinanceRead reader) {
+            // A separately authenticated local-only reader, never an App Session or owner override.
+            limit(req.getRemoteAddr());
+            req.setAttribute(PlatformFinanceRead.ATTRIBUTE,reader.authenticate(req));
+            return true;
+        }
+        require(!req.getRequestURI().startsWith("/platform-api/"),40400);
         Access a=method.getMethodAnnotation(Access.class);
         if(a==null) a=method.getBeanType().getAnnotation(Access.class);
         if(a==null) throw fail(40400);

@@ -24,7 +24,9 @@ class MediaController {
     private final Session s;
     private final StoreMapper mapper;
     private final Writes writes;
-    MediaController(Db db,Session s,StoreMapper mapper,Writes writes,JdbcTemplate jdbc) {
+    private final SupportChat supportChat;
+    MediaController(Db db,Session s,StoreMapper mapper,Writes writes,JdbcTemplate jdbc,SupportChat supportChat) {
+        this.supportChat=supportChat;
         this.jdbc=jdbc;
         this.db=db; this.s=s; this.mapper=mapper; this.writes=writes;
     }
@@ -88,7 +90,10 @@ class MediaController {
         return save(file,"EVIDENCE");
     }
     @PostMapping(value="/merchant-api/v1/media",params="scope=CHAT") @Access(value=MERCHANT,permission="cs.lock",write=true)
-    Api<?> support(@RequestPart MultipartFile file) throws Exception { return save(file,"CHAT"); }
+    Api<?> support(@RequestPart MultipartFile file) throws Exception {
+        require(Set.of("image/png","image/jpeg").contains(Objects.toString(file.getContentType(),"")),40000);
+        return save(file,"CHAT");
+    }
     @PostMapping(value="/merchant-api/v1/media",params="scope=EVIDENCE") @Access(value=MERCHANT,permission="orders.read",write=true)
     Api<?> voucher(@RequestPart MultipartFile file) throws Exception { return save(file,"EVIDENCE"); }
     @PostMapping(value="/merchant-api/v1/media",params="!scope") @Access(value=MERCHANT,permission="catalog.write",write=true)
@@ -96,7 +101,10 @@ class MediaController {
     private Api<?> save(MultipartFile file,String scope) throws Exception {
         Asset asset=validate(file);
         byte[] hash=MessageDigest.getInstance("SHA-256").digest(asset.bytes());
-        return writes.run(List.of(scope,hash),()->{
+        return writes.run(()->{
+            if ("CHAT".equals(scope) && s.access().value()==MERCHANT) supportChat.lockStaff(s.club(),s.user());
+            return s.club();
+        },List.of(scope,hash),()->{
             long id=Db.id();
             String digest=HexFormat.of().formatHex(hash);
             String path=null;
@@ -154,12 +162,12 @@ class MediaController {
     @GetMapping("/merchant-api/v1/club/media/{club}/{id}") @Access(value=MERCHANT,permission="cs.lock")
     void staff(@PathVariable long club,@PathVariable long id,HttpServletRequest req,HttpServletResponse res) throws IOException {
         require(s.club()==club,40400);
-        var asset=mapper.media(club,id);
-        require(asset!=null && "CHAT".equals(asset.get("scope")) && (Db.num(asset,"owner")==s.user() || db.find("""
-            SELECT 1 FROM chat_message m JOIN chat_conversation c USING(club_id,conversation_id)
-            WHERE m.club_id=? AND m.media_id=? AND c.staff_user_id=? LIMIT 1
-            """,club,id,s.user())!=null),40400);
-        stream(club,id,asset,req,res);
+        var image=supportChat.attachment(club,s.user(),id);
+        res.setHeader("X-Content-Type-Options","nosniff");
+        res.setHeader("Cache-Control","private, no-store");
+        res.setContentType(image.mime());
+        res.setContentLength(image.bytes().length);
+        res.getOutputStream().write(image.bytes());
     }
     @GetMapping("/api/v1/club/media/{club}/{id}") @Access(STORE)
     void get(@PathVariable long club,@PathVariable long id,HttpServletRequest req,HttpServletResponse res) throws IOException {

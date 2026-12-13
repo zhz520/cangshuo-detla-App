@@ -136,15 +136,21 @@ class WorkbenchTest extends HttpSuite {
         call(outsider,"GET",path,null,null,40400);
         var msg=Map.of("body","在吗","clientMessageId",key());
         call(outsider,"POST",path,msg,key(),40400);
+        var ready=new CompletableFuture<Void>();
         var frame=new CompletableFuture<String>();
         var ws=http.newWebSocketBuilder().header("Authorization","Bearer "+peer.token()).header("X-Club-Id","2")
             .header("X-Workspace-Mode",peer.mode()).header("X-Client-Type","APP_ANDROID").header("X-App-Version","1")
             .buildAsync(URI.create("ws://127.0.0.1:"+port+A+"ws/chat"),new WebSocket.Listener(){
                 public CompletionStage<?> onText(WebSocket socket,CharSequence text,boolean last){
-                    frame.complete(text.toString());return null;
+                    if ("PONG".contentEquals(text)) ready.complete(null);
+                    else frame.complete(text.toString());
+                    socket.request(1);
+                    return null;
                 }
             }).get(5,TimeUnit.SECONDS);
         try {
+            ws.sendText("PING",true).get(5,TimeUnit.SECONDS);
+            ready.get(5,TimeUnit.SECONDS);
             post(u,path,msg);
             assertEquals(cid,json.readTree(frame.get(5,TimeUnit.SECONDS)).get("conversationId").asLong());
             assertEquals("在吗",get(peer,path).at("/0/body").asText());

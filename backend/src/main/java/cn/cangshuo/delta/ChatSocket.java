@@ -4,70 +4,113 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.server.*;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.socket.*;
 import org.springframework.web.socket.config.annotation.*;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 import org.springframework.web.socket.server.HandshakeInterceptor;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import static cn.cangshuo.delta.Api.require;
 
 @Configuration
 @EnableWebSocket
 class ChatSocket extends TextWebSocketHandler implements WebSocketConfigurer,HandshakeInterceptor {
+    private static final String PLAYER="/api/v1/ws/chat", STAFF="/merchant-api/v1/ws/chat";
     private final Set<WebSocketSession> clients=ConcurrentHashMap.newKeySet();
     private final Db db;
     private final Gateway gateway;
     private final Tokens tokens;
     private final ObjectMapper json;
-    ChatSocket(Db db,Gateway gateway,Tokens tokens,ObjectMapper json){
+    private final SupportChat supportChat;
+    ChatSocket(Db db,Gateway gateway,Tokens tokens,ObjectMapper json,SupportChat supportChat){
+        this.supportChat=supportChat;
         this.db=db;this.gateway=gateway;this.tokens=tokens;this.json=json;
     }
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-        registry.addHandler(this,"/api/v1/ws/chat").addInterceptors(this);
+        registry.addHandler(this,PLAYER,STAFF).addInterceptors(this);
+    }
+    private record Subscription(long club,long user,boolean merchant,long room) {}
+    private static Subscription sub(WebSocketSession socket) {
+        return (Subscription)socket.getAttributes().get("sub");
     }
     public boolean beforeHandshake(ServerHttpRequest req,ServerHttpResponse res,WebSocketHandler h,Map<String,Object> state) {
         try {
             var headers=req.getHeaders();
             long club=Long.parseLong(headers.getFirst("X-Club-Id"));
             long uid=tokens.verify(headers.getFirst("Authorization"));
-            if(gateway.canVisit(uid,club) && "PLAYER_MODE".equals(headers.getFirst("X-Workspace-Mode"))
-                && "APP_ANDROID".equals(headers.getFirst("X-Client-Type")) && headers.getFirst("X-App-Version")!=null){
-                state.put("club",club); state.put("user",uid); return true;
-            }
-        } catch(Api.Failure | NumberFormatException ignored) {}
-        res.setStatusCode(org.springframework.http.HttpStatus.FORBIDDEN);
-        return false;
+            String version=headers.getFirst("X-App-Version");
+            boolean staff=STAFF.equals(req.getURI().getPath());
+            require(club>0 && (staff || PLAYER.equals(req.getURI().getPath())),40302);
+            require((staff?"MERCHANT_MODE":"PLAYER_MODE").equals(headers.getFirst("X-Workspace-Mode"))
+                && "APP_ANDROID".equals(headers.getFirst("X-Client-Type")) && version!=null
+                && version.matches("[0-9A-Za-z][0-9A-Za-z._-]{0,31}"),40302);
+            String conversation=headers.getFirst("X-Conversation-Id");
+            long room=conversation==null?0:Long.parseLong(conversation);
+            require(conversation==null || (staff && room>0),40302);
+            var sub=new Subscription(club,uid,staff,room);
+            authorize(sub,headers.getFirst("Authorization"),null);
+            state.put("sub",sub);
+            return true;
+        } catch(Api.Failure | NumberFormatException ignored) {
+            res.setStatusCode(org.springframework.http.HttpStatus.FORBIDDEN);
+            return false;
+        }
+    }
+    private boolean authorize(Subscription s,String header,ChatController.NewMessage event) {
+        if(s.merchant()) return supportChat.signal(header,s.club(),s.user(),s.room(),
+            event==null?0:event.conversation(),event!=null && event.messageId()==0);
+        require(tokens.verify(header)==s.user() && gateway.canVisit(s.user(),s.club()),40301);
+        return true;
     }
     public void afterHandshake(ServerHttpRequest req,ServerHttpResponse res,WebSocketHandler h,Exception failure) {}
     public void afterConnectionEstablished(WebSocketSession socket) {clients.add(socket);}
     public void afterConnectionClosed(WebSocketSession socket,CloseStatus status) {clients.remove(socket);}
+    private void detach(WebSocketSession socket) {
+        clients.remove(socket);
+        try {socket.close(CloseStatus.POLICY_VIOLATION);} catch(Exception ignored) {}
+    }
+    private boolean refresh(WebSocketSession socket,ChatController.NewMessage event) {
+        return authorize(sub(socket),socket.getHandshakeHeaders().getFirst("Authorization"),event);
+    }
+    // 即便没有新消息，退出登录、下班、撤权和转接也会在下一次心跳断开旧订阅。
+    @Scheduled(fixedDelay=15000)
+    void expireStaff() {
+        for(var socket:clients) {
+            if(!sub(socket).merchant()) continue;
+            try {refresh(socket,null);} catch(Exception denied) {detach(socket);}
+        }
+    }
     protected void handleTextMessage(WebSocketSession socket,TextMessage msg) throws Exception {
-        if("PING".equals(msg.getPayload())) send(socket,"PONG");
-        else socket.close(CloseStatus.BAD_DATA);
+        if(!"PING".equals(msg.getPayload())) {socket.close(CloseStatus.BAD_DATA);return;}
+        try {send(socket,"PONG",null);} catch(Exception denied) {detach(socket);}
     }
-    private void send(WebSocketSession socket,String text) throws Exception {
-        long uid=tokens.verify(socket.getHandshakeHeaders().getFirst("Authorization"));
-        long club=(long)socket.getAttributes().get("club");
-        if(!gateway.canVisit(uid,club)){socket.close(CloseStatus.POLICY_VIOLATION);return;}
-        synchronized(socket){socket.sendMessage(new TextMessage(text));}
+    private void send(WebSocketSession socket,String text,ChatController.NewMessage event) throws Exception {
+        synchronized(socket) {
+            if(refresh(socket,event)) socket.sendMessage(new TextMessage(text));
+        }
     }
-    // 帧只通知游标，内容由 HTTP 鉴权补拉，断线不丢消息。
+    // 帧只通知游标，内容由 HTTP 鉴权补拉；队列订阅不下发客户、消息正文或会话编号。
     @TransactionalEventListener
     public void notifyMembers(ChatController.NewMessage event) {
-        for(var socket:clients){
-            if(!Objects.equals(socket.getAttributes().get("club"),event.club())) continue;
+        for(var socket:clients) {
+            var s=sub(socket);
+            if(s.club()!=event.club()) continue;
             try {
-                if(db.find("""
-                        SELECT 1 FROM chat_participant p JOIN chat_conversation c USING(club_id,conversation_id)
-                        WHERE p.club_id=? AND p.conversation_id=? AND p.user_id=? AND p.left_at IS NULL
-                          AND (c.customer_id IS NULL OR c.customer_id=p.user_id)
-                        """,
-                        event.club(),event.conversation(),socket.getAttributes().get("user"))!=null)
-                    send(socket,json.writeValueAsString(Map.of("type","MESSAGE","conversationId",event.conversation(),"messageId",event.messageId())));
-            } catch(Exception e){
-                clients.remove(socket);
-                try { socket.close(CloseStatus.POLICY_VIOLATION); }catch(Exception ignored){}
-            }
+                if(s.merchant()) {
+                    if(s.room()==0) {
+                        send(socket,"{\"type\":\"QUEUE\"}",event);
+                        continue;
+                    }
+                    if(s.room()!=event.conversation()) continue;
+                } else if(db.find("""
+                    SELECT 1 FROM chat_participant p JOIN chat_conversation c USING(club_id,conversation_id)
+                    WHERE p.club_id=? AND p.conversation_id=? AND p.user_id=? AND p.left_at IS NULL
+                      AND (c.customer_id IS NULL OR c.customer_id=p.user_id)
+                    """,event.club(),event.conversation(),s.user())==null) continue;
+                send(socket,json.writeValueAsString(Map.of("type","MESSAGE","conversationId",event.conversation(),
+                    "messageId",event.messageId())),event);
+            } catch(Exception denied) {detach(socket);}
         }
     }
 }

@@ -218,7 +218,44 @@ class ClubApi(
             })
         awaitClose { socket.cancel() }
     }
+    private val supportSockets = java.util.concurrent.ConcurrentHashMap.newKeySet<WebSocket>()
+    @Volatile private var supportClosed = false
+
+    // null 只接收个人队列变化，正数仅订阅该会话。0 为初始化/队列刷新信号，不表示收到正文。
+    fun supportSignals(room: Long? = null) = callbackFlow<Long> {
+        require(mode == Mode.MERCHANT_MODE && club > 0 && signedIn && (room == null || room > 0))
+        val request = Request.Builder().url(origin.dropLast(1) + MERCHANT + "ws/chat")
+        if (room != null) request.header("X-Conversation-Id", room.toString())
+        val socket = http.newWebSocket(signed(request.build()), object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (!webSocket.send("PING")) channel.close(IOException("接待握手失败"))
+            }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (text == "PONG") { trySend(0L); return }
+                if (text.length > 256) return
+                val event = runCatching { Json.parseToJsonElement(text) }.getOrNull() ?: return
+                if (room == null && event.str("type") == "QUEUE") trySend(0L)
+                if (room != null && event.str("type") == "MESSAGE" && event.num("conversationId") == room &&
+                    event.num("messageId") > 0) trySend(event.num("messageId"))
+            }
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                channel.close(if (code == 1008) Rejected(40302) else null)
+            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                channel.close(if (code == 1008) Rejected(40302) else null)
+            }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                channel.close(if (response?.code == 401 || response?.code == 403) Rejected(40302) else IOException("接待连接中断"))
+            }
+        })
+        supportSockets.add(socket)
+        if (supportClosed) socket.cancel()
+        awaitClose { supportSockets.remove(socket); socket.cancel() }
+    }
     fun close() {
+        supportClosed = true
+        supportSockets.forEach { it.cancel() }
+        supportSockets.clear()
         (http.dispatcher.queuedCalls()+http.dispatcher.runningCalls()).filter {
             it.request().tag(ClubApi::class.java) === this
         }.forEach { it.cancel() }

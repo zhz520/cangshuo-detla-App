@@ -209,6 +209,7 @@ fun MerchantCsScreen(store:AppLiveStore,onNavigate:(String)->Unit) {
         "5h 锁客" -> "cs-locks/my-active"
         else -> "conversations"
     })
+    val ready = if (state.path == "conversations") SupportQueue(state) else true
     MerchantPage(state,"客服与业绩",tabs={
         SlidingUnderlineTabs(listOf("接待队列","5h 锁客","业绩榜"),tab,{store.m3Tab=it})
     }) {
@@ -252,9 +253,12 @@ fun MerchantCsScreen(store:AppLiveStore,onNavigate:(String)->Unit) {
                     }
                 }
             }
-            else -> items(state.data.rows(),key={it.str("conversationId")}) { chat ->
+            else -> if (ready && state.error.isEmpty()) items(state.data.rows(),key={it.str("conversationId")}) { chat ->
                 SurfaceCard {
-                    Heading(chat.str("name")+" · "+chat.str("bossShortId"))
+                    val channel=if(chat.str("channel")=="PRESALE") "售前" else "售后"
+                    val unread=chat.num("unread")
+                    Heading("$channel · "+chat.str("name")+" · "+chat.str("bossShortId"))
+                    if(unread>0) Caption("$unread 条未读")
                     Caption(chat.str("preview"))
                     if(chat.flag("closed"))Caption("已结束") else Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         if(chat.str("channel")=="PRESALE")LockButton(state,chat.str("bossShortId"))
@@ -266,56 +270,11 @@ fun MerchantCsScreen(store:AppLiveStore,onNavigate:(String)->Unit) {
                 }
             }
         }
-        if(state.data.rows().isEmpty())item{Caption("暂无记录")}
+        if(ready && state.error.isEmpty() && state.data.rows().isEmpty())item{Caption("暂无记录")}
     }
 }
 
 @Composable
-private fun LockButton(state:MerchantData,boss:String) {
+internal fun LockButton(state:MerchantData,boss:String) {
     OutlineButton("5h 锁客",{state.send("cs-locks",body("bossShortId" to boss),success="已锁定 5 小时")},compact=true)
-}
-
-@Composable
-fun MerchantCsChatScreen(store:AppLiveStore,onBack:()->Unit,onNavigate:(String)->Unit) {
-    val parts=store.activeCsBossId.split(':')
-    val id=parts.getOrNull(1)?.toLongOrNull()
-    if(id==null) {AppTopBar("请从接待队列选择会话",onBack=onBack);return}
-    val path="conversations/"+id
-    val state=merchantData(store,path+"/messages")
-    var input by remember(id){ mutableStateOf("") }
-    var messageId by remember(id){ mutableStateOf(java.util.UUID.randomUUID().toString()) }
-    LaunchedEffect(state) {
-        while(isActive) {delay(5000);if(!state.busy)state.reload()}
-    }
-    Column(Modifier.fillMaxSize().background(AppColors.BgCanvas).imePadding()) {
-        AppTopBar("老板 "+parts.first(),onBack=onBack,trailing={
-            if(parts.last()=="PRESALE") LockButton(state,parts.first())
-        })
-        Options(listOf("代客建单","结束接待")) {
-            if(it=="代客建单")onNavigate(AppRoutes.M2_NEW) else store.showConfirm("结束接待？","当前会话将不能继续发送消息。",onConfirm={
-                state.send(path+"/close",success="已结束接待"){onBack()}
-            })
-        }
-        if(state.error.isNotEmpty())Caption(state.error)
-        val scroll=rememberLazyListState()
-        val messages=state.data.rows()
-        LaunchedEffect(messages.lastOrNull()?.num("messageId")) {if(messages.isNotEmpty())scroll.scrollToItem(messages.lastIndex)}
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=scroll,contentPadding=PaddingValues(14.dp)) {
-            items(messages,key={it.str("messageId")}) { msg ->
-                Caption(if(msg.flag("mine"))"我" else "老板")
-                if(msg.str("body").isNotEmpty()) Heading(msg.str("body"))
-                if(msg.str("url").isNotEmpty()) MerchantEvidence(state,msg.str("url"))
-                if(msg.num("productId")>0) Caption("商品 "+msg.str("productId"))
-                if(msg.num("orderId")>0) Caption("订单 "+msg.str("orderId"))
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            SoftTextField(input,{input=it},"回复老板",Modifier.weight(1f))
-            PrimaryButton("发送",{
-                if(input.isNotBlank()) state.send(path+"/messages",body("body" to input.trim(),"clientMessageId" to messageId),success=""){
-                    input="";messageId=java.util.UUID.randomUUID().toString()
-                }
-            },compact=true)
-        }
-    }
 }

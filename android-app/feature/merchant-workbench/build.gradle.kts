@@ -23,6 +23,7 @@ android {
 
 dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(project(":core:model"))
     implementation("com.google.zxing:core:3.5.3")
     implementation(project(":core:designsystem"))

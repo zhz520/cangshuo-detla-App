@@ -1,10 +1,18 @@
 package cn.cangshuo.delta;
 
+import java.sql.SQLException;
 import java.util.*;
+import java.util.function.Supplier;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataAccessException;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import static cn.cangshuo.delta.SupportChat.ON_DUTY;
 import static cn.cangshuo.delta.Access.Scope.*;
 import static cn.cangshuo.delta.Api.*;
 import static cn.cangshuo.delta.Db.*;
@@ -17,7 +25,9 @@ class ChatController {
     private final Writes writes;
     private final ApplicationEventPublisher events;
     private static final String USER="/api/v1/conversations", STAFF="/merchant-api/v1/conversations";
-    ChatController(Db db,Session s,Writes writes,ApplicationEventPublisher events) {
+    private final SupportChat supportChat;
+    ChatController(Db db,Session s,Writes writes,ApplicationEventPublisher events,SupportChat supportChat) {
+        this.supportChat=supportChat;
         this.db=db;this.s=s;this.writes=writes;this.events=events;
     }
     enum Channel { DIRECT, PRESALE, AFTERSALE }
@@ -28,12 +38,6 @@ class ChatController {
     record Score(@Min(1) @Max(5) int stars) {}
     record Read(@PositiveOrZero long messageId) {}
 
-    private static final String ON_DUTY="""
-        SELECT f.user_id FROM club_staff f JOIN usr_account u USING(user_id)
-          JOIN club_staff_role_rel x USING(club_id,staff_id) JOIN club_role r USING(club_id,role_id)
-        WHERE f.club_id=? AND f.staff_status='ACTIVE' AND f.work_duty_status='ON_DUTY' AND u.account_status='ACTIVE'
-          AND JSON_CONTAINS(r.permissions_json,JSON_QUOTE('cs.lock'))
-        """;
     @PostMapping(USER) @Access(value=MEMBER,write=true)
     Api<?> direct(@Valid @RequestBody Direct body) {
         Channel channel=body.channel()==null?Channel.DIRECT:body.channel();
@@ -81,7 +85,7 @@ class ChatController {
     private boolean merchant(){return s.access().value()==MERCHANT;}
     private List<Map<String,Object>> rows() {
         return db.list("""
-            SELECT c.conversation_id conversationId,IF(c.customer_id IS NOT NULL AND NOT ?,c.subject,COALESCE(b.club_nickname,c.subject)) name,
+            SELECT c.conversation_id conversationId,IF(c.customer_id IS NOT NULL AND NOT ?,c.subject,COALESCE(IF(b.member_status='JOINED',b.club_nickname,NULL),c.subject)) name,
               IF(?,u.boss_short_id,NULL) bossShortId,d.channel,c.closed_at IS NOT NULL closed,c.rating,
               lastMessage.sent_at lastAt,COALESCE(lastMessage.body,IF(lastMessage.media_id IS NULL,'','[图片]')) preview,
               (SELECT COUNT(*) FROM chat_message m WHERE m.club_id=c.club_id AND m.conversation_id=c.conversation_id
@@ -90,19 +94,63 @@ class ChatController {
             JOIN direct_chat d USING(club_id,conversation_id)
             JOIN chat_participant q ON q.club_id=p.club_id AND q.conversation_id=p.conversation_id AND q.user_id<>p.user_id
             JOIN usr_account u ON u.user_id=q.user_id
-            LEFT JOIN club_member_binding b ON b.club_id=p.club_id AND b.user_id=q.user_id AND b.member_status='JOINED'
+            JOIN club_tenant t ON t.club_id=c.club_id
+            LEFT JOIN club_member_binding b ON b.club_id=p.club_id AND b.user_id=q.user_id
             LEFT JOIN chat_message lastMessage ON lastMessage.club_id=c.club_id AND lastMessage.conversation_id=c.conversation_id
               AND lastMessage.message_id=(SELECT MAX(m.message_id) FROM chat_message m
                  WHERE m.club_id=c.club_id AND m.conversation_id=c.conversation_id)
             WHERE p.club_id=? AND p.user_id=? AND p.left_at IS NULL AND
-              IF(?,c.staff_user_id=p.user_id,c.customer_id IS NULL OR c.customer_id=p.user_id)
+              IF(?,c.staff_user_id=p.user_id AND c.customer_id=q.user_id AND q.left_at IS NULL
+                AND (%s) AND d.channel IN ('PRESALE','AFTERSALE') AND d.archived_id=0 AND c.closed_at IS NULL
+                AND d.first_user_id=LEAST(c.customer_id,c.staff_user_id) AND d.second_user_id=GREATEST(c.customer_id,c.staff_user_id),
+                c.customer_id IS NULL OR c.customer_id=p.user_id)
             ORDER BY lastAt DESC,c.created_at DESC LIMIT 100
-            """,merchant(),merchant(),s.club(),s.user(),merchant());
+            """.formatted(SupportChat.BUYER)+(merchant()?" FOR SHARE":""),merchant(),merchant(),s.club(),s.user(),merchant());
     }
     @GetMapping(USER)
     Api<?> inbox(){return ok(rows());}
     @GetMapping(STAFF) @Access(value=MERCHANT,permission="cs.lock")
-    Api<?> queue(){return ok(rows());}
+    @Transactional(isolation=Isolation.READ_COMMITTED,timeout=4)
+    public Api<?> queue(){
+        supportChat.lockStaff(s.club(),s.user());
+        return ok(rows());
+    }
+
+    // 双方可能同时锁住自己的账号，再为同一会话复验对方。只重试已确定回滚的 MySQL 死锁；
+    // 整个 Writes 事务重新鉴权、使用原幂等键。这里只做数据库写，游标通知仅在提交后发送。
+    private static final class Attempt implements TransactionSynchronization {
+        boolean rolledBack;
+        @Override public void afterCompletion(int status) { rolledBack=status==STATUS_ROLLED_BACK; }
+    }
+    private static boolean deadlock(DataAccessException error) {
+        for(Throwable cause=error;cause!=null;cause=cause.getCause())
+            if(cause instanceof SQLException sql)
+                return sql.getErrorCode()==1213 && "40001".equals(sql.getSQLState());
+        return false;
+    }
+    private Api<?> writeRoom(long id,boolean closing,Object input,Supplier<Object> work) {
+        for(int attempt=1;;attempt++) {
+            var tx=new Attempt();
+            try {
+                return writes.run(()->{
+                    TransactionSynchronizationManager.registerSynchronization(tx);
+                    return target(id,closing);
+                },input,work);
+            } catch(DataAccessException error) {
+                if(attempt>=3 || !tx.rolledBack || TransactionSynchronizationManager.isActualTransactionActive()
+                        || !deadlock(error)) throw error;
+            }
+        }
+    }
+
+    // 在幂等键回放之前也要重新确认授权；按账号、店内角色、会话顺序锁定。
+    private long target(long id,boolean closing) {
+        if(merchant()) {
+            supportChat.lockStaff(s.club(),s.user());
+            require(SupportChat.assigned(db,s.club(),s.user(),id,closing,true),40400);
+        }
+        return s.club();
+    }
 
     private Map<String,Object> access(long id,boolean write) {
         return db.one("""
@@ -120,21 +168,38 @@ class ChatController {
         return ok(row);
     }
     @GetMapping(STAFF+"/{id}/messages") @Access(value=MERCHANT,permission="cs.lock")
-    Api<?> staffMessages(@PathVariable long id,@RequestParam(defaultValue="0") long after){return messages(id,after);}
+    @Transactional(isolation=Isolation.READ_COMMITTED,timeout=4)
+    public Api<?> staffMessages(@PathVariable long id,@RequestParam(defaultValue="0") long after,
+        @RequestParam(defaultValue="0") long before,@RequestParam(defaultValue="false") boolean latest) {
+        require(after>=0 && before>=0 && !(before>0 && after>0) && (!latest || (after==0 && before==0)),40000);
+        supportChat.lockStaff(s.club(),s.user());
+        require(SupportChat.assigned(db,s.club(),s.user(),id,false,false),40400);
+        return page(id,after,before,latest);
+    }
     @GetMapping(USER+"/{id}/messages")
     Api<?> messages(@PathVariable long id,@RequestParam(defaultValue="0") long after) {
         access(id,false);
-        return ok(db.list("""
+        return page(id,after,0,false);
+    }
+    private Api<?> page(long id,long after,long before,boolean latest) {
+        boolean descending=latest || before>0;
+        String cursor=before>0?" AND m.message_id<?":" AND m.message_id>?";
+        var messages=db.list("""
             SELECT m.message_id messageId,m.body,m.sent_at sentAt,(m.sender_id=?) mine,f.mime_type mime,
              CONCAT(?,m.club_id,'/',m.media_id) url,m.product_id productId,m.order_id orderId
             FROM chat_message m LEFT JOIN media_file f USING(club_id,media_id)
-            WHERE m.club_id=? AND m.conversation_id=? AND m.message_id>? ORDER BY m.message_id LIMIT 100
-            """,s.user(),merchant()?"/merchant-api/v1/club/media/":"/api/v1/club/media/",s.club(),id,after));
+            WHERE m.club_id=? AND m.conversation_id=?
+            """+cursor+" ORDER BY m.message_id "+(descending?"DESC":"ASC")+" LIMIT 100",
+            s.user(),merchant()?"/merchant-api/v1/club/media/":"/api/v1/club/media/",s.club(),id,before>0?before:after);
+        if(descending) Collections.reverse(messages);
+        return ok(messages);
     }
 
+    @PostMapping(STAFF+"/{id}/read") @Access(value=MERCHANT,permission="cs.lock",write=true)
+    Api<?> staffRead(@PathVariable long id,@Valid @RequestBody Read body){return read(id,body);}
     @PostMapping(USER+"/{id}/read") @Access(value=MEMBER,write=true)
     Api<?> read(@PathVariable long id,@Valid @RequestBody Read body) {
-        return writes.run(List.of(id,body),()->{
+        return writeRoom(id,false,List.of(id,body),()->{
             access(id,true);
             db.update("""
                 UPDATE chat_participant SET last_read_id=GREATEST(last_read_id,LEAST(?,(
@@ -158,7 +223,7 @@ class ChatController {
     Api<?> staffSend(@PathVariable long id,@RequestBody @Valid Message msg){return send(id,msg);}
     @PostMapping(USER+"/{id}/messages") @Access(value=MEMBER,write=true)
     Api<?> send(@PathVariable long id,@RequestBody @Valid Message msg){
-        return writes.run(List.of(id,msg),()->{
+        return writeRoom(id,false,List.of(id,msg),()->{
             var room=access(id,true);
             require(!flag(room,"closed"),40907);
             if(room.get("staff_user_id")!=null)
@@ -191,7 +256,7 @@ class ChatController {
     Api<?> staffClose(@PathVariable long id){return close(id);}
     @PostMapping(USER+"/{id}/close") @Access(value=MEMBER,write=true)
     Api<?> close(@PathVariable long id){
-        return writes.run(id,()->{
+        return writeRoom(id,true,id,()->{
             var room=access(id,true);
             require(room.get("staff_user_id")!=null && !flag(room,"closed"),40907);
             db.update("UPDATE chat_conversation SET closed_at=UTC_TIMESTAMP(3) WHERE club_id=? AND conversation_id=?",s.club(),id);

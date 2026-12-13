@@ -140,6 +140,8 @@ import cn.zhanxingge.club.core.designsystem.components.UnderlineTextField
 import cn.zhanxingge.club.core.designsystem.components.UserAvatar
 import cn.zhanxingge.club.core.designsystem.components.filterAndSortServices
 import cn.zhanxingge.club.core.designsystem.theme.AppColors
+import cn.zhanxingge.club.core.network.STORE
+import cn.zhanxingge.club.core.network.flag
 import cn.zhanxingge.club.core.model.AccountRole
 import cn.zhanxingge.club.core.model.AppLiveStore
 import cn.zhanxingge.club.core.model.AppRoutes
@@ -1558,10 +1560,26 @@ private fun MsgSvgChannelRow(
 fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
     val u = store.userProfile
     val mineTriggers = remember { mutableStateMapOf<String, Int>() }
+    val mineActive = LocalTabActive.current
+    var merchantEntry by remember(store.api) { mutableStateOf("") }
     var themeBtnOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset(-1f, -1f)) }
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val runningOrders = store.orders.count { it.status == "进行中" || it.status == "待验收" || it.status == "待支付" }
+    LaunchedEffect(store.api, mineActive, refreshing) {
+        merchantEntry = ""
+        if (store.api.signedIn && mineActive && !refreshing) {
+            try {
+                val gate = store.api.get(STORE + "merchant-entry")
+                merchantEntry = when {
+                    gate.flag("pending") -> "商家预申请进度"
+                    gate.flag("showPromoterJoinInMine") -> "申请入驻 / 开一家同款俱乐部"
+                    else -> ""
+                }
+            } catch (e: CancellationException) { throw e }
+              catch (_: Exception) { merchantEntry = "" }
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         // 1. Clean Top Utility Bar (Left: 1-Tap Role Switcher · Right: Theme & Settings)
@@ -1853,6 +1871,10 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                         onClick = { mineTriggers["eco_price"] = (mineTriggers["eco_price"] ?: 0) + 1; onNavigate(AppRoutes.P09) }
                     )
                     HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
+                    if (merchantEntry.isNotBlank()) {
+                        SettingRowItem(merchantEntry, onClick = { onNavigate(AppRoutes.M0) })
+                        HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
+                    }
                     SettingRowItem(
                         title = "意见反馈与帮助",
                         subtitle = if (runningOrders > 0) "当前有 $runningOrders 笔进行中订单保障中" else "功能建议 · 违规举报 · 服务咨询",

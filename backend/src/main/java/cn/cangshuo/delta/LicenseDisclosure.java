@@ -33,7 +33,7 @@ class LicenseDisclosure {
     Api<?> agreements() throws IOException {
         return ok(List.of(document("service"),document("mandate")));
     }
-    private static Map<String,String> document(String kind) throws IOException {
+    static Map<String,String> document(String kind) throws IOException {
         var file=new ClassPathResource("legal-"+kind+"-v3.2.txt");
         String text=file.getContentAsString(StandardCharsets.UTF_8);
         return Map.of("kind",kind,"version","V3.2","body",text,"sha256",

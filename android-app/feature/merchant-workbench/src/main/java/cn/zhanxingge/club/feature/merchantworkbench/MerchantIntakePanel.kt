@@ -1,0 +1,122 @@
+package cn.zhanxingge.club.feature.merchantworkbench
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import cn.zhanxingge.club.core.designsystem.components.*
+import cn.zhanxingge.club.core.model.AppLiveStore
+import cn.zhanxingge.club.core.network.*
+import kotlinx.serialization.json.JsonObject
+
+@Composable
+internal fun StoreEntrySwitch(store: AppLiveStore) {
+    val state=merchantData(store,"promoter/store-entry-switch")
+    if (state.error.isNotBlank()) {
+        SettingRowItem("刷新入驻入口", subtitle=state.error, onClick={state.run { state.reload() }})
+    } else if (state.data.flag("canManage")) {
+        Toggle("在本店「我的」显示入驻入口",state.data.flag("showPromoterJoinInMine")) { enable ->
+            state.send(state.path,body("showPromoterJoinInMine" to enable),method="PUT")
+        }
+    }
+}
+
+// 只存于当前页面内存。查看协议后保留输入，离开页面或提交完成即清空。
+internal class IntakeDraft {
+    var name by mutableStateOf("")
+    var company by mutableStateOf("")
+    var credit by mutableStateOf("")
+    var settlement by mutableStateOf("")
+    var promo by mutableStateOf("")
+    var initialized by mutableStateOf(false)
+    var type by mutableStateOf("企业法人")
+    var delegate by mutableStateOf(false)
+    var consent by mutableStateOf(false)
+    fun clear() {
+        name="";company="";credit="";settlement="";promo=""
+        initialized=false;type="企业法人";delegate=false;consent=false
+    }
+}
+
+@Composable
+internal fun MerchantIntakePanel(state:MerchantData,entry:MerchantData,draft:IntakeDraft,documents:List<JsonObject>) {
+    val pending=state.data.str("state")=="PENDING_IDENTITY"
+    var confirmWithdrawal by remember(state.data) { mutableStateOf(false) }
+    LaunchedEffect(entry.data,pending,draft) {
+        if (!pending && !draft.initialized && entry.loaded) {
+            draft.promo=entry.data.str("code")
+            draft.initialized=true
+        }
+    }
+    SurfaceCard {
+        when {
+            state.error.isNotBlank() -> SettingRowItem("重新查询预申请",subtitle=state.error,onClick={state.run{state.reload()}})
+            !state.loaded -> InlineRegionSkeleton()
+            pending -> {
+                Heading("预申请 · 待主体核验")
+                Caption("申请号 "+state.data.str("applicationId"))
+                Caption("本次预申请不等于 OCR、法人核身或签约。尚未开店，未开通收款。")
+                if (state.data.flag("declaredDelegate")) Caption("受托经办须另行核验法人授权委托书。")
+                Caption("有效至 "+state.data.str("expiresAt").replace("T"," ").replace("Z"," UTC"))
+                if (!state.busy && !confirmWithdrawal) OutlineButton("撤回并清除资料",{confirmWithdrawal=true})
+                if (!state.busy && confirmWithdrawal) {
+                    Caption("撤回会清除已提交的主体资料，无法恢复。")
+                    OutlineButton("取消",{confirmWithdrawal=false})
+                    PrimaryButton("确认撤回",{
+                        confirmWithdrawal=false
+                        state.send("account/merchant-intake/"+state.data.str("applicationId")+"/withdraw",success="已撤回") {
+                            draft.clear()
+                            entry.run { entry.reload() }
+                        }
+                    })
+                }
+            }
+            !state.data.flag("available") -> Caption("预申请服务暂不可用，仍可查阅协议。")
+            entry.error.isNotBlank() -> SettingRowItem("重新检查入驻入口",subtitle=entry.error,onClick={entry.run{entry.reload()}})
+            !entry.loaded -> InlineRegionSkeleton()
+            !entry.data.flag("canApply") ->
+                Caption("本店未开放入驻入口")
+            else -> {
+                Heading("入驻预申请")
+                Caption("资料仅用于主体核验准备，24 小时有效，撤回即清除主体资料。无需填写身份证号、银行卡号或上传证件。")
+                Options(listOf("企业法人","个体工商户"),draft.type) { draft.type=it }
+                Input("拟开俱乐部名称",draft.name,64){draft.name=it}
+                Input("营业执照主体全称",draft.company,128){draft.company=it}
+                Input("统一社会信用代码",draft.credit,18){draft.credit=it.uppercase()}
+                Input("同名结算户名称",draft.settlement,128){draft.settlement=it}
+                Input("招商码（选填）",draft.promo,32){draft.promo=it}
+                Toggle("由受托人经办",draft.delegate){draft.delegate=it; draft.consent=false}
+                if (draft.delegate) Caption("另需授权委托书；最终以核身结果为准。")
+                Toggle("已阅读适用模板，同意提交预申请",draft.consent){draft.consent=it}
+                Caption("阅读不等于电子签约，资料未核验前不会创建门店。")
+                Spacer(Modifier.height(8.dp))
+                if (state.busy) Caption("正在提交…") else PrimaryButton("提交预申请",{
+                    val service=documents.firstOrNull{it.str("kind")=="service"}?.str("sha256")
+                    val mandate=documents.firstOrNull{it.str("kind")=="mandate"}?.str("sha256")
+                    when {
+                        !draft.consent -> state.store.showToast("请先阅读适用模板并确认")
+                        service.isNullOrBlank() || (draft.delegate && mandate.isNullOrBlank()) -> state.store.showToast("请刷新协议模板")
+                        draft.name.isBlank() || draft.company.isBlank() || draft.credit.length!=18 -> state.store.showToast("请完整填写主体信息及 18 位信用代码")
+                        draft.company.trim()!=draft.settlement.trim() -> state.store.showToast("结算户名称须与执照主体一致")
+                        else -> state.send("club/merchant-intake",body(
+                            "clubName" to draft.name.trim(),"companyName" to draft.company.trim(),
+                            "licenseType" to if(draft.type=="企业法人")"ENTERPRISE" else "INDIVIDUAL",
+                            "creditCode" to draft.credit,"settlementName" to draft.settlement.trim(),
+                            "promoCode" to draft.promo.trim().ifBlank { null },"consent" to true,
+                            "declaredDelegate" to draft.delegate,"serviceSha256" to service,
+                            "mandateSha256" to if(draft.delegate)mandate else null),success="") { receipt ->
+                                draft.clear()
+                                state.store.showToast(if(receipt.str("state")=="PENDING_IDENTITY")"已提交，待核验" else "申请状态已更新")
+                            }
+                    }
+                })
+            }
+        }
+    }
+}
+
+@Composable
+private fun Input(label:String,text:String,limit:Int,change:(String)->Unit) {
+    Caption(label)
+    SoftTextField(text,{change(it.take(limit))},label,modifier=Modifier.fillMaxWidth())
+}

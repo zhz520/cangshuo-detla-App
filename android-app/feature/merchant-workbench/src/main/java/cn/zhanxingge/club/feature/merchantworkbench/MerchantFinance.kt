@@ -223,6 +223,7 @@ private fun LazyListScope.promoterItems(state:MerchantData,merchant:Boolean) {
             Caption("累计已结算 ¥"+clubs.sumOf { it.num("settledCents") }.toYuan())
             Heading("招商码 "+d.str("code"))
             ShareCode(d.str("code"))
+            if (merchant) StoreEntrySwitch(state.store)
         }
     }
     if(merchant||tab=="俱乐部")items(clubs,key={it.str("sourceClubId")}) { row ->

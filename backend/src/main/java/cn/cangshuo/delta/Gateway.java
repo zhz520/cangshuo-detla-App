@@ -36,6 +36,12 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
     public boolean preHandle(HttpServletRequest req,HttpServletResponse res,Object handler) throws Exception {
         res.setHeader("Cache-Control","private, no-store");
         if(!(handler instanceof HandlerMethod method)) return true;
+        if(method.getBean() instanceof PlatformGovernance governance) {
+            limit("governance:"+req.getRemoteAddr());
+            req.setAttribute(PlatformGovernance.ATTRIBUTE,governance.authenticate(req));
+            return true;
+        }
+        if(method.getBean() instanceof GovernanceIntake)limit("verification:"+req.getRemoteAddr());
         if(method.getBean() instanceof PlatformAccountClosure closure) {
             limit("closure:"+req.getRemoteAddr());
             req.setAttribute(PlatformAccountClosure.ATTRIBUTE,closure.authenticate(req));

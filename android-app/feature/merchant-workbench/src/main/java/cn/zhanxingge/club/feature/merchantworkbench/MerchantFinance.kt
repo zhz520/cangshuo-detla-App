@@ -62,6 +62,7 @@ fun MerchantFinanceScreen(store:AppLiveStore,onNavigate:(String)->Unit) {
                         Caption("已锁定 ¥"+account.num("reservedCents").toYuan()+" · 仅抵扣分账服务费，不可提现")
                     }
                 }
+                if(data.flag("canInitiateClosure"))item { ClosurePreview(store) }
                 items(data.rows("ledger")){row->
                     SurfaceCard {
                         Heading(row.str("kind")+" · ¥"+row.num("deltaCents").toYuan())

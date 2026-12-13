@@ -49,14 +49,26 @@ internal fun MerchantIntakePanel(state:MerchantData,entry:MerchantData,draft:Int
         }
     }
     SurfaceCard {
+        if(state.error.isBlank() && state.loaded) when(state.data.str("lastDecision")) {
+            "OPENED" -> Caption("上次申请已通过，可在身份切换中查看新店。未开通收款。")
+            "REJECTED" -> Caption("上次申请未通过。可核对资料后重新申请。")
+        }
         when {
             state.error.isNotBlank() -> SettingRowItem("重新查询预申请",subtitle=state.error,onClick={state.run{state.reload()}})
             !state.loaded -> InlineRegionSkeleton()
             pending -> {
-                Heading("预申请 · 待主体核验")
+                Heading(when(state.data.str("verificationStage")) {
+                    "PENDING_MANDATE" -> "待法人与受托人签署授权委托书"
+                    "PENDING_SERVICE" -> "待签署技术服务协议"
+                    "PENDING_REVIEW" -> "签署凭证已核验 · 待初审"
+                    "PENDING_FINAL" -> "初审通过 · 待独立终审"
+                    else -> "预申请 · 待主体核验"
+                })
                 Caption("申请号 "+state.data.str("applicationId"))
-                Caption("本次预申请不等于 OCR、法人核身或签约。尚未开店，未开通收款。")
-                if (state.data.flag("declaredDelegate")) Caption("受托经办须另行核验法人授权委托书。")
+                Caption("尚未开店，未开通收款。")
+                if(state.data.str("verificationStage").isBlank() && state.data.flag("declaredDelegate"))
+                    Caption("受托经办须另行核验法人授权委托书。")
+                if(!state.busy && !confirmWithdrawal) OutlineButton("刷新进度",{state.run { state.reload() }})
                 Caption("有效至 "+state.data.str("expiresAt").replace("T"," ").replace("Z"," UTC"))
                 if (!state.busy && !confirmWithdrawal) OutlineButton("撤回并清除资料",{confirmWithdrawal=true})
                 if (!state.busy && confirmWithdrawal) {

@@ -17,7 +17,7 @@ import static cn.cangshuo.delta.Access.Scope.*;
 import static cn.cangshuo.delta.Api.*;
 import static cn.cangshuo.delta.Db.*;
 
-// 入驻前的账号域预申请。没有任何签章、审核、建店或支付配置写入口。
+// 入驻前的账号域预申请。仅提供本人的只读核验进度，不接受自报签章、审核、开店或收款状态。
 @RestController
 class MerchantIntake implements AccountClosureCheck {
     private final Db db;
@@ -26,8 +26,11 @@ class MerchantIntake implements AccountClosureCheck {
     private final AccountSecrets secrets;
     private final ObjectMapper json;
     private final MerchantIntakeExpiry expiry;
+    private final Optional<GovernanceKeys> governance;
 
-    MerchantIntake(Db db,Session s,Gateway gateway,AccountSecrets secrets,ObjectMapper json,MerchantIntakeExpiry expiry) {
+    MerchantIntake(Db db,Session s,Gateway gateway,AccountSecrets secrets,ObjectMapper json,MerchantIntakeExpiry expiry,
+                   Optional<GovernanceKeys> governance) {
+        this.governance=governance;
         this.db=db; this.s=s; this.gateway=gateway; this.secrets=secrets; this.json=json;
         this.expiry=expiry;
     }
@@ -71,6 +74,26 @@ class MerchantIntake implements AccountClosureCheck {
     Api<?> current() {
         expiry.purgeFor(s.user());
         var row=db.find(RESULT+" AND state='PENDING_IDENTITY' AND expires_at>UTC_TIMESTAMP(3)",s.user());
+        if(governance.isPresent() && db.isolated(false)) {
+            if(row==null) {
+                var latest=db.find("""
+                    SELECT state FROM usr_merchant_intake WHERE user_id=? ORDER BY submitted_at DESC,application_id DESC LIMIT 1
+                    """,s.user());
+                if(latest!=null && Set.of("OPENED","REJECTED").contains(latest.get("state")))
+                    return ok(Map.of("state","NONE","available",available(),"lastDecision",latest.get("state")));
+            } else {
+                var stage=db.find("""
+                    SELECT CASE
+                      WHEN EXISTS(SELECT 1 FROM gov_decision d WHERE d.target_id=i.application_id AND d.operation='REVIEW') THEN 'PENDING_FINAL'
+                      WHEN EXISTS(SELECT 1 FROM gov_proof p WHERE p.application_id=i.application_id AND stage='SERVICE') THEN 'PENDING_REVIEW'
+                      WHEN EXISTS(SELECT 1 FROM gov_proof p WHERE p.application_id=i.application_id AND stage='MANDATE') THEN 'PENDING_SERVICE'
+                      WHEN EXISTS(SELECT 1 FROM gov_proof p WHERE p.application_id=i.application_id AND stage='LICENSE')
+                         THEN IF(i.declared_delegate,'PENDING_MANDATE','PENDING_SERVICE') END progress
+                    FROM usr_merchant_intake i WHERE i.application_id=? AND i.pending_user_id=? AND i.expires_at>UTC_TIMESTAMP(3)
+                    """,row.get("applicationId"),s.user());
+                if(stage!=null && stage.get("progress")!=null)row.put("verificationStage",stage.get("progress"));
+            }
+        }
         return ok(row==null?Map.of("state","NONE","available",available()):row);
     }
     private Map<String,Object> lockAccount() {
@@ -79,6 +102,19 @@ class MerchantIntake implements AccountClosureCheck {
         gateway.recheckWrite(s.user());
         expiry.purgeFor(s.user());
         return row;
+    }
+
+    // Old V018 ASCII keys remain replayable until the account is erased. New keys are
+    // converted by V029 before storage, including the app's withdrawal route.
+    static void eraseTerminalKeys(Db db,long user) {
+        require(db.isolated(true),50300);
+        db.update("""
+            UPDATE usr_merchant_intake SET
+              request_key=IF(LEFT(request_key,1)=0x00,request_key,CONCAT(0x00,UNHEX(SHA2(request_key,256)))),
+              withdraw_key=IF(LEFT(withdraw_key,1)=0x00,withdraw_key,CONCAT(0x00,UNHEX(SHA2(withdraw_key,256))))
+            WHERE user_id=? AND state<>'PENDING_IDENTITY' AND subject_cipher IS NULL
+              AND (LEFT(request_key,1)<>0x00 OR LEFT(withdraw_key,1)<>0x00)
+            """,user);
     }
 
     // 来源店仅用于实时校验可见性，绝不将申请详情写进来源店的幂等响应或商家端。
@@ -92,7 +128,8 @@ class MerchantIntake implements AccountClosureCheck {
         require(available(),50300);
         String encoded=json.writeValueAsString(v);
         byte[] mac=secrets.mac("merchant-intake:"+s.user()+":"+s.club(),encoded);
-        var prior=db.find("SELECT request_mac,"+FIELDS+" AND request_key=? FOR UPDATE",s.user(),s.key());
+        var prior=db.find("SELECT request_mac,"+FIELDS+
+            " AND request_key IN (?,CONCAT(0x00,UNHEX(SHA2(?,256)))) FOR UPDATE",s.user(),s.key(),s.key());
         if(prior!=null) {
             require(MessageDigest.isEqual((byte[])prior.remove("request_mac"),mac),40900);
             return ok(prior);
@@ -124,7 +161,10 @@ class MerchantIntake implements AccountClosureCheck {
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public Api<?> withdraw(@PathVariable long id) {
         lockAccount();
-        var prior=db.find("SELECT application_id FROM usr_merchant_intake WHERE user_id=? AND withdraw_key=?",s.user(),s.key());
+        var prior=db.find("""
+            SELECT application_id FROM usr_merchant_intake WHERE user_id=?
+              AND withdraw_key IN (?,CONCAT(0x00,UNHEX(SHA2(?,256))))
+            """,s.user(),s.key(),s.key());
         if(prior!=null)require(num(prior,"application_id")==id,40900);
         else require(db.update("""
             UPDATE usr_merchant_intake SET state='WITHDRAWN',closed_at=UTC_TIMESTAMP(3),withdraw_key=?,

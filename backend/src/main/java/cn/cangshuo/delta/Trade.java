@@ -49,6 +49,7 @@ class Trade {
             JOIN pay_config_version cfg ON cfg.club_id=t.club_id AND cfg.channel=m.channel AND cfg.receiver_ref=m.sub_mchid
             JOIN plat_system_config d ON d.config_key='default_fee_bps'
             WHERE t.club_id=? AND t.is_official_demo=0 AND t.club_status='ACTIVE' AND t.wechat_pay_enabled=1 AND m.applyment_status='ACTIVE'
+              AND NOT EXISTS(SELECT 1 FROM gov_close_request r WHERE r.club_id=t.club_id)
               AND m.profit_sharing_authorized=1 AND m.ps_circuit_broken=0 AND cfg.state='ACTIVE' AND cfg.is_verified=1
               AND m.last_ps_check_at>=UTC_TIMESTAMP(3)-INTERVAL 1 DAY AND d.config_value REGEXP '^[0-9]{1,5}$' FOR SHARE
             """,s.club());

@@ -14,7 +14,10 @@ import static cn.cangshuo.delta.Db.num;
 class FinanceAudit {
     private static final Logger log=LoggerFactory.getLogger(FinanceAudit.class);
     private final Db db;
-    FinanceAudit(Db db) { this.db=db; }
+    private final Optional<GovernanceExceptions> intake;
+    FinanceAudit(Db db) { this(db,Optional.empty()); } // read-only platform snapshot
+    @org.springframework.beans.factory.annotation.Autowired
+    FinanceAudit(Db db,Optional<GovernanceExceptions> intake) { this.db=db; this.intake=intake; }
 
     record Check(int checkNo,String result,long anomalies,String reason) {}
     record Report(LocalDateTime checkedAt,String result,List<Check> checks,long pendingActions,long overdueOrders,
@@ -72,6 +75,7 @@ class FinanceAudit {
             if(!"PASS".equals(c.result())) log.warn("Club {} financial check {}: {} ({}), anomalies={}",
                 club,c.checkNo(),c.result(),c.reason(),c.anomalies());
         }
+        intake.ifPresent(handler->handler.capture(club,day,audit));
     }
 
     private static final String CHANNEL="""

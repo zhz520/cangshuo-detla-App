@@ -19,8 +19,10 @@ class MerchantOperations {
     private final BoosterWallet wallet;
     private final BoosterShifts shifts;
     private final OriginalRefundPolicy refunds;
+    private final Optional<GovernanceKeys> governance;
     MerchantOperations(Session s,Db db,Writes writes,Trade trade,BoosterTeam team,BoosterWallet wallet,BoosterShifts shifts,
-                       OriginalRefundPolicy refunds){
+                       OriginalRefundPolicy refunds,Optional<GovernanceKeys> governance){
+        this.governance=governance;
         this.refunds=refunds;
         this.s=s;this.db=db;this.writes=writes;this.trade=trade;this.team=team;this.wallet=wallet;this.shifts=shifts;
     }
@@ -464,7 +466,11 @@ class MerchantOperations {
 
     @GetMapping("/finance") @Access(value=MERCHANT,permission="finance.read")
     Api<?> finance(){
+        boolean owner=governance.isPresent() && db.isolated(false) && s.permissions().contains("rbac.manage")
+            && db.find("SELECT 1 FROM club_tenant WHERE club_id=? AND owner_user_id=? AND is_official_demo=0 AND club_status='ACTIVE'",
+                s.club(),s.user())!=null;
         return ok(Map.of(
+            "canInitiateClosure",owner,
             "account",db.one("""
                 SELECT available_rebate_cents availableCents,reserved_rebate_cents reservedCents
                 FROM club_fee_rebate_account WHERE club_id=?

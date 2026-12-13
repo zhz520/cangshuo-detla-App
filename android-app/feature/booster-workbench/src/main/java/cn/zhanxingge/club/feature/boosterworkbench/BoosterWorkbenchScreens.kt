@@ -44,7 +44,6 @@ import androidx.compose.ui.unit.sp
 import cn.zhanxingge.club.core.designsystem.components.AppBottomSheet
 import cn.zhanxingge.club.core.designsystem.components.AppImage
 import cn.zhanxingge.club.core.designsystem.components.AppTopBar
-import cn.zhanxingge.club.core.designsystem.components.NaturalVoiceBar
 import cn.zhanxingge.club.core.designsystem.components.OnDemandRefreshBox
 import cn.zhanxingge.club.core.designsystem.components.OutlineButton
 import cn.zhanxingge.club.core.designsystem.components.PrecisionSwitch
@@ -53,9 +52,7 @@ import cn.zhanxingge.club.core.designsystem.components.RoleSwitchCapsule
 import cn.zhanxingge.club.core.designsystem.components.SettingRowItem
 import cn.zhanxingge.club.core.designsystem.components.SlidingUnderlineTabs
 import cn.zhanxingge.club.core.designsystem.components.SoftTag
-import cn.zhanxingge.club.core.designsystem.components.SoftTextArea
 import cn.zhanxingge.club.core.designsystem.components.SurfaceCard
-import cn.zhanxingge.club.core.designsystem.components.UnderlineTextField
 import cn.zhanxingge.club.core.designsystem.theme.AppColors
 import cn.zhanxingge.club.core.model.AppLiveStore
 import cn.zhanxingge.club.core.model.toYuan
@@ -289,53 +286,6 @@ fun BoosterProfileScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
     if (showLedger) {
         AppBottomSheet("达人收支流水", onDismiss = { showLedger = false }) {
             BoosterLedger(store)
-        }
-    }
-}
-
-/* ==================== W8 编辑达人主页 ==================== */
-@Composable
-fun BoosterEditProfileScreen(store: AppLiveStore, onBack: () -> Unit) {
-    val me = store.boosterCard
-    var name by remember(store.boosterName) { mutableStateOf(store.boosterName) }
-    var tier by remember(me) { mutableStateOf(me?.tier.orEmpty()) }
-    var timbre by remember(me) { mutableStateOf(me?.timbre.orEmpty()) }
-    var price by remember(me) { mutableStateOf(me?.price?.toYuan().orEmpty()) }
-    var bio by remember(me) { mutableStateOf(me?.bio.orEmpty()) }
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar("编辑达人主页", onBack = onBack, grayBg = true, trailing = {
-            Text("保存", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AppColors.VoiceBlue, modifier = Modifier.clickable {
-
-                store.unavailable()
-                onBack()
-            })
-        })
-        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SurfaceCard {
-                Text("达人艺名", fontSize = 11.5.sp, color = AppColors.InkMuted)
-                UnderlineTextField(name, { name = it }, "艺名")
-                Spacer(Modifier.height(10.dp))
-                Text("最高段位", fontSize = 11.5.sp, color = AppColors.InkMuted)
-                UnderlineTextField(tier, { tier = it }, "段位")
-                Spacer(Modifier.height(10.dp))
-                Text("声线标签", fontSize = 11.5.sp, color = AppColors.InkMuted)
-                UnderlineTextField(timbre, { timbre = it }, "音色")
-                Spacer(Modifier.height(10.dp))
-                Text("起步单价 (¥)", fontSize = 11.5.sp, color = AppColors.InkMuted)
-                UnderlineTextField(price, { price = it }, "单价")
-                Spacer(Modifier.height(10.dp))
-                SoftTextArea(bio, { bio = it }, "简介")
-            }
-            SurfaceCard {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("语音名片", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                    OutlineButton("重录", compact = true, onClick = { store.unavailable() })
-                }
-                Spacer(Modifier.height(10.dp))
-                if (me != null && me.voiceUrl.isNotBlank() && me.voiceSec > 0) {
-                    NaturalVoiceBar(me.voiceSec, store.playingVoiceId == me.id, onClick = { store.toggleVoice(me.id) }, large = true, modifier = Modifier.fillMaxWidth())
-                }
-            }
         }
     }
 }

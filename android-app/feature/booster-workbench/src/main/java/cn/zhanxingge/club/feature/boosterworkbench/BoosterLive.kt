@@ -146,7 +146,7 @@ internal fun MediaField(live: BoosterLive, label: String, kind: String, id: Long
 }
 
 @SuppressLint("MissingPermission")
-private suspend fun voice(stop: () -> Boolean): ByteArray = withContext(Dispatchers.IO) {
+internal suspend fun voice(stop: () -> Boolean): ByteArray = withContext(Dispatchers.IO) {
     val rate = 16000
     val channels = AudioFormat.CHANNEL_IN_MONO
     val format = AudioFormat.ENCODING_PCM_16BIT
@@ -156,6 +156,8 @@ private suspend fun voice(stop: () -> Boolean): ByteArray = withContext(Dispatch
     val sample = ByteArray(9 * rate * 2)
     var size = 0
     try {
+        ensureActive()
+        if (stop()) throw CancellationException()
         device.startRecording()
         while (!stop() && size < sample.size) {
             ensureActive()

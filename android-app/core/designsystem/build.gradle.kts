@@ -22,6 +22,7 @@ android {
 }
 
 dependencies {
+    implementation(libs.androidx.lifecycle.runtime.compose)
     api(project(":core:model"))
     api(project(":core:network"))
     api(libs.androidx.activity.compose)

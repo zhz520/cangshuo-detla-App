@@ -19,13 +19,17 @@ import kotlinx.serialization.json.*
 @Composable
 fun MerchantCatalogScreen(store:AppLiveStore,onNavigate:(String)->Unit) {
     val tab=store.m4Tab
-    val state=merchantData(store,if(tab=="达人" || tab=="审核")"players" else "catalog")
+    val state=merchantData(store,when(tab) {
+        "达人","审核" -> "players"
+        "主页复审" -> "profile-reviews"
+        else -> "catalog"
+    })
     val data=state.data
     var selected by remember(tab,data){mutableStateOf<Set<Long>>(emptySet())}
     MerchantPage(state,"商品与达人",trailing={
         PrimaryButton("+ 新商品",{onNavigate(AppRoutes.M4_NEW)},compact=true)
     },tabs={
-        SlidingUnderlineTabs(listOf("商品","分类","达人","审核"),tab,{store.m4Tab=it})
+        SlidingUnderlineTabs(listOf("商品","分类","达人","审核","主页复审"),tab,{store.m4Tab=it})
     }) {
         when(tab) {
             "商品" -> {
@@ -80,6 +84,33 @@ fun MerchantCatalogScreen(store:AppLiveStore,onNavigate:(String)->Unit) {
                         state.send("categories",body("categoryId" to row.str("categoryId").toLongOrNull(),"name" to name,
                             "orderFields" to JsonArray(fields.map { JsonPrimitive(it) })),"PUT")
                     })
+                }
+            }
+            "主页复审" -> if (state.error.isBlank()) {
+                val revisions = data.rows()
+                item { Caption(if (revisions.isEmpty()) "暂无通过机审的待复核主页" else "仅店主可复核，批准后将在本店展示。") }
+                items(revisions, key = { it.str("playerId") + "/" + it.str("revision") }) { row ->
+                    val path = "profile-reviews/" + row.str("playerId") + "/" + row.str("revision")
+                    SurfaceCard {
+                        Heading(row.str("oldName") + " → " + row.str("name"))
+                        Caption("标签：" + row.str("specialty").ifBlank { "无" })
+                        Caption("简介：" + row.str("bio").ifBlank { "无" })
+                        if (row.num("voiceSec") > 0) {
+                            CardVoicePreview(store, path, "试听新录音 · " + row.str("voiceSec") + " 秒") {
+                                state.client.media(MERCHANT + path + "/voice")
+                            }
+                        } else Caption("保留原语音")
+                        val reason = FormField("审核意见 · 必填，最多 160 字", reset = path)
+                        Options(listOf("批准发布", "驳回")) { label ->
+                            val approve = label == "批准发布"
+                            if (reason.length !in 1..160) store.showToast("请填写 1 至 160 字的审核意见")
+                            else store.showConfirm(label + " · " + row.str("name") + "？", reason,
+                                danger = !approve, onConfirm = {
+                                    state.send(path, body("action" to if (approve) "APPROVE" else "REJECT",
+                                        "reason" to reason), success = if (approve) "主页已更新" else "已驳回")
+                                })
+                        }
+                    }
                 }
             }
             else -> {

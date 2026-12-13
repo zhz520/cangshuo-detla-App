@@ -84,6 +84,8 @@ private interface Endpoints {
     @DELETE suspend fun delete(@Url url: String, @Header("Idempotency-Key") key: String): retrofit2.Response<JsonObject>
     @Multipart @POST suspend fun archiveComplaint(@Url url: String, @Header("Idempotency-Key") key: String,
         @Part("reason") reason: RequestBody, @Part file: MultipartBody.Part?): retrofit2.Response<JsonObject>
+    @Multipart @POST suspend fun card(@Url url: String, @Header("Idempotency-Key") key: String,
+        @Part parts: List<MultipartBody.Part>): retrofit2.Response<JsonObject>
     @Multipart @POST suspend fun upload(@Url url: String, @Header("Idempotency-Key") key: String,
         @Part part: MultipartBody.Part): retrofit2.Response<JsonObject>
 }
@@ -174,6 +176,16 @@ class ClubApi(
         return unpack(service.archiveComplaint(API+"orders/$order/complaints?scope=archive",key,
             reason.toRequestBody("text/plain; charset=utf-8".toMediaType()),part))
     }
+    suspend fun submitCard(draft: JsonObject, voice: ByteArray?, key: String): JsonElement {
+        require(signedIn && mode == Mode.BOOSTER_MODE && club > 0)
+        val parts = mutableListOf(MultipartBody.Part.createFormData("draft", "draft.json",
+            draft.toString().toRequestBody("application/json".toMediaType())))
+        if (voice != null) {
+            require(voice.size in 46..864044)
+            parts += MultipartBody.Part.createFormData("voice", "intro.wav", voice.toRequestBody("audio/wav".toMediaType()))
+        }
+        return unpack(service.card(BOOSTER+"profile/revisions", key, parts))
+    }
     suspend fun upload(bytes: ByteArray, mime: String, avatar: Boolean = false, scope: String? = null): JsonElement {
         require(scope == null || scope in setOf("AVATAR","CHAT","EVIDENCE","VOICE","REVIEW"))
         val kind = scope ?: if (avatar) "AVATAR" else null
@@ -193,6 +205,9 @@ class ClubApi(
             Request.Builder().url(url).build()
         } else {
             require(url.matches(Regex("/api/v1/club/media/$club/[0-9]+")) ||
+                (mode == Mode.PLAYER_MODE && club > 0 && url.matches(Regex("/api/v1/club/players/[1-9][0-9]*/voice/[1-9][0-9]*"))) ||
+                (mode == Mode.MERCHANT_MODE && signedIn && club > 0 &&
+                  url.matches(Regex("/merchant-api/v1/profile-reviews/[1-9][0-9]*/[1-9][0-9]*/voice"))) ||
                 (mode == Mode.MERCHANT_MODE && (url.matches(Regex("/merchant-api/v1/club/media/$club/[0-9]+")) ||
                   url.matches(Regex("/merchant-api/v1/(demo/)?complaints/[0-9]+/evidence")) ||
                   (signedIn && club > 0 && url.matches(Regex("/merchant-api/v1/withdraws/[1-9][0-9]*/evidence/[1-9][0-9]*"))) ||

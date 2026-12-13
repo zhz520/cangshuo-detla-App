@@ -14,7 +14,9 @@ interface StoreMapper {
           p.title_badge title,p.designation_bps designationBps,u.boss_short_id bossShortId,
           COALESCE(b.pretty_id,0) prettyId,p.rating_avg rating,p.paid_order_count orderCount,p.specialty_badge specialty,p.honor_slogan bio,
           CONCAT('/api/v1/club/media/',p.club_id,'/',p.avatar_media_id) avatarUrl,
-          CONCAT('/api/v1/club/media/',p.club_id,'/',p.voice_media_id) voiceUrl,p.voice_duration_sec voiceSec,
+          CASE WHEN p.live_voice_revision IS NOT NULL
+               THEN CONCAT('/api/v1/club/players/',p.player_profile_id,'/voice/',p.live_voice_revision)
+               ELSE CONCAT('/api/v1/club/media/',p.club_id,'/',p.voice_media_id) END voiceUrl,p.voice_duration_sec voiceSec,
           CASE WHEN g.active_serving_count>0 THEN 'BUSY' WHEN p.work_duty_status='ON_DUTY' THEN 'IDLE' ELSE 'OFF_DUTY' END status
         FROM club_player_profile p JOIN usr_account u ON p.user_id=u.user_id
         LEFT JOIN club_member_binding b ON b.user_id=p.user_id AND b.club_id=p.club_id AND b.member_status='JOINED'

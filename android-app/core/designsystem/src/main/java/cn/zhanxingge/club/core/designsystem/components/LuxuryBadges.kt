@@ -1,5 +1,8 @@
 package cn.zhanxingge.club.core.designsystem.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.PersistableBundle
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -48,6 +51,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
@@ -58,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import cn.zhanxingge.club.core.designsystem.theme.AppColors
 import cn.zhanxingge.club.core.designsystem.theme.IosRoundedShape
 import cn.zhanxingge.club.core.designsystem.theme.IosShapes
+import cn.zhanxingge.club.core.model.AppLiveStore
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -702,23 +708,38 @@ fun NobleInlineRibbonBadge(
  * 原创俱乐部星号通行铭牌（精工矢量四芒切面星徽 + 细竖分隔 + 等宽数字，摒弃生硬字符与橙红胶囊）
  */
 @Composable
-fun PrettyIdBadge(
-    shortId: String,
-    modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null
-) {
+fun PrettyIdBadge(store: AppLiveStore, modifier: Modifier = Modifier) {
+    val shortId = store.api.currentBossId(store.userProfile.shortId) ?: return
+    val context = LocalContext.current
     val isDark = AppColors.darkMode
-    val bg = if (isDark) Color(0xFF1F2430) else Color(0xFFF6F7FA)
     val accent = if (isDark) Color(0xFFFFEAB0) else Color(0xFF181B22)
     val sub = if (isDark) Color(0xFF9EA6B6) else Color(0xFF6B7280)
     val divCol = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFDDE2EA)
     Row(
         modifier = modifier
-            .height(23.dp)
-            .clip(IosRoundedShape(6.dp))
-            .background(bg)
-            .then(if (onClick != null) Modifier.tactileClickable(shape = IosRoundedShape(6.dp), onClick = onClick) else Modifier)
-            .padding(start = 6.dp, end = 8.dp),
+            .height(28.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClickLabel = "复制老板短 ID"
+            ) {
+                // Never copy from a stale view after a profile or session change.
+                if (store.api.currentBossId(store.userProfile.shortId) != shortId) return@clickable
+                try {
+                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                        ?: return@clickable store.showToast("无法复制，请重试")
+                    val clip = ClipData.newPlainText("老板短 ID", shortId)
+                    clip.description.extras = PersistableBundle().apply {
+                        putBoolean("android.content.extra.IS_SENSITIVE", true)
+                    }
+                    clipboard.setPrimaryClip(clip)
+                    store.showToast("已复制")
+                } catch (_: RuntimeException) {
+                    store.showToast("无法复制，请重试")
+                }
+            }
+            .padding(end = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -786,7 +807,7 @@ fun PrettyIdBadge(
             drawPath(path = mini, color = Color(0xFFE5B342))
         }
         Text(
-            text = "星号",
+            text = "ID",
             style = TextStyle(
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -809,6 +830,7 @@ fun PrettyIdBadge(
             maxLines = 1,
             softWrap = false
         )
+        Text("复制", color = AppColors.VoiceBlue, fontSize = 10.sp, maxLines = 1)
     }
 }
 

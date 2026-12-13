@@ -1696,10 +1696,7 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                             if(store.level>0) NobleInlineRibbonBadge(level = store.level, text = "Lv.${store.level}")
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            PrettyIdBadge(
-                                shortId = u.shortId,
-                                onClick = { store.unavailable() }
-                            )
+                            PrettyIdBadge(store)
                             Text(
                                 store.clubProfile.name,
                                 modifier = Modifier.clickable { onNavigate(AppRoutes.P07) },

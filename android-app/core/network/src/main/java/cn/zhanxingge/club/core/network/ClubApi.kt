@@ -99,6 +99,10 @@ class ClubApi(
     val mode: Mode = Mode.PLAYER_MODE
 ) {
     val signedIn get() = token.isNotEmpty()
+    fun currentBossId(profileValue: String): String? = profileValue.takeIf {
+        signedIn && !supportClosed && club > 0 && mode == Mode.PLAYER_MODE &&
+            it.length in 7..8 && it.all { digit -> digit in '0'..'9' }
+    }
     internal val canSearch get() = !supportClosed && club > 0 && mode == Mode.PLAYER_MODE
     internal fun localSearchScope(namespace: String): String {
         if (!signedIn && namespace.isEmpty()) return ""

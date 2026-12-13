@@ -224,10 +224,7 @@ fun UnifiedProfileScreen(
                                             fg = if (talent.designationBps > 0) AppColors.GoldText else AppColors.InkSecondary
                                         )
                                     } else {
-                                        PrettyIdBadge(
-                                            shortId = u.shortId,
-                                            onClick = { store.unavailable() }
-                                        )
+                                        PrettyIdBadge(store)
                                         AccountIdBadge("认证玩家")
                                     }
                                 }

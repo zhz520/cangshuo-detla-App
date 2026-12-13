@@ -12,6 +12,21 @@ import org.junit.Test
 
 // Only ever point this test at a fresh, loopback-only local seed instance.
 class ContractTest {
+    @Test fun shortIdRequiresALivePlayerSessionAndExactAsciiDigits() {
+        val guest = ClubApi("http://127.0.0.1:1/", "1", club = 1)
+        val player = ClubApi("http://127.0.0.1:1/", "1", java.util.UUID.randomUUID().toString(), 1)
+        assertNull(guest.currentBossId("7281946"))
+        assertNull(player.at(0).currentBossId("7281946"))
+        assertNull(player.at(1, Mode.MERCHANT_MODE).currentBossId("7281946"))
+        assertNull(player.at(1, Mode.BOOSTER_MODE).currentBossId("7281946"))
+        for (invalid in listOf("", "123456", "123456789", "1234567 ", "１２３４５６７", "1234a67")) {
+            assertNull(player.currentBossId(invalid))
+        }
+        assertEquals("01234567", player.currentBossId("01234567"))
+        player.close()
+        assertNull(player.currentBossId("7281946"))
+    }
+
     @Test fun liveClubFlow() {
         val port = System.getenv("DELTA_TEST_PORT")?.toIntOrNull()
         val pwd = System.getenv("DELTA_TEST_SEED")
@@ -41,7 +56,9 @@ class ContractTest {
             assertTrue(png.isNotEmpty())
             val avatar = buyer.upload(png,"image/png",true)
             buyer.write(API+"profile",body("nickname" to "联调","avatarMediaId" to avatar.num("mediaId")),"PUT")
-            assertEquals("联调",buyer.get(API+"profile").str("nickname"))
+            val profile = buyer.get(API+"profile")
+            assertEquals("联调", profile.str("nickname"))
+            assertEquals("7281946", buyer.currentBossId(profile.str("bossShortId")))
             val pro = login("5371692", Mode.BOOSTER_MODE)
             val manager = login("3902785",Mode.MERCHANT_MODE)
             val other = pro.at(club,Mode.MERCHANT_MODE)

@@ -248,11 +248,11 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .tactileClickable(shape = IosRoundedShape(10.dp)) { onNavigate(AppRoutes.P07) }
+                        .clickable { onNavigate(if (store.demo) AppRoutes.P05 else AppRoutes.P06) }
                         .padding(vertical = 2.dp, horizontal = 2.dp)
                 ) {
                     Text(
-                        text = store.clubProfile.name,
+                        text = store.clubProfile.name + " ▾",
                         fontSize = 21.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = AppColors.InkPrimary,
@@ -705,7 +705,13 @@ fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("分类", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.InkPrimary)
+                    Column(Modifier.weight(1f).clickable {
+                        onNavigate(if (store.demo) AppRoutes.P05 else AppRoutes.P06)
+                    }) {
+                        Text("分类", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.InkPrimary)
+                        Text(store.clubProfile.name + " ▾", fontSize = 12.sp, color = AppColors.InkMuted,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -1028,6 +1034,9 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, preparedR
                 title = "达人",
                 largeTitle = true,
                 trailing = {
+                    Text(if (store.demo) "加入门店" else "切换门店", color = AppColors.VoiceBlue, fontSize = 13.sp,
+                        modifier = Modifier.clickable { onNavigate(if (store.demo) AppRoutes.P05 else AppRoutes.P06) }
+                            .padding(8.dp))
                     Box(
                         modifier = Modifier
                             .size(40.dp)
@@ -1668,6 +1677,7 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                             )
                             Text(
                                 store.clubProfile.name,
+                                modifier = Modifier.clickable { onNavigate(AppRoutes.P07) },
                                 fontSize = 11.5.sp,
                                 color = AppColors.InkMuted,
                                 maxLines = 1,
@@ -1816,7 +1826,8 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                             Triple(Client3DIconType.RANK, "排行榜", AppRoutes.P24),
                             Triple(Client3DIconType.CLUB, "切换门店", AppRoutes.P06),
                             Triple(Client3DIconType.MSG_CS, "在线客服", AppRoutes.P22),
-                            Triple(Client3DIconType.ORDER, "达人入驻", AppRoutes.W0)
+                            if (store.allows(AccountRole.TALENT)) Triple(Client3DIconType.ORDER, "达人工作台", AppRoutes.W1)
+                            else Triple(Client3DIconType.ORDER, "达人入驻", AppRoutes.W0)
                         ).forEach { (ico, lbl, dest) ->
                             Column(
                                 modifier = Modifier
@@ -1854,7 +1865,7 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                 ) {
                     SettingRowItem(
                         title = "切换身份与工作台",
-                        subtitle = "一键切换 玩家 / 认证达人 / 商家 / 推广员",
+                        subtitle = AccountRole.entries.filter(store::allows).joinToString(" / ") { it.label },
                         leading = { Client3DIcon(Client3DIconType.JOIN, AppIconSizes.RowLeading, trigger = mineTriggers["eco_role"] ?: 0) },
                         trailingText = store.accountRole.label,
                         onClick = {

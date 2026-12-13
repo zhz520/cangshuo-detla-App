@@ -63,11 +63,14 @@ data class ClubProfile(
 @Immutable
 data class ClubOption(
     val name: String,
-    val code: String,
-    val score: String,
-    val served: String,
-    val onlineDesc: String,
-    val badge: String
+    val id: Long,
+    val nickname: String,
+    val memberLevel: String,
+    val pinned: Boolean,
+    val muted: Boolean,
+    val merchant: Boolean,
+    val booster: Boolean,
+    val active: Boolean
 )
 
 @Immutable

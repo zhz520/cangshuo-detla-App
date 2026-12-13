@@ -120,12 +120,24 @@ class ClubApi(
                 .pingInterval(25, TimeUnit.SECONDS)
                 .build()
         }
+        private var legacyChecked = false
+        /** Older clients could persist STORE thumbnails under private/no-cache. Keep immutable public assets. */
+        @Synchronized fun discardPrivateMedia() {
+            if (legacyChecked) return
+            val entries = http.cache?.urls() ?: return
+            while (entries.hasNext()) {
+                val path = entries.next().substringAfter("://").substringAfter('/', "")
+                if (path.startsWith("api/") || path.startsWith("merchant-api/")) entries.remove()
+            }
+            legacyChecked = true
+        }
         fun diskBytes(): Long = http.cache?.size() ?: 0L
         fun clearDisk() = http.cache?.evictAll()
     }
     private fun signed(req: Request): Request {
         if (!req.url.toString().startsWith(origin) || !origin.endsWith("/")) throw IOException("Invalid origin")
         val b = req.newBuilder().tag(ClubApi::class.java,this)
+            .cacheControl(CacheControl.Builder().noCache().noStore().build())
             .header("X-Client-Type","APP_ANDROID").header("X-App-Version",version)
             .header("X-Workspace-Mode",mode.name)
         if (signedIn) b.header("Authorization","Bearer $token")

@@ -13,9 +13,15 @@ import org.junit.Test
 class TargetClubFlowTest {
     @Test fun previewJoinAndSwitchStayBoundToTarget() = runBlocking {
         val calls = CopyOnWriteArrayList<String>()
+        val mediaCache = CopyOnWriteArrayList<String>()
         val slow = CountDownLatch(1)
         val release = CountDownLatch(1)
         val server = HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
+        server.createContext(STORE + "media/2/21") { exchange ->
+            mediaCache.add(exchange.requestHeaders.getFirst("Cache-Control").orEmpty())
+            exchange.sendResponseHeaders(200, 1)
+            exchange.responseBody.use { it.write(1) }
+        }
         server.createContext(API) { exchange ->
             val path = exchange.requestURI.path.removePrefix(API)
             val input = Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText())
@@ -61,7 +67,11 @@ class TargetClubFlowTest {
             store.join()
             assertEquals(1,resets)
             assertEquals("POST my-clubs/join 2",calls.last())
-            val next=ClubEntry(api.at(2),{}, {resets++})
+            val current = api.at(2)
+            assertArrayEquals(byteArrayOf(1), current.media(STORE + "media/2/21"))
+            assertTrue(mediaCache.single().contains("no-cache"))
+            assertTrue(mediaCache.single().contains("no-store"))
+            val next=ClubEntry(current,{}, {resets++})
             next.switch(3)
             assertEquals("PATCH my-clubs/3/preferences 3",calls.last())
             assertEquals(2,resets)

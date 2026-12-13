@@ -62,18 +62,26 @@ object AppImageCache {
     }
     private val slots = Semaphore(5)
     private val locks = Array(64) { Mutex() }
-    private var api: ClubApi? = null
+    @Volatile private var api: ClubApi? = null
 
-    fun bind(client: ClubApi?) {
+    @Synchronized fun bind(client: ClubApi?) {
         api = client
         memory.evictAll()
     }
 
-    private fun cached(url: String, size: Int): ImageBitmap? =
-        memory.get("$size:$url") ?: if (size == 360) memory.get("960:$url") else null
+    @Synchronized fun release(client: ClubApi) {
+        if (api === client) bind(null)
+    }
 
-    fun preview(url: String?): ImageBitmap? =
-        url?.takeIf { it.isNotBlank() }?.let { cached(it, 360) }
+    @Synchronized private fun cached(client: ClubApi, url: String, size: Int): ImageBitmap? {
+        if (client !== api) return null
+        return memory.get("$size:$url") ?: if (size == 360) memory.get("960:$url") else null
+    }
+
+    fun preview(url: String?): ImageBitmap? {
+        val client = api ?: return null
+        return url?.takeIf { it.isNotBlank() }?.let { cached(client, it, 360) }
+    }
 
     private fun decode(data: ByteArray, size: Int): Bitmap? {
         val opt = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -91,10 +99,10 @@ object AppImageCache {
     suspend fun loadRemote(url: String?, size: Int): ImageBitmap? {
         if (url.isNullOrBlank()) return null
         val client = api ?: return null
-        cached(url, size)?.let { return it }
+        cached(client, url, size)?.let { return it }
         return locks[url.hashCode() and 63].withLock {
             if (client !== api) return@withLock null
-            cached(url, size)?.let { return@withLock it }
+            cached(client, url, size)?.let { return@withLock it }
             val result = slots.withPermit {
                 if (client !== api) return@withPermit null
                 try {
@@ -115,8 +123,11 @@ object AppImageCache {
                     null
                 }
             }
-            if (client !== api || result == null) return@withLock null
-            result.asImageBitmap().also { memory.put("$size:$url", it) }
+            // A decode finishing after logout or switch must not repopulate the next user's cache.
+            synchronized(this) {
+                if (client !== api || result == null) null
+                else result.asImageBitmap().also { memory.put("$size:$url", it) }
+            }
         }
     }
 }

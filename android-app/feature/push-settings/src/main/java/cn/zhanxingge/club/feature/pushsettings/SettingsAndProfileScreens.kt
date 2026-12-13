@@ -194,13 +194,7 @@ fun SettingsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                         Triple(AccountRole.TALENT, "达人", AppRoutes.W1),
                         Triple(AccountRole.MERCHANT, "商家", AppRoutes.M1),
                         Triple(AccountRole.PROMOTER, "推广", AppRoutes.PR1)
-                    ).filter { (role, _, _) ->
-                        when (role) {
-                            AccountRole.MERCHANT -> "MERCHANT_MODE" in store.grants
-                            AccountRole.TALENT -> "BOOSTER_MODE" in store.grants
-                            else -> true
-                        }
-                    }.forEach { (role, lbl, dest) ->
+                    ).filter { (role, _, _) -> store.allows(role) }.forEach { (role, lbl, dest) ->
                         if (store.accountRole == role) {
                             PrimaryButton(lbl, compact = true, modifier = Modifier.weight(1f), onClick = { onNavigate(dest) })
                         } else {
@@ -234,10 +228,6 @@ fun SettingsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                 SettingRowItem("意见反馈与违规举报", onClick = { onNavigate(AppRoutes.P28_FB) })
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("关于${BrandConfig.APP_NAME}", trailingText = "v$versionName", onClick = { onNavigate(AppRoutes.P28_ABOUT) })
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("体验首次注册引导流程", trailingText = "P01 → P03-B", onClick = { onNavigate(AppRoutes.P01) })
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("设计稿 66 页快速验收目录", trailingText = "66 页", trailingColor = AppColors.VoiceBlue, onClick = { onNavigate(AppRoutes.DIRECTORY) })
             }
 
             OutlineButton(
@@ -355,7 +345,7 @@ fun EditUsernameScreen(store: AppLiveStore, onBack: () -> Unit) {
             Text("当前用户名：${store.userProfile.nick}", fontSize = 13.sp, color = AppColors.InkSecondary, modifier = Modifier.padding(top = 6.dp, bottom = 24.dp))
             UnderlineTextField(nick, { if (it.length <= 15) nick = it }, "请输入新的用户名（2–15位）")
             Text(
-                "用户名每年仅可修改一次，修改后将同步更新至俱乐部主页与订单名片。",
+                "只更新当前俱乐部的昵称，不会改动其他门店的资料。",
                 fontSize = 12.sp,
                 color = AppColors.GoldText,
                 modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 24.dp)
@@ -366,11 +356,11 @@ fun EditUsernameScreen(store: AppLiveStore, onBack: () -> Unit) {
                 else if (trimmed.first().isDigit()) store.showToast("用户名不能以数字开头", ToastTone.WARN)
                 else store.showConfirm(
                     title = "确认修改用户名？",
-                    description = "即将把用户名修改为「$trimmed」。用户名每年仅可修改一次，请核对无误后确认。",
+                    description = "将本店昵称修改为「$trimmed」？",
                     cancelText = "再想想",
                     confirmText = "确认修改",
                     onConfirm = {
-                        store.edit(store.userProfile.copy(nick = trimmed),done=onBack)
+                        store.renameHere(trimmed, done = onBack)
                     }
                 )
             })
@@ -379,8 +369,7 @@ fun EditUsernameScreen(store: AppLiveStore, onBack: () -> Unit) {
                 listOf(
                     "• 不能以数字或特殊符号开头",
                     "• 支持中文、英文及下划线，长度 2–15 位",
-                    "• 禁止包含违规词汇或冒充官方客服标识",
-                    "• 无法使用已被其他玩家占用的用户名"
+                    "• 禁止包含违规词汇或冒充官方客服标识"
                 ).forEach { rule ->
                     Text(rule, fontSize = 12.sp, color = AppColors.InkMuted)
                 }

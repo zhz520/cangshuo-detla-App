@@ -25,4 +25,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(project(":core:model"))
     implementation(project(":core:designsystem"))
+    implementation(libs.androidx.activity.compose)
+    implementation("com.google.zxing:core:3.5.3")
+    testImplementation("junit:junit:4.13.2")
 }

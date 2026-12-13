@@ -62,7 +62,16 @@ class IdentityController {
     @GetMapping("/api/v1/bootstrap") @Access(PUBLIC)
     Api<?> bootstrap() {
         var data=memberships(s.viewer());
-        if(s.viewer()>0)data.put("identities",identities(s.viewer()));
+        if(s.viewer()>0) {
+            data.put("identities",identities(s.viewer()));
+            // A menu capability for this authenticated visitor, never an authorization token.
+            data.put("externalPromoter",data.get("lastActiveClubId") instanceof Number club
+                && club.longValue()>0 && gateway.canVisit(s.viewer(),club.longValue())
+                && db.find("""
+                    SELECT 1 FROM plat_promoter p JOIN plat_promoter_level l USING(level_id)
+                    WHERE p.user_id=? AND p.linked_club_id=0 AND p.promoter_status='ACTIVE'
+                    """,s.viewer())!=null);
+        }
         var config=new HashMap<String,String>();
         for(var row:db.list("""
             SELECT config_key,config_value FROM plat_system_config WHERE config_key IN

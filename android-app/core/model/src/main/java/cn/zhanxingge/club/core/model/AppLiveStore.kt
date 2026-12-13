@@ -20,6 +20,13 @@ import android.content.Context
 class AppLiveStore(private val context: Context, val api: ClubApi, private val scope: CoroutineScope,
                    private val reset: (String?) -> Unit, val demo:Boolean, val grants:Set<String>) {
     var accountRole by mutableStateOf(AccountRole.PLAYER)
+    private var externalPromoter by mutableStateOf(false)
+    fun allows(role: AccountRole): Boolean = when (role) {
+        AccountRole.PLAYER -> true
+        AccountRole.TALENT -> api.signedIn && api.club > 0 && "BOOSTER_MODE" in grants
+        AccountRole.MERCHANT -> api.signedIn && api.club > 0 && "MERCHANT_MODE" in grants
+        AccountRole.PROMOTER -> externalPromoter
+    }
     var isDarkTheme by mutableStateOf(false)
     var themeFlipOriginX by mutableDoubleStateOf(-1.0)
     var themeFlipOriginY by mutableDoubleStateOf(-1.0)
@@ -42,7 +49,13 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     private val entrance = ClubEntry(api, { entryState = it }, { reset(null) })
     var inviteInput: String
         get() = entryState.text
-        set(value) { entrance.edit(value) }
+        set(value) {
+            if (value.length <= 256) {
+                previewJob?.cancel()
+                entrance.edit(value)
+            }
+        }
+    val resolvedInvite get() = entryState.text.takeIf { entryState.clubId != null }
     val invitePreviewName get() = entryState.name
     val invitePreviewMeta get() = entryState.clubId?.let { "俱乐部 ID $it" }.orEmpty()
     var personalRec by mutableStateOf(true)
@@ -241,13 +254,33 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         if(entryState.clubId==null)return@run showToast("请先识别邀请码")
         entrance.join()
     }
-    fun switchClub(id:String) = run("change-club") {
-        val target=id.toLongOrNull() ?: throw Rejected(40000)
-        if(joinedClubs.none { it.code==id })throw Rejected(40301)
+    fun switchClub(target: Long) = run("change-club") {
+        if (joinedClubs.none { it.id == target && it.active }) throw Rejected(40301)
         entrance.switch(target)
     }
+    fun updateClub(target: Long, pinned: Boolean? = null, muted: Boolean? = null) = run("change-club") {
+        val current = joinedClubs.singleOrNull { it.id == target } ?: throw Rejected(40301)
+        entrance.preferences(target, pinned, muted)
+        val changed = current.copy(pinned = pinned ?: current.pinned, muted = muted ?: current.muted)
+        joinedClubs.replaceAllWith(joinedClubs.map { if (it.id == target) changed else it }.sortedByDescending { it.pinned })
+        showToast("已更新「${current.name}」的设置")
+    }
+    suspend fun checkDeparture(target: Long): ClubEntry.Departure {
+        if (joinedClubs.none { it.id == target }) throw Rejected(40301)
+        return entrance.checkDeparture(target)
+    }
+    fun leaveClub(confirmed: ClubEntry.Departure) = run("change-club") {
+        if (joinedClubs.none { it.id == confirmed.target }) throw Rejected(40301)
+        entrance.leave(confirmed)
+    }
     fun start(init:JsonElement) {
-        joinedClubs.replaceAllWith(init.rows("clubs").map { ClubOption(it.str("clubName"),it.str("clubId"),"","",it.str("nickname"),it.str("memberLevel")) })
+        externalPromoter = init.canRefer(api.club, api.signedIn)
+        joinedClubs.replaceAllWith(init.rows("clubs").filter { it.num("clubId") > 0 }.map {
+            ClubOption(it.str("clubName"), it.num("clubId"), it.str("nickname"), it.str("memberLevel"),
+                it.flag("pinned"), it.flag("muteNotifications"), it.flag("merchant"), it.flag("booster"),
+                it.str("status") == "ACTIVE")
+        })
+        if (!demo && joinedClubs.none { it.id == api.club && it.active }) return
         refresh()
         if(api.signedIn) run("socket") {
             while (currentCoroutineContext().isActive) {
@@ -374,6 +407,18 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         read(API+"game-cards") { rows->userGames.replaceAllWith(rows.rows().map {
             GameCard(it.str("game"),it.str("region").ifBlank { it.str("nickname") },it.str("tier"),showProfileGameCards)
         }) }
+    }
+    fun renameHere(nickname: String, done: () -> Unit) = run("profile") {
+        if (!api.signedIn || api.club <= 0) throw Rejected(40301)
+        val saved = api.write(API + "profile", body("nickname" to nickname), "PUT")
+        currentCoroutineContext().ensureActive()
+        if (saved.str("nickname") != nickname) throw Rejected(40907)
+        responses.remove("${api.club}:${api.mode}:${API}profile")
+        userProfile = userProfile.copy(nick = nickname)
+        val index = joinedClubs.indexOfFirst { it.id == api.club }
+        if (index >= 0) joinedClubs[index] = joinedClubs[index].copy(nickname = nickname)
+        profile()
+        done()
     }
     fun edit(p:UserProfile=userProfile,show:Boolean?=null,done:()->Unit={})=run("profile") {
         api.write(API+"profile",body("nickname" to p.nick,"gender" to p.gender,"city" to p.city,"signature" to p.bio,

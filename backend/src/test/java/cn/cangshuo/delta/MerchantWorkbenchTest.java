@@ -258,6 +258,42 @@ class MerchantWorkbenchTest extends HttpSuite {
         assertEquals(0,db.number("SELECT frozen_withdraw_cents FROM club_player_profile WHERE club_id=2 AND player_profile_id=210"));
     }
 
+    @Test void externalPromoterMenuIsSelfOnlyAndFailsClosed(){
+        var owner=login("3902785").at(2);
+        var other=login("5371692").at(2);
+        String bootstrap="/api/v1/bootstrap";
+        assertFalse(get(GUEST.at(0),bootstrap).has("externalPromoter"));
+        assertFalse(get(owner,bootstrap).get("externalPromoter").asBoolean());
+        String code="P"+key().substring(0,8).toUpperCase(Locale.ROOT);
+        long pid=Db.id();
+        db.update("""
+            INSERT INTO plat_promoter(promoter_id,user_id,linked_club_id,entity_type,entity_name,tax_id_or_idcard_hash,
+                level_id,promo_code_display,promo_code_norm,promoter_status)
+            VALUES(?,102,0,'ENTERPRISE','测试',SHA2('test',256),1,?,?,'PENDING_AUDIT')
+            """,pid,code,code);
+        try {
+            assertFalse(get(owner,bootstrap).get("externalPromoter").asBoolean());
+            db.update("UPDATE plat_promoter SET promoter_status='ACTIVE' WHERE promoter_id=?",pid);
+            var data=get(owner,bootstrap);
+            assertTrue(data.get("externalPromoter").isBoolean());
+            assertTrue(data.get("externalPromoter").asBoolean());
+            assertFalse(data.has("promoterId"));
+            assertFalse(get(other,bootstrap).get("externalPromoter").asBoolean());
+            String player="/api/v1/promoter/dashboard";
+            String merchant=M+"promoter/dashboard";
+            assertEquals(pid,get(owner,player).path("promoterId").asLong());
+            call(owner.merchant(2),"GET",merchant,null,null,40302);
+            db.update("UPDATE plat_promoter SET linked_club_id=2 WHERE promoter_id=?",pid);
+            assertFalse(get(owner,bootstrap).get("externalPromoter").asBoolean());
+            call(owner,"GET",player,null,null,40302);
+            assertEquals(pid,get(owner.merchant(2),merchant).path("promoterId").asLong());
+            call(other.merchant(2),"GET",merchant,null,null,40302);
+            call(owner.merchant(3),"GET",merchant,null,null,40302);
+        } finally {
+            db.update("DELETE FROM plat_promoter WHERE promoter_id=?",pid);
+        }
+    }
+
     @Test void noVoucherAfterUnknownAndNoSelfReferral(){
         var owner=login("3902785").merchant(2);
         long wid=Db.id();

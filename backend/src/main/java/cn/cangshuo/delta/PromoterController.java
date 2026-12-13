@@ -38,7 +38,7 @@ class PromoterController implements AccountClosureCheck {
     private Api<?> overview(boolean merchant){
         var result=db.one(PLAN,s.user());
         long pid=num(result,"promoterId");
-        if(merchant)require(num(result,"linkedClubId")==s.club(),40302);
+        require(num(result,"linkedClubId") == (merchant ? s.club() : 0L),40302);
         // Only own referral totals. Never expose another tenant's customers, orders or merchant number.
         result.put("clubs",db.list("""
             SELECT t.club_id sourceClubId,t.club_name name,t.promoter_bind_is_lifetime lifetime,

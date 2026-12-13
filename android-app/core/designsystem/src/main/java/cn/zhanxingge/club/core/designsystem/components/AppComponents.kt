@@ -1093,6 +1093,7 @@ fun RoleSwitchCapsule(
 @Composable
 fun RoleSwitcherSheet(
     currentRole: AccountRole,
+    allowed: (AccountRole) -> Boolean,
     onDismiss: () -> Unit,
     onSelectRole: (AccountRole, String) -> Unit
 ) {
@@ -1113,12 +1114,12 @@ fun RoleSwitcherSheet(
     }
     AppBottomSheet(title = "切换身份与工作台", onDismiss = onDismiss) {
         Text(
-            text = "一键直达对应工作台，所有端顶部均可随时切回",
+            text = "只显示当前门店已开通的身份",
             fontSize = 12.sp,
             color = AppColors.InkMuted,
             modifier = Modifier.padding(bottom = 10.dp)
         )
-        roles.forEachIndexed { idx, entry ->
+        roles.filter { allowed(it.role) }.forEachIndexed { idx, entry ->
             if (idx > 0) HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
             val active = currentRole == entry.role
             Row(

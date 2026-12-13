@@ -11,7 +11,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ListAlt
@@ -67,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -74,15 +73,11 @@ import androidx.navigation.compose.rememberNavController
 import cn.zhanxingge.club.core.designsystem.components.AppIconSizes
 import cn.zhanxingge.club.core.designsystem.components.AppImageCache
 import cn.zhanxingge.club.core.designsystem.components.LocalTabActive
-import cn.zhanxingge.club.core.designsystem.components.AppTopBar
 import cn.zhanxingge.club.core.designsystem.components.FrostedTopToastHost
 import cn.zhanxingge.club.core.designsystem.components.InkDropThemeOverlay
 import cn.zhanxingge.club.core.designsystem.components.KookStyleNavIcon
 import cn.zhanxingge.club.core.designsystem.components.NavTabIconKind
 import cn.zhanxingge.club.core.designsystem.components.RoleSwitcherSheet
-import cn.zhanxingge.club.core.designsystem.components.SettingRowItem
-import cn.zhanxingge.club.core.designsystem.components.SoftTag
-import cn.zhanxingge.club.core.designsystem.components.SurfaceCard
 import cn.zhanxingge.club.core.designsystem.components.UnifiedConfirmDialog
 import cn.zhanxingge.club.core.designsystem.components.modalDepthBlur
 import cn.zhanxingge.club.core.designsystem.components.tactileClickable
@@ -92,7 +87,6 @@ import cn.zhanxingge.club.core.designsystem.theme.XingGeTheme
 import cn.zhanxingge.club.core.model.AccountRole
 import cn.zhanxingge.club.core.model.AppLiveStore
 import cn.zhanxingge.club.core.model.AppRoutes
-import cn.zhanxingge.club.core.model.ToastTone
 import cn.zhanxingge.club.feature.boosterworkbench.BoosterEditProfileScreen
 import cn.zhanxingge.club.feature.boosterworkbench.BoosterFulfillScreen
 import cn.zhanxingge.club.feature.boosterworkbench.BoosterHallScreen
@@ -179,7 +173,10 @@ private const val SHELL_TALENT = "shell_talent"
 private const val SHELL_MERCHANT = "shell_merchant"
 
 @Composable
-fun XingGeAppRoot(onDecline: () -> Unit, onUpdateStatusBarLightContent: (Boolean) -> Unit) {
+fun XingGeAppRoot(
+    invitation: String?, consumeInvitation: (String) -> Unit,
+    onDecline: () -> Unit, onUpdateStatusBarLightContent: (Boolean) -> Unit
+) {
     val app = LocalContext.current.applicationContext
     val prefs = remember { app.getSharedPreferences("privacy.v1", android.content.Context.MODE_PRIVATE) }
     var required by remember { mutableStateOf(prefs.getString("required", "1") ?: "1") }
@@ -218,7 +215,7 @@ fun XingGeAppRoot(onDecline: () -> Unit, onUpdateStatusBarLightContent: (Boolean
         }
         return
     }
-    SessionRoot(onUpdateStatusBarLightContent, justAccepted) { version ->
+    SessionRoot(onUpdateStatusBarLightContent, justAccepted, invitation, consumeInvitation) { version ->
         if (version != required) {
             prefs.edit().putString("required", version).remove("accepted").apply()
             required = version
@@ -232,12 +229,16 @@ fun XingGeAppRoot(onDecline: () -> Unit, onUpdateStatusBarLightContent: (Boolean
 private fun SessionRoot(
     onUpdateStatusBarLightContent: (Boolean) -> Unit,
     showFirstLogin: Boolean,
+    invitation: String?,
+    consumeInvitation: (String) -> Unit,
     consentValid: (String) -> Boolean
 ) {
     val context = LocalContext.current
     val vault=remember { TokenVault(context.applicationContext) }
     var token by remember { mutableStateOf(vault.load()) }
     var generation by remember { mutableIntStateOf(0) }
+    var pendingInvite by remember { mutableStateOf<String?>(null) }
+    var fromLogin by remember { mutableStateOf<String?>(null) }
     val revocationScope = rememberCoroutineScope()
     var offerLogin by remember { mutableStateOf(showFirstLogin && token.isBlank()) }
     key(generation) {
@@ -246,12 +247,17 @@ private fun SessionRoot(
         var store by remember { mutableStateOf<AppLiveStore?>(null) }
         var maintenance by remember { mutableStateOf<JsonObject?>(null) }
         var errorMsg by remember { mutableStateOf<String?>(null) }
-        DisposableEffect(Unit) { onDispose { store?.close(); AppImageCache.bind(null) } }
+        DisposableEffect(Unit) {
+            onDispose {
+                store?.let { AppImageCache.release(it.api); it.close() }
+            }
+        }
         LaunchedEffect(Unit) {
             var attempt = 0
             while (attempt < 2) {
                 attempt++
                 try {
+                    withContext(Dispatchers.IO) { ClubApi.discardPrivateMedia() }
                     val init = client.get(API + "bootstrap")
                     val revision = init.str("privacyVersion")
                     if (revision.isBlank()) {
@@ -263,7 +269,15 @@ private fun SessionRoot(
                     val api = client.at(init.num("lastActiveClubId"))
                     val modes = init.rows("identities").filter { it.num("clubId") == api.club }.map { it.str("mode") }.toSet()
                     store = AppLiveStore(context.applicationContext, api, scope, { next ->
-                        if (next != null) { vault.save(next); token = next; offerLogin = false }
+                        if (next != null) {
+                            if (!client.signedIn && next.isNotBlank() && fromLogin != null) pendingInvite = fromLogin
+                            if (next.isBlank()) pendingInvite = null
+                            fromLogin = null
+                            vault.save(next)
+                            token = next
+                            offerLogin = false
+                        }
+                        AppImageCache.release(api)
                         generation++
                         if (next == "" && client.signedIn) {
                             // 本地先退出。独立、限时的会话撤销不得阻塞离线退出。
@@ -273,7 +287,7 @@ private fun SessionRoot(
                                 catch (_: Exception) { /* 网络不可用时由服务端到期失效 */ }
                             }
                         }
-                    }, api.club == init.num("officialExperienceClubId"), modes).also {
+                    }, init.officialVisit(api.club), modes).also {
                         if (maintenance == null) { AppImageCache.bind(api); it.start(init) }
                     }
                     return@LaunchedEffect
@@ -298,7 +312,14 @@ private fun SessionRoot(
             when {
                 policy != null -> EntryRoot(current, policy) { generation++ }
                 offerLogin -> EntryRoot(current, null) { offerLogin = false }
-                else -> LiveRoot(current, onUpdateStatusBarLightContent) { generation++ }
+                // A new Activity must start at a fresh bootstrap, never a restored account's routes.
+                else -> CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
+                    LiveRoot(current, onUpdateStatusBarLightContent,
+                        invite = invitation ?: pendingInvite, consumeInvite = {
+                            pendingInvite = null
+                            invitation?.let(consumeInvitation)
+                        }, afterLogin = { fromLogin = it })
+                }
             }
         } ?: Box(
             Modifier.fillMaxSize().background(AppColors.BgCanvas),
@@ -344,7 +365,10 @@ private fun EntryRoot(store: AppLiveStore, policy: JsonObject?, proceed: () -> U
 }
 
 @Composable
-private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)->Unit,reload:()->Unit) {
+private fun LiveRoot(
+    store: AppLiveStore, onUpdateStatusBarLightContent: (Boolean) -> Unit,
+    invite: String?, consumeInvite: () -> Unit, afterLogin: (String?) -> Unit
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: SHELL_PLAYER
@@ -377,7 +401,9 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
             if (!store.api.signedIn && (work || staff || route in setOf(AppRoutes.W0,AppRoutes.M0,AppRoutes.PR1,AppRoutes.P12,AppRoutes.P13,AppRoutes.P14,AppRoutes.P17,AppRoutes.P22,AppRoutes.P25_VIP,AppRoutes.P26,AppRoutes.P26_GAME) || route.startsWith("P28-") && route !in setOf(AppRoutes.P28_AGREE,AppRoutes.P28_PRIV))) {
                 navController.navigate(AppRoutes.P03){launchSingleTop=true};return@nav
             }
-            if(work && "BOOSTER_MODE" !in store.grants || staff && "MERCHANT_MODE" !in store.grants) {
+            if (work && !store.allows(AccountRole.TALENT) || staff && !store.allows(AccountRole.MERCHANT) ||
+                route == AppRoutes.PR1 && !store.allows(AccountRole.PROMOTER) ||
+                route == AppRoutes.T1_OFF && !store.demo) {
                 store.showToast("当前门店未开通该身份");return@nav
             }
             if(work)store.work()
@@ -424,6 +450,39 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
                     }
                 }
             }
+        }
+    }
+
+    LaunchedEffect(store) {
+        if (invite == null && !store.demo && store.joinedClubs.none { it.id == store.api.club && it.active }) {
+            navigateTo(AppRoutes.P06)
+        }
+    }
+    LaunchedEffect(store, invite) {
+        if (invite != null) {
+            // Both cold and warm links only prefill. Never preserve a previous preview as consent.
+            store.inviteInput = ""
+            store.inviteInput = invite
+            consumeInvite()
+            navigateTo(AppRoutes.P05)
+        }
+    }
+
+    // Restoring a back stack must not skip the same menu gates as an ordinary tap.
+    fun androidx.navigation.NavGraphBuilder.workspace(
+        route: String, role: AccountRole?, page: @Composable () -> Unit
+    ) {
+        composable(route) {
+            if (role?.let(store::allows) ?: store.demo) page()
+            else LaunchedEffect(route) { navigateTo(AppRoutes.T1) }
+        }
+    }
+    LaunchedEffect(currentRoute) {
+        when (currentRoute) {
+            SHELL_PLAYER -> store.accountRole = AccountRole.PLAYER
+            SHELL_TALENT -> if (store.allows(AccountRole.TALENT)) store.accountRole = AccountRole.TALENT
+            SHELL_MERCHANT -> if (store.allows(AccountRole.MERCHANT)) store.accountRole = AccountRole.MERCHANT
+            AppRoutes.PR1 -> if (store.allows(AccountRole.PROMOTER)) store.accountRole = AccountRole.PROMOTER
         }
     }
 
@@ -531,7 +590,7 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
                 composable(SHELL_PLAYER) { Spacer(Modifier.fillMaxSize()) }
 
                 // ===== 持久化 4 Tab 达人工作台外壳 =====
-                composable(SHELL_TALENT) {
+                workspace(SHELL_TALENT, AccountRole.TALENT) {
                     PersistentTabContainer(
                         activeTab = activeTalentTab,
                         visited = visitedTalentTabs,
@@ -547,7 +606,7 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
                 }
 
                 // ===== 持久化 5 Tab 商家工作台外壳 =====
-                composable(SHELL_MERCHANT) {
+                workspace(SHELL_MERCHANT, AccountRole.MERCHANT) {
                     PersistentTabContainer(
                         activeTab = activeMerchantTab,
                         visited = visitedMerchantTabs,
@@ -564,18 +623,25 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
                 }
 
                 // 启动与引导 + 俱乐部
-                composable(AppRoutes.P00) {
-                    MaintenanceScreen(store, body("message" to "维护公告预览，刷新可重新读取当前状态。"), reload) { navigateTo(AppRoutes.P03) }
+                composable(AppRoutes.P03) {
+                    LoginScreen(store, { afterLogin(null); goBack() }, { route ->
+                        if (route == AppRoutes.T1) afterLogin(null)
+                        navigateTo(route)
+                    })
                 }
-                composable(AppRoutes.P01) { PrivacyConsentScreen(navigateTo, { navigateTo(AppRoutes.P03) }, goBack, preview = true) }
-                composable(AppRoutes.P03) { LoginScreen(store, goBack, navigateTo) }
                 composable(AppRoutes.P03_A) { OnboardGenderScreen(store, goBack, navigateTo) }
                 composable(AppRoutes.P03_B) { OnboardGamesScreen(store, goBack) { navigateTo(AppRoutes.T1) } }
-                composable(AppRoutes.P05) { InviteCodeScreen(store, goBack, navigateTo) }
+                composable(AppRoutes.P05) {
+                    LaunchedEffect(Unit) { afterLogin(null) }
+                    InviteCodeScreen(store, goBack) { route ->
+                        if (route == AppRoutes.P03) afterLogin(store.resolvedInvite)
+                        navigateTo(route)
+                    }
+                }
                 composable(AppRoutes.P06) { ClubSwitchScreen(store, goBack, navigateTo) }
                 composable(AppRoutes.P07) { ClubHomeScreen(store, goBack, navigateTo) }
                 composable(AppRoutes.P07_LIC) { ClubLicenseScreen(store, goBack) }
-                composable(AppRoutes.T1_OFF) { OfficialExperienceScreen(store, navigateTo) }
+                workspace(AppRoutes.T1_OFF, null) { OfficialExperienceScreen(store, navigateTo) }
 
                 // 玩家端二级交易与详情页
                 composable(AppRoutes.P09) { PriceSheetScreen(store, goBack, navigateTo) }
@@ -621,22 +687,19 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
 
                 // 达人工作台二级页
                 composable(AppRoutes.W0) { BoosterOnboardingScreen(store, goBack, navigateTo) }
-                composable(AppRoutes.W3) { BoosterFulfillScreen(store, goBack, navigateTo) }
-                composable(AppRoutes.W8) { BoosterEditProfileScreen(store, goBack) }
-                composable(AppRoutes.W13) { BoosterScheduleScreen(store, goBack) }
+                workspace(AppRoutes.W3, AccountRole.TALENT) { BoosterFulfillScreen(store, goBack, navigateTo) }
+                workspace(AppRoutes.W8, AccountRole.TALENT) { BoosterEditProfileScreen(store, goBack) }
+                workspace(AppRoutes.W13, AccountRole.TALENT) { BoosterScheduleScreen(store, goBack) }
 
                 // 商家工作台二级页 + 推广员
                 composable(AppRoutes.M0) { MerchantOnboardingScreen(store, goBack) }
-                composable(AppRoutes.M1_2) { MerchantInviteScreen(store, goBack) }
-                composable(AppRoutes.M1_3) { MerchantDecorScreen(store, goBack) }
-                composable(AppRoutes.M1_5) { MerchantVoicePolicyScreen(store, goBack) }
-                composable(AppRoutes.M2_NEW) { MerchantCreateProxyOrderScreen(store, goBack) }
-                composable(AppRoutes.M3_2) { MerchantCsChatScreen(store, goBack, navigateTo) }
-                composable(AppRoutes.M4_NEW) { MerchantPublishSkuScreen(store, goBack) }
-                composable(AppRoutes.PR1) { PromoterDashboardScreen(store, goBack, navigateTo) }
-
-                // 全页目录验收入口（66 页一键直达）
-                composable(AppRoutes.DIRECTORY) { AllPagesDirectoryScreen(goBack, navigateTo) }
+                workspace(AppRoutes.M1_2, AccountRole.MERCHANT) { MerchantInviteScreen(store, goBack) }
+                workspace(AppRoutes.M1_3, AccountRole.MERCHANT) { MerchantDecorScreen(store, goBack) }
+                workspace(AppRoutes.M1_5, AccountRole.MERCHANT) { MerchantVoicePolicyScreen(store, goBack) }
+                workspace(AppRoutes.M2_NEW, AccountRole.MERCHANT) { MerchantCreateProxyOrderScreen(store, goBack) }
+                workspace(AppRoutes.M3_2, AccountRole.MERCHANT) { MerchantCsChatScreen(store, goBack, navigateTo) }
+                workspace(AppRoutes.M4_NEW, AccountRole.MERCHANT) { MerchantPublishSkuScreen(store, goBack) }
+                workspace(AppRoutes.PR1, AccountRole.PROMOTER) { PromoterDashboardScreen(store, goBack, navigateTo) }
             }
 
             // Three-Mode Native Bottom Bar:
@@ -684,6 +747,7 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
         if (store.showRoleSwitcherSheet) {
             RoleSwitcherSheet(
                 currentRole = store.accountRole,
+                allowed = store::allows,
                 onDismiss = { store.showRoleSwitcherSheet = false },
                 onSelectRole = { role, targetRoute ->
                     navigateTo(targetRoute)
@@ -984,34 +1048,5 @@ private fun TabBadgePill(
             ),
             maxLines = 1
         )
-    }
-}
-
-@Composable
-private fun AllPagesDirectoryScreen(onBack: () -> Unit, onNavigate: (String) -> Unit) {
-    val grouped = remember { AppRoutes.ALL_PAGES.groupBy { it.group } }
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar("全端 66 页验收目录", onBack = onBack, grayBg = true)
-        LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            grouped.forEach { (group, pages) ->
-                item(key = "hdr_$group") {
-                    Text(group, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppColors.InkMuted, modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
-                }
-                item(key = "grp_$group") {
-                    SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
-                        pages.forEachIndexed { idx, p ->
-                            if (idx > 0) HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                            SettingRowItem(
-                                title = "${p.code}  ${p.title}",
-                                trailingContent = {
-                                    p.badge?.let { badge -> SoftTag(badge, bg = AppColors.TintBlue, fg = AppColors.VoiceBlue) }
-                                },
-                                onClick = { onNavigate(p.route) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }

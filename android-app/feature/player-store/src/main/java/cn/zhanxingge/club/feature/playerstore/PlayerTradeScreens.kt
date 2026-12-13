@@ -292,7 +292,7 @@ fun ProductDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (St
     val prod = store.services.find { it.id==store.currentProductId } ?: return
     val detail=store.detail?.takeIf { it.id==prod.id }
     val gallery=detail?.photos ?: listOf(prod.imageUrl)
-    val pagerState = rememberPagerState(pageCount={gallery.size})
+    val pagerState = if (gallery.size > 1) rememberPagerState { gallery.size } else null
     val skus=detail?.skus?.map { it.name to it.cents }.orEmpty()
     var selectedSkuIdx by remember(prod.id) { mutableIntStateOf(0) }
     val activeSku=skus.getOrNull(selectedSkuIdx) ?: (prod.platform to prod.price)
@@ -324,13 +324,13 @@ fun ProductDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (St
                     .height(220.dp)
                     .clip(IosRoundedShape(12.dp))
             ) {
-                HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
-                    AppImage(
-                        prod.image,
-                        prod.title,
-                        imageUrl = gallery.getOrNull(page),
-                        modifier = Modifier.fillMaxSize()
-                    )
+                // 只有一张封面时直接展示，不在进场动画中创建并测量横向懒列表。
+                if (pagerState == null) {
+                    AppImage(prod.image, prod.title, Modifier.fillMaxSize(), imageUrl = gallery.firstOrNull())
+                } else {
+                    HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+                        AppImage(prod.image, prod.title, Modifier.fillMaxSize(), imageUrl = gallery.getOrNull(page))
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -340,7 +340,7 @@ fun ProductDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (St
                             .background(Color(0x9914161A))
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
-                        Text("${pagerState.currentPage + 1}/${gallery.size}", fontSize = 11.5.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("${(pagerState?.currentPage ?: 0) + 1}/${gallery.size}", fontSize = 11.5.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
                     }
                 }
 

@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -55,8 +56,9 @@ import kotlinx.coroutines.withContext
 val LocalTabActive = compositionLocalOf { true }
 
 object AppImageCache {
-    private val memory = object : LruCache<String, Bitmap>(40 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    // 复用同一个 Compose 位图引用，返回 Tab 时命中内存不再触发新一轮重组。
+    private val memory = object : LruCache<String, ImageBitmap>(40 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap) = value.asAndroidBitmap().allocationByteCount
     }
     private val slots = Semaphore(5)
     private val locks = Array(64) { Mutex() }
@@ -67,11 +69,11 @@ object AppImageCache {
         memory.evictAll()
     }
 
-    private fun cached(url: String, size: Int): Bitmap? =
+    private fun cached(url: String, size: Int): ImageBitmap? =
         memory.get("$size:$url") ?: if (size == 360) memory.get("960:$url") else null
 
     fun preview(url: String?): ImageBitmap? =
-        url?.takeIf { it.isNotBlank() }?.let { cached(it, 360)?.asImageBitmap() }
+        url?.takeIf { it.isNotBlank() }?.let { cached(it, 360) }
 
     private fun decode(data: ByteArray, size: Int): Bitmap? {
         val opt = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -89,10 +91,10 @@ object AppImageCache {
     suspend fun loadRemote(url: String?, size: Int): ImageBitmap? {
         if (url.isNullOrBlank()) return null
         val client = api ?: return null
-        cached(url, size)?.let { return it.asImageBitmap() }
+        cached(url, size)?.let { return it }
         return locks[url.hashCode() and 63].withLock {
             if (client !== api) return@withLock null
-            cached(url, size)?.let { return@withLock it.asImageBitmap() }
+            cached(url, size)?.let { return@withLock it }
             val result = slots.withPermit {
                 if (client !== api) return@withPermit null
                 try {
@@ -114,8 +116,7 @@ object AppImageCache {
                 }
             }
             if (client !== api || result == null) return@withLock null
-            memory.put("$size:$url", result)
-            result.asImageBitmap()
+            result.asImageBitmap().also { memory.put("$size:$url", it) }
         }
     }
 }

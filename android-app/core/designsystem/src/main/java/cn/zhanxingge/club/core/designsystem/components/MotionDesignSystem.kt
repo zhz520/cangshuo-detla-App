@@ -429,8 +429,13 @@ fun Modifier.tactileClickable(
         label = "tactilePress"
     )
     val hiColor = AppColors.InkPrimary
+    // 裁剪和按压透明度共用一层，避免每张列表卡片嵌套两个 RenderNode。
     this
-        .clip(shape)
+        .graphicsLayer {
+            this.shape = shape
+            clip = true
+            alpha = 1f - 0.14f * pressP
+        }
         .then(
             if (showHighlight) {
                 Modifier.drawBehind {
@@ -440,9 +445,6 @@ fun Modifier.tactileClickable(
                 }
             } else Modifier
         )
-        .graphicsLayer {
-            alpha = 1f - 0.14f * pressP
-        }
         .clickable(
             interactionSource = interactionSource,
             indication = ripple(bounded = true, color = hiColor.copy(alpha = 0.14f)),
@@ -1837,27 +1839,17 @@ fun HeartParticleBurstButton(
 ) {
     val haptic = LocalHapticFeedback.current
     var burstSeq by remember { mutableIntStateOf(0) }
-    var elapsedSec by remember { mutableFloatStateOf(99f) }
-    val particles = remember(burstSeq) { generateHeartParticles(burstSeq * 97 + 77) }
-
-    LaunchedEffect(burstSeq) {
-        if (burstSeq > 0) {
+    // 列表初次组装不生成粒子；点击后才运行计时，逐帧只让 Canvas 重绘。
+    val elapsedSec = remember { mutableFloatStateOf(0f) }
+    val playing = burstSeq > 0 && liked && LocalTabActive.current
+    if (playing) {
+        LaunchedEffect(burstSeq) {
             val startNanos = withFrameNanos { it }
-            while (true) {
-                val now = withFrameNanos { it }
-                val dt = (now - startNanos) / 1_000_000_000f
-                elapsedSec = dt
-                if (dt >= 2.15f) break
-            }
-            elapsedSec = 99f
+            do {
+                elapsedSec.floatValue = (withFrameNanos { it } - startNanos) / 1_000_000_000f
+            } while (elapsedSec.floatValue < 2.15f)
+            burstSeq = 0
         }
-    }
-
-    val dt = elapsedSec
-    val popScale = when {
-        dt < 1.2f && liked -> 1f + 0.42f * exp(-6.5f * dt) * sin(17f * dt)
-        dt < 0.6f && !liked -> 1f - 0.12f * exp(-10f * dt) * sin(14f * dt + 0.6f)
-        else -> 1f
     }
 
     Box(
@@ -1870,13 +1862,16 @@ fun HeartParticleBurstButton(
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 val willLike = !liked
                 onToggle()
-                if (willLike) burstSeq += 1 else elapsedSec = 0.001f
+                elapsedSec.floatValue = 0f
+                burstSeq = if (willLike) burstSeq + 1 else 0
             },
         contentAlignment = Alignment.Center
     ) {
         // Particle burst + ring ripple drawn freely outside button bounds
-        if (dt < 2.15f && liked) {
+        if (playing) {
+            val particles = remember(burstSeq) { generateHeartParticles(burstSeq * 97 + 77) }
             Canvas(modifier = Modifier.size(iconSize + 12.dp)) {
+                val dt = elapsedSec.floatValue
                 val cx = size.width / 2f
                 val cy = size.height / 2f
                 val u = density * 0.42f

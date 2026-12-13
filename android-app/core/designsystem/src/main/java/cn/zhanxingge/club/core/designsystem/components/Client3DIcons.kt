@@ -167,10 +167,10 @@ fun Client3DIcon(
     ambient: Boolean = false
 ) {
     val motion = remember(type) { type.defaultMotion() }
-    val progress = remember { Animatable(0f) }
+    val progress = if (trigger > 0) remember(type) { Animatable(0f) } else null
 
-    LaunchedEffect(trigger) {
-        if (trigger > 0) {
+    if (progress != null) {
+        LaunchedEffect(progress, trigger) {
             progress.snapTo(0f)
             val duration = when (motion) {
                 Client3DMotion.TAB_POP -> 280
@@ -215,9 +215,9 @@ fun Client3DIcon(
         )
     } else null
 
-    val animModifier = if (trigger > 0 || ambient) {
+    val animModifier = if (progress != null || ambient) {
         Modifier.graphicsLayer {
-            val p = progress.value
+            val p = progress?.value ?: 0f
             if (p > 0f) {
                 when (motion) {
                     Client3DMotion.PAGE_FLIP -> {
@@ -324,13 +324,17 @@ fun Client3DIcon(
             .then(animModifier)
             .drawWithCache {
                 val s = minOf(this.size.width, this.size.height)
-                val cached = buildIconCache(type, s)
+                val key = type to s
+                val cached = iconShapes.get(key) ?: buildIconCache(type, s).also { iconShapes.put(key, it) }
                 onDrawBehind {
-                    drawCachedIcon(type, s, cached, progress.value, ambientPhaseState?.value ?: -1f)
+                    drawCachedIcon(type, s, cached, progress?.value ?: 0f, ambientPhaseState?.value ?: -1f)
                 }
             }
     )
 }
+
+// 相同尺寸的矢量几何和画刷只读复用；动效进度仍属于每个独立图标。
+private val iconShapes = android.util.LruCache<Pair<Client3DIconType, Float>, IconDrawCache>(64)
 
 private class IconDrawCache(
     val brush1: Brush,

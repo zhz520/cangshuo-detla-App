@@ -246,9 +246,9 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
     val visitedTalentTabs = remember { mutableStateMapOf(AppRoutes.W1 to true) }
     val visitedMerchantTabs = remember { mutableStateMapOf(AppRoutes.M1 to true) }
 
-    LaunchedEffect(currentRoute, store.isDarkTheme) {
-        onUpdateStatusBarLightContent(store.isDarkTheme || AppRoutes.IMMERSIVE_ROUTES.contains(currentRoute))
-    }
+    // 普通详情和商店的系统栏样式相同，切换路由时无需重设窗口边衬。
+    val lightContent = store.isDarkTheme || currentRoute in AppRoutes.IMMERSIVE_ROUTES
+    LaunchedEffect(lightContent) { onUpdateStatusBarLightContent(lightContent) }
 
     LaunchedEffect(store.activeToast?.id) {
         if (store.activeToast != null) {

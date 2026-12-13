@@ -21,7 +21,12 @@ class AccountSecurityTest extends HttpSuite {
     @TestConfiguration
     static class Inbox {
         volatile String answer,code;
-        @Bean @Primary SmsGateway smsStub() { return (phone,purpose,otp)->code=otp; }
+        @Bean @Primary SmsGateway smsStub() {
+            return new SmsGateway(){
+                public String send(String id,String phone,String purpose,String otp) { code=otp; return id; }
+                public Result query(String id,String phone,String purpose,String biz,String day) { return Result.DELIVERED; }
+            };
+        }
         @Bean @Primary ChallengeRenderer renderStub() {
             return new ChallengeRenderer(){
                 @Override String png(String digits) { answer=digits; return super.png(digits); }

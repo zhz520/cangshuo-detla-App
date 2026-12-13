@@ -12,11 +12,16 @@ import javax.imageio.ImageIO;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.*;
 import org.springframework.transaction.annotation.*;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import static cn.cangshuo.delta.Api.*;
 
 // 没有发送器就拒绝发码。仅测试源码提供内存收件箱，HTTP 响应和日志均不回显验证码。
 interface SmsGateway {
-    void send(String phone,String purpose,String code);
+    enum Result { WAITING, DELIVERED, FAILED }
+    // 有效流水号表示已受理，空串表示明确拒绝；网络结果未知时抛异常，绝不自动重发。
+    String send(String requestId,String phone,String purpose,String code);
+    Result query(String requestId,String phone,String purpose,String bizId,String day);
 }
 
 @Component
@@ -55,9 +60,13 @@ class SmsVerification {
     private final AccountSecrets secrets;
     private final ObjectProvider<SmsGateway> gateways;
     private final ChallengeRenderer renderer;
+    private final SmsReceipts receipts;
+    private final TransactionTemplate tx;
     private final SecureRandom random=new SecureRandom();
 
-    SmsVerification(Db db,AccountSecrets secrets,ObjectProvider<SmsGateway> gateways,ChallengeRenderer renderer) {
+    SmsVerification(Db db,AccountSecrets secrets,ObjectProvider<SmsGateway> gateways,ChallengeRenderer renderer,
+                    SmsReceipts receipts,PlatformTransactionManager manager) {
+        this.receipts=receipts; tx=new TransactionTemplate(manager);
         this.db=db; this.secrets=secrets; this.gateways=gateways; this.renderer=renderer;
     }
 
@@ -95,10 +104,35 @@ class SmsVerification {
         return Map.of("challengeId",id,"imageBase64",renderer.png(answer));
     }
 
-    @Transactional(noRollbackFor=Api.Failure.class)
+    @Transactional(propagation=Propagation.NEVER)
     public void send(String ip,String phone,String purpose,String challengeId,String answer) {
         SmsGateway gateway=gateways.getIfAvailable();
         require(gateway!=null,50300);
+        String hash=secrets.phoneHash(phone);
+        String code=String.format(Locale.ROOT,"%06d",random.nextInt(1000000));
+        String id=UUID.randomUUID().toString().replace("-","");
+        Api.Failure rejected=tx.execute(status->{
+            // 验证失败仍须提交图形码消费和限流；预留失败则整笔回滚。
+            try { consume(ip,hash,challengeId,answer); }
+            catch(Api.Failure e) { return e; }
+            byte[] mac=secrets.mac("sms",hash+":"+purpose+":"+code);
+            db.update("""
+                INSERT INTO auth_sms_code(phone_hash,purpose,code_mac,attempts_left,expires_at,issue_id)
+                VALUES(?,?,?,0,UTC_TIMESTAMP(3)+INTERVAL 5 MINUTE,?) AS n
+                ON DUPLICATE KEY UPDATE code_mac=n.code_mac,attempts_left=0,expires_at=n.expires_at,issue_id=n.issue_id
+                """,hash,purpose,mac,id);
+            receipts.reserve(id,phone,purpose);
+            return null;
+        });
+        if(rejected!=null) throw rejected;
+        // 渠道调用不占用数据库连接。返回受理前 attempts_left=0，验证码不可用。
+        String biz;
+        try { biz=gateway.send(id,phone,purpose,code); }
+        catch(RuntimeException unknown) { biz=null; }
+        require(receipts.complete(id,biz),50300);
+    }
+
+    private void consume(String ip,String hash,String challengeId,String answer) {
         var challenge=db.find("""
             SELECT answer_mac FROM auth_challenge WHERE challenge_id=? AND expires_at>UTC_TIMESTAMP(3) FOR UPDATE
             """,challengeId);
@@ -106,20 +140,8 @@ class SmsVerification {
         db.update("DELETE FROM auth_challenge WHERE challenge_id=?",challengeId);
         require(MessageDigest.isEqual((byte[])challenge.get("answer_mac"),
             secrets.mac("image",challengeId+":"+ip+":"+answer)),40000);
-        String hash=secrets.phoneHash(phone);
         rate("ip:"+ip,20,3600,0);
         rate("recipient:"+hash,5,3600,60);
-        String code=String.format(Locale.ROOT,"%06d",random.nextInt(1000000));
-        byte[] mac=secrets.mac("sms",hash+":"+purpose+":"+code);
-        db.update("""
-            INSERT INTO auth_sms_code VALUES(?,?,?,5,UTC_TIMESTAMP(3)+INTERVAL 5 MINUTE)
-            ON DUPLICATE KEY UPDATE code_mac=?,attempts_left=5,expires_at=UTC_TIMESTAMP(3)+INTERVAL 5 MINUTE
-            """,hash,purpose,mac,mac);
-        try { gateway.send(phone,purpose,code); }
-        catch(RuntimeException e) {
-            db.update("DELETE FROM auth_sms_code WHERE phone_hash=? AND purpose=?",hash,purpose);
-            throw fail(50300);
-        }
     }
 
     // 无论随后的登录、改密或注销事务是否成功，错误次数与一次性消费都必须提交。

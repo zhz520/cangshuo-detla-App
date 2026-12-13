@@ -41,15 +41,19 @@ class AccountSecrets {
             return Base64.getEncoder().encodeToString(nonce)+"."+Base64.getEncoder().encodeToString(data);
         } catch(GeneralSecurityException e) { throw new IllegalStateException(e); }
     }
+    String decrypt(String label,String value) throws GeneralSecurityException {
+        var encoded=value.split("[.]",2);
+        if(encoded.length!=2) throw new GeneralSecurityException();
+        var cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE,new SecretKeySpec(mac("aes",label),"AES"),
+            new GCMParameterSpec(128,Base64.getDecoder().decode(encoded[0])));
+        return new String(cipher.doFinal(Base64.getDecoder().decode(encoded[1])),StandardCharsets.UTF_8);
+    }
     String maskedPhone(String value,String hash) {
         if(value==null) return "";
         if(master.length==0) return "已绑定";
         try {
-            var encoded=value.split("[.]",2);
-            var cipher=Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE,new SecretKeySpec(mac("aes","phone:"+hash),"AES"),
-                new GCMParameterSpec(128,Base64.getDecoder().decode(encoded[0])));
-            var phone=new String(cipher.doFinal(Base64.getDecoder().decode(encoded[1])),StandardCharsets.UTF_8);
+            String phone=decrypt("phone:"+hash,value);
             return phone.substring(0,3)+"****"+phone.substring(7);
         } catch(GeneralSecurityException | IllegalArgumentException | IndexOutOfBoundsException e) {
             return "已绑定";

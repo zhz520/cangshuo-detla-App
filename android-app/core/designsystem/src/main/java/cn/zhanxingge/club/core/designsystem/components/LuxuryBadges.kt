@@ -293,7 +293,7 @@ fun NobleCrestEmblem(
     animated: Boolean = true
 ) {
     val spec = remember(level) { nobleTierForLevel(level) }
-    val phaseState = if (animated) {
+    val phaseState = if (animated && LocalTabActive.current) {
         val inf = rememberInfiniteTransition(label = "nobleCrest_$level")
         inf.animateFloat(
             initialValue = 0f,
@@ -1245,13 +1245,14 @@ fun TalentTitleCrestBadge(
         )
     }
 
-    val inf = rememberInfiniteTransition(label = "titleSheen_$group")
-    val sheenState = inf.animateFloat(
-        initialValue = -0.4f,
-        targetValue = 1.6f,
-        animationSpec = infiniteRepeatable(tween(3000, easing = LinearEasing), RepeatMode.Restart),
-        label = "sheen"
-    )
+    val sheenState = if (LocalTabActive.current) {
+        rememberInfiniteTransition(label = "titleSheen_$group").animateFloat(
+            initialValue = -0.4f,
+            targetValue = 1.6f,
+            animationSpec = infiniteRepeatable(tween(3000, easing = LinearEasing), RepeatMode.Restart),
+            label = "sheen"
+        )
+    } else null
 
     val shape = IosShapes.Pill
     Box(
@@ -1262,7 +1263,7 @@ fun TalentTitleCrestBadge(
     ) {
         // Diagonal metallic sheen sweep (draw-phase only, 0 recomposition)
         Canvas(modifier = Modifier.matchParentSize()) {
-            val t = sheenState.value
+            val t = sheenState?.value ?: return@Canvas
             val x = size.width * t
             drawLine(
                 brush = Brush.horizontalGradient(

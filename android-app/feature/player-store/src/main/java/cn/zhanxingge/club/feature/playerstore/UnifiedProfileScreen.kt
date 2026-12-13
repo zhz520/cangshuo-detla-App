@@ -178,7 +178,7 @@ fun UnifiedProfileScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            UserAvatar(avatar = displayAvatar, imageUrl = displayAvatarUrl, size = 68.dp)
+                            UserAvatar(avatar = displayAvatar, imageUrl = displayAvatarUrl, size = 68.dp, nickname = displayName)
 
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Row(
@@ -846,7 +846,7 @@ fun AssignTalentServicePickerSheet(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            UserAvatar(avatar = talent.avatar, imageUrl = talent.avatarUrl.ifBlank { null }, size = 34.dp)
+            UserAvatar(avatar = talent.avatar, imageUrl = talent.avatarUrl, size = 34.dp, nickname = talent.name)
             Column(modifier = Modifier.weight(1f)) {
                 Text(talent.name, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${talent.badgeTier} · ${talent.specialty}", fontSize = 11.5.sp, color = AppColors.InkMuted, maxLines = 1)

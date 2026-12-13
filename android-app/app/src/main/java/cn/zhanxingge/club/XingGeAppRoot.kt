@@ -54,6 +54,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -69,6 +71,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import cn.zhanxingge.club.core.designsystem.components.AppIconSizes
 import cn.zhanxingge.club.core.designsystem.components.AppImageCache
+import cn.zhanxingge.club.core.designsystem.components.LocalTabActive
 import cn.zhanxingge.club.core.designsystem.components.AppTopBar
 import cn.zhanxingge.club.core.designsystem.components.FrostedTopToastHost
 import cn.zhanxingge.club.core.designsystem.components.InkDropThemeOverlay
@@ -228,12 +231,11 @@ fun XingGeAppRoot(
 
 @Composable
 private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)->Unit) {
-    val context=LocalContext.current
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: SHELL_PLAYER
 
-    // Persistent in-memory active tabs (Zero destruction & 0ms 120fps tab switches!)
+    // 工作台分别保留当前页和滚动状态。
     var activePlayerTab by remember { mutableStateOf(AppRoutes.T1) }
     var activeTalentTab by remember { mutableStateOf(AppRoutes.W1) }
     var activeMerchantTab by remember { mutableStateOf(AppRoutes.M1) }
@@ -321,7 +323,49 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
 
     XingGeTheme(darkTheme = store.isDarkTheme) {
     Box(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        Column(modifier = Modifier.fillMaxSize().modalDepthBlur(store.activeDialog != null)) {
+        // 导航只覆盖玩家页，不在详情返回时重建所有已访问的 LazyColumn。
+        val inStore = currentRoute == SHELL_PLAYER
+        val visibleEntries by navController.visibleEntries.collectAsState()
+        val placeStore = inStore || visibleEntries.any { it.destination.route == SHELL_PLAYER }
+        Box(Modifier.fillMaxSize().modalDepthBlur(store.activeDialog != null)) {
+            Column(Modifier.fillMaxSize().layout { measurable, constraints ->
+                val page = measurable.measure(constraints)
+                layout(page.width, page.height) {
+                    if (placeStore) page.place(0, 0)
+                }
+            }) {
+                // 首屏加载后错开首访布局，避免点击首帧集中创建所有卡片和图标。
+                val ready = store.services.isNotEmpty() && store.talents.isNotEmpty()
+                LaunchedEffect(ready, activePlayerTab, inStore) {
+                    if (!inStore || !ready || activePlayerTab != AppRoutes.T1) return@LaunchedEffect
+                    for (tab in listOf(AppRoutes.T2, AppRoutes.T3, AppRoutes.T4, AppRoutes.T5)) {
+                        if (visitedPlayerTabs[tab] == true) continue
+                        delay(420)
+                        visitedPlayerTabs[tab] = true
+                    }
+                }
+                Box(Modifier.weight(1f)) {
+                    PersistentTabContainer(
+                        activeTab = activePlayerTab,
+                        visited = visitedPlayerTabs,
+                        foreground = inStore,
+                        tabs = listOf(AppRoutes.T1, AppRoutes.T2, AppRoutes.T3, AppRoutes.T4, AppRoutes.T5)
+                    ) { tab ->
+                        when (tab) {
+                            AppRoutes.T1 -> HomeTabScreen(store, navigateTo)
+                            AppRoutes.T2 -> CategoryTabScreen(store, navigateTo)
+                            AppRoutes.T3 -> TalentTabScreen(store, navigateTo)
+                            AppRoutes.T4 -> MessageTabScreen(store, navigateTo)
+                            AppRoutes.T5 -> MineTabScreen(store, navigateTo)
+                        }
+                    }
+                }
+                StoreBottomBar(activePlayerTab, store.unreadMsg, navigateTo)
+            }
+        }
+        // 过渡期间挡住触摸，防止事件穿透到下层商品。
+        val guard = if (inStore) Modifier else Modifier.pointerInput(Unit) {}
+        Column(modifier = Modifier.fillMaxSize().then(guard).modalDepthBlur(store.activeDialog != null)) {
             val navEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
             NavHost(
                 navController = navController,
@@ -355,22 +399,7 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
                     )
                 }
             ) {
-                // ===== 持久化 5 Tab 玩家端外壳（常驻内存，切换零重建、零闪白） =====
-                composable(SHELL_PLAYER) {
-                    PersistentTabContainer(
-                        activeTab = activePlayerTab,
-                        visited = visitedPlayerTabs,
-                        tabs = listOf(AppRoutes.T1, AppRoutes.T2, AppRoutes.T3, AppRoutes.T4, AppRoutes.T5)
-                    ) { tab ->
-                        when (tab) {
-                            AppRoutes.T1 -> HomeTabScreen(store, navigateTo)
-                            AppRoutes.T2 -> CategoryTabScreen(store, navigateTo)
-                            AppRoutes.T3 -> TalentTabScreen(store, navigateTo)
-                            AppRoutes.T4 -> MessageTabScreen(store, navigateTo)
-                            AppRoutes.T5 -> MineTabScreen(store, navigateTo)
-                        }
-                    }
-                }
+                composable(SHELL_PLAYER) { Spacer(Modifier.fillMaxSize()) }
 
                 // ===== 持久化 4 Tab 达人工作台外壳 =====
                 composable(SHELL_TALENT) {
@@ -477,18 +506,8 @@ private fun LiveRoot(store:AppLiveStore,onUpdateStatusBarLightContent:(Boolean)-
             // - Player Side: Bespoke 3D Glossy Tab Icons + Per-Tab Click Micro-Animations + Clean Halo Badge
             // - Talent / Merchant Backends: Clean Minimalist Linear Icons
             when (currentRoute) {
-                SHELL_PLAYER, AppRoutes.T1_OFF -> {
-                    Player3DBottomBar(
-                        items = listOf(
-                            Player3DTabItem(AppRoutes.T1, "首页", NavTabIconKind.HOME),
-                            Player3DTabItem(AppRoutes.T2, "分类", NavTabIconKind.CATEGORY),
-                            Player3DTabItem(AppRoutes.T3, "达人", NavTabIconKind.TALENT),
-                            Player3DTabItem(AppRoutes.T4, "消息", NavTabIconKind.MESSAGE, if (store.unreadMsg) "1" else null),
-                            Player3DTabItem(AppRoutes.T5, "我的", NavTabIconKind.MINE)
-                        ),
-                        activeRoute = if (currentRoute == AppRoutes.T1_OFF) AppRoutes.T1 else activePlayerTab,
-                        onSelect = navigateTo
-                    )
+                AppRoutes.T1_OFF -> {
+                    StoreBottomBar(AppRoutes.T1, store.unreadMsg, navigateTo)
                 }
                 SHELL_TALENT -> {
                     WorkbenchBottomBar(
@@ -559,6 +578,7 @@ private class TabDirectionTracker(var lastTab: String, var lastIdx: Int, var dir
 private fun PersistentTabContainer(
     activeTab: String,
     visited: Map<String, Boolean>,
+    foreground: Boolean = true,
     tabs: List<String>,
     content: @Composable (String) -> Unit
 ) {
@@ -603,7 +623,7 @@ private fun PersistentTabContainer(
                             .fillMaxSize()
                             .zIndex(if (isSelected) 2f else if (isOutgoing) 1f else 0f)
                             .graphicsLayer {
-                                val p = if (animStartedForTab == activeTab) transitionAnim.value else 0f
+                                val p = if ((isSelected || isOutgoing) && animStartedForTab == activeTab) transitionAnim.value else 0f
                                 when {
                                     isSelected -> {
                                         alpha = 1f
@@ -620,12 +640,29 @@ private fun PersistentTabContainer(
                                 }
                             }
                     ) {
-                        content(tab)
+                        CompositionLocalProvider(LocalTabActive provides (foreground && isSelected)) {
+                            content(tab)
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun StoreBottomBar(activePlayerTab: String, unread: Boolean, navigateTo: (String) -> Unit) {
+    Player3DBottomBar(
+        items = listOf(
+            Player3DTabItem(AppRoutes.T1, "首页", NavTabIconKind.HOME),
+            Player3DTabItem(AppRoutes.T2, "分类", NavTabIconKind.CATEGORY),
+            Player3DTabItem(AppRoutes.T3, "达人", NavTabIconKind.TALENT),
+            Player3DTabItem(AppRoutes.T4, "消息", NavTabIconKind.MESSAGE, if (unread) "1" else null),
+            Player3DTabItem(AppRoutes.T5, "我的", NavTabIconKind.MINE)
+        ),
+        activeRoute = activePlayerTab,
+        onSelect = navigateTo
+    )
 }
 
 private data class Player3DTabItem(

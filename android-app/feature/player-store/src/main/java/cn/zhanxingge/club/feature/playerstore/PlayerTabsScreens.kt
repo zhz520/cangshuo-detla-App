@@ -7,7 +7,8 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import cn.zhanxingge.club.core.designsystem.components.LocalTabActive
+import cn.zhanxingge.club.core.designsystem.components.AppImageCache
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -40,6 +41,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -65,7 +69,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Verified
 import cn.zhanxingge.club.core.designsystem.components.AppIconSizes
-import cn.zhanxingge.club.core.designsystem.components.NobleCrestEmblem
+import cn.zhanxingge.club.core.designsystem.components.NicknameAvatar
 import cn.zhanxingge.club.core.designsystem.components.NobleInlineRibbonBadge
 import cn.zhanxingge.club.core.designsystem.components.NobleVipBannerCard
 import cn.zhanxingge.club.core.designsystem.components.PrettyIdBadge
@@ -124,7 +128,8 @@ import cn.zhanxingge.club.core.designsystem.components.PrecisionSwitch
 import cn.zhanxingge.club.core.designsystem.components.PrimaryButton
 import cn.zhanxingge.club.core.designsystem.components.RoleSwitchCapsule
 import cn.zhanxingge.club.core.designsystem.components.ServiceFilterSortBar
-import cn.zhanxingge.club.core.designsystem.components.ServiceGridListMorphStage
+import cn.zhanxingge.club.core.designsystem.components.serviceMorphRows
+import cn.zhanxingge.club.core.designsystem.components.rememberProductLimit
 import cn.zhanxingge.club.core.designsystem.components.SettingRowItem
 import cn.zhanxingge.club.core.designsystem.components.SlidingUnderlineTabs
 import cn.zhanxingge.club.core.designsystem.components.SoftTag
@@ -161,6 +166,7 @@ private data class HomeBannerSlide(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
+    val active = LocalTabActive.current
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val iconTriggers = remember { mutableStateMapOf<String, Int>() }
@@ -180,14 +186,20 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
             sortMode = store.homeSortMode
         )
     }
+    val productLimit = rememberProductLimit(filteredServices)
     val hotFeatured = store.services.firstOrNull { it.hot }
-    val banners = store.banners.map { HomeBannerSlide(it.title,ImageKey.HERO_OFFICIAL,it.imageUrl,it.productId) }
+    val banners = remember(store.banners) {
+        store.banners.map { HomeBannerSlide(it.title,ImageKey.HERO_OFFICIAL,it.imageUrl,it.productId) }
+    }
+    LaunchedEffect(active, banners) {
+        if (active) banners.take(2).forEach { AppImageCache.loadRemote(it.imageUrl, 960) }
+    }
     val bannerVirtualCount = 10_000
     val bannerStartPage = remember(banners.size) { (bannerVirtualCount / 2 / banners.size.coerceAtLeast(1)) * banners.size }
     val bannerPagerState = rememberPagerState(initialPage = bannerStartPage, pageCount = { bannerVirtualCount })
     val isBannerDragged by bannerPagerState.interactionSource.collectIsDraggedAsState()
-    LaunchedEffect(bannerPagerState, isBannerDragged, banners.size) {
-        if (isBannerDragged || banners.size <= 1) return@LaunchedEffect
+    LaunchedEffect(active, bannerPagerState, isBannerDragged, banners.size) {
+        if (!active || isBannerDragged || banners.size <= 1) return@LaunchedEffect
         while (currentCoroutineContext().isActive) {
             delay(4000)
             if (!bannerPagerState.isScrollInProgress) {
@@ -206,8 +218,8 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
 
     val noticeItems = store.announcements
     var noticeIdx by remember { mutableIntStateOf(0) }
-    LaunchedEffect(noticeItems.size) {
-        while (noticeItems.isNotEmpty()) {
+    LaunchedEffect(active, noticeItems.size) {
+        while (active && noticeItems.size > 1) {
             delay(3600)
             noticeIdx = (noticeIdx + 1) % noticeItems.size.coerceAtLeast(1)
         }
@@ -580,19 +592,18 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
 
                 // Keep list mounted during pull-to-refresh so scroll position never resets or jumps!
                 if (filteredServices.isNotEmpty()) {
-                    item(key = "home_morph_stage") {
-                        ServiceGridListMorphStage(
-                            services = filteredServices,
-                            isGrid = store.homeGridMode,
-                            onServiceClick = { s ->
-                                store.currentProductId = s.id
-                                store.p11BasePrice = s.price
-                                onNavigate(AppRoutes.P11)
-                            },
-                            onSwipeToggle = { store.homeGridMode = it },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                        )
-                    }
+                    serviceMorphRows(
+                        services = filteredServices,
+                        limit = productLimit,
+                        isGrid = store.homeGridMode,
+                        onServiceClick = { s ->
+                            store.currentProductId = s.id
+                            store.p11BasePrice = s.price
+                            onNavigate(AppRoutes.P11)
+                        },
+                        onSwipeToggle = { store.homeGridMode = it },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
                 }
             }
         }
@@ -603,6 +614,7 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
 /* ==================== T2 分类（无侧边栏 · 顶部一级分类默认全展开 · 推荐商品轮播 · 全宽商品展厅） ==================== */
 @Composable
 fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
+    val active = LocalTabActive.current
     val gameList = store.categories
     var t2PriceBracket by remember { mutableStateOf("不限") }
     val list = remember(
@@ -626,6 +638,11 @@ fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
         val others = store.services.filter { it.onSale && it.game != store.t2Game }
         (gameItems + others).distinctBy { it.id }.take(4)
     }
+    LaunchedEffect(active, recommendedCarousel, store.showT2Recommendations) {
+        if (active && store.showT2Recommendations) {
+            recommendedCarousel.forEach { AppImageCache.loadRemote(it.imageUrl, 360) }
+        }
+    }
     val recSize = recommendedCarousel.size.coerceAtLeast(1)
     val recVirtualCount = if (recSize > 1) 10_000 else 1
     val recStartPage = remember(recSize) { if (recSize > 1) (recVirtualCount / 2 / recSize) * recSize else 0 }
@@ -634,8 +651,8 @@ fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
     LaunchedEffect(store.t2Game) {
         if (recSize > 1) recPagerState.scrollToPage(recStartPage)
     }
-    LaunchedEffect(recPagerState, isRecDragged, recSize, store.showT2Recommendations) {
-        if (isRecDragged || recSize <= 1 || !store.showT2Recommendations) return@LaunchedEffect
+    LaunchedEffect(active, recPagerState, isRecDragged, recSize, store.showT2Recommendations) {
+        if (!active || isRecDragged || recSize <= 1 || !store.showT2Recommendations) return@LaunchedEffect
         while (currentCoroutineContext().isActive) {
             delay(4000)
             if (!recPagerState.isScrollInProgress) {
@@ -653,6 +670,7 @@ fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
     }
 
     val cartCount = store.cart.sumOf { it.qty }
+    val productLimit = rememberProductLimit(list)
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val isDark = AppColors.darkMode
@@ -940,19 +958,18 @@ fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                 }
 
                 if (list.isNotEmpty()) {
-                    item(key = "t2_morph_stage") {
-                        ServiceGridListMorphStage(
-                            services = list,
-                            isGrid = store.t2GridMode,
-                            onServiceClick = { s ->
-                                store.currentProductId = s.id
-                                store.p11BasePrice = s.price
-                                onNavigate(AppRoutes.P11)
-                            },
-                            onSwipeToggle = { store.t2GridMode = it },
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                    }
+                    serviceMorphRows(
+                        services = list,
+                        limit = productLimit,
+                        isGrid = store.t2GridMode,
+                        onServiceClick = { s ->
+                            store.currentProductId = s.id
+                            store.p11BasePrice = s.price
+                            onNavigate(AppRoutes.P11)
+                        },
+                        onSwipeToggle = { store.t2GridMode = it },
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
                 }
             }
         }
@@ -973,6 +990,16 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                 "全部" -> true
                 "仅看在线" -> it.assignable
                 else -> it.group == store.t3Filter
+            }
+        }
+    }
+    val feedState = rememberLazyListState()
+    if (LocalTabActive.current) LaunchedEffect(list, feedState) {
+        snapshotFlow { feedState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }.collectLatest { last ->
+            if (last == null || last !in list.indices) return@collectLatest
+            delay(90)
+            list.subList(last + 1, minOf(list.size, last + 5)).forEach {
+                AppImageCache.loadRemote(it.avatarUrl, 360)
             }
         }
     }
@@ -1019,6 +1046,7 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                 modifier = Modifier.weight(1f)
             ) {
                 LazyColumn(
+                    state = feedState,
                     modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas),
                     contentPadding = PaddingValues(bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(0.dp)
@@ -1106,7 +1134,8 @@ private fun TalentFeedRow(
                 .size(96.dp)
                 .clip(IosRoundedShape(10.dp))
         ) {
-            AppImage(t.avatar, t.name, imageUrl = t.avatarUrl.ifBlank { null }, modifier = Modifier.fillMaxSize())
+            if (t.avatarUrl.isBlank()) NicknameAvatar(t.name, 96.dp)
+            else AppImage(t.avatar, t.name, imageUrl = t.avatarUrl, modifier = Modifier.fillMaxSize())
             // Original Frosted Obsidian + Mint-Teal Voice Pill (ZERO blue-purple screenshot copy!)
             if(t.voiceSec>0 && t.voiceUrl.isNotBlank()) Row(
                 modifier = Modifier

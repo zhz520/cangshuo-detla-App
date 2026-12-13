@@ -75,7 +75,8 @@ import cn.zhanxingge.club.core.designsystem.components.PrecisionSwitch
 import cn.zhanxingge.club.core.designsystem.components.PrimaryButton
 import cn.zhanxingge.club.core.designsystem.components.SearchPillField
 import cn.zhanxingge.club.core.designsystem.components.ServiceFilterSortBar
-import cn.zhanxingge.club.core.designsystem.components.ServiceGridListMorphStage
+import cn.zhanxingge.club.core.designsystem.components.serviceMorphRows
+import cn.zhanxingge.club.core.designsystem.components.rememberProductLimit
 import cn.zhanxingge.club.core.designsystem.components.SettingRowItem
 import cn.zhanxingge.club.core.designsystem.components.SlidingUnderlineTabs
 import cn.zhanxingge.club.core.designsystem.components.SoftTag
@@ -122,6 +123,7 @@ fun PriceSheetScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (Strin
             sortMode = store.p09SortMode
         )
     }
+    val productLimit = rememberProductLimit(list)
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding()) {
@@ -149,18 +151,17 @@ fun PriceSheetScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (Strin
         ) {
             LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                 if (list.isNotEmpty()) {
-                    item(key = "p09_morph_stage") {
-                        ServiceGridListMorphStage(
-                            services = list,
-                            isGrid = store.p09GridMode,
-                            onServiceClick = { s ->
-                                store.currentProductId = s.id
-                                store.p11BasePrice = s.price
-                                onNavigate(AppRoutes.P11)
-                            },
-                            onSwipeToggle = { store.p09GridMode = it }
-                        )
-                    }
+                    serviceMorphRows(
+                        services = list,
+                        limit = productLimit,
+                        isGrid = store.p09GridMode,
+                        onServiceClick = { s ->
+                            store.currentProductId = s.id
+                            store.p11BasePrice = s.price
+                            onNavigate(AppRoutes.P11)
+                        },
+                        onSwipeToggle = { store.p09GridMode = it }
+                    )
                 } else {
                     item(key = "p09_empty") {
                         Text(
@@ -198,6 +199,7 @@ fun SearchScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -
             keyword = q
         )
     }
+    val productLimit = rememberProductLimit(results)
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding()) {
@@ -256,18 +258,17 @@ fun SearchScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -
                     }
                 }
                 if (results.isNotEmpty()) {
-                    item(key = "p10_morph_stage") {
-                        ServiceGridListMorphStage(
-                            services = results,
-                            isGrid = store.p10GridMode,
-                            onServiceClick = { s ->
-                                store.currentProductId = s.id
-                                store.p11BasePrice = s.price
-                                onNavigate(AppRoutes.P11)
-                            },
-                            onSwipeToggle = { store.p10GridMode = it }
-                        )
-                    }
+                    serviceMorphRows(
+                        services = results,
+                        limit = productLimit,
+                        isGrid = store.p10GridMode,
+                        onServiceClick = { s ->
+                            store.currentProductId = s.id
+                            store.p11BasePrice = s.price
+                            onNavigate(AppRoutes.P11)
+                        },
+                        onSwipeToggle = { store.p10GridMode = it }
+                    )
                 } else {
                     item(key = "p10_empty") {
                         Text(
@@ -638,7 +639,7 @@ fun CheckoutScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                 SettingRowItem(
                     title = t.name,
                     subtitle = "${t.badgeTier} · ${t.designationLabel}",
-                    leading = { UserAvatar(t.avatar, size = 34.dp, imageUrl = t.avatarUrl.ifBlank { null }) },
+                    leading = { UserAvatar(t.avatar, size = 34.dp, imageUrl = t.avatarUrl, nickname = t.name) },
                     trailingText = if (c.playerId == t.id.toLong()) "已选" else null,
                     trailingColor = AppColors.EmeraldText,
                     showChevron = false,

@@ -116,7 +116,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
@@ -1145,7 +1147,6 @@ fun GridToListMorphStage(
 ) {
     if (items.isEmpty()) return
 
-    val context = LocalContext.current
     val density = LocalDensity.current
     val config = LocalConfiguration.current
     val haptic = LocalHapticFeedback.current
@@ -1298,14 +1299,13 @@ fun GridToListMorphStage(
             }
         }
 
-        val resolvedUrls = remember(itemIdsKey) {
-            items.map { it.imageUrl }
-        }
-        // 限流异步预加载当前分页内的商品封面（绝不读 remoteRevision 触发全舞台重组，仅在 Canvas 绘制阶段刷新！）
-        LaunchedEffect(itemIdsKey) {
-            resolvedUrls.forEach { u ->
-                if (u.isNotBlank() && AppImageCache.getRemoteOrNull(u, 360) == null) {
-                    launch { AppImageCache.loadRemote(u, maxDimPx = 360) }
+        // 每个可见分组独立持有位图。缓存淘汰不影响正在显示的图片，刷新换图按 URL 失效。
+        val urls = remember(items) { items.map { it.imageUrl } }
+        val covers = remember(urls) { urls.map { mutableStateOf(AppImageCache.preview(it)) } }
+        if (LocalTabActive.current) LaunchedEffect(urls) {
+            urls.forEachIndexed { i, url ->
+                if (covers[i].value == null && url.isNotBlank()) {
+                    launch { covers[i].value = AppImageCache.loadRemote(url, 360) }
                 }
             }
         }
@@ -1343,7 +1343,7 @@ fun GridToListMorphStage(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(fixedStageHDp)
-                .pointerInput(itemIdsKey, isGrid, stageWPx) {
+                .pointerInput(items, isGrid, stageWPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val hitIdx = if (isGrid) {
@@ -1404,8 +1404,6 @@ fun GridToListMorphStage(
         ) {
             // Layer 1 & 2: Idle full-list HWUI RenderNode + Flight-only viewport culling (zero blank scroll & 120fps morph!)
             Canvas(modifier = Modifier.fillMaxSize()) {
-                @Suppress("UNUSED_VARIABLE")
-                val remoteTick = AppImageCache.remoteRevision
                 val animating = isMorphAnimating
                 if (animating) {
                     @Suppress("UNUSED_VARIABLE")
@@ -1457,7 +1455,7 @@ fun GridToListMorphStage(
                     val fy = geo.coverG.y + (geo.coverL.y - geo.coverG.y) * t
                     if (animating && (fy + coverHPx < visTop || fy > visBottom)) continue
 
-                    val bmp = AppImageCache.getRemoteOrNull(resolvedUrls[i])
+                    val bmp = covers[i].value
                     val pr = presses[item.id]?.value ?: 0f
                     val dir = if (i % 2 == 0) 1f else -1f
                     val s = sin(PI * t).toFloat()
@@ -1585,7 +1583,7 @@ fun GridToListMorphStage(
                     liftPx = -coverLiftPx,
                     dimOnPress = true
                 )
-                MorphStageText(
+                if (item.detail.isNotBlank()) MorphStageText(
                     text = item.detail,
                     progress = readT,
                     press = readPress,
@@ -1678,61 +1676,47 @@ private fun MorphStageText(
     )
 }
 
-/**
- * 业务商品便捷包装：分页按需渲染（首屏 20 条秒出不卡顿，点击底部按钮平滑展开更多），无缝接入 GridToListMorphStage
- */
 @Composable
-fun ServiceGridListMorphStage(
+fun rememberProductLimit(services: List<ServiceItem>): MutableIntState =
+    rememberSaveable(services.size, services.firstOrNull()?.id) { mutableIntStateOf(20) }
+
+// 四件一组：网格两行与列表四行等高。LazyColumn 只测量可见分组，不随「加载更多」扩大整个舞台。
+fun LazyListScope.serviceMorphRows(
     services: List<ServiceItem>,
+    limit: MutableIntState,
     isGrid: Boolean,
     onServiceClick: (ServiceItem) -> Unit,
     modifier: Modifier = Modifier,
-    onSwipeToggle: ((Boolean) -> Unit)? = null
+    onSwipeToggle: (Boolean) -> Unit
 ) {
-    val resetKey = remember(services.size, services.firstOrNull()?.id) { "${services.size}:${services.firstOrNull()?.id}" }
-    var visibleCount by remember(resetKey) { mutableIntStateOf(20) }
-    val slice = remember(services, visibleCount) { services.take(visibleCount) }
-    val morphItems = remember(slice) {
-        slice.map { s ->
-            MorphStageItem(
-                id = s.id,
-                title = s.title,
-                detail = s.desc,
-                tag = "¥${s.price.toYuan()}",
-                image = s.image,
-                tagHighlight = true,
-                imageUrl = s.imageUrl
-            )
+    val count = min(limit.intValue, services.size)
+    items(
+        count = (count + 3) / 4,
+        key = { "products:${services[it * 4].id}" },
+        contentType = { "product-group" }
+    ) { group ->
+        val start = group * 4
+        val slice = services.subList(start, min(start + 4, count))
+        val models = remember(slice) {
+            slice.map { MorphStageItem(it.id, it.title, it.desc, "¥${it.price.toYuan()}", it.image, imageUrl = it.imageUrl) }
         }
-    }
-    val byId = remember(slice) { slice.associateBy { it.id } }
-    Column(modifier = modifier.fillMaxWidth()) {
         GridToListMorphStage(
-            items = morphItems,
+            items = models,
             isGrid = isGrid,
-            onItemClick = { clicked -> byId[clicked.id]?.let(onServiceClick) },
+            modifier = modifier,
+            onItemClick = { clicked -> slice.find { it.id == clicked.id }?.let(onServiceClick) },
             onSwipeToggle = onSwipeToggle
         )
-        if (visibleCount < services.size) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 14.dp, bottom = 6.dp)
-                    .height(40.dp)
-                    .clip(IosShapes.Pill)
-                    .background(AppColors.BgSoftField)
-                    .tactileClickable(shape = IosShapes.Pill) {
-                        visibleCount = (visibleCount + 24).coerceAtMost(services.size)
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "加载更多商品（${slice.size}/${services.size}）",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = AppColors.InkSecondary
-                )
-            }
+    }
+    if (count < services.size) item(key = "more-products") {
+        Box(
+            modifier = modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp)
+                .height(40.dp).clip(IosShapes.Pill).background(AppColors.BgSoftField)
+                .tactileClickable(shape = IosShapes.Pill) { limit.intValue = min(count + 24, services.size) },
+            contentAlignment = Alignment.Center
+        ) {
+            Text("加载更多商品（$count/${services.size}）", fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold, color = AppColors.InkSecondary)
         }
     }
 }

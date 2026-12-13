@@ -4,6 +4,8 @@ import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -136,7 +138,7 @@ class ClubApi(
         if (!result.isSuccessful || code != 200) throw Rejected(code)
         return envelope.getValue("data")
     }
-    suspend fun get(path: String) = unpack(service.get(path))
+    suspend fun get(path: String) = withContext(Dispatchers.IO) { unpack(service.get(path)) }
     suspend fun write(path: String, data: JsonObject = body(), method: String = "POST",
                       key: String = UUID.randomUUID().toString()): JsonElement {
         return unpack(when (method) {
@@ -162,6 +164,7 @@ class ClubApi(
         }
         var lastErr: IOException? = null
         repeat(2) {
+            currentCoroutineContext().ensureActive()
             try {
                 return@withContext http.newCall(req).execute().use {
                     if (!it.isSuccessful) throw IOException("Media HTTP ${it.code}")

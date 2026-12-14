@@ -54,6 +54,7 @@ class MerchantPaymentHealth {
     @Access(value=Access.Scope.MERCHANT,permission="finance.read")
     @Transactional(readOnly=true)
     public Api<?> status(jakarta.servlet.http.HttpServletRequest request) {
+        Api.require(!"MERCHANT_WEB".equals(session.client()),40302);
         keys.direct(request);
         return Api.ok(health.status(session.club()));
     }

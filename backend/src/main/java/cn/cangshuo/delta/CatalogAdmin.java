@@ -29,7 +29,14 @@ class CatalogAdmin {
 
     @GetMapping("/catalog") @Access(value=MERCHANT,permission="catalog.read")
     Api<?> catalog() {
+        String target="MERCHANT_WEB".equals(s.client())?"APP_ANDROID":s.client();
         return ok(Map.of(
+            "targetClient",target,
+            "addons",db.list("""
+                SELECT a.product_id productId,a.addon_id addonId,a.name,a.price_cents priceCents,a.active
+                FROM product_addon a JOIN product p USING(club_id,product_id)
+                WHERE a.club_id=? AND p.archived_at IS NULL ORDER BY a.product_id,a.addon_id
+                """,s.club()),
             "categories",db.list("SELECT category_id categoryId,name,order_fields orderFields FROM product_category WHERE club_id=? AND active=1",s.club()),
             "products",db.list("""
                 SELECT product_id productId,category_id categoryId,title,description,game,platform,cover_media_id mediaId,on_sale onSale,purchase_mode purchaseMode
@@ -40,7 +47,7 @@ class CatalogAdmin {
                  EXISTS(SELECT 1 FROM sku_admission a WHERE a.club_id=sk.club_id AND a.sku_id=sk.sku_id
                    AND a.client_type=? AND a.revoked_at IS NULL AND a.approved_at<=UTC_TIMESTAMP(3)) approved
                 FROM product_sku sk JOIN product p USING(club_id,product_id) WHERE sk.club_id=? AND p.archived_at IS NULL
-                """,s.client(),s.club()),
+                """,target,s.club()),
             "banners",db.list("""
                 SELECT banner_id bannerId,title,media_id mediaId,product_id productId,sort_order sortOrder,ends_at IS NULL active
                 FROM club_banner WHERE club_id=?
@@ -52,14 +59,31 @@ class CatalogAdmin {
                 """,s.club())));
     }
     private void image(long id) {
-        db.one("SELECT 1 FROM media_file WHERE club_id=? AND media_id=? AND scope='STORE' AND mime_type LIKE 'image/%'",s.club(),id);
+        db.one("""
+            SELECT 1 FROM media_file f WHERE f.club_id=? AND f.media_id=? AND f.scope='STORE'
+              AND f.mime_type IN ('image/png','image/jpeg') AND (
+                EXISTS(SELECT 1 FROM merchant_media_asset m WHERE m.club_id=f.club_id AND m.media_id=f.media_id
+                    AND m.archived_at IS NULL)
+                OR EXISTS(SELECT 1 FROM product p WHERE p.club_id=f.club_id AND p.cover_media_id=f.media_id
+                    AND p.archived_at IS NULL)
+                OR EXISTS(SELECT 1 FROM club_banner b WHERE b.club_id=f.club_id AND b.media_id=f.media_id AND b.ends_at IS NULL)
+                OR EXISTS(SELECT 1 FROM merchant_storefront d WHERE d.club_id=f.club_id AND d.price_list_media_id=f.media_id)
+              ) FOR SHARE
+            """,s.club(),id);
+    }
+    // Keep all catalog/reference editors (including the native app) in the same lock order.
+    private Api<?> edit(Object input,java.util.function.Supplier<Object> action) {
+        return writes.run(input,()->{
+            MerchantMedia.lockEditor(db,s);
+            return action.get();
+        });
     }
     private void product(long id) {
         db.one("SELECT 1 FROM product WHERE club_id=? AND product_id=? AND archived_at IS NULL FOR UPDATE",s.club(),id);
     }
     @PutMapping("/products")
     Api<?> product(@Valid @RequestBody Product v){
-        return writes.run(v,()->{
+        return edit(v,()->{
             image(v.mediaId());
             db.one("SELECT 1 FROM product_category WHERE club_id=? AND category_id=? AND active=1",s.club(),v.categoryId());
             long pid=v.productId()==null?id():v.productId();
@@ -88,7 +112,7 @@ class CatalogAdmin {
 
     @PutMapping("/skus")
     Api<?> sku(@Valid @RequestBody Sku v){
-        return writes.run(v,()->{
+        return edit(v,()->{
             product(v.productId());
             long sid=v.skuId()==null?id():v.skuId();
             if(v.skuId()==null)db.update("""
@@ -106,9 +130,30 @@ class CatalogAdmin {
         });
     }
 
+    record Addon(@Positive Long addonId,@Positive long productId,@NotBlank @Size(max=64) String name,
+                 @Positive @Max(2147483647) long priceCents,@NotNull Boolean active) {}
+    @PutMapping("/addons")
+    Api<?> addon(@Valid @RequestBody Addon body) {
+        return edit(body,()->{
+            product(body.productId());
+            long id=body.addonId()==null?Db.id():body.addonId();
+            if(body.addonId()==null)db.update("""
+                INSERT INTO product_addon(club_id,product_id,addon_id,name,price_cents,active) VALUES(?,?,?,?,?,?)
+                """,s.club(),body.productId(),id,body.name(),body.priceCents(),body.active());
+            else require(db.update("""
+                UPDATE product_addon SET name=?,price_cents=?,active=? WHERE club_id=? AND product_id=? AND addon_id=?
+                """,body.name(),body.priceCents(),body.active(),s.club(),body.productId(),id)==1,40400);
+            db.update("""
+                UPDATE sku_admission a JOIN product_sku sk USING(club_id,sku_id) SET a.revoked_at=UTC_TIMESTAMP(3)
+                WHERE sk.club_id=? AND sk.product_id=? AND a.revoked_at IS NULL
+                """,s.club(),body.productId());
+            return Map.of("addonId",id);
+        });
+    }
+
     @PutMapping("/banners")
     Api<?> banner(@Valid @RequestBody Banner v){
-        return writes.run(v,()->{
+        return edit(v,()->{
             image(v.mediaId()); product(v.productId());
             long bid=v.bannerId()==null?id():v.bannerId();
             var end=v.active()?null:db.jdbcTime();
@@ -123,7 +168,7 @@ class CatalogAdmin {
     }
     @PutMapping("/announcements")
     Api<?> news(@Valid @RequestBody News v){
-        return writes.run(v,()->{
+        return edit(v,()->{
             long nid=v.announcementId()==null?id():v.announcementId();
             var published=v.published()?db.jdbcTime():null;
             if(v.announcementId()==null)db.update("""
@@ -146,7 +191,7 @@ class CatalogAdmin {
         require(body.orderFields().stream().distinct().count()==body.orderFields().size(),40000);
         String fields=body.orderFields().stream().map(x->"\""+x.name()+"\"")
             .collect(java.util.stream.Collectors.joining(",","[","]"));
-        return writes.run(body,()->{
+        return edit(body,()->{
             long cid=body.categoryId()==null?id():body.categoryId();
             if(body.categoryId()==null) db.update("""
                 INSERT INTO product_category(club_id,category_id,name,order_fields) VALUES(?,?,?,?)
@@ -166,9 +211,12 @@ class CatalogAdmin {
 
     @PostMapping("/products/batch")
     Api<?> batch(@Valid @RequestBody Batch body) {
-        return writes.run(body,()->{
+        return edit(body,()->{
             var products=new TreeSet<>(body.productIds());
             require(products.size()==body.productIds().size(),40000);
+            if("MERCHANT_WEB".equals(s.client()))require(
+                (body.operation()==Operation.PRICE)==(body.priceCents()!=null)
+                && (body.operation()==Operation.CATEGORY)==(body.categoryId()!=null),40000);
             if(body.operation()==Operation.CATEGORY) db.one("""
                 SELECT 1 FROM product_category WHERE club_id=? AND category_id=? AND active=1 FOR SHARE
                 """,s.club(),body.categoryId());
@@ -229,15 +277,24 @@ class CatalogAdmin {
                  @NotNull @Size(max=500) String notice,@Positive Long licenseId,@Positive Long priceListId) {}
     @GetMapping("/storefront") @Access(value=MERCHANT,permission="catalog.read")
     Api<?> storefront() {
-        return ok(db.one("""
-            SELECT club_name name,notice_text notice,COALESCE(d.hours,'') hours,d.public_license_media_id licenseId,
-                d.price_list_media_id priceListId FROM club_tenant LEFT JOIN merchant_storefront d USING(club_id)
-            WHERE club_id=?
-            """,s.club()));
+        var data=db.one("""
+            SELECT t.club_name name,t.notice_text notice,COALESCE(d.hours,'') hours,d.public_license_media_id licenseId,
+                d.price_list_media_id priceListId,p.media_url priceListUrl FROM club_tenant t
+            LEFT JOIN merchant_storefront d USING(club_id)
+            LEFT JOIN media_file p ON p.club_id=t.club_id AND p.media_id=d.price_list_media_id AND p.scope='STORE'
+            WHERE t.club_id=?
+            """,s.club());
+        if("MERCHANT_WEB".equals(s.client())) {
+            data.remove("licenseId");
+            if(data.get("priceListId")!=null)data.put("priceListUrl","/merchant-api/v1/storefront/price-list");
+        }
+        return ok(data);
     }
     @PutMapping("/storefront")
     Api<?> storefront(@Valid @RequestBody Decor v) {
-        return writes.run(v,()->{
+        return edit(v,()->{
+            boolean web="MERCHANT_WEB".equals(s.client());
+            if(web)require(v.licenseId()==null,40000);
             if(v.licenseId()!=null)db.one("""
                 SELECT 1 FROM media_file f
                 WHERE f.club_id=? AND f.media_id=? AND f.scope='EVIDENCE' AND f.public_path IS NULL
@@ -249,9 +306,9 @@ class CatalogAdmin {
             db.update("UPDATE club_tenant SET club_name=?,notice_text=? WHERE club_id=?",v.name(),v.notice(),s.club());
             db.update("""
                 INSERT INTO merchant_storefront(club_id,hours,public_license_media_id,price_list_media_id) VALUES(?,?,?,?) AS n
-                ON DUPLICATE KEY UPDATE hours=n.hours,public_license_media_id=n.public_license_media_id,
+                ON DUPLICATE KEY UPDATE hours=n.hours,public_license_media_id=IF(?,merchant_storefront.public_license_media_id,n.public_license_media_id),
                     price_list_media_id=n.price_list_media_id
-                """,s.club(),v.hours(),v.licenseId(),v.priceListId());
+                """,s.club(),v.hours(),v.licenseId(),v.priceListId(),web);
             return v;
         });
     }

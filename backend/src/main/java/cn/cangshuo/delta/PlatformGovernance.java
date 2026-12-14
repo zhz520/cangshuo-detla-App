@@ -38,8 +38,10 @@ class PlatformGovernance {
     record Actor(long id,String person) {}
     record Plan(String digest,Long club,Map<String,?> details,Runnable bootstrap,LongConsumer commit) {}
 
-    Permit authenticate(HttpServletRequest r) {
-        for(String name:Collections.list(r.getHeaderNames())) require(HEADERS.contains(name.toLowerCase(Locale.ROOT)),40302);
+    Permit authenticate(HttpServletRequest r) {return parse(r,false);}
+    Permit parse(HttpServletRequest r,boolean console) {
+        for(String name:Collections.list(r.getHeaderNames())) require(HEADERS.contains(name.toLowerCase(Locale.ROOT))
+            || console && "X-Operator-Proof".equalsIgnoreCase(name),40302);
         require("PLATFORM_WEB".equals(one(r,"X-Client-Type",40302)),40302);
         boolean write="POST".equals(r.getMethod());
         require((write || "GET".equals(r.getMethod())) && r.getQueryString()==null && r.getContentLengthLong()<=0,40000);
@@ -47,8 +49,9 @@ class PlatformGovernance {
         require(write?idem.matches("[A-Za-z0-9_.:-]{1,128}"):r.getHeader("Idempotency-Key")==null,40002);
         String bearer=one(r,"Authorization",40100);
         require(bearer.startsWith("Bearer "),40100);
-        String raw=bearer.substring(7);
+        String raw=console?one(r,"X-Operator-Proof",40100):bearer.substring(7);
         var c=keys.verified(raw,"operator");
+        String uri=PlatformSignedControl.route(c,r,idem,console);
         String op=field(c,"operation","REVIEW|OPEN|REJECT|PROPOSE|RESOLVE|CHECK|CLOSE|PAY_DRAFT|ACTIVATE|PS_CHECK");
         String target=field(c,"target","[1-9][0-9]{0,18}");
         String prefix=switch(op) {
@@ -64,13 +67,19 @@ class PlatformGovernance {
             case "PS_CHECK" -> CLUBS+club+"/wechat-ps-check";
             default -> prefix+target+"/"+op.toLowerCase(Locale.ROOT);
         };
-        require(path.equals(r.getRequestURI()) || (!write && prefix.equals(CASE+"/") && CASE.equals(r.getRequestURI())),40302);
+        require(path.equals(uri) || (!write && prefix.equals(CASE+"/") && CASE.equals(uri)),40302);
         String snapshot=field(c,"snapshot",write?"[a-f0-9]{64}":"PREVIEW");
         return new Permit(sha(field(c,"sub","[A-Za-z0-9_-]{16,96}")),sha(raw),c.getExpirationTime().toInstant(),
             op,Long.parseLong(target),Long.parseLong(club),snapshot,write?sha(idem):null,
             "PAY_DRAFT".equals(op)?PaymentGovernance.Terms.from(c):null);
     }
 
+    void checkActor(HttpServletRequest r,Permit p,PlatformSession web) {
+        keys.direct(r);
+        require(db.find("SELECT token_digest FROM gov_grant WHERE token_digest=UNHEX(?) FOR UPDATE",p.token())!=null,40302);
+        var a=authority(p);
+        require(a.id()==web.actor() && a.person().equals(web.person()) && sha(web.key()).equals(p.idem()),40302);
+    }
     private Actor authority(Permit p) {
         var grant=db.find("""
             SELECT a.actor,u.id_card_hash FROM gov_operator a JOIN gov_grant g USING(actor)
@@ -112,7 +121,8 @@ class PlatformGovernance {
         };
     }
 
-    @GetMapping({OPEN+"{id}/{operation}",CLOSE+"{id}/{operation}",CASE,CASE+"/{id}/{operation}",DRAFT,ACTIVATE,CHECK_PS})
+    @GetMapping(value={OPEN+"{id}/{operation}",CLOSE+"{id}/{operation}",CASE,CASE+"/{id}/{operation}",DRAFT,ACTIVATE,CHECK_PS},
+        params={"!clubId","!day"})
     @Transactional(isolation=Isolation.SERIALIZABLE)
     public Api<?> preview(@RequestAttribute(ATTRIBUTE) Permit permit,HttpServletRequest r) {
         keys.direct(r);

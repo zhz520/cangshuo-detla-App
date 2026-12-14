@@ -1,5 +1,7 @@
 package cn.cangshuo.delta;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import java.net.http.*;
 import java.security.*;
 import java.time.*;
 import java.util.*;
@@ -83,6 +85,71 @@ class PaymentGovernanceTest extends HttpSuite {
         String attempt=post(buyer,"/api/v1/pay/prepay",Map.of("orderId",order)).path("paymentAttemptId").asText();
         post(buyer,"/api/v1/local/pay/"+attempt+"/confirm",Map.of("state","PAID_CONFIRMED","amountCents",1990));
         return order;
+    }
+
+    private JsonNode merchantRequest(String token,String path,Object body,int expected,String... headers) throws Exception {
+        var req=request(new User(token,token==null?0:2,"MERCHANT_MODE"),"/merchant-api/v1/"+path)
+            .setHeader("X-Client-Type","MERCHANT_WEB");
+        if(body!=null)req.header("Content-Type","application/json").header("Idempotency-Key",key())
+            .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body)));
+        for(int i=0;i<headers.length;i+=2)req.header(headers[i],headers[i+1]);
+        var result=http.send(req.build(),HttpResponse.BodyHandlers.ofString());
+        var jsonBody=json.readTree(result.body());
+        assertEquals(expected,jsonBody.path("code").asInt(),path);
+        assertEquals(expected==200?200:expected/100,result.statusCode());
+        return jsonBody.path("data");
+    }
+    private String employee(String id) throws Exception {
+        return merchantRequest(null,"auth/password-login",Map.of("shortId",id,"password",LocalMysql.PASSWORD),200)
+            .required("token").asText();
+    }
+
+    @Test void webOwnerReadsOnlyVerifiedLocalSignalsAndCannotUseNativeClosure() throws Exception {
+        String owner=employee("3902785"),peer=employee("5371692");
+        var nativeOwner=login("3902785").merchant(2);
+        String channel="web/payment-health",preview="web/closure-preview";
+        assertTrue(get(nativeOwner,CHANNELS).has("maskedReceiver"));
+        assertTrue(get(nativeOwner,"/merchant-api/v1/finance").required("canInitiateClosure").asBoolean());
+        assertFalse(merchantRequest(owner,"finance",null,200).required("canInitiateClosure").asBoolean());
+        assertTrue(get(nativeOwner,"/merchant-api/v1/club/close-preview").has("postings"));
+        for(String path:List.of("payment-channels","club/close-preview")) {
+            merchantRequest(owner,path,null,40302);
+            merchantRequest(owner,path,null,40302,"Origin",base());
+        }
+        var close=Map.of("clubId","2","stopNewOrders",true);
+        merchantRequest(owner,"club/close-apply",close,40302);
+        merchantRequest(owner,"club/close-apply",close,40302,"Origin",base());
+        db.update("INSERT INTO club_staff_role_rel(club_id,staff_id,role_id) VALUES (2,202,301),(2,202,303)");
+        for(String path:List.of(channel,preview)) {
+            call(nativeOwner,"GET","/merchant-api/v1/"+path,null,null,40302);
+            merchantRequest(peer,path,null,40302);
+            merchantRequest(owner,path,null,40302,"X-Forwarded-Host","127.0.0.1");
+            merchantRequest(owner,path,null,40302,"Origin","http://localhost:1");
+        }
+        var result=merchantRequest(owner,preview,null,200,"Origin",base());
+        assertEquals(2,result.size());
+        assertEquals("ACTIVE",result.required("state").asText());
+        assertTrue(result.required("blockers").toString().contains("missingBill"));
+        assertEquals("UNKNOWN",merchantRequest(owner,channel,null,200).required("status").asText());
+        signed(1,1,1,900,0,900,false);
+        health.inspect(2);
+        var verified=merchantRequest(owner,channel,null,200,"Origin",base());
+        assertEquals(3,verified.size());
+        assertEquals("LOCAL_OBSERVED",verified.required("status").asText());
+        assertEquals(900,verified.required("maxSharingBps").asInt());
+        assertFalse(verified.required("observedAt").asText().isBlank());
+        try(var pool=Executors.newVirtualThreadPerTaskExecutor()) {
+            var first=pool.submit(()->merchantRequest(owner,channel,null,200));
+            var second=pool.submit(()->merchantRequest(owner,channel,null,200));
+            assertEquals(verified,first.get(12,TimeUnit.SECONDS));
+            assertEquals(verified,second.get(12,TimeUnit.SECONDS));
+        }
+        signed(1,2,1,900,0,900,true); // a newer report for a different merchant cannot be ignored
+        var pending=merchantRequest(owner,channel,null,200);
+        assertEquals("UNKNOWN",pending.required("status").asText());
+        assertEquals(1,pending.size());
+        assertEquals(1,db.number("SELECT ps_serial FROM club_payment_sub_merchant WHERE club_id=2"));
+        assertEquals(0,db.number("SELECT COUNT(*) FROM gov_close_request WHERE club_id=2"));
     }
 
     @Test void independentActivationCannotRerouteAnOldQueryOrRefund() throws Exception {

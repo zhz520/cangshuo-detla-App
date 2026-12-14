@@ -125,6 +125,8 @@ class MediaController {
                 INSERT INTO media_file(club_id,media_id,owner_user_id,scope,mime_type,content,public_path,sha256,bytes_count,voice_sec)
                 VALUES(?,?,?,?,?,?,?,?,?,?)
                 """,s.club(),id,s.user(),scope,asset.mime(),path==null?asset.bytes():null,path,digest,asset.bytes().length,asset.voiceSec());
+            if("STORE".equals(scope) && s.access().value()==MERCHANT && asset.mime().startsWith("image/"))
+                db.update("INSERT INTO merchant_media_asset(club_id,media_id) VALUES(?,?)",s.club(),id);
             return Map.of("mediaId",id,"url",path==null?(s.access().value()==MERCHANT && !scope.equals("STORE")?"/merchant-api/v1":"/api/v1")+"/club/media/"+s.club()+"/"+id:PUBLIC+path,"mime",asset.mime(),"voiceSec",Objects.requireNonNullElse(asset.voiceSec(),0));
         });
     }

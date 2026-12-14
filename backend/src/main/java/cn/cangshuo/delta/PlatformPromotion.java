@@ -35,8 +35,10 @@ class PlatformPromotion {
     private record Actor(long id,String person) {}
     private record Plan(String hash,Long prior,Map<String,Object> summary,LongConsumer apply) {}
 
-    Permit authenticate(HttpServletRequest r) {
-        for(String h:Collections.list(r.getHeaderNames()))require(HEADERS.contains(h.toLowerCase(Locale.ROOT)),40302);
+    Permit authenticate(HttpServletRequest r) {return parse(r,false);}
+    Permit parse(HttpServletRequest r,boolean console) {
+        for(String h:Collections.list(r.getHeaderNames()))require(HEADERS.contains(h.toLowerCase(Locale.ROOT))
+            || console && "X-Operator-Proof".equalsIgnoreCase(h),40302);
         require("PLATFORM_WEB".equals(one(r,"X-Client-Type",40302)),40302);
         boolean write="POST".equals(r.getMethod());
         require((write || "GET".equals(r.getMethod())) && r.getQueryString()==null && r.getContentLengthLong()<=0,40000);
@@ -44,8 +46,9 @@ class PlatformPromotion {
         require(write?key.matches("[A-Za-z0-9_.:-]{1,128}"):r.getHeader("Idempotency-Key")==null,40002);
         String auth=one(r,"Authorization",40100);
         require(auth.startsWith("Bearer "),40100);
-        String raw=auth.substring(7);
+        String raw=console?one(r,"X-Operator-Proof",40100):auth.substring(7);
         var claims=keys.verified(raw,"operator");
+        String uri=PlatformSignedControl.route(claims,r,key,console);
         String op=field(claims,"operation","CERTIFY|DECLINE|FREEZE|PENALTY|RELEASE|SEAL|REVIEW|DENY|DENY_LEGACY|PAY");
         String target=field(claims,"target","[1-9][0-9]{0,18}");
         String pid=field(claims,"promoter","[1-9][0-9]{0,18}");
@@ -53,7 +56,7 @@ class PlatformPromotion {
         String month=field(claims,"month","20[0-9]{2}-(0[1-9]|1[0-2])");
         String amount=field(claims,"amount","0|[1-9][0-9]{0,18}"),tax=field(claims,"tax","0|[1-9][0-9]{0,18}");
         String snapshot=field(claims,"snapshot",write?HEX:"PREVIEW");
-        require((BASE+target+"/"+op.toLowerCase(Locale.ROOT)).equals(r.getRequestURI()),40302);
+        require((BASE+target+"/"+op.toLowerCase(Locale.ROOT)).equals(uri),40302);
         String proof=null,evidence=null;
         Instant expires=claims.getExpirationTime().toInstant();
         if(write) {
@@ -76,6 +79,12 @@ class PlatformPromotion {
             Long.parseLong(tax),snapshot,write?sha(key):null,evidence,proof);
     }
 
+    void checkActor(HttpServletRequest r,Permit p,PlatformSession web) {
+        keys.direct(r);
+        require(db.find("SELECT actor FROM promo_grant WHERE token_digest=UNHEX(?) FOR UPDATE",p.token())!=null,40302);
+        var a=authority(p);
+        require(a.id()==web.actor() && a.person().equals(web.person()) && sha(web.key()).equals(p.idem()),40302);
+    }
     private Actor authority(Permit p) {
         var grant=db.find("""
             SELECT actor FROM promo_grant g JOIN gov_operator a USING(actor)
@@ -196,6 +205,16 @@ class PlatformPromotion {
     }
 
     // A platform review is not a lifetime override: recheck live affiliations at merchant conversion.
+    static Map<String,Object> requirePolicyActor(Db db,long pid,long id,String person) {
+        var owner=party(db,pid,false);
+        independent(db,new Actor(id,person),0,owner);
+        require(db.find("""
+            SELECT 1 FROM promo_decision d JOIN promo_grant g USING(token_digest)
+            WHERE d.promoter_id=? AND d.operation='CERTIFY' AND d.target_id=d.promoter_id
+              AND g.revoked_at IS NULL AND LOWER(HEX(d.evidence_digest))=? FOR SHARE
+            """,pid,owner.get("esign_promoter_contract_id"))!=null,40302);
+        return owner;
+    }
     static void recheckRebate(Db db,long club,long pid,long home,long applicant,long reviewer) {
         var owner=party(db,pid,false);
         require(num(owner,"linked_club_id")==home && num(owner,"user_id")==applicant
@@ -204,7 +223,7 @@ class PlatformPromotion {
         noSelf(db,club,pid,owner);
     }
 
-    private static void noSelf(Db db,long club,long pid,Map<String,Object> owner) {
+    static void noSelf(Db db,long club,long pid,Map<String,Object> owner) {
         require(db.find("""
             SELECT t.club_id FROM club_tenant t JOIN usr_account u ON u.user_id=t.owner_user_id
             WHERE t.club_id=? AND t.promoter_id=? AND t.is_official_demo=0 AND t.club_status<>'CLOSED'

@@ -1,0 +1,126 @@
+package cn.cangshuo.delta;
+
+import java.net.URI;
+import java.text.Normalizer;
+import java.time.*;
+import java.util.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import static cn.cangshuo.delta.Api.*;
+import static cn.cangshuo.delta.GovernanceKeys.sha;
+
+/** Public projections contain no ticket, operator or account data. Only accepted changes are effective. */
+@Component
+class OpsPolicy {
+    private static final ObjectMapper JSON=new ObjectMapper();
+    private final Db db;
+    private final Set<String> origins;
+    private final Optional<Health> health;
+
+    // Independent monitors attest availability for pre-verified owned display hosts only.
+    // No URL probe, payment callback or redirect can be supplied by an administrator.
+    interface Health { Observation last(String origin); }
+    record Observation(Instant asOf,boolean healthy) {}
+
+    OpsPolicy(Db db,@Value("${delta.ops.owned-origins:}") String owned,Optional<Health> health) {
+        this.db=db; this.health=health;
+        var set=new TreeSet<String>();
+        if(!owned.isBlank())for(String entry:owned.split(",",-1)) {
+            String origin=entry.strip();
+            var uri=URI.create(origin);
+            if(uri.getHost()==null || !origin.equals("https://"+uri.getHost())
+                 || !origin.matches("https://([a-z0-9][a-z0-9-]{0,61}[a-z0-9][.]|[a-z0-9][.])+[a-z]{2,24}")
+                 || origin.length()>250 || !set.add(origin))throw new IllegalArgumentException("Invalid owned display origin");
+        }
+        this.origins=Collections.unmodifiableSet(set);
+    }
+
+    String state(String origin) {
+        if(!origins.contains(origin) || health.isEmpty())return "NOT_VERIFIABLE";
+        try {
+            var observation=health.get().last(origin);
+            if(observation==null || observation.asOf()==null)return "NOT_VERIFIABLE";
+            var now=Instant.now();
+            if(observation.asOf().isAfter(now) || observation.asOf().isBefore(now.minusSeconds(120)))return "STALE";
+            return observation.healthy()?"HEALTHY":"UNAVAILABLE";
+        } catch(RuntimeException unavailable) { return "NOT_VERIFIABLE"; }
+    }
+    Map<String,String> owned() {
+        var result=new LinkedHashMap<String,String>();
+        origins.forEach(origin->result.put(origin,state(origin)));
+        return result;
+    }
+    void verifyOrigins(List<String> pool) {
+        require(!pool.isEmpty() && pool.size()<=8 && origins.containsAll(pool)
+            && new HashSet<>(pool).size()==pool.size(),40302);
+        require("HEALTHY".equals(state(pool.getFirst())),50300);
+    }
+    static <T> T parse(Object body,Class<T> type) {
+        try { return JSON.readValue(body.toString(),type); }
+        catch(com.fasterxml.jackson.core.JsonProcessingException invalid) { throw fail(50300); }
+    }
+    static Map<String,Object> active(Db db,String area,String subject,boolean lock) {
+        return db.find("""
+            SELECT c.body,v.published revision,v.change_id FROM plat_ops_vote v JOIN plat_ops_change c USING(change_id)
+            WHERE v.area=? AND v.subject_key=? AND v.published IS NOT NULL
+            ORDER BY v.published DESC LIMIT 1
+            """+(lock?" FOR SHARE":""),area,subject);
+    }
+
+    void bootstrap(Session s,Map<String,Object> data) {
+        var doc=active(db,"A11","AGREEMENT",false);
+        if(doc!=null) {
+            var policy=parse(doc.get("body"),OpsController.Agreement.class);
+            require(policy.version().equals(data.get("privacyVersion")),50300);
+            data.put("agreement",policy);
+        }
+        var release=active(db,"A10",s.client(),false);
+        if(release!=null) {
+            var v=parse(release.get("body"),OpsController.Release.class);
+            // Before consent no advertising identifier or device is read for phased rollout.
+            int slot=s.viewer()==0?10000:Integer.parseInt(sha(s.client()+":"+s.viewer()).substring(0,7),16)%10000;
+            boolean eligible=v.rolloutBps()==10000 || slot<v.rolloutBps();
+            data.put("version",Map.of("latestCode",eligible?v.latestCode():v.minimumCode(),
+                "latestName",eligible?v.latestName():"","minimumCode",v.minimumCode(),
+                "eligible",eligible,"notes",eligible?v.notes():""));
+        }
+        var display=active(db,"A10","H5",false);
+        if(display!=null) {
+            var pool=parse(display.get("body"),OpsController.Domains.class);
+            pool.origins().stream().filter(h->"HEALTHY".equals(state(h))).findFirst()
+                .ifPresent(origin->data.put("shareOrigin",origin));
+        }
+    }
+
+    static String normalize(String value) {
+        return Normalizer.normalize(value,Normalizer.Form.NFKC).toLowerCase(Locale.ROOT)
+            .replaceAll("[^\\p{IsHan}a-z0-9]","");
+    }
+    // Only an already verified provider registration, never a supplied device name.
+    static List<String> subjects(Db db,long user) {
+        return db.list("""
+            SELECT LOWER(SHA2(CONCAT('PERSON:',LOWER(id_card_hash)),256)) fingerprint FROM usr_account
+             WHERE user_id=? AND age_status='ADULT_VERIFIED' AND id_card_hash REGEXP '^[0-9a-fA-F]{64}$'
+               AND id_card_hash<>REPEAT('0',64)
+            UNION
+            SELECT LOWER(SHA2(CONCAT('DEVICE:',HEX(registration_mac)),256)) fingerprint FROM push_device
+             WHERE user_id=? AND verified_at IS NOT NULL AND revoked_at IS NULL
+            """,user,user).stream().map(m->m.get("fingerprint").toString()).toList();
+    }
+    static void assertSend(Db db,Session s,String text,int extras) {
+        // New-message transaction only. No change to history, appeals, system events or retries.
+        var policy=active(db,"A9","WORDS",true);
+        if(policy!=null && extras==0) {
+            var canonical=normalize(text);
+            require(parse(policy.get("body"),OpsController.Words.class).terms().stream()
+                .noneMatch(canonical::contains),40302);
+        }
+        if(db.find("SELECT 1 FROM plat_ops_vote WHERE area='A9' AND subject_key LIKE 'BLOCK:%' AND allowed=1 LIMIT 1 FOR SHARE")==null)
+            return;
+        for(String key:subjects(db,s.user())) {
+            var entry=active(db,"A9","BLOCK:"+key,true);
+            require(entry==null || !parse(entry.get("body"),OpsController.Restriction.class).blocked(),40302);
+        }
+    }
+}

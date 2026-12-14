@@ -21,8 +21,8 @@ class Trade {
         require(db.find("SELECT 1 FROM usr_account WHERE user_id=? AND age_status='MINOR'",uid)==null,40319);
     }
     @Transactional
-    public Quote quote(Item item) { return quoteFor(s.user(),item); }
-    private Quote quoteFor(long buyer,Item item) {
+    public Quote quote(Item item) { return quoteFor(s.user(),item,s.client()); }
+    private Quote quoteFor(long buyer,Item item,String buyerClient) {
         checkAge(buyer);
         var row=db.find("""
             SELECT sk.product_id,sk.name,sk.price_cents,p.title,p.game
@@ -30,7 +30,7 @@ class Trade {
             JOIN product_category c USING(club_id,category_id) JOIN sku_admission a USING(club_id,sku_id)
             WHERE sk.club_id=? AND sk.sku_id=? AND a.client_type=? AND a.approved_at<=UTC_TIMESTAMP(3)
              AND a.revoked_at IS NULL AND p.on_sale=1 AND p.purchase_mode='NORMAL' AND sk.on_sale=1 AND c.active=1 FOR SHARE
-            """,s.club(),item.skuId(),s.client());
+            """,s.club(),item.skuId(),buyerClient);
         require(row!=null,40320);
         long rate=0;
         if(item.playerId()!=null) {
@@ -79,9 +79,20 @@ class Trade {
             WHERE b.club_id=? AND b.user_id=? AND b.member_status='JOINED' AND u.account_status='ACTIVE' FOR SHARE
             """,s.club(),buyerUid);
         require(db.find("SELECT 1 FROM usr_delete_request WHERE pending_user_id=?",buyerUid)==null,40907);
-        return createLine(buyerUid,item,quoteFor(buyerUid,item),null,0);
+        // A PC agent can prepare an unpaid Android order, not impersonate the payer.
+        // Approval and launch are checked again under the buyer's own mobile session.
+        String client=s.client();
+        if("MERCHANT_WEB".equals(client)) {
+            require(s.access().write() && "orders.manage".equals(s.access().permission())
+                && "MerchantOperations.proxy".equals(s.operation()),40302);
+            client="APP_ANDROID";
+        }
+        return createLine(buyerUid,item,quoteFor(buyerUid,item,client),null,0,client);
     }
     Map<String,Object> createLine(long buyer,Item item,Quote q,Long batch,long discount) {
+        return createLine(buyer,item,q,batch,discount,s.client());
+    }
+    private Map<String,Object> createLine(long buyer,Item item,Quote q,Long batch,long discount,String buyerClient) {
         require(item.expectedCents()==null || q.payAmountCents()==item.expectedCents(),40907);
         Checkout.validateFields(db,s.club(),item);
         if(item.fromCart()) Checkout.consume(db,s.club(),buyer,item);
@@ -99,7 +110,7 @@ class Trade {
         db.update("""
             INSERT INTO order_contract(club_id,order_id,client_type,quantity,config_version,receiver_ref)
             VALUES(?,?,?,?,?,?)
-            """,s.club(),oid,s.client(),item.quantity(),q.configVersion(),q.receiver());
+            """,s.club(),oid,buyerClient,item.quantity(),q.configVersion(),q.receiver());
         OrderRooms.create(db,s.club(),oid,buyer,false,false);
         return Map.of("orderId",oid,"orderStatus","WAIT_PAY","payAmountCents",net);
     }

@@ -1,0 +1,255 @@
+package cn.cangshuo.delta;
+
+import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.node.*;
+import jakarta.servlet.http.HttpServletRequest;
+import java.math.*;
+import java.time.*;
+import java.util.*;
+import java.util.function.Supplier;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.*;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.context.annotation.RequestScope;
+import org.springframework.web.method.HandlerMethod;
+import static cn.cangshuo.delta.Api.*;
+import static cn.cangshuo.delta.Db.*;
+import static cn.cangshuo.delta.GovernanceKeys.sha;
+
+/** A separate control plane. Never populate App Session or accept App JWTs, even for the same person. */
+@Component
+@RequestScope
+class PlatformSession {
+    private final Db db;
+    private final ObjectMapper json;
+    private final ObjectProvider<GovernanceKeys> signatures;
+    private HttpServletRequest request;
+    private String permission,operation,key,token,resource="request";
+    private boolean write;
+    private Principal self;
+    private Long loginActor;
+
+    PlatformSession(Db db,ObjectMapper json,ObjectProvider<GovernanceKeys> signatures) {
+        this.db=db;
+        this.json=json.copy().enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
+        this.signatures=signatures;
+    }
+    record Principal(long actor,long revision,String person,Set<String> roles,Set<String> grants,
+                     Instant expires) {
+        Map<String,Object> summary() {
+            return Map.of("tokenType","PLATFORM_ADMIN_TOKEN","actorId",Long.toString(actor),
+                "roles",roles,"permissions",grants,"expiresAt",expires.toString());
+        }
+    }
+
+    void initialize(HttpServletRequest r,HandlerMethod method,String permission) {
+        this.permission=permission;
+        this.request=r;
+        this.operation=method.getBeanType().getSimpleName()+"."+method.getMethod().getName();
+        require(r.getRequestURI().startsWith("/platform-api/v1/") && r.getRequestURI().matches("[a-zA-Z0-9._/-]+")
+            && "PLATFORM_WEB".equals(GovernanceKeys.one(r,"X-Client-Type",40302))
+            && r.getHeader("X-Club-Id")==null && r.getHeader("X-Workspace-Mode")==null,40302);
+        // Browser clients use same-origin Vite/Nginx reverse proxy. Never opt in to cross-origin requests.
+        if(r.getHeader("Sec-Fetch-Site")!=null)
+            require("same-origin".equals(GovernanceKeys.one(r,"Sec-Fetch-Site",40302)),40302);
+        if(r.getHeader("Origin")!=null) {
+            String origin=GovernanceKeys.one(r,"Origin",40302),host=GovernanceKeys.one(r,"Host",40302);
+            require(origin.equals(r.getScheme()+"://"+host) ||
+                (origin.equals("https://"+host) && "same-origin".equals(r.getHeader("Sec-Fetch-Site"))),40302);
+        }
+        write=!"GET".equals(r.getMethod());
+        if(write) {
+            require(Set.of("POST","PUT","PATCH","DELETE").contains(r.getMethod()),40302);
+            key=GovernanceKeys.one(r,"Idempotency-Key",40002);
+            require(key.matches("[A-Za-z0-9_.:-]{1,128}"),40002);
+        }
+        if(Set.of("LOGIN","SELF","LOGOUT").contains(permission)) {
+            require(PlatformIdentity.class.isAssignableFrom(method.getBeanType())
+                && write!=permission.equals("SELF"),40302);
+            if(permission.equals("LOGIN")) {
+                require(r.getHeader("Authorization")==null,40302);
+                return;
+            }
+        } else require(permission.matches("A([1-9]|1[0-5]|3-B)[.]"+(write?"(write|approve)":"read")),40302);
+        String bearer=GovernanceKeys.one(r,"Authorization",40100);
+        require(bearer.matches("Bearer paw_[A-Za-z0-9_-]{43}"),40100);
+        token=sha(bearer.substring(7));
+        try {verify(false);}
+        catch(Api.Failure denied) {
+            // A rejected interceptor does not receive Spring afterCompletion.
+            if(self!=null) failed(403);
+            throw denied;
+        }
+    }
+    private static final String LIVE="""
+        JOIN gov_operator g ON g.actor=a.actor
+        JOIN usr_account u ON u.user_id=a.actor
+        WHERE a.enabled=1 AND g.revoked_at IS NULL AND u.account_status='ACTIVE'
+          AND u.age_status='ADULT_VERIFIED' AND g.person_digest=UNHEX(u.id_card_hash)
+          AND NOT EXISTS(SELECT 1 FROM usr_delete_request d WHERE d.pending_user_id=a.actor)
+        """;
+    Set<String> roles(Object encoded) {
+        try {
+            var roles=new TreeSet<>(Arrays.asList(json.readValue(encoded.toString(),String[].class)));
+            PlatformRole.grants(roles);
+            return roles;
+        } catch(Exception invalid){throw fail(40302);}
+    }
+    private void verify(boolean locked) {
+        var row=db.find("""
+            SELECT a.actor,a.revision,a.roles_json,LOWER(HEX(g.person_digest)) person,
+                   UNIX_TIMESTAMP(s.expires_at) expires
+            FROM plat_web_session s JOIN plat_web_admin a ON a.actor=s.actor AND a.revision=s.revision
+            """+LIVE+"""
+              AND s.token_digest=UNHEX(?) AND s.revoked_at IS NULL AND s.expires_at>UTC_TIMESTAMP(3)
+            """+(locked?(write?" FOR UPDATE":" FOR SHARE"):""),token);
+        require(row!=null,40100);
+        var roles=roles(row.get("roles_json"));
+        var principal=new Principal(num(row,"actor"),num(row,"revision"),row.get("person").toString(),
+            roles,PlatformRole.grants(roles),Instant.ofEpochSecond(num(row,"expires")));
+        if(self!=null)require(self.equals(principal),40100);
+        self=principal;
+        require(Set.of("LOGIN","SELF","LOGOUT").contains(permission) || self.grants().contains(permission),40302);
+    }
+    Map<String,Object> active(long actor) {
+        require(TransactionSynchronizationManager.isActualTransactionActive(),50300);
+        return db.find("""
+            SELECT a.actor,a.revision,a.roles_json,LOWER(HEX(g.person_digest)) person
+            FROM plat_web_admin a
+            """+LIVE+" AND a.actor=? FOR SHARE",actor);
+    }
+    String recheck(long actor,String expected) {
+        var row=active(actor);
+        require(row!=null && PlatformRole.grants(roles(row.get("roles_json"))).contains(expected),40302);
+        return row.get("person").toString();
+    }
+    long actor(){ require(self!=null,40100); return self.actor(); }
+    long revision(){ return self.revision(); }
+    String person(){ return self.person(); }
+    String key(){ require(key!=null,40002); return key; }
+    String tokenDigest(){return token;}
+    Map<String,Object> summary(){return self.summary();}
+
+    // Lab-only dedicated operator signatures cannot be replaced by a platform session or an App token.
+    String proof(String intent) {
+        var keys=signatures.getIfAvailable();
+        require(keys!=null && db.isolated(true) && request.getRemoteAddr().equals("127.0.0.1")
+            && request.getLocalAddr().equals("127.0.0.1"),50300);
+        String raw=GovernanceKeys.one(request,"X-Operator-Proof",40100);
+        var claims=keys.verified(raw,"operator");
+        String subject=GovernanceKeys.field(claims,"sub","[A-Za-z0-9_-]{16,96}");
+        require("WEB_APPROVAL".equals(claims.getClaim("operation")) && permission.equals(claims.getClaim("permission"))
+            && intent.matches("[a-f0-9]{64}") && intent.equals(claims.getClaim("intent"))
+            && sha(key()).equals(claims.getClaim("key"))
+            && db.find("SELECT 1 FROM gov_operator WHERE actor=? AND subject_digest=UNHEX(?) AND revoked_at IS NULL FOR SHARE",
+                actor(),sha(subject))!=null,40302);
+        return sha(raw);
+    }
+
+    void loginAttempt(long actor) {
+        loginActor=actor;
+        require(db.number("""
+            SELECT COUNT(*) FROM plat_web_audit
+            WHERE actor=? AND permission_code='LOGIN' AND outcome='DENIED'
+              AND occurred_at>=UTC_TIMESTAMP(3)-INTERVAL 5 MINUTE
+            """,actor)<8,40100);
+    }
+
+    @Transactional(isolation=Isolation.SERIALIZABLE)
+    public Api<?> open(long actor,String hash,String raw) {
+        require("LOGIN".equals(permission) && Objects.equals(loginActor,actor),40100);
+        var current=db.find("SELECT password_hash FROM plat_web_admin WHERE actor=? FOR UPDATE",actor);
+        require(current!=null && hash.equals(current.get("password_hash")) && active(actor)!=null,40100);
+        String loginKey=sha(key());
+        // Issuance is at most once. Never persist a reusable token in an idempotency receipt.
+        require(db.find("SELECT 1 FROM plat_web_session WHERE actor=? AND login_key=UNHEX(?)",actor,loginKey)==null,40900);
+        token=sha(raw);
+        db.update("""
+            INSERT INTO plat_web_session(token_digest,actor,revision,login_key,expires_at)
+            SELECT UNHEX(?),actor,revision,UNHEX(?),UTC_TIMESTAMP(3)+INTERVAL 30 MINUTE
+            FROM plat_web_admin WHERE actor=?
+            """,token,loginKey,actor);
+        verify(true);
+        var result=new LinkedHashMap<>(self.summary());
+        result.put("accessToken",raw);
+        audit(actor,"session","OK",null);
+        return ok(result);
+    }
+    void audit(Long actor,String target,String outcome,String evidence) {
+        db.update("""
+            INSERT INTO plat_web_audit(actor,permission_code,operation,resource_id,outcome,evidence_digest)
+            VALUES(?,?,?,?,?,UNHEX(?))
+            """,actor,permission,operation,target,outcome,evidence);
+    }
+    void failed(int status) {
+        if(status>=400) audit(self==null?loginActor:Long.valueOf(self.actor()),resource,status<500?"DENIED":"FAILED",null);
+    }
+    private void begin(String target,boolean writing) {
+        require(write==writing && target!=null && target.matches("[A-Za-z0-9_.:/-]{1,128}"),40000);
+        resource=target;
+        verify(true);
+    }
+    private void finish() {
+        if(!"LOGOUT".equals(permission)) verify(true);
+    }
+
+    @Transactional(isolation=Isolation.SERIALIZABLE)
+    public Api<?> read(String target,Supplier<Object> work) {
+        begin(target,false);
+        var data=project(work.get());
+        finish();
+        audit(actor(),target,"OK",null);
+        return ok(data);
+    }
+    @Transactional(isolation=Isolation.SERIALIZABLE)
+    public Api<?> write(String target,Object input,Supplier<Object> work) {
+        return write(target,input,()->{},work);
+    }
+    @Transactional(isolation=Isolation.SERIALIZABLE)
+    public Api<?> write(String target,Object input,Runnable reauthorize,Supplier<Object> work) {
+        begin(target,true);
+        require(input!=null,40000);
+        String intent=sha(encode(List.of(permission,operation,request.getMethod(),request.getRequestURI(),target,input)));
+        // Even a replay is subject to the current permission and any operation-specific authority.
+        reauthorize.run();
+        var prior=db.find("""
+            SELECT LOWER(HEX(intent_digest)) intent,result_json FROM plat_web_receipt
+            WHERE actor=? AND key_digest=UNHEX(?) FOR UPDATE
+            """,actor(),sha(key()));
+        if(prior!=null) {
+            require(intent.equals(prior.get("intent")),40900);
+            finish();
+            audit(actor(),target,"REPLAY",intent);
+            try {return ok(json.readTree(prior.get("result_json").toString()));}
+            catch(Exception invalid){throw fail(40907);}
+        }
+        var data=project(work.get());
+        finish();
+        db.update("""
+            INSERT INTO plat_web_receipt(actor,key_digest,intent_digest,result_json)
+            VALUES(?,UNHEX(?),UNHEX(?),?)
+            """,actor(),sha(key()),intent,encode(data));
+        audit(actor(),target,"OK",intent);
+        return ok(data);
+    }
+    String encode(Object input) {
+        try {return json.writeValueAsString(input);}
+        catch(Exception invalid){throw fail(40000);}
+    }
+    // Keep 63-bit identifiers and cents exact through JS and through JSON receipt replay; no global mapper changes.
+    private JsonNode project(Object data) {return exact(json.valueToTree(data),"");}
+    private JsonNode exact(JsonNode node,String field) {
+        if(node instanceof ObjectNode object) {
+            for(var name:object.properties()) name.setValue(exact(name.getValue(),name.getKey()));
+        } else if(node instanceof ArrayNode array) {
+            for(int i=0;i<array.size();i++) array.set(i,exact(array.get(i),field));
+        } else if(node.isLong() || node.isBigInteger() || node.isBigDecimal()) {
+            BigDecimal number=node.decimalValue();
+            if(field.toLowerCase(Locale.ROOT).endsWith("bps") && number.scale()<=0 && node.canConvertToInt())
+                return IntNode.valueOf(number.intValueExact());
+            return TextNode.valueOf(number.toPlainString());
+        }
+        return node;
+    }
+}

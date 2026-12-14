@@ -16,13 +16,15 @@ import static cn.cangshuo.delta.Access.Scope.*;
 class Gateway implements WebMvcConfigurer,HandlerInterceptor {
     private final Db db;
     private final Session session;
+    private final PlatformSession platform;
     private final Tokens tokens;
     private final ObjectMapper json;
     private final HttpServletRequest request;
     private final Map<String,AtomicInteger> limits=new ConcurrentHashMap<>();
     private volatile long minute;
 
-    Gateway(Db db,Session session,Tokens tokens,ObjectMapper json,HttpServletRequest request) {
+    Gateway(Db db,Session session,Tokens tokens,ObjectMapper json,HttpServletRequest request,PlatformSession platform) {
+        this.platform=platform;
         this.request=request;
         this.db=db; this.session=session; this.tokens=tokens; this.json=json;
     }
@@ -36,6 +38,12 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
     public boolean preHandle(HttpServletRequest req,HttpServletResponse res,Object handler) throws Exception {
         res.setHeader("Cache-Control","private, no-store");
         if(!(handler instanceof HandlerMethod method)) return true;
+        var web=method.getMethodAnnotation(PlatformAccess.class);
+        if(web!=null) {
+            if("LOGIN".equals(web.value())) limit("platform-login:"+req.getRemoteAddr());
+            platform.initialize(req,method,web.value());
+            return true;
+        }
         if(method.getBean() instanceof PlatformPromotion promotion) {
             limit("promotion:"+req.getRemoteAddr());
             req.setAttribute(PlatformPromotion.ATTRIBUTE,promotion.authenticate(req));
@@ -71,17 +79,32 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
         if(a==null) a=method.getBeanType().getAnnotation(Access.class);
         if(a==null) throw fail(40400);
         boolean merchant=req.getRequestURI().startsWith("/merchant-api/");
-        require(merchant==(a.value()==MERCHANT) && (!merchant || !a.permission().isBlank()),40302);
+        boolean webAuth=method.getBeanType()==MerchantWebAuth.class;
+        require(merchant==(a.value()==MERCHANT || webAuth) &&
+            (!merchant || webAuth || !a.permission().isBlank()),40302);
         String expected=merchant?"MERCHANT_MODE":a.value()==BOOSTER?"BOOSTER_MODE":"PLAYER_MODE";
         require(expected.equals(req.getHeader("X-Workspace-Mode")),40001);
         String client=req.getHeader("X-Client-Type");
-        require(client!=null && Set.of("APP_ANDROID","APP_IOS","APP_HARMONY","H5_BROWSER","H5_WECHAT").contains(client),40000);
+        boolean merchantWeb="MERCHANT_WEB".equals(client);
+        require(!webAuth || merchantWeb,40302);
+        if(merchantWeb) {
+            require(merchant,40302);
+            MerchantWebAuth.checkHeaders(req,merchantOrigin);
+        } else require(client!=null && Set.of("APP_ANDROID","APP_IOS","APP_HARMONY","H5_BROWSER","H5_WECHAT").contains(client),40000);
         require(req.getHeader("X-App-Version")!=null && req.getHeader("X-App-Version").matches("[0-9A-Za-z][0-9A-Za-z._-]{0,31}"),40000);
         if((a.value()==PUBLIC && "POST".equals(req.getMethod())) || method.getMethod().getName().equals("lookupBoss") ||
             (a.value()==ACCOUNT && Set.of("changePassword","requestDeletion","feedback").contains(method.getMethod().getName())))
             limit(req.getRemoteAddr());
         String header=req.getHeader("Authorization");
-        long uid=header==null?0:tokens.verify(header);
+        long uid=header==null?0:tokens.verified(header,merchantWeb).userId();
+        if(webAuth) {
+            if(a.value()==PUBLIC)require(header==null,40100);
+            else require(a.value()==ACCOUNT && uid!=0,40100);
+            session.init(uid,client,"MerchantWebAuth."+method.getMethod().getName());
+            if(a.write())session.writeKey(req.getHeader("Idempotency-Key"));
+            req.setAttribute(MerchantWebAuth.VERIFIED,Boolean.TRUE);
+            return true;
+        }
         if(uid==0) require(a.value()==PUBLIC || a.value()==STORE,40100);
         if(method.getBeanType()==StoreController.class && method.getMethod().getName().equals("search")) {
             // Searches must not consume the sign-in or SMS budget, even for a guest.
@@ -94,11 +117,23 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
         long club;
         try { club=Long.parseLong(req.getHeader("X-Club-Id")); } catch(NumberFormatException e) { throw fail(40000); }
         require(club>0,40000);
+        if(merchantWeb) {
+            require(Long.toString(club).equals(req.getHeader("X-Club-Id")),40000);
+            if(method.getBeanType()==MerchantWeb.class && "ticket".equals(method.getMethod().getName()))
+                limit("merchant-ws:"+uid);
+            req.setAttribute(MerchantWebAuth.VERIFIED,Boolean.TRUE);
+        }
         session.bind(club);
         session.access(a);
         authorize(a,club,uid);
         return true;
     }
+    @Override
+    public void afterCompletion(HttpServletRequest req,HttpServletResponse res,Object handler,Exception ex) {
+        if(handler instanceof HandlerMethod method && method.hasMethodAnnotation(PlatformAccess.class))
+            platform.failed(res.getStatus());
+    }
+    @org.springframework.beans.factory.annotation.Autowired private MerchantOrigin merchantOrigin;
     boolean maintenance() {
         var policy=db.one("SELECT config_value FROM plat_system_config WHERE config_key='maintenance_enabled'");
         return !Set.of("0","false").contains(policy.get("config_value").toString().toLowerCase(Locale.ROOT));
@@ -142,7 +177,10 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
     }
     void recheckWrite(long uid) {
         // 与撤销令牌、提交注销的账号行锁相同；旧会话即使已通过网关也不能排队穿透。
-        require(tokens.verify(request.getHeader("Authorization"))==uid,40100);
+        boolean merchantWeb="MERCHANT_WEB".equals(session.client());
+        require(tokens.verified(request.getHeader("Authorization"),merchantWeb).userId()==uid,40100);
+        if(merchantWeb)require(db.find("SELECT 1 FROM club_tenant WHERE club_id=? AND club_status='ACTIVE' FOR UPDATE",
+            session.club())!=null,40301);
         checkAvailability(uid,request);
     }
     void authorize(Access a,long club,long uid) throws Exception {
@@ -152,12 +190,15 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
                 JOIN club_staff_role_rel sr USING(club_id,staff_id) JOIN club_role r USING(club_id,role_id)
                 WHERE s.club_id=? AND s.user_id=? AND s.staff_status='ACTIVE' AND t.club_status='ACTIVE'
                 """,club,uid);
+            if("MERCHANT_WEB".equals(session.client()))require(!roles.isEmpty(),40301);
             Set<String> grants=new TreeSet<>();
             for(var role:roles) grants.addAll(Arrays.asList(json.readValue(role.get("permissions_json").toString(),String[].class)));
             // A mixed role must never open the complaint/evidence or real-money routes for this reviewer.
             if(grants.contains(DemoController.FINAL_REFUND))
                 require(club==1 && roles.size()==1 && grants.size()==1,40302);
-            require(grants.contains(a.permission()) || (!a.write() && !a.alternativeRead().isBlank()
+            boolean ownProjection="MERCHANT_WEB".equals(session.client()) && !a.write()
+                && "web.self".equals(a.permission()) && "MerchantWeb.me".equals(session.operation()) && !grants.isEmpty();
+            require(ownProjection || grants.contains(a.permission()) || (!a.write() && !a.alternativeRead().isBlank()
                 && grants.contains(a.alternativeRead())),40302);
             session.merchant(Db.num(roles.getFirst(),"staff_id"),grants);
         } else if(a.value()==BOOSTER) {

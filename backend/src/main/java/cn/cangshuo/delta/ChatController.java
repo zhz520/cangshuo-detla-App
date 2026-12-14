@@ -43,7 +43,7 @@ class ChatController {
         Channel channel=body.channel()==null?Channel.DIRECT:body.channel();
         boolean support=channel!=Channel.DIRECT;
         require(support?body.playerId()==null && body.bossShortId()==null:(body.bossShortId()==null)!=(body.playerId()==null),40000);
-        return writes.run(()->{
+        Supplier<Long> target=()->{
             if(body.playerId()!=null) {
                 // Recheck even on a retry, before returning a previous direct-conversation ID.
                 // Display-only official cards cannot be resolved to a same-numbered real account.
@@ -54,10 +54,13 @@ class ChatController {
                     """,s.club(),body.playerId());
             }
             return s.club();
-        },body,()->{
+        };
+        Supplier<Object> open=()->{
             long uid=s.user();
             Map<String,Object> other;
             if(support) {
+                var existing=currentSupport(s.club(),uid,channel);
+                if(existing!=null)return existing;
                 other=db.find(ON_DUTY+"""
                     AND f.user_id<>? ORDER BY EXISTS(
                         SELECT 1 FROM chat_conversation c JOIN direct_chat d USING(club_id,conversation_id)
@@ -91,7 +94,30 @@ class ChatController {
                 s.club(),a,b,cid,channel.name());
             for(long u:List.of(a,b)) db.update("INSERT INTO chat_participant(club_id,conversation_id,user_id) VALUES(?,?,?)",s.club(),cid,u);
             return Map.of("conversationId",cid,"name",name,"channel",channel);
-        });
+        };
+        return support?retryChat(target,body,open):writes.run(target,body,open);
+    }
+
+    // A transfer changes the active custodian, not the buyer's route back to the same case.
+    // Never score a different assignee while any case for this buyer/channel is still open.
+    private Map<String,Object> currentSupport(long club,long buyer,Channel channel) {
+        var rows=db.list("""
+            SELECT c.conversation_id conversationId,c.subject name,c.staff_user_id
+            FROM chat_conversation c JOIN direct_chat d USING(club_id,conversation_id)
+            WHERE c.club_id=? AND c.customer_id=? AND d.channel=?
+              AND c.closed_at IS NULL AND d.archived_id=0
+            LIMIT 2 FOR UPDATE
+            """,club,buyer,channel.name());
+        require(rows.size()<=1,40907);
+        if(rows.isEmpty())return null;
+        var row=rows.getFirst();
+        require(row.get("staff_user_id")!=null,40907);
+        long staff=num(row,"staff_user_id"),room=num(row,"conversationId");
+        require(db.find("SELECT 1 FROM club_tenant WHERE club_id=? AND club_status='ACTIVE' FOR SHARE",club)!=null
+            && SupportChat.assigned(db,club,staff,room,false,false),40907);
+        require(db.find(ON_DUTY+" AND f.user_id=? LIMIT 1 FOR SHARE",club,staff)!=null
+            || supportChat.canReplyToWebDesk(club,staff,room),50300);
+        return Map.of("conversationId",room,"name",row.get("name"),"channel",channel);
     }
     @PostMapping("/api/v1/orders/{id}/conversation") @Access(value=MEMBER,write=true)
     Api<?> orderRoom(@PathVariable long id) {
@@ -135,8 +161,10 @@ class ChatController {
     @GetMapping(STAFF) @Access(value=MERCHANT,permission="cs.lock")
     @Transactional(isolation=Isolation.READ_COMMITTED,timeout=4)
     public Api<?> queue(){
-        supportChat.lockStaff(s.club(),s.user());
-        return ok(rows());
+        var desk=supportChat.lockStaff(s.club(),s.user());
+        var queued=rows();
+        supportChat.observe(desk,s.club());
+        return ok(queued);
     }
 
     // 双方可能同时锁住自己的账号，再为同一会话复验对方。只重试已确定回滚的 MySQL 死锁；
@@ -152,12 +180,15 @@ class ChatController {
         return false;
     }
     private Api<?> writeRoom(long id,boolean closing,Object input,Supplier<Object> work) {
+        return retryChat(()->target(id,closing),input,work);
+    }
+    private Api<?> retryChat(Supplier<Long> target,Object input,Supplier<Object> work) {
         for(int attempt=1;;attempt++) {
             var tx=new Attempt();
             try {
                 return writes.run(()->{
                     TransactionSynchronizationManager.registerSynchronization(tx);
-                    return target(id,closing);
+                    return target.get();
                 },input,work);
             } catch(DataAccessException error) {
                 if(attempt>=3 || !tx.rolledBack || TransactionSynchronizationManager.isActualTransactionActive()
@@ -169,8 +200,9 @@ class ChatController {
     // 在幂等键回放之前也要重新确认授权；按账号、店内角色、会话顺序锁定。
     private long target(long id,boolean closing) {
         if(merchant()) {
-            supportChat.lockStaff(s.club(),s.user());
+            var desk=supportChat.lockStaff(s.club(),s.user());
             require(SupportChat.assigned(db,s.club(),s.user(),id,closing,true),40400);
+            if(!closing)supportChat.observe(desk,s.club());
         } else access(id,true);
         return s.club();
     }
@@ -199,9 +231,11 @@ class ChatController {
     public Api<?> staffMessages(@PathVariable long id,@RequestParam(defaultValue="0") long after,
         @RequestParam(defaultValue="0") long before,@RequestParam(defaultValue="false") boolean latest) {
         require(after>=0 && before>=0 && !(before>0 && after>0) && (!latest || (after==0 && before==0)),40000);
-        supportChat.lockStaff(s.club(),s.user());
+        var desk=supportChat.lockStaff(s.club(),s.user());
         require(SupportChat.assigned(db,s.club(),s.user(),id,false,false),40400);
-        return page(id,after,before,latest);
+        var messages=page(id,after,before,latest);
+        supportChat.observe(desk,s.club());
+        return messages;
     }
     @GetMapping(USER+"/{id}/messages")
     @Transactional(isolation=Isolation.READ_COMMITTED,timeout=4)
@@ -264,14 +298,23 @@ class ChatController {
         return writeRoom(id,false,List.of(id,msg),()->{
             var room=access(id,true);
             require(!flag(room,"closed"),40907);
-            if(room.get("staff_user_id")!=null)
-                require(db.find(ON_DUTY+" AND f.user_id=? FOR SHARE",s.club(),room.get("staff_user_id"))!=null,50300);
+            // A merchant sender is already locked and matched to the current assignment in target().
+            // A native buyer can reply to an assigned desk that was actually observed in this same club.
+            if(!merchant() && room.get("staff_user_id")!=null) {
+                long recipient=num(room,"staff_user_id");
+                require(db.find(ON_DUTY+" AND f.user_id=? FOR SHARE",s.club(),recipient)!=null
+                    || supportChat.canReplyToWebDesk(s.club(),recipient,id),50300);
+            }
             String text=Objects.toString(msg.body(),"").strip();
             int extras=(msg.mediaId()!=null?1:0)+(msg.productId()!=null?1:0)+(msg.orderId()!=null?1:0);
             require(extras==0?!text.isEmpty():extras==1 && text.isEmpty(),40000);
+            OpsPolicy.assertSend(db,s,text,extras);
             if(msg.mediaId()!=null) MediaController.requireImage(db,s.club(),s.user(),msg.mediaId(),"CHAT");
+            // A Web support agent is not a customer catalog client. These
+            // merchant cards target the Android storefront, as proxy orders do.
+            String cardClient=merchant() && "MERCHANT_WEB".equals(s.client())?"APP_ANDROID":s.client();
             if(msg.productId()!=null) text="[商品] "+db.one("SELECT p.title "+StoreController.ADMITTED+
-                " AND p.product_id=? LIMIT 1",s.club(),s.client(),msg.productId()).get("title");
+                " AND p.product_id=? LIMIT 1",s.club(),cardClient,msg.productId()).get("title");
             if(msg.orderId()!=null) {
                 require(!merchant() && room.get("staff_user_id")!=null,40302);
                 boolean demo=db.find("SELECT 1 FROM club_tenant WHERE club_id=? AND is_official_demo=1",s.club())!=null;

@@ -27,6 +27,7 @@ class GovernanceSettlement {
     }
     record Consent(long clubId,@NotNull @JsonDeserialize(using=IntakeBoolean.class) Boolean stopNewOrders) {}
     private void owner(HttpServletRequest r) {
+        require(!"MERCHANT_WEB".equals(session.client()),40302);
         keys.direct(r);
         require(db.find("""
             SELECT 1 FROM club_tenant t JOIN club_staff s USING(club_id)
@@ -154,6 +155,18 @@ class GovernanceSettlement {
         state.put("billDays",days.size());
         state.put("blockers",blockers.stream().distinct().sorted().toList());
         return state;
+    }
+
+    // Only fixed blocker identifiers may be exposed to the Web owner. New
+    // audit reasons must not disappear, nor leak internal IDs or raw strings.
+    Map<String,Object> webPreview(long club) {
+        var state=inspect(club);
+        var safe=Set.of("orders","originalRefundWindow","refunds","splits","paymentEvidence","outstanding",
+            "complaints","replacements","assignments","activeSupport","sending","withdrawals","deposits","recovery",
+            "promotion","reserved","billConflict","openDispute","missingBill","reconciliation");
+        var reasons=((List<?>)state.get("blockers")).stream()
+            .map(reason->safe.contains(reason)?(String)reason:"financialAudit").distinct().sorted().toList();
+        return Map.of("state",state.get("state"),"blockers",reasons);
     }
 
     Plan prepare(Permit p) {

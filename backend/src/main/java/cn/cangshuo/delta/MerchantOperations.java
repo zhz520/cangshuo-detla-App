@@ -470,7 +470,7 @@ class MerchantOperations {
             && db.find("SELECT 1 FROM club_tenant WHERE club_id=? AND owner_user_id=? AND is_official_demo=0 AND club_status='ACTIVE'",
                 s.club(),s.user())!=null;
         return ok(Map.of(
-            "canInitiateClosure",owner,
+            "canInitiateClosure",owner && !"MERCHANT_WEB".equals(s.client()),
             "account",db.one("""
                 SELECT available_rebate_cents availableCents,reserved_rebate_cents reservedCents
                 FROM club_fee_rebate_account WHERE club_id=?

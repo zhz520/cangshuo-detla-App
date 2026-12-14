@@ -15,7 +15,11 @@ import static cn.cangshuo.delta.Api.require;
 
 @Configuration
 @EnableWebSocket
-class ChatSocket extends TextWebSocketHandler implements WebSocketConfigurer,HandshakeInterceptor {
+class ChatSocket extends TextWebSocketHandler implements WebSocketConfigurer,HandshakeInterceptor,SubProtocolCapable {
+    private static final String WEB_PROTOCOL="delta.chat.v1";
+    private final MerchantWeb web;
+    private final MerchantOrigin origins;
+    public List<String> getSubProtocols(){return List.of(WEB_PROTOCOL);}
     private static final String PLAYER="/api/v1/ws/chat", STAFF="/merchant-api/v1/ws/chat";
     private final Set<WebSocketSession> clients=ConcurrentHashMap.newKeySet();
     private final Db db;
@@ -23,12 +27,16 @@ class ChatSocket extends TextWebSocketHandler implements WebSocketConfigurer,Han
     private final Tokens tokens;
     private final ObjectMapper json;
     private final SupportChat supportChat;
-    ChatSocket(Db db,Gateway gateway,Tokens tokens,ObjectMapper json,SupportChat supportChat){
+    ChatSocket(Db db,Gateway gateway,Tokens tokens,ObjectMapper json,SupportChat supportChat,MerchantWeb web,MerchantOrigin origins){
+        this.origins=origins;
+        this.web=web;
         this.supportChat=supportChat;
         this.db=db;this.gateway=gateway;this.tokens=tokens;this.json=json;
     }
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-        registry.addHandler(this,PLAYER,STAFF).addInterceptors(this);
+        registry.addHandler(this,PLAYER).addInterceptors(this);
+        var staff=registry.addHandler(this,STAFF).addInterceptors(this);
+        if(!origins.external().isEmpty())staff.setAllowedOrigins(origins.external());
     }
     private record Subscription(long club,long user,boolean merchant,long room) {}
     private static Subscription sub(WebSocketSession socket) {
@@ -37,6 +45,23 @@ class ChatSocket extends TextWebSocketHandler implements WebSocketConfigurer,Han
     public boolean beforeHandshake(ServerHttpRequest req,ServerHttpResponse res,WebSocketHandler h,Map<String,Object> state) {
         try {
             var headers=req.getHeaders();
+            if(headers.containsKey("Sec-WebSocket-Protocol")) {
+                var uri=req.getURI();
+                String origin=headers.getOrigin();
+                require(STAFF.equals(uri.getRawPath()) && uri.getRawQuery()==null && !headers.containsKey("Authorization")
+                    && origin!=null && headers.getOrEmpty("Origin").size()==1
+                    && req.getRemoteAddress()!=null && req.getRemoteAddress().getAddress()!=null,40302);
+                origins.verify(uri.getScheme(),headers.getFirst("Host"),
+                    req.getRemoteAddress().getAddress().getHostAddress(),origin);
+                var protocols=new WebSocketHttpHeaders(headers).getSecWebSocketProtocol();
+                require(protocols.size()==2 && WEB_PROTOCOL.equals(protocols.getFirst())
+                    && protocols.get(1).matches("ticket[.][A-Za-z0-9_-]{43}"),40302);
+                var binding=web.redeem(protocols.get(1).substring(7),origin);
+                supportChat.webSignal(binding.auth(),binding.club(),binding.room(),0,false,true);
+                state.put("sub",new Subscription(binding.club(),binding.auth().userId(),true,binding.room()));
+                state.put("merchantWeb",binding.auth());
+                return true;
+            }
             long club=Long.parseLong(headers.getFirst("X-Club-Id"));
             long uid=tokens.verify(headers.getFirst("Authorization"));
             String version=headers.getFirst("X-App-Version");
@@ -70,23 +95,28 @@ class ChatSocket extends TextWebSocketHandler implements WebSocketConfigurer,Han
         clients.remove(socket);
         try {socket.close(CloseStatus.POLICY_VIOLATION);} catch(Exception ignored) {}
     }
-    private boolean refresh(WebSocketSession socket,ChatController.NewMessage event) {
+    private boolean refresh(WebSocketSession socket,ChatController.NewMessage event,boolean observe) {
+        if(socket.getAttributes().get("merchantWeb") instanceof Tokens.Auth auth) {
+            var s=sub(socket);
+            return supportChat.webSignal(auth,s.club(),s.room(),event==null?0:event.conversation(),
+                event!=null && event.messageId()==0,observe);
+        }
         return authorize(sub(socket),socket.getHandshakeHeaders().getFirst("Authorization"),event);
     }
     // 即便没有新消息，退出登录、下班、撤权和转接也会在下一次心跳断开旧订阅。
     @Scheduled(fixedDelay=15000)
     void expireSessions() {
         for(var socket:clients) {
-            try {refresh(socket,null);} catch(Exception denied) {detach(socket);}
+            try {refresh(socket,null,false);} catch(Exception denied) {detach(socket);}
         }
     }
     protected void handleTextMessage(WebSocketSession socket,TextMessage msg) throws Exception {
         if(!"PING".equals(msg.getPayload())) {socket.close(CloseStatus.BAD_DATA);return;}
-        try {send(socket,"PONG",null);} catch(Exception denied) {detach(socket);}
+        try {send(socket,"PONG",null,true);} catch(Exception denied) {detach(socket);}
     }
-    private void send(WebSocketSession socket,String text,ChatController.NewMessage event) throws Exception {
+    private void send(WebSocketSession socket,String text,ChatController.NewMessage event,boolean observe) throws Exception {
         synchronized(socket) {
-            if(refresh(socket,event)) socket.sendMessage(new TextMessage(text));
+            if(refresh(socket,event,observe)) socket.sendMessage(new TextMessage(text));
         }
     }
     // 帧只通知游标，内容由 HTTP 鉴权补拉；队列订阅不下发客户、消息正文或会话编号。
@@ -98,7 +128,7 @@ class ChatSocket extends TextWebSocketHandler implements WebSocketConfigurer,Han
             try {
                 if(s.merchant()) {
                     if(s.room()==0) {
-                        send(socket,"{\"type\":\"QUEUE\"}",event);
+                        send(socket,"{\"type\":\"QUEUE\"}",event,false);
                         continue;
                     }
                     if(s.room()!=event.conversation()) continue;
@@ -108,8 +138,10 @@ class ChatSocket extends TextWebSocketHandler implements WebSocketConfigurer,Han
                       AND (c.customer_id IS NULL OR c.customer_id=p.user_id) AND (%s)
                       AND (?=0 OR ?>p.visible_after_id)
                     """.formatted(OrderRooms.VISIBLE),event.club(),event.conversation(),s.user(),event.messageId(),event.messageId())==null) continue;
-                send(socket,json.writeValueAsString(Map.of("type","MESSAGE","conversationId",event.conversation(),
-                    "messageId",event.messageId())),event);
+                Object frame=socket.getAttributes().containsKey("merchantWeb")
+                    ?Map.of("type","MESSAGE","conversationId",Long.toString(event.conversation()),"messageId",Long.toString(event.messageId()))
+                    :Map.of("type","MESSAGE","conversationId",event.conversation(),"messageId",event.messageId());
+                send(socket,json.writeValueAsString(frame),event,false);
             } catch(Exception denied) {detach(socket);}
         }
     }

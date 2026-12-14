@@ -38,8 +38,8 @@ class StaffHandoffs {
     }
 
     // Avoid merging separate support histories or transferring the case to the customer.
-    private List<Map<String,Object>> candidates(long club,Room room,long selected,boolean lock) {
-        return db.list(SupportChat.ON_DUTY+"""
+    private List<Map<String,Object>> candidates(long club,Room room,long selected,boolean lock,boolean web) {
+        return db.list((web?SupportChat.WEB_HANDOFF:SupportChat.ON_DUTY)+"""
             AND f.user_id NOT IN (?,?) AND (?=0 OR f.staff_id=?)
             AND NOT EXISTS(SELECT 1 FROM usr_delete_request d WHERE d.pending_user_id=f.user_id)
             AND NOT EXISTS(SELECT 1 FROM direct_chat d WHERE d.club_id=f.club_id
@@ -57,7 +57,7 @@ class StaffHandoffs {
         chat.lockStaff(club,user);
         require(SupportChat.assigned(db,club,user,id,false,false),40400);
         var room=room(club,id,user);
-        return ok(candidates(club,room,0,false).stream()
+        return ok(candidates(club,room,0,false,chat.verifiedWeb(club,user)).stream()
             .map(row->new Candidate(num(row,"staff_id"),row.get("staff_name").toString())).distinct().toList());
     }
 
@@ -69,7 +69,7 @@ class StaffHandoffs {
             return club;
         },List.of(id,body),()->{
             require(SupportChat.assigned(db,club,user,id,false,true),40400);
-            require(move(club,session.staff(),session.staff(),room(club,id,user),body.staffId()),40907);
+            require(move(club,session.staff(),session.staff(),room(club,id,user),body.staffId(),chat.verifiedWeb(club,user)),40907);
             // The old handler can safely retry the same key but receives no room details.
             return Map.of("transferred",true);
         });
@@ -83,8 +83,8 @@ class StaffHandoffs {
             """,club,kind,actor,old,next,room,withdrawal,lock);
     }
 
-    private boolean move(long club,long actor,long old,Room room,long selected) {
-        var candidates=candidates(club,room,selected,true);
+    private boolean move(long club,long actor,long old,Room room,long selected,boolean web) {
+        var candidates=candidates(club,room,selected,true,web);
         if(candidates.isEmpty()) return false;
         var next=candidates.getFirst();
         long user=num(next,"user_id"),id=room.id();
@@ -157,7 +157,7 @@ class StaffHandoffs {
             WHERE club_id=? AND staff_user_id=? AND closed_at IS NULL ORDER BY conversation_id FOR UPDATE
             """,club,user)) {
             long id=num(row,"conversation_id");
-            if(SupportChat.assigned(db,club,user,id,false,true) && move(club,actor,staff,room(club,id,user),0)) moved++;
+            if(SupportChat.assigned(db,club,user,id,false,true) && move(club,actor,staff,room(club,id,user),0,false)) moved++;
             else { audit(club,"SUPPORT",actor,staff,null,id,null,null); pending++; }
         }
         for(var row:db.list("""
@@ -185,7 +185,7 @@ class StaffHandoffs {
             """,club)) {
             long user=num(task,"user_id"),id=num(task,"conversation_id");
             if(SupportChat.assigned(db,club,user,id,false,true))
-                move(club,num(task,"actor_id"),num(task,"previous_staff_id"),room(club,id,user),0);
+                move(club,num(task,"actor_id"),num(task,"previous_staff_id"),room(club,id,user),0,false);
         }
         for(var task:db.list("""
             SELECT h.actor_id,h.previous_staff_id,h.withdrawal_id,w.player_user_id

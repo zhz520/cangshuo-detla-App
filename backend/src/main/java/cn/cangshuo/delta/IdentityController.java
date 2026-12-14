@@ -20,6 +20,7 @@ class IdentityController {
     private final Db db;
     private final Tokens tokens;
     private final Session s;
+    private final OpsPolicy ops;
     private final Gateway gateway;
     private final HttpServletRequest request;
     private final SmsVerification verification;
@@ -30,7 +31,8 @@ class IdentityController {
     private final String dummy=passwords.encode(UUID.randomUUID().toString());
 
     IdentityController(Db db,Tokens tokens,Session s,Writes writes,Gateway gateway,HttpServletRequest request,
-                       SmsVerification verification,AccountSecrets secrets) {
+                       SmsVerification verification,AccountSecrets secrets,OpsPolicy ops) {
+        this.ops=ops;
         this.gateway=gateway; this.request=request; this.verification=verification; this.secrets=secrets;
         this.db=db; this.tokens=tokens; this.s=s; this.writes=writes;
     }
@@ -83,6 +85,7 @@ class IdentityController {
             "recoveryAt",config.getOrDefault("maintenance_recovery_at","")));
         data.put("version",Map.of("latestCode",config.getOrDefault("android_latest_code",""),
             "latestName",config.getOrDefault("android_latest_name","")));
+        ops.bootstrap(s,data);
         return ok(data);
     }
 

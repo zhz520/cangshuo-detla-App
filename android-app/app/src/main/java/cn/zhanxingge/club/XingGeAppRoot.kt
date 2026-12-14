@@ -276,6 +276,7 @@ private fun SessionRoot(
                     val api = client.at(init.num("lastActiveClubId"))
                     val modes = init.rows("identities").filter { it.num("clubId") == api.club }.map { it.str("mode") }.toSet()
                     store = AppLiveStore(context.applicationContext, api, scope, { next ->
+                        store?.stopDispatchListening()
                         DevicePush.reset(context.applicationContext)
                         if (next != null) {
                             if (!client.signedIn && next.isNotBlank() && fromLogin != null) pendingInvite = fromLogin

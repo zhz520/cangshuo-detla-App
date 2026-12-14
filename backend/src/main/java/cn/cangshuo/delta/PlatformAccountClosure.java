@@ -19,7 +19,7 @@ import org.springframework.web.bind.annotation.*;
 import static cn.cangshuo.delta.Api.*;
 import static cn.cangshuo.delta.Db.*;
 
-/** Single-request A11 review for explicitly provisioned isolated fixtures. No issuer or bulk route. */
+/** Single-request A11 review in an explicitly isolated database. No issuer or bulk route. */
 @RestController
 @Profile("local & !prod")
 @ConditionalOnProperty(name="delta.account-closure.enabled",havingValue="true")
@@ -43,7 +43,8 @@ class PlatformAccountClosure {
 
     private static final Set<String> DIRECT=Set.of("host","authorization","x-client-type","idempotency-key","user-agent",
         "accept","accept-encoding","accept-language","cache-control","pragma","connection","content-length","http2-settings","upgrade");
-    record Permit(byte[] subject,byte[] tokenHash,Instant expires,long requestId,String operation,byte[] keyDigest) {}
+    record Custody(long club,long order,String approval,String snapshot,String evidence) {}
+    record Permit(byte[] subject,byte[] tokenHash,Instant expires,long requestId,String operation,byte[] keyDigest,Custody custody) {}
     private static String one(HttpServletRequest request,String name,int code) {
         var values=Collections.list(request.getHeaders(name));
         require(values.size()==1,code);
@@ -80,10 +81,20 @@ class PlatformAccountClosure {
             require(!issued.isAfter(now) && !c.getNotBeforeTime().toInstant().isAfter(now)
                 && expires.isAfter(now) && !expires.isAfter(issued.plusSeconds(300)),40100);
             String operation=c.getStringClaim("operation"), id=c.getStringClaim("requestId");
-            require(Set.of("APPROVE","REJECT").contains(operation) && id.matches("[1-9][0-9]{0,18}"),40100);
+            require(Set.of("APPROVE","REJECT","CUSTODY").contains(operation) && id.matches("[1-9][0-9]{0,18}"),40100);
             String path=ROOT+id+(write?"/"+operation.toLowerCase(Locale.ROOT):"");
+            Custody custody=null;
+            if("CUSTODY".equals(operation)) {
+                path=ROOT+id+"/custody";
+                String hex="(?!0{64})[a-f0-9]{64}";
+                long club=Long.parseLong(GovernanceKeys.field(c,"clubId","[1-9][0-9]{0,18}"));
+                long order=Long.parseLong(GovernanceKeys.field(c,"orderId","[1-9][0-9]{0,18}"));
+                custody=new Custody(club,order,GovernanceKeys.field(c,"approval",hex),
+                    GovernanceKeys.field(c,"snapshot",write?hex:"PREVIEW"),
+                    write?GovernanceKeys.field(c,"evidence",hex):null);
+            }
             require(req.getRequestURI().equals(path),40302);
-            return new Permit(digest(c.getSubject()),digest(raw),expires,Long.parseLong(id),operation,write?digest(idem):null);
+            return new Permit(digest(c.getSubject()),digest(raw),expires,Long.parseLong(id),operation,write?digest(idem):null,custody);
         } catch(Api.Failure denied) {throw denied;}
         catch(Exception badToken) {throw fail(40100);}
     }
@@ -131,6 +142,49 @@ class PlatformAccountClosure {
         var blockers=rules.review(r.user(),p.requestId(),p.tokenHash());
         authority(p);
         return ok(Map.of("state",r.state(),"reviewAfter",r.after(),"mature",r.mature(),"blockers",blockers));
+    }
+
+    @RequestMapping(path=ROOT+"{id}/custody",method={RequestMethod.GET,RequestMethod.POST})
+    @Transactional(isolation=Isolation.SERIALIZABLE)
+    public Api<?> custody(@RequestAttribute(ATTRIBUTE) Permit p) {
+        require(rules.tenantMode() && TenantErasure.isolated(db),50300);
+        require(p.custody()!=null,40302);
+        var r=lock(p);
+        require("PENDING".equals(r.state()) && r.mature() && r.active(),40907);
+        require(rules.review(r.user(),p.requestId()).stream().allMatch("historicalClaims"::equals),40906);
+        var claim=p.custody();
+        var approval=db.find("""
+            SELECT a.operator_user_id actor FROM plat_closure_grant a
+            JOIN plat_closure_operator x USING(operator_user_id)
+            JOIN usr_account u ON u.user_id=a.operator_user_id
+            WHERE a.token_hash=UNHEX(?) AND a.operation='APPROVE' AND a.request_id=? AND a.fixture_user_id=?
+              AND a.expires_at>UTC_TIMESTAMP(3) AND a.revoked_at IS NULL AND x.revoked_at IS NULL
+              AND u.account_status='ACTIVE' AND NOT EXISTS(
+                SELECT 1 FROM usr_delete_request d WHERE d.pending_user_id=a.operator_user_id)
+            FOR SHARE
+            """,claim.approval(),p.requestId(),r.user());
+        require(approval!=null && num(approval,"actor")!=r.operator(),40302);
+        String reviewer=TenantErasure.person(db,num(approval,"actor")),custodian=TenantErasure.person(db,r.operator());
+        String buyer=TenantErasure.applicant(db,r.user());
+        require(!reviewer.equals(custodian) && !buyer.equals(reviewer) && !buyer.equals(custodian) &&
+            TenantErasure.independent(db,r.user(),reviewer,custodian),40302);
+        String snapshot=TenantErasure.snapshot(db,r.user(),claim.club(),claim.order());
+        authority(p);
+        if(p.keyDigest()==null) return ok(Map.of("snapshot",snapshot));
+        require(snapshot.equals(claim.snapshot()),40906);
+        var prior=db.find("""
+            SELECT custody_grant_hash,custody_digest FROM plat_tenant_claim_custody
+            WHERE approval_hash=UNHEX(?) AND club_id=? AND order_id=? FOR SHARE
+            """,claim.approval(),claim.club(),claim.order());
+        if(prior!=null) require(Arrays.equals(p.tokenHash(),(byte[])prior.get("custody_grant_hash")) &&
+            claim.evidence().equals(HexFormat.of().formatHex((byte[])prior.get("custody_digest"))),40900);
+        else db.update("""
+            INSERT INTO plat_tenant_claim_custody(approval_hash,custody_grant_hash,request_id,user_id,
+                club_id,order_id,custodian_id,custody_digest,order_digest,approver_person,custodian_person)
+            VALUES(UNHEX(?),?,?,?,?,?,?,UNHEX(?),UNHEX(?),UNHEX(?),UNHEX(?))
+            """,claim.approval(),p.tokenHash(),p.requestId(),r.user(),claim.club(),claim.order(),
+                r.operator(),claim.evidence(),snapshot,reviewer,custodian);
+        return ok(Map.of("state","RETAINED_IN_ISOLATED_CUSTODY"));
     }
 
     @PostMapping({ROOT+"{id}/approve",ROOT+"{id}/reject"})

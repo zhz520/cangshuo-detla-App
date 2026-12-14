@@ -23,9 +23,38 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     var accountRole: AccountRole
         get() = currentRole
         set(value) {
-            if (value != currentRole) clearCashier()
+            if (value != currentRole) {
+                if (currentRole == AccountRole.TALENT) stopDispatchListening()
+                clearCashier()
+            }
             currentRole = value
         }
+    var dispatchRevision by mutableIntStateOf(0)
+        private set
+    private var dispatchStop: (() -> Unit)? = null
+    private var closed = false
+
+    fun bindDispatchListening(revision: Int, stop: () -> Unit): Boolean {
+        if (closed || revision != dispatchRevision || dispatchStop != null ||
+            accountRole != AccountRole.TALENT || !allows(AccountRole.TALENT) || talentOnline != true) return false
+        dispatchStop = stop
+        return true
+    }
+
+    fun finishDispatchListening(revision: Int) {
+        if (revision == dispatchRevision) {
+            dispatchStop = null
+            dispatchRevision++
+        }
+    }
+
+    fun stopDispatchListening() {
+        val stop = dispatchStop
+        dispatchStop = null
+        dispatchRevision++
+        stop?.invoke()
+    }
+
     private var externalPromoter by mutableStateOf(false)
     fun allows(role: AccountRole): Boolean = when (role) {
         AccountRole.PLAYER -> true
@@ -276,6 +305,8 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         }
     }
     fun close() {
+        closed = true
+        stopDispatchListening()
         clearCashier()
         savedProductsJob?.cancel()
         savedProducts = emptyMap()
@@ -295,7 +326,10 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         require(accessToken.isNotBlank())
         reset(accessToken)
     }
-    fun logout() = reset("")
+    fun logout() {
+        stopDispatchListening()
+        reset("")
+    }
     fun resolve() {
         previewJob?.cancel()
         previewJob=scope.launch {
@@ -306,10 +340,12 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     }
     fun join() = run("change-club") {
         if(entryState.clubId==null)return@run showToast("请先识别邀请码")
+        stopDispatchListening()
         entrance.join()
     }
     fun switchClub(target: Long) = run("change-club") {
         if (joinedClubs.none { it.id == target && it.active }) throw Rejected(40301)
+        stopDispatchListening()
         entrance.switch(target)
     }
     fun updateClub(target: Long, pinned: Boolean? = null, muted: Boolean? = null) = run("change-club") {
@@ -325,6 +361,7 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     }
     fun leaveClub(confirmed: ClubEntry.Departure) = run("change-club") {
         if (joinedClubs.none { it.id == confirmed.target }) throw Rejected(40301)
+        if (confirmed.target == api.club) stopDispatchListening()
         entrance.leave(confirmed)
     }
     fun start(init:JsonElement) {
@@ -726,6 +763,7 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     }
     fun duty(on:Boolean,staff:Boolean=false)=run("duty") {
         val client=if(staff)merchant else booster
+        if (!staff) stopDispatchListening()
         val result=client.write(client.root+(if(staff)"staff/me/" else "")+"duty-status",body("status" to if(on)"ON_DUTY" else "OFF_DUTY"),"PUT")
         if (!staff) {
             talentOnline=result.str("status")=="ON_DUTY"

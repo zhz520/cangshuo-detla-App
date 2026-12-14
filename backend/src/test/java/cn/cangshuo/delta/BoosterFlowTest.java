@@ -19,7 +19,7 @@ class BoosterFlowTest extends HttpSuite {
         // HTTP writes commit outside this test. Never list another case's fixture as an available teammate.
         db.update("""
             UPDATE club_player_profile SET work_duty_status='OFF_DUTY',next_duty_at=NULL
-            WHERE club_id=2 AND user_id BETWEEN 96002 AND 96005 AND player_profile_id=user_id
+            WHERE club_id=2 AND user_id BETWEEN 96002 AND 96006 AND player_profile_id=user_id
             """);
     }
 
@@ -39,6 +39,29 @@ class BoosterFlowTest extends HttpSuite {
             """,uid,uid);
         return login(shortId).booster(2);
     }
+    @Test void lockedDispatchRevalidatesCurrentClubMembershipDutyAndSession() {
+        var listener=person(96006,true);
+        String path=P+"announcements/locked";
+        var on=get(listener,path);
+        assertTrue(on.path("on").asBoolean());
+        assertTrue(on.path("remainingMs").asLong()>0);
+        db.update("UPDATE usr_account SET last_active_club_id=1 WHERE user_id=96006");
+        var stale=get(listener,path);
+        assertFalse(stale.path("on").asBoolean());
+        assertTrue(stale.path("offers").isEmpty());
+        assertFalse(stale.has("remainingMs"));
+        db.update("UPDATE usr_account SET last_active_club_id=2 WHERE user_id=96006");
+        db.update("UPDATE club_member_binding SET member_status='BLOCKED' WHERE club_id=2 AND user_id=96006");
+        assertFalse(get(listener,path).path("on").asBoolean());
+        db.update("UPDATE club_member_binding SET member_status='JOINED' WHERE club_id=2 AND user_id=96006");
+        db.update("UPDATE club_player_profile SET next_duty_at=UTC_TIMESTAMP(3) WHERE player_profile_id=96006");
+        assertFalse(get(listener,path).path("on").asBoolean());
+        db.update("UPDATE club_player_profile SET next_duty_at=NULL WHERE player_profile_id=96006");
+        assertTrue(get(listener,path).path("on").asBoolean());
+        post(listener.at(0),"/api/v1/account/logout",Map.of());
+        call(listener,"GET",path,null,null,40100);
+    }
+
     @Test void commitmentRequiresAdultAndOwnPrivateEvidence() throws Exception {
         var applicant=person(96001,false);
         db.update("""
@@ -86,6 +109,13 @@ class BoosterFlowTest extends HttpSuite {
         String chat="/api/v1/conversations/"+room;
         call(head.at(2),"POST",open,null,key(),40400);
         assertTrue(get(head,P+"announcements").toString().contains(Long.toString(order)));
+        var locked=get(head,P+"announcements/locked");
+        assertTrue(locked.path("on").asBoolean());
+        var brief=java.util.stream.StreamSupport.stream(locked.path("offers").spliterator(),false)
+            .filter(item->item.path("orderId").asLong()==order).findFirst().orElseThrow();
+        assertTrue(brief.path("permitted").asBoolean());
+        assertEquals(Set.of("orderId","permitted","assigned"),brief.properties().stream()
+            .map(Map.Entry::getKey).collect(java.util.stream.Collectors.toSet()));
         call(head,"PUT",P+"duty-status",Map.of("status","OFF_DUTY"),key(),200);
         assertTrue(get(head,P+"announcements").get("offers").isEmpty());
         call(head,"PUT",P+"duty-status",Map.of("status","ON_DUTY"),key(),200);

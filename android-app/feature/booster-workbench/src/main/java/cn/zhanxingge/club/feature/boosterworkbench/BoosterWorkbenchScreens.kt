@@ -105,6 +105,7 @@ fun BoosterHallScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
             modifier = Modifier.weight(1f)
         ) {
             LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item(key = "w1_listening") { LockedListeningControl(store, dispatch) }
                 item(key = "w1_kpi") {
                     SurfaceCard {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {

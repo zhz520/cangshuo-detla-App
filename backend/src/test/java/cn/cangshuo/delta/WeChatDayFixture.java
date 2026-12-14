@@ -146,7 +146,11 @@ final class WeChatDayFixture {
 
     long complete(boolean discrepancy) { return complete(discrepancy,false); }
 
-    private long complete(boolean discrepancy,boolean team) {
+    long completeForClosure(boolean refund) { return complete(false,false,false,refund); }
+
+    private long complete(boolean discrepancy,boolean team) { return complete(discrepancy,team,true,true); }
+
+    private long complete(boolean discrepancy,boolean team,boolean withComplaint,boolean withRefund) {
         var db=suite.db;
         // The shared seed contains two synthetic ranking examples timestamped
         // "now", but no channel IDs. Keep them outside this new partner day.
@@ -184,19 +188,28 @@ final class WeChatDayFixture {
         worker.release(order);
         assertTrue(submitted.isEmpty());
         if(team) return order;
-        db.update("INSERT INTO order_complaint(club_id,order_id,customer_user_id,reason) VALUES(2,?,107,'hold')",order);
+        if(withComplaint) db.update("INSERT INTO order_complaint(club_id,order_id,customer_user_id,reason) VALUES(2,?,107,'hold')",order);
         try { Thread.sleep(2100); }
         catch(InterruptedException ex) { Thread.currentThread().interrupt(); throw new AssertionError(ex); }
-        worker.release(order);
-        assertTrue(submitted.isEmpty());
-        db.update("UPDATE order_complaint SET state='CLOSED' WHERE club_id=2 AND order_id=?",order);
-        var early=suite.post(suite.buyer,"/api/v1/orders/"+order+"/refunds",Map.of("amountCents",1,"reason","held"));
-        worker.release(order);
-        assertTrue(submitted.isEmpty());
-        suite.post(cs,"/merchant-api/v1/refunds/"+early.path("refundId").asLong()+"/cs-review",Map.of("approve",false));
+        if(withComplaint) {
+            worker.release(order);
+            assertTrue(submitted.isEmpty());
+            db.update("UPDATE order_complaint SET state='CLOSED' WHERE club_id=2 AND order_id=?",order);
+        }
+        if(withRefund) {
+            var early=suite.post(suite.buyer,"/api/v1/orders/"+order+"/refunds",Map.of("amountCents",1,"reason","held"));
+            worker.release(order);
+            assertTrue(submitted.isEmpty());
+            suite.post(cs,"/merchant-api/v1/refunds/"+early.path("refundId").asLong()+"/cs-review",Map.of("approve",false));
+        }
         assertTrue(worker.mature().contains(order));
         worker.release(order);
         perform(order,"SPLIT_AND_UNFREEZE");
+        if(!withRefund) {
+            assertEquals(1,submitted.size());
+            assertEquals(WeChatDayBook.Result.STORED,ingest(false));
+            return order;
+        }
         var r=suite.post(suite.buyer,"/api/v1/orders/"+order+"/refunds",Map.of("amountCents",995,"reason","partial"));
         long rid=r.path("refundId").asLong();
         String path="/merchant-api/v1/refunds/"+rid;
@@ -376,15 +389,18 @@ final class WeChatDayFixture {
         String payment=line(at,APP,SP,SUB,"",suite.paymentTx,suite.paymentAction,"test","APP","SUCCESS","bank","CNY",
             "19.90","0","0","0","0","0","","","",""+suite.paymentAttach,"0","0%","19.90","0","");
         String event=DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss").format(Instant.parse(booked).atZone(WeChatBill.ZONE));
-        String customer=line(event,APP,SP,SUB,"",suite.paymentTx,suite.paymentAction,"test","APP","REFUND","bank","CNY",
-            "0","0",refundId,refund,"9.95","0","ORIGINAL","SUCCESS","",suite.paymentAttach,"0","0%","0","9.95","");
-        byte[] trade=String.join("\n",HEADER,payment,customer,TOTAL,line("2","19.90","9.95","0","0","19.90","9.95")).getBytes(UTF_8);
+        boolean refunded=refund!=null;
+        String customer=refunded?line(event,APP,SP,SUB,"",suite.paymentTx,suite.paymentAction,"test","APP","REFUND","bank","CNY",
+            "0","0",refundId,refund,"9.95","0","ORIGINAL","SUCCESS","",suite.paymentAttach,"0","0%","0","9.95",""):null;
+        byte[] trade=(refunded?String.join("\n",HEADER,payment,customer,TOTAL,line("2","19.90","9.95","0","0","19.90","9.95")):
+            String.join("\n",HEADER,payment,TOTAL,line("1","19.90","0","0","0","19.90","0"))).getBytes(UTF_8);
         String feeReturn=discrepancy?"0.59":"0.60";
-        byte[] sharing=String.join("\n",SPLIT,
-            line(event,SP,SUB,suite.paymentTx,splitId,"611",split,"19.90",SP,"1.19","分出","成功","",""),
-            line(event,SP,SUB,suite.paymentTx,splitId,"612",split,"19.90",SUB,"18.71","解冻","成功","",""),
+        String share=line(event,SP,SUB,suite.paymentTx,splitId,"611",split,"19.90",SP,"1.19","分出","成功","","");
+        String unfreeze=line(event,SP,SUB,suite.paymentTx,splitId,"612",split,"19.90",SUB,"18.71","解冻","成功","","");
+        byte[] sharing=(refunded?String.join("\n",SPLIT,share,unfreeze,
             line(event,SP,SUB,suite.paymentTx,backId,"613",back,"19.90",SP,feeReturn,"分账回退","成功","",""),
-            SUM,line("3","1.19","0","18.71",feeReturn)).getBytes(UTF_8);
+            SUM,line("3","1.19","0","18.71",feeReturn)):
+            String.join("\n",SPLIT,share,unfreeze,SUM,line("2","1.19","0","18.71","0"))).getBytes(UTF_8);
         var next=Clock.fixed(day().plusDays(1).atTime(11,0).atZone(WeChatBill.ZONE).toInstant(),ZoneOffset.UTC);
         var api=wire(req->{
             try {

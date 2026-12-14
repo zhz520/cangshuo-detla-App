@@ -74,6 +74,17 @@ class BoosterShifts {
         AND NOT EXISTS(SELECT 1 FROM player_deposit d WHERE d.club_id=p.club_id
           AND d.player_profile_id=p.player_profile_id AND d.state IN ('WAIT_AUDIT','REFUNDING'))
         """;
+    // Unlike an explicit foreground visit, a locked listener may not retain a previous tenant's workbench.
+    private static final String LOCKED_SCOPE="""
+        AND u.last_active_club_id=p.club_id
+        AND NOT EXISTS(SELECT 1 FROM usr_delete_request dr WHERE dr.pending_user_id=p.user_id)
+        AND ((t.is_official_demo=0 AND EXISTS(SELECT 1 FROM club_member_binding b WHERE b.club_id=p.club_id
+                    AND b.user_id=p.user_id AND b.member_status='JOINED')) OR (t.is_official_demo=1
+              AND NOT EXISTS(SELECT 1 FROM club_member_binding b WHERE b.club_id=p.club_id AND b.user_id=p.user_id
+                             AND b.member_status='BLOCKED')
+              AND NOT EXISTS(SELECT 1 FROM club_member_binding b JOIN club_tenant c ON c.club_id=b.club_id
+                             WHERE b.user_id=p.user_id AND b.member_status='JOINED' AND c.is_official_demo=0)))
+        """;
     static final String DEMO="""
         SELECT o.club_id,o.order_id orderId,CONCAT('D',o.order_id) orderNo,o.channel,o.sku_id skuId,o.title,
           o.sku_name skuName,o.status,o.urgent,o.quantity,o.amount_cents-o.returned_cents amountCents,
@@ -89,7 +100,7 @@ class BoosterShifts {
         FROM trd_order o JOIN product pr USING(club_id,product_id)
         WHERE o.club_id=? AND o.order_status='WAIT_GRAB' AND o.refund_pending_cents=0
         """;
-    private List<Map<String,Object>> offers(long club,long profile,boolean demo,Long order) {
+    private List<Map<String,Object>> offers(long club,long profile,boolean demo,Long order,boolean locked) {
         String select=(demo?DEMO:TRADE)+(order==null?"":" AND o.order_id=?");
         String sql="""
             SELECT q.orderId,q.orderNo,q.title,q.skuName,q.status,q.urgent,q.amountCents,q.paidAt,q.playerId,q.gameName,
@@ -113,11 +124,11 @@ class BoosterShifts {
                  COALESCE((SELECT tier.pos-1 FROM JSON_TABLE(COALESCE(x.tiers_json,JSON_ARRAY()),'$[*]'
                      COLUMNS(pos FOR ORDINALITY,lvl BIGINT PATH '$')) tier WHERE tier.lvl=p.level_id LIMIT 1),JSON_LENGTH(x.tiers_json),0))
             AND
-            """+QUALIFIED+" ORDER BY priority DESC,highValue DESC,q.paidAt LIMIT 100";
+            """+QUALIFIED+(locked?LOCKED_SCOPE:"")+" ORDER BY priority DESC,highValue DESC,q.paidAt LIMIT 100";
         return order==null?db.list(sql,club,profile):db.list(sql,club,order,profile);
     }
-    List<Map<String,Object>> hall(long club,long profile,boolean demo){return offers(club,profile,demo,null);}
-    boolean eligible(long club,long profile,long order,boolean demo){return !offers(club,profile,demo,order).isEmpty();}
+    List<Map<String,Object>> hall(long club,long profile,boolean demo){return offers(club,profile,demo,null,false);}
+    boolean eligible(long club,long profile,long order,boolean demo){return !offers(club,profile,demo,order,false).isEmpty();}
 
     private JsonNode parse(Object raw) {
         try{return json.readTree(Objects.toString(raw,"{}"));}catch(Exception e){throw fail(40907);}
@@ -126,7 +137,9 @@ class BoosterShifts {
         return start.compareTo(end)<0 ? now.compareTo(start)>=0 && now.compareTo(end)<0
             : now.compareTo(start)>=0 || now.compareTo(end)<0;
     }
-    Object announcements(long club,long player) {
+    Object announcements(long club,long player){return announcements(club,player,false);}
+    Object lockedAnnouncements(long club,long player){return announcements(club,player,true);}
+    private Object announcements(long club,long player,boolean locked) {
         var pref=db.find("""
             SELECT t.club_name,t.is_official_demo,x.voice_template,f.master_push_enabled,f.player_voice_enabled,
              f.dnd_enabled,f.dnd_start_time,f.dnd_end_time,f.player_listen_games_json,f.category_settings_json,
@@ -137,13 +150,15 @@ class BoosterShifts {
              LEFT JOIN usr_push_preference f ON f.club_id=p.club_id AND f.user_id=p.user_id AND f.role_scope='BOOSTER'
              LEFT JOIN club_dispatch_push_policy x ON x.club_id=p.club_id
             WHERE p.club_id=? AND p.player_profile_id=? AND
-            """+QUALIFIED,club,player);
+            """+QUALIFIED+(locked?LOCKED_SCOPE:""),club,player);
         if(pref==null)return Map.of("on",false,"offers",List.of());
-        boolean muted=pref.get("master_push_enabled")!=null &&
-            (!flag(pref,"master_push_enabled") || !flag(pref,"player_voice_enabled") ||
-             flag(pref,"dnd_enabled") && quiet(pref.get("wallClock").toString(),pref.get("dnd_start_time").toString(),pref.get("dnd_end_time").toString()));
+        boolean disabled=pref.get("master_push_enabled")!=null &&
+            (!flag(pref,"master_push_enabled") || !flag(pref,"player_voice_enabled"));
+        if(locked && disabled)return Map.of("on",false,"offers",List.of());
+        boolean muted=disabled || flag(pref,"dnd_enabled") &&
+            quiet(pref.get("wallClock").toString(),pref.get("dnd_start_time").toString(),pref.get("dnd_end_time").toString());
         JsonNode games=parse(pref.get("player_listen_games_json")),categories=parse(pref.get("category_settings_json"));
-        var rows=hall(club,player,flag(pref,"is_official_demo"));
+        var rows=offers(club,player,flag(pref,"is_official_demo"),null,locked);
         for(var row:rows) {
             boolean force=flag(row,"priority")||flag(row,"highValue");
             boolean match=games.isEmpty();
@@ -156,6 +171,8 @@ class BoosterShifts {
                 .replace("{amountYuan}",java.math.BigDecimal.valueOf(num(row,"amountCents"),2).toPlainString());
             row.put("voice",(flag(row,"priority")?"加急，":"")+(flag(row,"highValue")?"高价单，":"")+voice);
         }
-        return Map.of("on",true,"remainingMs",pref.get("remainingMs"),"offers",rows);
+        Object result=locked?rows.stream().map(row->Map.of("orderId",row.get("orderId"),
+            "permitted",row.containsKey("voice"),"assigned",row.get("playerId") instanceof Number assigned && assigned.longValue()>0)).toList():rows;
+        return Map.of("on",true,"remainingMs",pref.get("remainingMs"),"offers",result);
     }
 }

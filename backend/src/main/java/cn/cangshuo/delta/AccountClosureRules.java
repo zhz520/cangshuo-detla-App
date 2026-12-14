@@ -6,6 +6,10 @@ import static cn.cangshuo.delta.Db.flag;
 
 @Component
 class AccountClosureRules {
+    @org.springframework.beans.factory.annotation.Value("${delta.account-closure.tenant-isolation:false}")
+    private boolean tenantMode;
+    boolean tenantMode() { return tenantMode; }
+
     private final Db db;
     private final List<AccountClosureCheck> checks;
 
@@ -137,7 +141,8 @@ class AccountClosureRules {
             """,user,request);
         row.forEach((key,value)->{if(flag(row,key)) reasons.add(key);});
         if(reasons.contains("historicalClaims") && grant!=null &&
-                FixtureErasure.covered(db,user,request,grant)) reasons.remove("historicalClaims");
+                (FixtureErasure.covered(db,user,request,grant) ||
+                 tenantMode && TenantErasure.covered(db,user,request,grant))) reasons.remove("historicalClaims");
         if(FixtureErasure.sharedMedia(db,user)) reasons.add("sharedMedia");
         if(FixtureErasure.protectedData(db,user)) reasons.add("relatedBusiness");
         return reasons.stream().distinct().toList();

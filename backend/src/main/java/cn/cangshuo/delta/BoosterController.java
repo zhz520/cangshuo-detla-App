@@ -65,6 +65,8 @@ class BoosterController {
     Api<?> hall(){return ok(shifts.hall(s.club(),s.player(),false));}
     @GetMapping("/announcements")
     Api<?> announcements(){return ok(shifts.announcements(s.club(),s.player()));}
+    @GetMapping("/announcements/locked")
+    Api<?> lockedAnnouncements(){return ok(shifts.lockedAnnouncements(s.club(),s.player()));}
     @GetMapping("/schedule")
     Api<?> schedule(){return ok(shifts.schedule(s.club(),s.player()));}
     @PutMapping("/schedule") @Access(value=BOOSTER,write=true)

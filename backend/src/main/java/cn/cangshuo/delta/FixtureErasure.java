@@ -4,7 +4,7 @@ import java.util.*;
 import static cn.cangshuo.delta.Api.require;
 import static cn.cangshuo.delta.Db.*;
 
-/** Local synthetic fixtures only. No controller, scheduler, standalone transaction or filesystem access. */
+/** Shared isolated erasure. No controller, scheduler, standalone transaction or filesystem access. */
 final class FixtureErasure {
     private FixtureErasure() {}
 
@@ -98,6 +98,10 @@ final class FixtureErasure {
               OR EXISTS(SELECT 1 FROM fin_action f WHERE f.club_id=m.club_id AND OCTET_LENGTH(f.evidence_ref)>0)
               OR EXISTS(SELECT 1 FROM gov_proof v WHERE v.evidence_digest=UNHEX(m.sha256))
               OR EXISTS(SELECT 1 FROM gov_decision v WHERE v.evidence_digest=UNHEX(m.sha256))
+              OR EXISTS(SELECT 1 FROM promo_decision p WHERE UNHEX(m.sha256) IN
+                    (p.snapshot_digest,p.proof_digest,p.evidence_digest))
+              OR EXISTS(SELECT 1 FROM plat_tenant_claim_custody c WHERE UNHEX(m.sha256) IN
+                    (c.custody_digest,c.order_digest))
               OR EXISTS(SELECT 1 FROM club_member_binding b WHERE b.club_id=m.club_id
                    AND m.media_id IN (b.avatar_media_id,b.background_id))
               OR EXISTS(SELECT 1 FROM club_player_profile p WHERE p.club_id=m.club_id AND m.media_id IN (p.avatar_media_id,p.voice_media_id))

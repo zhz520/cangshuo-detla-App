@@ -590,7 +590,7 @@ fun PushSettingsScreen(
                             Mode.MERCHANT_MODE -> listOf("chat" to "分配给我的客服会话", "dispatch" to "未接单升级提醒")
                         }
                         val labels = linkedMapOf("SOUND_VIBRATE" to "响铃震动", "SILENT_BANNER" to "静默", "OFF" to "关闭")
-                        if (mode == Mode.BOOSTER_MODE) labels["VOICE_TTS"] = "前台语音"
+                        if (mode == Mode.BOOSTER_MODE) labels["VOICE_TTS"] = "语音播报"
                         SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
                             events.forEach { (key, title) ->
                                 val categories = draft.child("categories")
@@ -608,13 +608,14 @@ fun PushSettingsScreen(
                         if (mode == Mode.MERCHANT_MODE)
                             Text("仅接收在岗、已分配、角色授权且订阅的消息。", color = AppColors.InkMuted, fontSize = 13.sp)
                         if (mode == Mode.BOOSTER_MODE)
-                            Text("听单游戏、金额和前台语音总开关可在达人工作台调整。", color = AppColors.InkMuted, fontSize = 13.sp)
+                            Text("听单游戏、金额和语音开关可在达人工作台调整。", color = AppColors.InkMuted, fontSize = 13.sp)
                         PrimaryButton(if (busy) "正在保存…" else "保存此身份的提醒设置", {
                             if (!busy) scope.launch {
                                 busy = true
                                 try {
                                     // 关闭在发出保存请求前即取消本机授权；无需等待回包或下一帧重组。
                                     if (!draft.flag("enabled")) onPreference(target, false)
+                                    if (target == Mode.BOOSTER_MODE) store.stopDispatchListening()
                                     val result = client.save(draft)
                                     onPreference(target, result.flag("enabled"))
                                     saved = result

@@ -128,20 +128,23 @@ final class WeChatOriginal {
             (String)source.get("app_id"),sub,providerSplit,total,amount,unfreeze,num(source,"paid"),digest);
     }
 
+    // Bound read hints use this exact same independence predicate as the
+    // authoritative transaction; only the writer adds the row lock.
+    static final String REVIEWER="""
+        SELECT st.user_id FROM club_staff st JOIN club_staff_role_rel sr USING(club_id,staff_id)
+        JOIN club_role r USING(club_id,role_id) JOIN usr_account u ON u.user_id=st.user_id
+        JOIN trd_order o ON o.club_id=st.club_id AND o.order_id=%s
+        WHERE st.club_id=%s AND st.staff_id=%s AND st.staff_status='ACTIVE' AND u.account_status='ACTIVE'
+          AND st.user_id<>o.customer_user_id AND JSON_CONTAINS(r.permissions_json,JSON_QUOTE(%s))
+          AND NOT EXISTS(SELECT 1 FROM club_player_profile p LEFT JOIN order_player x
+            ON x.club_id=p.club_id AND x.player_profile_id=p.player_profile_id AND x.order_id=o.order_id
+            WHERE p.club_id=st.club_id AND p.user_id=st.user_id AND (p.player_profile_id=o.primary_player_profile_id
+                OR x.state IN ('SERVING','REPLACED','COMPLETED')))
+          AND NOT EXISTS(SELECT 1 FROM player_team_member tm WHERE tm.club_id=st.club_id
+            AND tm.order_id=o.order_id AND tm.user_id=st.user_id AND tm.status IN ('SERVING','REPLACED','COMPLETED'))
+        """;
+
     static void reviewer(Db db,long club,long order,long staff,String permission) {
-        require(db.find("""
-            SELECT st.user_id FROM club_staff st JOIN club_staff_role_rel sr USING(club_id,staff_id)
-            JOIN club_role r USING(club_id,role_id) JOIN usr_account u ON u.user_id=st.user_id
-            JOIN trd_order o ON o.club_id=st.club_id AND o.order_id=?
-            WHERE st.club_id=? AND st.staff_id=? AND st.staff_status='ACTIVE' AND u.account_status='ACTIVE'
-              AND st.user_id<>o.customer_user_id AND JSON_CONTAINS(r.permissions_json,JSON_QUOTE(?))
-              AND NOT EXISTS(SELECT 1 FROM club_player_profile p LEFT JOIN order_player x
-                ON x.club_id=p.club_id AND x.player_profile_id=p.player_profile_id AND x.order_id=o.order_id
-                WHERE p.club_id=st.club_id AND p.user_id=st.user_id AND (p.player_profile_id=o.primary_player_profile_id
-                    OR x.state IN ('SERVING','REPLACED','COMPLETED')))
-              AND NOT EXISTS(SELECT 1 FROM player_team_member tm WHERE tm.club_id=st.club_id
-                AND tm.order_id=o.order_id AND tm.user_id=st.user_id AND tm.status IN ('SERVING','REPLACED','COMPLETED'))
-              LIMIT 1 FOR SHARE
-            """,order,club,staff,permission)!=null,40302);
+        require(db.find(REVIEWER.formatted("?","?","?","?")+" LIMIT 1 FOR SHARE",order,club,staff,permission)!=null,40302);
     }
 }

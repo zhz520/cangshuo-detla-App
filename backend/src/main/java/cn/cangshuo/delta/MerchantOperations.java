@@ -164,13 +164,14 @@ class MerchantOperations {
     @GetMapping("/demo/replacements") @Access(value=MERCHANT,permission="demo.read")
     Api<?> demoReplacements(){official();return requests(true);}
     private Api<?> requests(boolean demo) {
-        return ok(db.list("""
+        var rows=db.list("""
             SELECT r.request_id requestId,r.order_id orderId,r.kind,r.reason,r.retained_bps retainedBps,
                 r.target_id targetId,r.created_at createdAt FROM player_replacement r JOIN player_team t USING(club_id,order_id)
             JOIN club_tenant c USING(club_id)
             WHERE r.club_id=? AND r.status='PENDING' AND c.is_official_demo=? AND (t.demo_id IS NOT NULL)=?
             ORDER BY r.created_at LIMIT 100
-            """,s.club(),demo,demo));
+            """,s.club(),demo,demo);
+        return ok(demo?rows:MerchantReviewHints.apply(db,s,rows,MerchantReviewHints.Kind.REPLACEMENT));
     }
     private void independent(long orderId){
         require(db.find("""
@@ -208,10 +209,11 @@ class MerchantOperations {
 
     @GetMapping("/complaints") @Access(value=MERCHANT,permission="orders.read")
     Api<?> complaints(){
-        return ok(db.list("""
+        var rows=db.list("""
             SELECT order_id orderId,state,reason,evidence_media_id evidenceId FROM order_complaint
             WHERE club_id=? AND state IN ('OPEN','APPEALED') ORDER BY order_id LIMIT 100
-            """,s.club()));
+            """,s.club());
+        return ok(MerchantReviewHints.apply(db,s,rows,MerchantReviewHints.Kind.COMPLAINT));
     }
     record Verdict(@NotBlank @Size(max=255) String reason,@Positive Long refundCents){}
     record PrivateVerdict(@NotBlank @Size(max=255) String reason,com.fasterxml.jackson.databind.JsonNode refundCents){}
@@ -335,13 +337,14 @@ class MerchantOperations {
 
     @GetMapping("/players") @Access(value=MERCHANT,permission="players.manage")
     Api<?> players(){
-        return ok(db.list("""
+        var rows=db.list("""
             SELECT p.player_profile_id playerId,p.stage_nickname name,p.game,p.audit_status status,
                 p.level_id levelId,p.work_duty_status duty,a.rank_label rankLabel,a.proof_media_id proofMediaId
             FROM club_player_profile p LEFT JOIN player_application a USING(club_id,player_profile_id)
             WHERE p.club_id=? AND p.audit_status<>'TERMINATED'
             ORDER BY p.audit_status='PENDING' DESC,p.updated_at DESC LIMIT 200
-            """,s.club()));
+            """,s.club());
+        return ok(MerchantReviewHints.apply(db,s,rows,MerchantReviewHints.Kind.PLAYER));
     }
     @GetMapping("/players/{id}/proof") @Access(value=MERCHANT,permission="players.manage")
     void proof(@PathVariable long id,jakarta.servlet.http.HttpServletResponse response) throws java.io.IOException {
@@ -372,12 +375,17 @@ class MerchantOperations {
             String next=switch(v.action()){
                 case APPROVE,REJECT -> {
                     require(status.equals("PENDING"),40907);
+                    boolean approve=v.action()==Action.APPROVE;
+                    // Rejection can close a malformed application; only approval
+                    // requires the original privately uploaded, registered bytes.
+                    String image=approve?" AND "+MerchantReviewHints.PRIVATE_APPLICATION_IMAGE
+                        +" AND BINARY LOWER(f.sha256)=BINARY SHA2(f.content,256)":"";
                     db.one("""
                         SELECT 1 FROM player_application a JOIN media_file f ON f.club_id=a.club_id
                             AND f.media_id=a.proof_media_id AND f.owner_user_id=a.user_id
-                        WHERE a.club_id=? AND a.player_profile_id=? AND a.user_id=? FOR SHARE
-                        """,s.club(),id,p.get("user_id"));
-                    yield v.action()==Action.APPROVE?"APPROVED":"REJECTED";
+                        WHERE a.club_id=? AND a.player_profile_id=? AND a.user_id=?
+                        """+image+" FOR SHARE",s.club(),id,p.get("user_id"));
+                    yield approve?"APPROVED":"REJECTED";
                 }
                 case LEVEL -> {
                     require(status.equals("APPROVED") && v.levelId()!=null,40907);
@@ -454,10 +462,11 @@ class MerchantOperations {
 
     @GetMapping("/deposits") @Access(value=MERCHANT,permission="withdraw.approve")
     Api<?> deposits(){
-        return ok(db.list("""
+        var rows=db.list("""
             SELECT deposit_no depositNo,amount_cents amountCents,player_profile_id playerId
             FROM player_deposit WHERE club_id=? AND state='WAIT_AUDIT' ORDER BY deposit_no LIMIT 100
-            """,s.club()));
+            """,s.club());
+        return ok(MerchantReviewHints.apply(db,s,rows,MerchantReviewHints.Kind.DEPOSIT));
     }
     @PostMapping("/deposits/{no}/review") @Access(value=MERCHANT,permission="withdraw.approve",write=true)
     Api<?> deposit(@PathVariable String no,@RequestBody @Valid TradeController.Review v){

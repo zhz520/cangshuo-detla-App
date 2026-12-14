@@ -31,6 +31,7 @@ class MediaController {
         this.db=db; this.s=s; this.mapper=mapper; this.writes=writes;
     }
 
+    static final int MAX_IMAGE_BYTES=5*1024*1024;
     record Asset(String mime,byte[] bytes,Integer voiceSec) {}
     static void requireImage(Db db,long club,long owner,Long id,String scope) {
         if(id!=null) db.one("""
@@ -64,7 +65,7 @@ class MediaController {
                     try(var encoded=new javax.imageio.stream.MemoryCacheImageOutputStream(out)) {
                         require(ImageIO.write(reader.read(0),fmt,encoded),40000);
                     }
-                    require(out.size()<=5*1024*1024,41300);
+                    require(out.size()<=MAX_IMAGE_BYTES,41300);
                     return new Asset("image/"+fmt,out.toByteArray(),null);
                 } finally { reader.dispose(); }
             }

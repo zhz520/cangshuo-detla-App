@@ -1,0 +1,71 @@
+
+import assert from 'node:assert/strict'
+import {resolveObjectURL} from 'node:buffer'
+import {test} from 'node:test'
+import {createSession} from '../src/core/session.ts'
+import {merchantId} from '../src/core/decimal.ts'
+
+const first='9007199254740993', second='9223372036854775807'
+const ok=data=>Response.json({code:200,data})
+const staff=(clubId,permissions=['orders.read','cs.lock'])=>({clubId,staffId:'471',name:'测试员工',status:'ON_DUTY',owner:0,official:false,permissions})
+const login=()=>ok({token:'local.fake.test',expiresIn:120,clubs:[{clubId:first,clubName:'测试一'},{clubId:second,clubName:'测试二'}]})
+test('session store never selects an ambiguous club, aborts old identity and revokes leases on switch',async()=>{
+  let firstResponse, delay=true
+  const store=createSession(async(path,ops)=>{
+    const headers=new Headers(ops.headers)
+    if(path.endsWith('/password-login')) {assert.equal(headers.has('X-Club-Id'),false);return login()}
+    if(path.endsWith('/logout')) {
+      assert.equal(headers.get('Authorization'),'Bearer local.fake.test')
+      assert.equal(headers.has('X-Club-Id'),false)
+      return ok({revoked:true})
+    }
+    assert.ok(path.endsWith('/web/me'))
+    const clubId=headers.get('X-Club-Id')
+    if(clubId===first&&delay) return new Promise(r=>{firstResponse=r})
+    return ok(staff(clubId))
+  })
+  try {
+    await store.login('1234567','test password')
+    assert.equal(store.loggedIn.value,true)
+    assert.equal(store.session.value,null)
+    const stale=store.switchClub(merchantId(first))
+    await store.switchClub(merchantId(second))
+    firstResponse(ok(staff(first)))
+    await assert.rejects(stale,e=>e.kind==='scope')
+    assert.equal(store.session.value.clubId,second)
+    assert.equal('token' in store.session.value,false)
+    assert.equal(store.can('orders.read'),true)
+    const oldEpoch=store.session.value.epoch
+    const url=store.leaseBlob(new Blob(['test']))
+    assert.ok(resolveObjectURL(url))
+    delay=false
+    await store.switchClub(merchantId(first))
+    assert.notEqual(store.session.value.epoch,oldEpoch)
+    assert.equal(resolveObjectURL(url),undefined)
+  } finally {await store.logout()}
+  assert.equal(store.session.value,null)
+  assert.equal(store.loggedIn.value,false)
+})
+test('authorization refresh makes removed grants unavailable and invalidates prepared actions',async()=>{
+  let permissions=['orders.read']
+  let writes=0
+  const store=createSession(async(path,ops)=>{
+    if(path.endsWith('/password-login')) return login()
+    if(path.endsWith('/logout')) return ok({revoked:true})
+    if(path.endsWith('/web/me')) return ok(staff(new Headers(ops.headers).get('X-Club-Id'),permissions))
+    writes++
+    return ok(null)
+  })
+  try {
+    await store.login('1234567','test password')
+    await store.switchClub(merchantId(first))
+    const m=store.api.prepareWrite('POST','/orders/proxy',{decode:()=>undefined,body:{}})
+    assert.equal(store.can('orders.read'),true)
+    permissions=[]
+    await store.refreshIdentity()
+    assert.equal(store.can('orders.read'),false)
+    await assert.rejects(m.run(),e=>e.kind==='scope')
+    await assert.rejects(store.openChat(),e=>e.code===40302)
+    assert.equal(writes,0)
+  } finally {await store.logout()}
+})

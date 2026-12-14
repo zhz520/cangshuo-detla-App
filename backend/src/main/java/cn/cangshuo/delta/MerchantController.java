@@ -39,7 +39,7 @@ class MerchantController {
     }
     @GetMapping("/refunds") @Access(value=MERCHANT,permission="orders.read")
     Api<?> refunds(){
-        return ok(db.list("""
+        var rows=db.list("""
             SELECT r.refund_id refundId,r.order_id orderId,r.refund_status status,r.refund_amount_cents amountCents,
              r.reason_detail reason,r.cs_reviewer_staff_id reviewerId,x.player_profile_id responsiblePlayerId,
              x.reason responsibilityReason,x.confirmed_staff_id confirmedStaffId,p.stage_nickname responsibleName,
@@ -56,7 +56,8 @@ class MerchantController {
             FROM trd_order_refund r LEFT JOIN merchant_refund_responsibility x USING(club_id,order_id,refund_id)
             LEFT JOIN club_player_profile p ON p.club_id=x.club_id AND p.player_profile_id=x.player_profile_id
             WHERE r.club_id=? ORDER BY r.created_at DESC LIMIT 100
-            """,s.club()));
+            """,s.club());
+        return ok(MerchantReviewHints.apply(db,s,rows,MerchantReviewHints.Kind.REFUND));
     }
     @GetMapping("/withdraws") @Access(value=MERCHANT,permission="withdraw.approve")
     Api<?> withdrawals(){

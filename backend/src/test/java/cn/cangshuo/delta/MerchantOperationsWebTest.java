@@ -95,7 +95,14 @@ class MerchantOperationsWebTest extends HttpSuite {
             .required("refundId").asLong();
         var approve=Map.of("approve",true);
         String refund=M+"refunds/"+rid;
+        refundDecision(owner,rid,true,true);
+        refundDecision(peer,rid,false,false);
+        var nativeRow=only(get(login("3902785").merchant(2),M+"refunds"),"refundId",rid);
+        assertFalse(nativeRow.has("canApprove"));
+        assertFalse(nativeRow.has("canReject"));
         postWeb(owner,refund+"/cs-review",approve,key(),200);
+        refundDecision(owner,rid,false,false);
+        refundDecision(peer,rid,true,true);
         postWeb(owner,refund+"/approve-online",approve,key(),40905);
         String nonce=key();
         for(int i=0;i<2;i++)postWeb(peer,refund+"/approve-online",approve,nonce,200);
@@ -169,7 +176,10 @@ class MerchantOperationsWebTest extends HttpSuite {
                 assertFalse(review.has(property));
             String ref=review.required("reviewRef").asText();
             assertTrue(ref.matches("[0-9a-f]{64}"));
-            if(review.required("photoCount").asInt()==1)pictured=ref;else other=ref;
+            boolean hasPhoto=review.required("photoCount").asInt()==1;
+            assertTrue(review.required("canHide").isBoolean());
+            assertEquals(hasPhoto,review.required("canHide").asBoolean());
+            if(hasPhoto)pictured=ref;else other=ref;
         }
         assertNotNull(pictured);
         assertNotNull(other);
@@ -188,6 +198,10 @@ class MerchantOperationsWebTest extends HttpSuite {
             var peerList=read(peer,M+"reviews?stars=5",200);
             assertEquals(2,peerList.required("items").size());
             assertFalse(peerList.toString().contains(pictured));
+            for(var own:peerList.required("items")) {
+                assertTrue(own.required("canHide").isBoolean());
+                assertFalse(own.required("canHide").asBoolean());
+            }
             read(peer,image,40400);
             postWeb(peer,prefix+"hide",body,key(),40400);
             postWeb(peer,M+"reviews/"+peerList.at("/items/0/reviewRef").asText()+"/hide",body,key(),40302);
@@ -202,6 +216,219 @@ class MerchantOperationsWebTest extends HttpSuite {
         assertEquals(1,read(owner,M+"reviews?stars=5",200).required("items").size());
         assertEquals(1,db.number("SELECT COUNT(*) FROM merchant_audit WHERE club_id=2 AND action='HIDE_REVIEW' AND target_id=503"));
         assertEquals(1,db.number("SELECT COUNT(*) FROM player_review WHERE club_id=1 AND order_id=501 AND published_at IS NOT NULL"));
+    }
+
+    private JsonNode only(JsonNode rows,String idKey,Object id) {
+        for(var row:rows)if(row.path(idKey).asText().equals(id.toString()))return row;
+        throw new AssertionError("Missing scoped row");
+    }
+
+    private boolean hint(String token,String relative,String key,Object id,String field) throws Exception {
+        var row=only(read(token,M+relative,200),key,id);
+        for(String identity:List.of("userId","buyerUserId","customerUserId","participantUserId","requesterUserId"))
+            assertFalse(row.has(identity),identity);
+        assertTrue(row.required(field).isBoolean(),field);
+        return row.required(field).booleanValue();
+    }
+
+    @org.springframework.test.annotation.DirtiesContext(methodMode=org.springframework.test.annotation.DirtiesContext.MethodMode.BEFORE_METHOD)
+    @Test void realActorBoundHintsRejectOwnFulfilmentComplaintDepositAndPlayerActions() throws Exception {
+        String owner=web("3902785"),peer=web("5371692");
+        var appPeer=login("5371692");
+        var player=appPeer.booster(2);
+        var buyer=login("4893512");
+        db.update("INSERT INTO club_staff_role_rel(club_id,staff_id,role_id) VALUES(2,202,301),(2,202,303)");
+        try {
+            assertTrue(hint(owner,"players","playerId",210,"canManage"));
+            assertFalse(hint(peer,"players","playerId",210,"canManage"));
+            assertFalse(only(get(appPeer.merchant(2),M+"players"),"playerId",210).has("canManage"));
+            postWeb(peer,M+"players/210/review",Map.of("action","FREEZE","reason","例行核对"),key(),40302);
+
+            db.update("UPDATE club_player_profile SET deposit_required_cents=500 WHERE club_id=2 AND player_profile_id=210");
+            String booster="/api/v1/player/";
+            String deposit=post(player,booster+"deposits/pay-prepay",null).required("depositId").asText();
+            assertEquals("WAIT_AUDIT",post(player,booster+"deposits/"+deposit+"/refund-apply",null).required("status").asText());
+            assertTrue(hint(owner,"deposits","depositNo",deposit,"canReview"));
+            assertFalse(hint(peer,"deposits","depositNo",deposit,"canReview"));
+            assertFalse(only(get(appPeer.merchant(2),M+"deposits"),"depositNo",deposit).has("canReview"));
+            for(boolean approve:List.of(true,false))
+                postWeb(peer,M+"deposits/"+deposit+"/review",Map.of("approve",approve),key(),40302);
+            assertEquals("REFUNDED",postWeb(owner,M+"deposits/"+deposit+"/review",Map.of("approve",true),key(),200)
+                .required("status").asText());
+            db.update("UPDATE club_player_profile SET deposit_required_cents=0 WHERE club_id=2 AND player_profile_id=210");
+            call(player,"PUT",booster+"duty-status",Map.of("status","ON_DUTY"),key(),200);
+
+            long order=pay(owner,buyer);
+            postWeb(owner,M+"orders/"+order+"/assign",Map.of("playerId","210"),key(),200);
+            long replacement=post(player,booster+"orders/"+order+"/replace-all",Map.of("reason","转交","retainedBps",3000))
+                .required("requestId").asLong();
+            assertTrue(hint(owner,"replacements","requestId",replacement,"canReview"));
+            assertFalse(hint(owner,"replacements","requestId",replacement,"needsStaleResolution"));
+            assertFalse(hint(peer,"replacements","requestId",replacement,"canReview"));
+            assertFalse(only(get(appPeer.merchant(2),M+"replacements"),"requestId",replacement).has("canReview"));
+            var decision=Map.of("approve",false,"reason","保持当前安排");
+            postWeb(peer,M+"replacements/"+replacement+"/review",decision,key(),40302);
+            assertEquals("REJECTED",postWeb(owner,M+"replacements/"+replacement+"/review",decision,key(),200).required("status").asText());
+            long stalled=post(player,booster+"orders/"+order+"/replace-all",Map.of("reason","转交","retainedBps",3000))
+                .required("requestId").asLong();
+            // Simulate an older queued request left pending when fulfilment moved on.
+            db.update("UPDATE trd_order SET order_status='WAIT_CONFIRM' WHERE club_id=2 AND order_id=?",order);
+            assertTrue(hint(owner,"replacements","requestId",stalled,"canReview"));
+            assertTrue(hint(owner,"replacements","requestId",stalled,"needsStaleResolution"));
+            assertFalse(hint(peer,"replacements","requestId",stalled,"canReview"));
+            assertFalse(hint(peer,"replacements","requestId",stalled,"needsStaleResolution"));
+            postWeb(peer,M+"replacements/"+stalled+"/review",decision,key(),40302);
+            assertEquals("STALE",postWeb(owner,M+"replacements/"+stalled+"/review",decision,key(),200).required("status").asText());
+            assertEquals("WAIT_CONFIRM",db.one("SELECT order_status FROM trd_order WHERE club_id=2 AND order_id=?",order).get("order_status"));
+            db.update("UPDATE trd_order SET order_status='SERVING' WHERE club_id=2 AND order_id=?",order);
+
+            String ownOrder="/api/v1/orders/"+order;
+            post(buyer,ownOrder+"/complaints",Map.of("reason","请核实服务"));
+            assertTrue(hint(owner,"complaints","orderId",order,"canResolve"));
+            assertFalse(hint(peer,"complaints","orderId",order,"canResolve"));
+            assertFalse(only(get(appPeer.merchant(2),M+"complaints"),"orderId",order).has("canResolve"));
+            var verdict=Map.of("reason","已沟通");
+            postWeb(peer,M+"complaints/"+order+"/resolve",verdict,key(),40302);
+            postWeb(owner,M+"complaints/"+order+"/resolve",verdict,key(),200);
+
+            long refund=post(buyer,ownOrder+"/refunds",Map.of("reason","部分退款","amountCents",100))
+                .required("refundId").asLong();
+            // Peer now holds BOTH review permissions, so only recusal hides the action.
+            refundDecision(owner,refund,true,true);
+            refundDecision(peer,refund,false,false);
+            postWeb(peer,M+"refunds/"+refund+"/cs-review",Map.of("approve",true),key(),40302);
+            postWeb(owner,M+"refunds/"+refund+"/cs-review",Map.of("approve",true),key(),200);
+            refundDecision(peer,refund,false,false);
+            refundDecision(owner,refund,false,false);
+        } finally {
+            db.update("DELETE FROM club_staff_role_rel WHERE club_id=2 AND staff_id=202 AND role_id IN (301,303)");
+        }
+    }
+
+    private void refundDecision(String token,long refund,boolean approve,boolean reject) throws Exception {
+        var row=only(read(token,M+"refunds",200),"refundId",refund);
+        for(String hidden:List.of("canReview","customerUserId","buyerUserId","participantUserId"))
+            assertFalse(row.has(hidden));
+        assertTrue(row.required("canApprove").isBoolean());
+        assertTrue(row.required("canReject").isBoolean());
+        assertEquals(approve,row.required("canApprove").booleanValue());
+        assertEquals(reject,row.required("canReject").booleanValue());
+    }
+
+    @org.springframework.test.annotation.DirtiesContext(methodMode=org.springframework.test.annotation.DirtiesContext.MethodMode.BEFORE_METHOD)
+    @Test void refundRejectionRemainsAvailableAfterExpiryAndInitialReviewerRevocation() throws Exception {
+        String owner=web("3902785"),peer=web("5371692");
+        var buyer=login("4893512");
+        long oid=pay(owner,buyer);
+        String application="/api/v1/orders/"+oid+"/refunds";
+        var request=Map.of("amountCents",100,"reason","已沟通取消部分服务");
+        var yes=Map.of("approve",true);
+        var no=Map.of("approve",false);
+        long expired=post(buyer,application,request).required("refundId").asLong();
+        db.update("UPDATE trd_order SET paid_at=UTC_TIMESTAMP(3)-INTERVAL 400 DAY WHERE club_id=2 AND order_id=?",oid);
+        refundDecision(owner,expired,false,true);
+        refundDecision(peer,expired,false,false);
+        String initial=M+"refunds/"+expired+"/cs-review";
+        postWeb(owner,initial,yes,key(),40907);
+        assertEquals("REJECTED",postWeb(owner,initial,no,key(),200).required("status").asText());
+        db.update("UPDATE trd_order SET paid_at=UTC_TIMESTAMP(3) WHERE club_id=2 AND order_id=?",oid);
+        long revoked=post(buyer,application,request).required("refundId").asLong();
+        postWeb(owner,M+"refunds/"+revoked+"/cs-review",yes,key(),200);
+        refundDecision(peer,revoked,true,true);
+        long aged=post(buyer,application,request).required("refundId").asLong();
+        postWeb(owner,M+"refunds/"+aged+"/cs-review",yes,key(),200);
+        db.update("UPDATE trd_order SET paid_at=UTC_TIMESTAMP(3)-INTERVAL 400 DAY WHERE club_id=2 AND order_id=?",oid);
+        refundDecision(peer,aged,false,true);
+        String outOfWindow=M+"refunds/"+aged+"/approve-online";
+        postWeb(peer,outOfWindow,yes,key(),40907);
+        assertEquals("REJECTED",postWeb(peer,outOfWindow,no,key(),200).required("status").asText());
+        db.update("UPDATE trd_order SET paid_at=UTC_TIMESTAMP(3) WHERE club_id=2 AND order_id=?",oid);
+        assertEquals(1,db.update("DELETE FROM club_staff_role_rel WHERE club_id=2 AND staff_id=201 AND role_id=301"));
+        try {
+            refundDecision(peer,revoked,false,true);
+            String terminal=M+"refunds/"+revoked+"/approve-online";
+            postWeb(peer,terminal,yes,key(),40302);
+            String nonce=key();
+            var rejection=postWeb(peer,terminal,no,nonce,200);
+            assertEquals("REJECTED",rejection.required("status").asText());
+            assertEquals(rejection,postWeb(peer,terminal,no,nonce,200));
+            refundDecision(peer,revoked,false,false);
+            assertEquals(0,db.number("SELECT COUNT(*) FROM fin_action WHERE club_id=2 AND order_id=? AND kind='CUSTOMER_REFUND'",oid));
+        }finally {
+            db.update("INSERT INTO club_staff_role_rel(club_id,staff_id,role_id) VALUES(2,201,301)");
+        }
+    }
+
+    private long uploadValidApplicationImage(User applicant,String format) throws Exception {
+        var body=new java.io.ByteArrayOutputStream();
+        var image=new java.awt.image.BufferedImage(2,2,java.awt.image.BufferedImage.TYPE_INT_RGB);
+        image.setRGB(1,1,0x122334);
+        String boundary="proof-"+key();
+        body.write(("--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"proof."+format+"\"\r\n"
+            +"Content-Type: image/"+format+"\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        assertTrue(javax.imageio.ImageIO.write(image,format,body));
+        body.write(("\r\n--"+boundary+"--\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        var response=http.send(request(applicant,"/api/v1/media?scope=EVIDENCE")
+            .header("Idempotency-Key",key()).header("Content-Type","multipart/form-data; boundary="+boundary)
+            .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())).build(),HttpResponse.BodyHandlers.ofString());
+        assertEquals(200,response.statusCode());
+        var result=json.readTree(response.body());
+        assertEquals(200,result.required("code").asInt());
+        return result.at("/data/mediaId").asLong();
+    }
+
+    @org.springframework.test.annotation.DirtiesContext(methodMode=org.springframework.test.annotation.DirtiesContext.MethodMode.BEFORE_METHOD)
+    @Test void approvalWriterRequiresRegisteredPrivateApplicantPngOrJpegButCanRejectMalformedProof() throws Exception {
+        String owner=web("3902785");
+        var applicant=login("5371692").at(2);
+        long proof=uploadValidApplicationImage(applicant,"png"),jpeg=uploadValidApplicationImage(applicant,"jpeg");
+        db.update("""
+            INSERT INTO club_invite_code(code_id,club_id,invite_code_display,invite_code_norm,target_role,max_uses,created_by)
+            VALUES(97801,2,'例行复核','REVIEWFIX97801','BOOSTER',1,102)
+            """);
+        db.update("""
+            INSERT INTO media_file(club_id,media_id,owner_user_id,scope,mime_type,content,sha256,bytes_count)
+            SELECT 2,97801,104,'STORE',mime_type,content,sha256,bytes_count FROM media_file WHERE club_id=2 AND media_id=?
+            UNION ALL SELECT 2,97802,104,'EVIDENCE','audio/wav',content,sha256,bytes_count FROM media_file WHERE club_id=2 AND media_id=?
+            UNION ALL SELECT 2,97803,104,'EVIDENCE',mime_type,X'',SHA2(X'',256),0 FROM media_file WHERE club_id=2 AND media_id=?
+            UNION ALL SELECT 2,97804,104,'EVIDENCE',mime_type,content,REPEAT('0',64),bytes_count FROM media_file WHERE club_id=2 AND media_id=?
+            UNION ALL SELECT 2,97805,107,'EVIDENCE',mime_type,content,sha256,bytes_count FROM media_file WHERE club_id=2 AND media_id=?
+            """,proof,proof,proof,proof,proof);
+        db.update("UPDATE club_player_profile SET audit_status='PENDING',work_duty_status='OFF_DUTY' WHERE club_id=2 AND player_profile_id=210");
+        db.update("""
+            INSERT INTO player_application(club_id,player_profile_id,user_id,code_id,rank_label,proof_media_id,commit_hash)
+            VALUES(2,210,104,97801,'复核',?,SHA2('local review fixture',256))
+            """,proof);
+        assertTrue(hint(owner,"players","playerId",210,"canApproveApplication"));
+        String path=M+"players/210/review";
+        var approve=Map.of("action","APPROVE","reason","入驻证据审查");
+        var reject=Map.of("action","REJECT","reason","凭据不符合要求");
+        for(long invalid:List.of(97801L,97802L,97803L,97804L,97805L)){
+            db.update("UPDATE player_application SET proof_media_id=? WHERE club_id=2 AND player_profile_id=210",invalid);
+            if(invalid!=97804L)assertFalse(hint(owner,"players","playerId",210,"canApproveApplication"));
+            postWeb(owner,path,approve,key(),40400);
+            assertEquals("PENDING",db.one("SELECT audit_status FROM club_player_profile WHERE club_id=2 AND player_profile_id=210").get("audit_status"));
+        }
+        var appOwner=login("3902785").merchant(2);
+        db.update("UPDATE player_application SET proof_media_id=97804 WHERE club_id=2 AND player_profile_id=210");
+        call(appOwner,"POST",path,approve,key(),40400);
+        assertEquals(0,db.number("SELECT COUNT(*) FROM merchant_audit WHERE club_id=2 AND action='PLAYER_APPROVE' AND target_id=210"));
+        db.update("UPDATE player_application SET proof_media_id=97801 WHERE club_id=2 AND player_profile_id=210");
+        assertTrue(hint(owner,"players","playerId",210,"canManage"));
+        assertEquals("REJECTED",postWeb(owner,path,reject,key(),200).required("status").asText());
+        assertFalse(hint(owner,"players","playerId",210,"canManage"));
+
+        // The isolated fixture next models a pending application with the real upload.
+        for(long genuine:List.of(proof,jpeg)){
+            db.update("UPDATE club_player_profile SET audit_status='PENDING' WHERE club_id=2 AND player_profile_id=210");
+            db.update("UPDATE player_application SET proof_media_id=? WHERE club_id=2 AND player_profile_id=210",genuine);
+            assertTrue(hint(owner,"players","playerId",210,"canApproveApplication"));
+            String nonce=key();
+            var accepted=postWeb(owner,path,approve,nonce,200);
+            assertEquals("APPROVED",accepted.required("status").asText());
+            assertEquals(accepted,postWeb(owner,path,approve,nonce,200));
+        }
+        assertEquals(2,db.number("SELECT COUNT(*) FROM merchant_audit WHERE club_id=2 AND action='PLAYER_APPROVE' AND target_id=210"));
     }
 
     // A fresh schema prevents a current active lock from a different use case

@@ -1,0 +1,468 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
+import { useMerchant } from '../../core/context'
+import { formatCents } from '../../core/decimal'
+import { confirmationScope, mayDispatch, type Confirmation } from '../../core/confirmation'
+import type { MerchantPath } from '../../core/api'
+import { amountOf, candidates, catalog, complaints, fieldLabel, id, label, mediaTypes, orderDetail,
+    orderFilters, orderPage, orderStatuses, proxyReceipt, refundStage, refunds, replacements,
+    reviewReasonLabels, reviewReasons, reviews, writeResult, type Refund, type Sku } from './contracts'
+
+const {api,session,route,can,navigate,leaseBlob,releaseBlob}=useMerchant()
+const view=computed(()=>route.value?.id??'m2.orders')
+const filter=reactive({status:'',orderNo:'',productId:'',playerId:'',urgent:'',from:'',to:''})
+const statusSearch=ref('')
+const stars=ref('')
+const reviewPlayer=ref('')
+const pageNum=ref(1)
+const timelinePage=ref(1)
+const rows=shallowRef<ReturnType<typeof orderPage>>()
+const detail=shallowRef<ReturnType<typeof orderDetail>>()
+const available=shallowRef<ReturnType<typeof candidates>>([])
+const cases=shallowRef<ReturnType<typeof complaints>>([])
+const queue=shallowRef<ReturnType<typeof refunds>>([])
+const change=shallowRef<ReturnType<typeof replacements>>([])
+const feedback=shallowRef<ReturnType<typeof reviews>>()
+const choices=shallowRef<Sku[]>([])
+const pending=shallowRef<{title:string; summary:readonly string[]; confirmation:Confirmation;
+    firstCheck:()=>boolean; run:(signal?:AbortSignal)=>Promise<unknown>; after?: (out:unknown)=>string}>()
+const action=ref<'assign'|'resolve'|'replace'|'review'|'refund'|null>(null)
+const actionId=ref('')
+const approve=ref(true)
+const draft=ref('')
+const refundAmount=ref('')
+const activeRefund=computed(()=>action.value==='refund'?queue.value.find(r=>r.refundId===actionId.value):undefined)
+const staleReplacement=computed(()=>action.value==='replace'&&change.value.some(r=>r.requestId===actionId.value&&r.needsStaleResolution))
+const selectPlayer=ref('')
+const reviewReason=ref<typeof reviewReasons[number]>('PERSONAL_INFO')
+const me=reactive({shortId:'', skuId:'',quantity:1,urgent:false,addons:[] as string[], fields:{} as Record<string,string>})
+const receipt=shallowRef<ReturnType<typeof proxyReceipt>>()
+const chosen=computed(()=>choices.value.find(x=>x.id===me.skuId))
+const subtotal=computed(()=>{try{return chosen.value?amountOf(chosen.value,me.quantity,me.addons):null}catch{return null}})
+const busy=ref(false),writing=ref(false),readError=ref(''),warning=ref(''),notice=ref(''),photo=ref<string>()
+let fetcher:AbortController|undefined,writer:AbortController|undefined,media:AbortController|undefined
+let render=0
+const headers=[
+    ['m2.orders','全部订单'],['m2.queue','待派单'],['m2.active','进行中'],['m2.refunds','原路退款审批'],
+    ['m2.complaints','投诉处理'],['m2.replacements','换人接力'],['m2.reviews','评价治理'],
+] as const
+const tabAllowed=(tab:string)=>tab==='m2.replacements'?can('orders.manage'):
+    tab==='m2.reviews'?can('orders.read')&&can('orders.manage'):can('orders.read')
+const titles:Record<string,string>={'m2.detail':'订单详情','m2.proxy':'人工代客建单'}
+const currentTitle=computed(()=>titles[view.value]??headers.find(p=>p[0]===view.value)?.[1]??'订单与售后')
+const listMode=computed(()=>can('orders.read')&&['m2.orders','m2.queue','m2.active'].includes(view.value))
+const def=(v:unknown,fallback='操作未完成，请稍后重试。')=>v instanceof Error?v.message:fallback
+const amount=(v:string|null|undefined)=>v==null?'未显示':'¥'+formatCents(v)
+const shanghai=(s:string|null|undefined)=>{
+    if(!s)return '未记录'
+    const ts=new Date(/Z$|[+-]\d{2}:\d{2}$/.test(s)?s:s.replace(' ','T')+'Z')
+    return Number.isNaN(ts.getTime())?s:new Intl.DateTimeFormat('zh-CN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Shanghai'}).format(ts)
+}
+const queryId=(s:string)=>s.trim()?id(s.trim()):''
+const goto=(oid:string)=>{if(!writing.value && !pending.value)navigate('m2.detail',{params:{orderId:oid}})}
+const stage=(r:Refund,decision?:boolean)=>refundStage(r,session.value?.staffId??'',can,decision)
+const scope=()=>confirmationScope(session.value,route.value)
+function closePhoto() {
+    media?.abort()
+    if(photo.value)releaseBlob(photo.value)
+    photo.value=undefined
+}
+function resetChoice() { me.addons=[];me.fields={} }
+function clearAction() {
+    if(writing.value)return
+    action.value=null;actionId.value='';pending.value=undefined
+    draft.value='';refundAmount.value='';selectPlayer.value='';approve.value=true;warning.value=''
+}
+async function readPage() {
+    fetcher?.abort();closePhoto()
+    const ctl=new AbortController();fetcher=ctl
+    const serial=++render
+    const good=()=>!ctl.signal.aborted && serial===render
+    readError.value='';busy.value=true
+    rows.value=undefined;detail.value=undefined;available.value=[];cases.value=[];queue.value=[]
+    change.value=[];feedback.value=undefined;choices.value=[]
+    try {
+        if(!session.value || session.value.official)return
+        const signal=ctl.signal
+        if(listMode.value){
+            const status=view.value==='m2.queue'?'WAIT_GRAB':view.value==='m2.active'?statusSearch.value||'SERVING':filter.status
+            const out=await api.get('/orders/search',{signal,decode:orderPage,query:orderFilters({...filter,status},pageNum.value)})
+            if(good())rows.value=out
+        }else if(view.value==='m2.detail'){
+            const orderId=id(route.value?.params?.orderId)
+            const out=await api.get(`/orders/${orderId}`,{signal,decode:orderDetail,query:{timelinePage:String(timelinePage.value)}})
+            if(good())detail.value=out
+        }else if(view.value==='m2.refunds'){
+            const out=await api.get('/refunds',{signal,decode:refunds});if(good())queue.value=out
+        }else if(view.value==='m2.complaints'){
+            const out=await api.get('/complaints',{signal,decode:complaints});if(good())cases.value=out
+        }else if(view.value==='m2.replacements'){
+            const out=await api.get('/replacements',{signal,decode:replacements});if(good())change.value=out
+        }else if(view.value==='m2.reviews'){
+            const q:Record<string,string>={page:String(pageNum.value),size:'30'}
+            if(stars.value)q.stars=stars.value
+            if(reviewPlayer.value.trim())q.playerId=queryId(reviewPlayer.value)
+            const out=await api.get('/reviews',{signal,decode:reviews,query:q});if(good())feedback.value=out
+        }else if(view.value==='m2.proxy'){
+            const out=await api.get('/catalog',{signal,decode:catalog});if(good())choices.value=out
+        }
+    }catch(e){if(good())readError.value=def(e,'读取失败。')}finally{if(good())busy.value=false}
+}
+function reloadNow(){pageNum.value=1;void readPage()}
+function goPage(delta:number){pageNum.value=Math.max(1,pageNum.value+delta);void readPage()}
+function goTimeline(delta:number){timelinePage.value=Math.max(1,timelinePage.value+delta);void readPage()}
+watch(scope,()=>{
+    writer?.abort();writing.value=false;clearAction();notice.value='';receipt.value=undefined
+    busy.value=false;pageNum.value=1;timelinePage.value=1
+    Object.assign(filter,{status:'',orderNo:'',productId:'',playerId:'',urgent:'',from:'',to:''})
+    Object.assign(me,{shortId:'',skuId:'',quantity:1,urgent:false,addons:[],fields:{}})
+    statusSearch.value='';stars.value='';reviewPlayer.value=''
+    void readPage()
+},{immediate:true})
+onBeforeUnmount(()=>{fetcher?.abort();writer?.abort();closePhoto();render++})
+function canBegin(kind:NonNullable<typeof action.value>,key:string) {
+    if(kind==='assign')return can('orders.manage')&&detail.value?.orderId===key&&detail.value.status==='WAIT_GRAB'
+    if(kind==='resolve')return can('orders.manage')&&cases.value.some(r=>r.orderId===key&&r.canResolve===true)
+    if(kind==='replace')return can('orders.manage')&&change.value.some(r=>r.requestId===key&&r.canReview===true)
+    if(kind==='review')return tabAllowed('m2.reviews')&&feedback.value?.items.some(r=>r.reviewRef===key&&r.canHide===true)===true
+    return queue.value.some(r=>r.refundId===key&&!!stage(r))
+}
+function show(kind:NonNullable<typeof action.value>, key:string) {
+    if(busy.value||!canBegin(kind,key)){warning.value='当前会话无此操作资格。请重新读取记录。';return}
+    clearAction();notice.value='';action.value=kind;actionId.value=key
+    const refund=activeRefund.value
+    if(refund?.responsiblePlayerId)selectPlayer.value=refund.responsiblePlayerId
+    if(refund)approve.value=!!stage(refund,true)
+    if(staleReplacement.value)approve.value=false
+}
+async function choosePlayer() {
+    if(!detail.value || !can('orders.manage'))return
+    const oid=detail.value.orderId, epoch=session.value?.epoch
+    show('assign',oid);available.value=[]
+    try{
+        const data=await api.get(`/orders/${oid}/eligible`,{decode:candidates,signal:fetcher?.signal})
+        if(session.value?.epoch===epoch && action.value==='assign' && actionId.value===oid)available.value=data
+    }catch(e){if(session.value?.epoch===epoch&&action.value==='assign'&&actionId.value===oid)warning.value=def(e)}
+}
+async function displayMedia(path:MerchantPath) {
+    closePhoto();warning.value=''
+    const ctl=new AbortController();media=ctl
+    const epoch=session.value?.epoch
+    try{
+        const file=await api.download(path,{signal:ctl.signal,contentTypes:mediaTypes,maxBytes:5_242_880})
+        if(!ctl.signal.aborted&&epoch===session.value?.epoch)photo.value=leaseBlob(file)
+    }catch(e){if(!ctl.signal.aborted&&epoch===session.value?.epoch)warning.value=def(e,'证据图片不可用。')}
+}
+async function execute() {
+    if(!pending.value || writing.value)return
+    const cmd=pending.value,currentScope=scope()
+    if(!mayDispatch(cmd.confirmation,currentScope,render,()=>!busy.value&&cmd.firstCheck())){
+        clearAction();warning.value='会话或待审核记录已经刷新，请按最新权限重新核对。';return
+    }
+    const ctl=new AbortController();writer=ctl
+    const fresh=()=>!ctl.signal.aborted&&currentScope===scope()
+    writing.value=true;warning.value=''
+    try{
+        const out=await cmd.run(ctl.signal)
+        if(!fresh())return
+        notice.value=cmd.after?.(out)??'操作已提交，以下为服务端最新状态。'
+        writing.value=false;clearAction()
+        if(view.value!=='m2.proxy')await readPage()
+    }catch(e){
+        if(!fresh())return
+        const error=e as {kind?:string;code?:number}
+        const uncertain=error?.kind==='transport'||error?.kind==='protocol'
+        warning.value=uncertain?'未收到可确认结果。请重试同一请求或先刷新记录，勿重复新建。':
+            error?.code===40203?'本店或当前渠道未开放，服务端拒绝本次提交。请刷新核对已有进度。':def(e)
+        if(uncertain)cmd.confirmation.retryUnknown=true
+        else pending.value=undefined
+    }finally{if(fresh())writing.value=false}
+}
+function confirmAction(){
+    if(!action.value||pending.value||writing.value)return
+    try{
+        const key=actionId.value,kind=action.value,decision=approve.value
+        if(busy.value||!canBegin(kind,key))throw new Error('当前会话无此操作资格。请重新读取记录。')
+        const selectedPlayer=selectPlayer.value
+        let firstCheck=()=>canBegin(kind,key)
+        const reason=draft.value.trim()
+        let path:MerchantPath
+        let title='',summary:string[]=[],body:Record<string,string|boolean>={}
+        if(action.value==='assign'){
+            if(!can('orders.manage')||!available.value.some(p=>p.playerId===selectPlayer.value))
+                throw new Error('请在当前候选中选择达人。')
+            path=`/orders/${id(key)}/assign`;title='确认指派该达人';body={playerId:id(selectedPlayer)}
+            firstCheck=()=>canBegin(kind,key)&&available.value.some(p=>p.playerId===selectedPlayer)
+            summary=['订单 '+key,'指派给 '+available.value.find(p=>p.playerId===selectPlayer.value)?.name+'（'+selectPlayer.value+'）']
+        }else if(action.value==='replace'){
+            if(!can('orders.manage')||!reason)throw new Error('请填写换人审核理由。')
+            const stale=staleReplacement.value
+            path=`/replacements/${id(key)}/review`;title=stale?'关闭失效换人申请':decision?'批准换人接力':'驳回换人接力'
+            body={approve:!stale&&decision,reason}
+            summary=['换人申请 '+key,'说明：'+reason,...(stale?['原订单已离开履约中，本次只标记失效，不执行换人。']:[])]
+            firstCheck=()=>canBegin(kind,key)&&change.value.some(r=>r.requestId===key&&r.needsStaleResolution===stale)
+        }else if(action.value==='resolve'){
+            if(!can('orders.manage')||!reason)throw new Error('请填写裁决说明。')
+            path=`/complaints/${id(key)}/resolve`;title='结案并提交裁决';body={reason}
+            if(refundAmount.value.trim()){
+                const p=refundAmount.value.trim()
+                if(!/^[1-9][0-9]{0,18}$/.test(p)||BigInt(p)>9223372036854775807n)
+                    throw new Error('拟退金额请输入正整数分。不退款请留空。')
+                body.refundCents=p
+            }
+            summary=['订单 '+key,'说明：'+reason,typeof body.refundCents==='string'?'提出原路退费 '+amount(body.refundCents)+'（待异人双审）':'仅结案，不发起退款']
+        }else if(action.value==='review'){
+            if(!tabAllowed('m2.reviews')||!/^[a-f0-9]{64}$/.test(key))throw new Error('评价引用已失效，请刷新。')
+            path=`/reviews/${key}/hide`;title='下架此违规评价';body={reason:reviewReason.value}
+            summary=['违规类别：'+reviewReasonLabels[reviewReason.value],'仅下架评价及晒图，不改变订单。']
+        }else{
+            const r=activeRefund.value,step=r&&stage(r,decision)
+            if(!r||!step)throw new Error('当前阶段和独立审核资格不允许此决定。')
+            path=`/refunds/${id(key)}/${step}`;title=decision?'批准本阶段原路退款':'驳回本阶段退款'
+            firstCheck=()=>canBegin(kind,key)&&queue.value.some(row=>row.refundId===key&&stage(row,decision)===step)
+            body={approve:decision}
+            if(reason)body.reason=reason
+            if(approve.value&&selectPlayer.value.trim()){
+                if(step==='cs-review'&&!reason)throw new Error('指明责任达人时必须填写依据。')
+                if(step==='approve-online'&&selectPlayer.value.trim()!==r.responsiblePlayerId)
+                    throw new Error('终审只能确认初审所提的同一责任达人，也可以留空不确认。')
+                body.responsiblePlayerId=id(selectPlayer.value.trim())
+            }
+            summary=['退款单 '+r.refundId+' · '+amount(r.amountCents),!decision?'仅驳回，不调用支付渠道。':
+                step==='cs-review'?'仅初审，不发起支付退款。':'异人终审；到账以原支付渠道状态为准。']
+            if(typeof body.responsiblePlayerId==='string')summary.push('责任达人 '+body.responsiblePlayerId)
+        }
+        if(reason.length>255)throw new Error('说明不得超过 255 字。')
+        const cmd=api.prepareWrite('POST',path,{body,decode:writeResult})
+        pending.value={title,summary,confirmation:{scope:scope(),version:render,retryUnknown:false},firstCheck,
+            run:signal=>cmd.run(signal),after:out=>{
+            const r=out as ReturnType<typeof writeResult>
+            if(path.includes('/complaints/'))return r.refundId?'投诉已结案，退款单已进入客服初审，尚未退款。':'投诉已结案，未发起退款。'
+            return r.state?'服务端状态：'+label(r.state):'操作已完成。'
+        }}
+        warning.value=''
+    }catch(e){warning.value=def(e)}
+}
+function confirmProxy() {
+    if(!chosen.value||!subtotal.value||pending.value)return
+    try{
+        if(!can('orders.manage')||!can('catalog.read')||!/^\d{7,8}$/.test(me.shortId.trim()))
+            throw new Error('请选择有效商品，并填写本店顾客的 7–8 位短号。')
+        const sku=chosen.value,fields:Record<string,string>={}
+        for(const key of sku.fields){
+            const value=me.fields[key]?.trim()??''
+            if(value.length>(key==='NOTE'?500:64)||(!value&&sku.required&&key!=='NOTE'))
+                throw new Error('请填写有效的'+fieldLabel[key]+'。')
+            if(value)fields[key]=value
+        }
+        const cmd=api.prepareWrite('POST','/orders/proxy',{decode:proxyReceipt,body:{
+            bossShortId:me.shortId.trim(),item:{skuId:sku.id,quantity:me.quantity,expectedCents:subtotal.value,
+                urgent:me.urgent,addonIds:[...me.addons],fields}
+        }})
+        pending.value={title:'仅创建待支付订单',summary:[sku.title+' · '+sku.name+' × '+me.quantity,'顾客短号 '+me.shortId.trim(),
+            '目录核对金额 '+amount(subtotal.value)+'，服务端重新校验。',...sku.addons.filter(a=>me.addons.includes(a.id)).map(a=>'加购：'+a.name)],
+            confirmation:{scope:scope(),version:render,retryUnknown:false},
+            firstCheck:()=>can('orders.manage')&&can('catalog.read')&&choices.value.some(row=>row.id===sku.id),
+            run:signal=>cmd.run(signal),after:out=>{
+            receipt.value=out as ReturnType<typeof proxyReceipt>
+            return '订单已创建，等待顾客在自己的 Android App 中付款。商家未代付。'
+        }}
+        warning.value=''
+    }catch(e){warning.value=def(e)}
+}
+</script>
+
+<template>
+<section class="ui-page m2-workbench">
+    <header class="ui-page-head">
+        <div><h1>{{ currentTitle }}</h1><p v-if="session">当前门店：{{ session.clubName }}</p></div>
+        <button v-if="session && !session.official && can('orders.manage') && can('catalog.read') && view!=='m2.proxy'"
+            class="ui-btn ui-btn--primary" :disabled="writing || !!pending" type="button" @click="navigate('m2.proxy')">人工代客建单</button>
+    </header>
+    <p v-if="!session || session.official" class="ui-empty">此处仅处理已授权的本店业务，不混入官方模拟单。</p>
+    <template v-else>
+        <nav class="ui-toolbar" aria-label="订单与售后">
+            <button v-for="[tab,name] in headers.filter(p=>tabAllowed(p[0]))" :key="tab" class="ui-btn" type="button"
+                :aria-current="view===tab?'page':undefined" :disabled="writing || !!pending" @click="navigate(tab)">{{ name }}</button>
+        </nav>
+        <p v-if="notice" class="ui-status" role="status">{{ notice }}</p>
+        <p v-if="readError" class="ui-error" role="alert">{{ readError }} <button class="ui-btn" @click="readPage()">重新读取</button></p>
+        <p v-if="warning" class="ui-error" role="alert">{{ warning }}</p>
+        <p v-if="busy" class="ui-skeleton" role="status">正在读取当前门店数据…</p>
+        <p v-if="view==='m2.orders' && !can('orders.read')" class="ui-empty">你的岗位无订单列表读权限，可使用上方已授权的换人接力或人工代客建单。</p>
+        <template v-if="listMode">
+            <form class="ui-toolbar" @submit.prevent="reloadNow">
+                <label>订单编号<input v-model="filter.orderNo" class="ui-input" autocomplete="off" maxlength="32" /></label>
+                <label>商品 ID<input v-model.trim="filter.productId" class="ui-input" inputmode="numeric" /></label>
+                <label>达人 ID<input v-model.trim="filter.playerId" class="ui-input" inputmode="numeric" /></label>
+                <label v-if="view==='m2.orders'">状态<select v-model="filter.status" class="ui-input"><option value="">全部</option>
+                    <option v-for="v in orderStatuses" :key="v" :value="v">{{ label(v) }}</option></select></label>
+                <label v-else-if="view==='m2.active'">阶段<select v-model="statusSearch" class="ui-input"><option value="">进行中</option>
+                    <option value="WAIT_CONFIRM">待确认</option></select></label>
+                <label>加急<select v-model="filter.urgent" class="ui-input"><option value="">不限</option><option value="true">是</option><option value="false">否</option></select></label>
+                <label>起日（上海）<input v-model="filter.from" class="ui-input" type="date" /></label>
+                <label>止日（上海）<input v-model="filter.to" class="ui-input" type="date" /></label>
+                <button class="ui-btn ui-btn--primary" :disabled="busy || writing || !!pending">查询</button>
+            </form>
+            <div v-if="rows?.items.length" class="ui-table-wrap">
+                <table class="ui-table"><thead><tr><th>订单</th><th>商品规格</th><th>状态</th><th>应付</th><th>创建时间（上海）</th></tr></thead>
+                    <tbody><tr v-for="o in rows.items" :key="o.orderId">
+                        <td><button class="ui-btn" @click="goto(o.orderId)">{{ o.orderNo }}</button></td><td>{{ o.title }}・{{ o.skuName }}</td>
+                        <td>{{ label(o.status) }}<span v-if="o.urgent"> · 加急</span></td><td>{{ amount(o.amountCents) }}</td><td>{{ shanghai(o.createdAt) }}</td>
+                    </tr></tbody>
+                </table>
+            </div>
+            <p v-else-if="rows" class="ui-empty">没有符合筛选条件的订单。</p>
+            <div v-if="rows" class="ui-toolbar"><button class="ui-btn" :disabled="pageNum<=1" @click="goPage(-1)">上一页</button>
+                <span>第 {{ pageNum }} 页</span><button class="ui-btn" :disabled="!rows.hasMore" @click="goPage(1)">下一页</button></div>
+        </template>
+
+        <template v-if="view==='m2.detail' && detail">
+            <article class="ui-panel">
+                <h2>{{ detail.title }} · {{ detail.skuName }}</h2>
+                <p>{{ detail.orderNo }} · {{ label(detail.status) }} · {{ label(detail.settlement) }}</p>
+                <p>应付 {{ amount(detail.amountCents) }} · 原路已退 {{ amount(detail.returnedCents) }} · 待退占额 {{ amount(detail.pendingCents) }}</p>
+                <p>创建时间 {{ shanghai(detail.createdAt) }} · 支付时间 {{ shanghai(detail.paidAt) }}</p>
+                <button v-if="detail.status==='WAIT_GRAB' && can('orders.manage')" class="ui-btn ui-btn--primary"
+                    :disabled="!!action || !!pending" @click="choosePlayer">查看合格达人并指派</button>
+            </article>
+            <section class="ui-panel"><h2>履约达人</h2><p v-if="!detail.players.length">暂无履约达人。</p>
+                <ul><li v-for="p in detail.players" :key="p.playerId">{{ p.name }} · {{ label(p.state) }}
+                    <span v-if="p.shareBps!==null"> · 分成 {{ p.shareBps }} bps</span></li></ul></section>
+            <section class="ui-panel"><h2>进度时间轴</h2><ol><li v-for="e in detail.timeline.items" :key="e.kind+e.eventId+e.occurredAt">
+                {{ shanghai(e.occurredAt) }} · {{ label(e.kind) }}</li></ol>
+                <div class="ui-toolbar"><button class="ui-btn" :disabled="writing || !!pending || timelinePage<=1" @click="goTimeline(-1)">上一页</button>
+                    <span>第 {{ timelinePage }} 页</span><button class="ui-btn" :disabled="writing || !!pending || !detail.timeline.hasMore" @click="goTimeline(1)">下一页</button></div>
+            </section>
+            <section class="ui-panel"><h2>退款与退佣进度</h2><p v-if="!detail.refunds.length">暂无退款记录。</p>
+                <article v-for="r in detail.refunds" :key="r.refundId" class="m2-item">
+                    <h3>退款单 {{ r.refundId }}</h3><p>{{ label(r.status) }} · 申请 {{ amount(r.amountCents) }}</p>
+                    <ul><li v-for="leg in detail.refundLegs.filter(x=>x.refundId===r.refundId)" :key="leg.kind">
+                        {{ label(leg.kind) }}：{{ label(leg.state) }}<span v-if="leg.amountCents!==null"> · {{ amount(leg.amountCents) }}</span>
+                    </li></ul><p v-if="!detail.refundLegs.some(x=>x.refundId===r.refundId)">尚未生成渠道执行记录。</p>
+                </article>
+            </section>
+        </template>
+
+        <template v-if="view==='m2.refunds' && !busy && !readError">
+            <p class="ui-status">客服先审，不同的店长或授权财务再终审。提交不表示已经到账，客户退款与平台退佣分别以渠道状态为准。</p>
+            <p v-if="!queue.length" class="ui-empty">暂无退款单。</p>
+            <article v-for="r in queue" :key="r.refundId" class="ui-panel">
+                <h2>退款单 {{ r.refundId }}</h2><p>{{ label(r.status) }} · {{ amount(r.amountCents) }}</p><p>{{ r.reason }}</p>
+                <p v-if="r.responsibleName">归责记录：{{ r.responsibleName }} · {{ r.confirmedStaffId?'异人确认':'待独立确认' }}</p>
+                <div class="ui-toolbar">
+                    <button class="ui-btn" @click="goto(r.orderId)">订单与渠道进度</button>
+                    <button v-if="stage(r)" class="ui-btn ui-btn--primary" :disabled="!!action || !!pending"
+                        @click="show('refund',r.refundId)">{{ !r.canApprove&&r.canReject?'仅可驳回':
+                            stage(r)==='cs-review'?'客服初审':'授权财务终审' }}</button>
+                    <span v-else-if="r.status==='WAIT_MANAGER_APPROVE' && r.reviewerId===session.staffId">同一客服不可终审</span>
+                </div>
+            </article>
+        </template>
+
+        <template v-if="view==='m2.complaints' && !busy && !readError">
+            <p v-if="!cases.length" class="ui-empty">暂无待处理投诉或申诉。</p>
+            <article v-for="c in cases" :key="c.orderId" class="ui-panel">
+                <h2>订单 {{ c.orderId }}</h2><p>{{ label(c.state) }} · {{ c.reason }}</p>
+                <div class="ui-toolbar"><button class="ui-btn" @click="goto(c.orderId)">订单详情</button>
+                    <button v-if="c.hasEvidence" class="ui-btn" @click="displayMedia(`/complaints/${c.orderId}/evidence`)">查看私密证据</button>
+                    <button v-if="c.canResolve===true && can('orders.manage')" class="ui-btn ui-btn--primary" :disabled="!!action || !!pending"
+                        @click="show('resolve',c.orderId)">提交裁决</button></div>
+            </article>
+        </template>
+
+        <template v-if="view==='m2.replacements' && !busy && !readError">
+            <p v-if="!change.length" class="ui-empty">暂无待审核的换人申请。</p>
+            <article v-for="r in change" :key="r.requestId" class="ui-panel">
+                <h2>换人申请 {{ r.requestId }}</h2><p>{{ label(r.kind) }} · {{ shanghai(r.createdAt) }}</p><p>{{ r.reason }}</p>
+                <p>原达人保留 {{ r.retainedBps }} bps<span v-if="r.targetId"> · 接替达人 {{ r.targetId }}</span></p>
+                <div class="ui-toolbar"><button v-if="can('orders.read')" class="ui-btn" @click="goto(r.orderId)">订单详情</button>
+                    <button v-if="r.canReview===true" class="ui-btn ui-btn--primary" :disabled="!!action || !!pending" @click="show('replace',r.requestId)">{{ r.needsStaleResolution?'关闭失效申请':'审核' }}</button></div>
+            </article>
+        </template>
+
+        <template v-if="view==='m2.reviews'">
+            <form class="ui-toolbar" @submit.prevent="reloadNow">
+                <label>达人 ID<input v-model="reviewPlayer" class="ui-input" inputmode="numeric" /></label>
+                <label>评分<select v-model="stars" class="ui-input"><option value="">全部</option>
+                    <option v-for="n in 5" :key="n" :value="String(n)">{{ n }} 星</option></select></label>
+                <button class="ui-btn" :disabled="busy">查询</button>
+            </form>
+            <p v-if="feedback && !feedback.items.length" class="ui-empty">没有符合条件的已发布评价。</p>
+            <article v-for="r in feedback?.items??[]" :key="r.reviewRef" class="ui-panel">
+                <h2>{{ r.name }} · {{ r.stars }} 星</h2><p>{{ r.publishedDay }}</p><p v-if="r.body">{{ r.body }}</p><p>{{ r.tags.join(' · ') }}</p>
+                <div class="ui-toolbar"><button v-for="n in Math.min(r.photoCount,6)" :key="n" class="ui-btn"
+                    @click="displayMedia(`/reviews/${r.reviewRef}/media/${n-1}`)">查看晒图 {{ n }}</button>
+                    <button v-if="r.canHide===true" class="ui-btn ui-btn--danger" :disabled="!!action || !!pending" @click="show('review',r.reviewRef)">违规下架</button></div>
+            </article>
+            <div v-if="feedback" class="ui-toolbar"><button class="ui-btn" :disabled="pageNum<=1" @click="goPage(-1)">上一页</button>
+                <span>第 {{ pageNum }} 页</span><button class="ui-btn" :disabled="!feedback.hasMore" @click="goPage(1)">下一页</button></div>
+        </template>
+
+        <template v-if="view==='m2.proxy' && !busy && !readError">
+            <p v-if="!choices.length" class="ui-empty">当前没有已获 Android 准入、可正常售卖的规格。</p>
+            <article v-if="receipt" class="ui-panel"><h2>待支付订单 {{ receipt.orderId }}</h2><p>应付 {{ amount(receipt.payAmountCents) }}</p>
+                <button v-if="can('orders.read')" class="ui-btn" @click="goto(receipt.orderId)">查看订单</button>
+            </article>
+            <form v-else-if="choices.length && !pending" class="ui-panel m2-form" @submit.prevent="confirmProxy">
+                <h2>填写顾客与服务信息</h2>
+                <label>顾客短号<input v-model="me.shortId" class="ui-input" autocomplete="off" inputmode="numeric" maxlength="8" required /></label>
+                <label>服务规格<select v-model="me.skuId" class="ui-input" required @change="resetChoice"><option value="">请选择</option>
+                    <option v-for="s in choices" :key="s.id" :value="s.id">{{ s.title }} · {{ s.name }} · {{ amount(s.priceCents) }} / {{ s.unit }}</option></select></label>
+                <label>数量<input v-model.number="me.quantity" class="ui-input" type="number" min="1" max="99" required /></label>
+                <label><input v-model="me.urgent" type="checkbox" />按加急提交</label>
+                <fieldset v-if="chosen?.addons.length"><legend>加购</legend><label v-for="a in chosen.addons" :key="a.id">
+                    <input v-model="me.addons" type="checkbox" :value="a.id" />{{ a.name }} · {{ amount(a.priceCents) }}</label></fieldset>
+                <label v-for="f in chosen?.fields??[]" :key="f">{{ fieldLabel[f] }}<input v-model="me.fields[f]"
+                    class="ui-input" :maxlength="f==='NOTE'?500:64" :required="!!chosen?.required && f!=='NOTE'" autocomplete="off" /></label>
+                <p v-if="subtotal">目录核对金额 {{ amount(subtotal) }}。不含指定达人等未开放选项；服务端提交时会复算。</p>
+                <p v-else-if="chosen" class="ui-error">当前规格、加购或数量未得出有效金额，不能建单。</p>
+                <p>只建立待支付订单。顾客必须在自己的 Android App 付款，商家页面不会调起支付。</p>
+                <button class="ui-btn ui-btn--primary" type="submit" :disabled="!subtotal || !!pending">核对建单信息</button>
+            </form>
+        </template>
+
+        <form v-if="action && !pending" class="ui-panel m2-form" @submit.prevent="confirmAction">
+            <h2>核对操作</h2>
+            <label v-if="action==='assign'">指派达人<select v-model="selectPlayer" class="ui-input" required><option value="">请选择</option>
+                <option v-for="p in available" :key="p.playerId" :value="p.playerId">{{ p.name }} · {{ p.playerId }}</option></select></label>
+            <p v-if="action==='assign' && !available.length">当前没有已读取的合格达人。资格与空闲状态在提交时再次校验。</p>
+            <p v-if="staleReplacement">原订单已离开履约中，本次只标记失效，不执行换人。</p>
+            <fieldset v-if="(action==='replace'&&!staleReplacement)||action==='refund'"><legend>审核结果</legend>
+                <label><input v-model="approve" type="radio" :value="true"
+                    :disabled="action==='refund' && (!activeRefund || !stage(activeRefund,true))" />批准</label>
+                <label><input v-model="approve" type="radio" :value="false"
+                    :disabled="action==='refund' && (!activeRefund || !stage(activeRefund,false))" />驳回</label>
+            </fieldset>
+            <label v-if="action==='review'">违规类别<select v-model="reviewReason" class="ui-input">
+                <option v-for="v in reviewReasons" :key="v" :value="v">{{ reviewReasonLabels[v] }}</option></select></label>
+            <label v-if="action==='resolve'||action==='replace'||action==='refund'">处理说明<textarea v-model="draft" class="ui-input" maxlength="255" :required="action!=='refund'" /></label>
+            <label v-if="action==='resolve'">拟退客户金额（整数分；留空只结案）<input v-model="refundAmount" class="ui-input" inputmode="numeric" maxlength="19" /></label>
+            <p v-if="action==='resolve'">产生的退款单仍需异人双审，并不直接退款。</p>
+            <label v-if="action==='refund' && approve && activeRefund?.recoveryRule==='TEAM_CONFIRMED'">
+                责任达人 ID（可留空，不影响客户原路退款）<input v-model="selectPlayer" class="ui-input" inputmode="numeric" maxlength="19" /></label>
+            <div class="ui-toolbar"><button class="ui-btn" type="button" @click="clearAction">取消</button>
+                <button class="ui-btn ui-btn--primary" type="submit">检查后继续</button></div>
+        </form>
+        <section v-if="pending" class="ui-panel" aria-label="确认操作">
+            <h2>{{ pending.title }}</h2><ul><li v-for="(line,n) in pending.summary" :key="n">{{ line }}</li></ul>
+            <p>确认无误后提交一次。网络结果未知时保留原请求重试。</p>
+            <div class="ui-toolbar"><button class="ui-btn" :disabled="writing" @click="clearAction">取消</button>
+                <button class="ui-btn ui-btn--primary" :disabled="writing" @click="execute">{{ writing?'提交中…':'确认提交（同次请求）' }}</button></div>
+        </section>
+        <section v-if="photo" class="ui-panel" aria-label="受限图片预览">
+            <button class="ui-btn" type="button" @click="closePhoto">关闭预览</button>
+            <img class="m2-photo" :src="photo" alt="当前已授权的私有图片" />
+        </section>
+    </template>
+</section>
+</template>
+
+<style scoped>
+.m2-workbench label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem .6rem; }
+.m2-workbench .ui-toolbar { flex-wrap: wrap; }
+.m2-form { display: grid; gap: .9rem; }
+.m2-form fieldset { display: flex; flex-wrap: wrap; gap: 1rem; }
+.m2-item { padding-block: .5rem; }
+.m2-photo { display: block; max-inline-size: 100%; max-block-size: 70vh; object-fit: contain; margin-block-start: .75rem; }
+</style>

@@ -177,18 +177,30 @@ class MerchantOperationsController {
                           @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="30") int size) {
         grant(db,s,false,"orders.read","orders.manage");
         require((playerId==null || playerId>0) && (stars==null || stars>=1 && stars<=5),40000);
+        boolean web="MERCHANT_WEB".equals(s.client());
+        String hint=web?"""
+              ,(r.customer_user_id<>? AND NOT EXISTS(SELECT 1
+                 FROM order_player z JOIN club_player_profile q USING(club_id,player_profile_id)
+                 WHERE z.club_id=r.club_id AND z.order_id=r.order_id AND q.user_id=?)) canHide
+            """:"";
+        var args=new ArrayList<Object>(List.of(s.staff(),s.user()));
+        if(web){args.add(s.user());args.add(s.user());}
+        Collections.addAll(args,s.club(),playerId,playerId,stars,stars,size+1,offset(page,size));
         var rows=db.list("""
             SELECT %s reviewRef,r.player_profile_id playerId,r.stars,r.body,r.tags,
               COALESCE(JSON_LENGTH(r.photos),0) photoCount,
-              DATE(r.published_at+INTERVAL 8 HOUR) publishedDay,p.stage_nickname name
+              DATE(r.published_at+INTERVAL 8 HOUR) publishedDay,p.stage_nickname name %s
             FROM player_review r JOIN club_player_profile p USING(club_id,player_profile_id)
               JOIN merchant_review_ref x ON x.club_id=r.club_id AND x.order_id=r.order_id
                   AND x.player_profile_id=r.player_profile_id
             WHERE r.club_id=? AND r.published_at<=UTC_TIMESTAMP(3)
               AND (? IS NULL OR r.player_profile_id=?) AND (? IS NULL OR r.stars=?)
             ORDER BY publishedDay DESC,reviewRef LIMIT ? OFFSET ?
-            """.formatted(REVIEW_REF),s.staff(),s.user(),s.club(),playerId,playerId,stars,stars,size+1,offset(page,size));
-        for(var row:rows)row.put("tags",Checkout.strings(row.get("tags")));
+            """.formatted(REVIEW_REF,hint),args.toArray());
+        for(var row:rows) {
+            row.put("tags",Checkout.strings(row.get("tags")));
+            if(web)row.put("canHide",flag(row,"canHide"));
+        }
         return ok(page(rows,page,size));
     }
 

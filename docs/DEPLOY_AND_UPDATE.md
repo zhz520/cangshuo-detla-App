@@ -1,6 +1,14 @@
 # Club 服务部署与更新
 
-## 当前部署（2026-12-12）
+## 当前部署（2026-12-14 UTC，V036）
+
+- 生产后端为提交 fe2ef401c154770c15b4fe1525ffe985efc8c176；生产 app.jar 与同摘要归档 SHA-256 为 a62a793828e9ad20954509b49c60bac03f517d7368f1ecd6cd2d690c485947df。2026-12-14 11:22:52 UTC 独立 Flyway validate 通过，V001–V036 共 36 条成功；150 张基表、3 个视图、169 个触发器，原 26 个触发器定义一致，无孤立 DEFINER。仍由唯一的 cangshuo-club-api.service 以 clubapi 运行，数据库运行账号增删改查权限未变。
+- 发布前用 V009 真实副本验证带数据迁移及 V009 恢复，再直停应用确认 31867 无监听、业务账号无会话；停写期间允许 API 暂时返回 502。保持宝塔站点和 Nginx 配置原样，不编辑、不重载。停写后全量备份：`/www/backup/club-deploy/20261214T112228Z/`，含全库、247 个媒体文件、旧 JAR、环境配置、systemd 单元与 Nginx 配置；gzip 及 319 项清单校验通过。`SHA256SUMS` 摘要 `1d6ea7997efa410a19e7d5807601cd315db709de48972e207c2184043aafb148`，数据库 gzip 摘要 `c095c786e2635fbe0500c3dbb7b4b1175eab41534eb8ad66ebe3a4c65717b5d7`。`releases/previous.jar` 对应这个停写点的 V009。
+- 原子切包启动后，本机健康检查通过，站点 HTTPS 在 11:23:04 UTC 前恢复 200。公网核对启动引导、首页、107 件商品、94 张达人卡、2 张海报、公告、搜索、规格价目、营业时间与证照公示接口；接口通过，店铺尚未配置营业时间或发布价目图、证照。以正式域名和证书直验生产 Nginx，公开媒体 HTTP/2 200/304、强 ETag、immutable 与内容摘要均通过；另从 Windows 公网复核 HTTPS 200/304 与缓存头。宝塔运行正常，`nginx -t`、应用服务和 `certbot.timer` 均通过，Nginx 生效配置摘要不变。只读确认宝塔站点 7 的域名绑定与 `cangshuo_club` 数据库关联各 1 条，未写入面板数据库。
+- 私域测试账号登录仅新增会话，真实与模拟报价均返回 40203，未建立订单或真实资金流水。复核重开公网后已检查的 binlog 区间，仅发现这条预期会话写入，其余业务数据摘要一致。生产未新增账号、角色或权限，晚星仅在隔离副本验证独立模拟终审，未在生产授予 DEMO_FINAL；不把副本的演示退款验收算作生产验收。本次未启用真实微信支付、分账及原路退款、短信实发或真实推送。
+- 安卓内部 Release 包 `android-app/app/build/outputs/apk/release/app-release.apk` 内嵌 `https://club.idcgov.cn/`，验签通过，SHA-256 `a2cfad7f97203798cab4ba8399f4c9310f8a4803df408dcf5ee20f9892de5691`；仍为调试签名，不用于上架。Windows 未发现指定 ADB 真机，未安装或真机验收。
+
+## V009 部署基线（2026-12-12，历史记录）
 
 - 154.201.90.33，Ubuntu 24.04；https://club.idcgov.cn → 宝塔 Nginx → 127.0.0.1:31867。只开放域名入口，不开放应用端口。
 - 服务 cangshuo-club-api.service，以 clubapi 运行；独立 Temurin /www/server/java/jdk-21.0.13.1，虚拟线程。/www/wwwroot/club-api/ 下 app.jar、releases/、config/.env（root:root 600）、media/、logs/application.log。prod 禁用本地支付；未开通微信服务商分账的真实交易返回 40203，官方体验模拟单独立运行。
@@ -23,7 +31,7 @@
 - **网站 → PHP 项目/网站列表**：搜索 `club.idcgov.cn`（站点 7，静态入口，不运行 PHP），在「设置」查看域名、SSL、访问日志和错误日志。网站根目录是 `/www/wwwroot/club.idcgov.cn`，不是 Java 程序目录。
 - **文件**：直接打开并收藏 `/www/wwwroot/club-api/`。这里部署编译后的 `app.jar`，不是源码仓库；源码在本地 `backend/`。查看 `logs/application.log`、`releases/`、`media/public/`。不要把运行目录映射为网站根目录，也不要通过面板编辑器打开或分享环境配置。
 - **终端**：`systemctl status cangshuo-club-api --no-pager` 查状态，`journalctl -u cangshuo-club-api -n 40 --no-pager` 查启动日志。仅维护窗口按下文备份、更新和验收。唯一进程管理者是 systemd；宝塔「Java 项目」中未另建实例，勿再启动同一 JAR、注册守护任务或占用 31867。
-- **数据库 → MySQL**：搜索 `cangshuo_club`（登记 8，关联站点 7，仅本机）。当前 V009，63 张表、26 个触发器。运行账户不得用于迁移。
+- **数据库 → MySQL**：搜索 `cangshuo_club`（登记 8，关联站点 7，仅本机）。当日为 V009，62 张基表、1 个视图、26 个触发器。当前版本见文首。运行账户不得用于迁移。
 - **面板保存前后**：先执行下文备份。本站独立 extension 引用 proxy，核对三组 PROXY 标记及公开媒体映射，不要在「反向代理」里重建、删除或覆盖；SSL 页只查看，证书由 Certbot 负责。改后比较本站文件与证书软链接，执行 `nginx -t`、`bt status`、`systemctl is-active certbot.timer cangshuo-club-api` 及下文 Health，再验图片 200/304。不要在生产上试点保存或强制续签。
 - **本次核验**：面板相关 SQLite 快检通过；27 份 Nginx 配置与 V009 切换前备份一致。本站 API 连接失败记录集中在当时切换窗口；此次未重启、未改配置。另有非本站的站点 3 本机上游未监听，仅报告，不在本站更新流程中处理。
 
@@ -52,7 +60,7 @@ $known = 'D:\CodexData\outputs\club-deploy\known_hosts'
 $f = ssh-keygen.exe -lf $known
 if ($LASTEXITCODE -ne 0 -or ($f -split ' ')[1] -cne 'SHA256:Nd9HJwk7E8C/tCA+wQzjC42wLbMO78Qnn4GCiLv771M') { throw '主机记录不匹配' }
 $opt = @('-i',"$env:USERPROFILE\.ssh\club_154_ed25519",'-o','ServerAliveInterval=15',
- '-o','ServerAliveCountMax=8','-o','TCPKeepAlive=yes','-o','ConnectTimeout=15',
+ '-o','ServerAliveCountMax=8','-o','TCPKeepAlive=yes','-o','ConnectTimeout=30',
  '-o','StrictHostKeyChecking=yes','-o','BatchMode=yes','-o','IdentitiesOnly=yes',
  '-o',"UserKnownHostsFile=$known",'-o','HostKeyAlgorithms=ssh-ed25519','-o','UpdateHostKeys=no')
 function Remote([string]$script) {
@@ -122,7 +130,9 @@ echo "$b"
 Remote $backup
 ~~~
 
-确认备份路径及容量。仅在维护窗口单人执行，禁止并发更新。**本次 previous.jar 是 V007，公开媒体已转存，严禁单独回切。** 如需恢复，先停写、备份现状、对账，在隔离环境验证同一时间点的数据库、媒体、配置与 JAR，再经确认恢复本站；不能直接覆盖生产库或整套宝塔配置。以下回滚函数仅适用于后续同库且媒体兼容的版本。
+确认备份路径及容量。仅在维护窗口单人执行，禁止并发更新。跨版本上线先在生产副本演练并验证恢复，再直停应用、核对业务连接归零，完成全量备份和摘要校验，受控迁移后启动。未恢复公网写入前如失败，且确认没有停写点后的业务写入，可按同一停写点的库、媒体、配置及旧 JAR 成套恢复，不改其他站点。不要仅回切 JAR，也不要覆盖整套宝塔配置。
+
+**V036 的最早公网暴露点为 2026-12-14 11:22:53 UTC。** 此后视为可能已写入；出现问题先限制写入并另存现状，核对会话、订单和账本等增量，保全数据后优先向前修复或制定恢复和数据重放方案。不得直接把 V009 全库备份覆盖回生产，也不得单独切回 V009 的 `previous.jar`。以下回滚函数仅适用于明确验证同库结构且媒体兼容的构建。
 
 ~~~powershell
 function Switch-Club([string]$file) {
@@ -167,7 +177,7 @@ if ($LASTEXITCODE -ne 0) { throw '上传失败' }
 Switch-Club $sha
 ~~~
 
-异常先用 `Remote 'journalctl -u cangshuo-club-api -n 40 --no-pager'` 在私密终端排查。确认库兼容后在同一 PowerShell 窗口执行 `Undo-Club`，再验登录、首页和订单。首版归档 releases/420f4bc.jar。若仅调整 Nginx，先运行 `Remote $backup`，编辑本站独立文件，再执行 `Remote '/www/server/nginx/sbin/nginx -t; /www/server/nginx/sbin/nginx -s reload; bt status'` 和 `Health`。
+异常先用 `Remote 'journalctl -u cangshuo-club-api -n 40 --no-pager'` 在私密终端排查。仅当确认上一个归档制品与当前库和媒体完全兼容时，才在同一 PowerShell 窗口执行 `Undo-Club`，再验登录、首页和订单。首版归档 releases/420f4bc.jar。若仅调整 Nginx，先运行 `Remote $backup`，编辑本站独立文件，再执行 `Remote '/www/server/nginx/sbin/nginx -t; /www/server/nginx/sbin/nginx -s reload; bt status'` 和 `Health`。
 
 ## 安卓发布
 

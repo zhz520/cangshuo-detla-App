@@ -86,6 +86,7 @@ class BoosterTeam {
             db.update("UPDATE trd_order SET order_status='SERVING',primary_player_profile_id=? WHERE club_id=? AND order_id=?",player,j.club,j.id);
             if(j.required>1 || team(j.club,j.id)!=null)attach(job(j.club,j.id,true),share);
         }
+        if(!j.demo) OrderRooms.sync(db,j.club,j.id,false);
         return Map.of("orderId",j.id,"status","SERVING");
     }
     private Map<String,Object> team(long club,long order){
@@ -103,6 +104,7 @@ class BoosterTeam {
         return left;
     }
     void demoGrabbed(long club,long id,long player) {
+        OrderRooms.sync(db,club,id,true);
         if(team(club,id)!=null) {
             var j=job(club,id,true);
             require(j.demo && j.leader==player,40907);
@@ -243,6 +245,7 @@ class BoosterTeam {
             WHERE club_id=? AND order_id=? AND (player_profile_id=? OR status='ACCEPTED')
             """,leader,mine,club,id,leader);
         db.update("UPDATE player_team SET status='ACTIVE' WHERE club_id=? AND order_id=?",club,id);
+        OrderRooms.sync(db,club,id,j.demo);
         return Map.of("status","ACTIVE","leaderBps",mine);
     }
     Object disband(long club,long id,long leader) {
@@ -373,6 +376,7 @@ class BoosterTeam {
                 if(j.demo)db.update("UPDATE demo_order SET worker=NULL,status='WAIT_GRAB' WHERE club_id=? AND order_id=?",club,id);
                 else db.update("UPDATE trd_order SET primary_player_profile_id=NULL,order_status='WAIT_GRAB' WHERE club_id=? AND order_id=?",club,id);
             }
+            OrderRooms.sync(db,club,id,j.demo);
             if(j.demo)db.update("INSERT INTO demo_event(club_id,order_id,actor,event_type,detail) VALUES(?,?,?,'REPLACED',?)",club,id,reviewer,single?"接力已通过":"重新派单");
             else db.update("INSERT INTO order_progress(club_id,order_id,event_id,actor_id,event_type,detail) VALUES(?,?,?,?,'REPLACED',?)",
                 club,id,Db.id(),reviewer,single?"接力已通过":"重新派单");

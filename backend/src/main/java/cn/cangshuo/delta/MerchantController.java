@@ -18,7 +18,9 @@ class MerchantController {
     private final ObjectMapper json;
     private final BoosterWallet wallet;
     private final MerchantRbac rbac;
-    MerchantController(Session s,Db db,Writes writes,ObjectMapper json,BoosterWallet wallet,MerchantRbac rbac) {
+    private final StaffHandoffs handoffs;
+    MerchantController(Session s,Db db,Writes writes,ObjectMapper json,BoosterWallet wallet,MerchantRbac rbac,StaffHandoffs handoffs) {
+        this.handoffs=handoffs;
         this.s=s;this.db=db;this.writes=writes;this.json=json;this.wallet=wallet;this.rbac=rbac;
     }
     record Boss(@NotNull @Pattern(regexp="[0-9]{7,8}") String bossShortId) {}
@@ -62,6 +64,9 @@ class MerchantController {
             SELECT w.withdraw_id withdrawId,w.apply_amount_cents amountCents,w.withdraw_status status,
                 w.player_profile_id playerId,w.payout_method method,m.media_id evidenceId,
                 w.manual_claimed_at claimedAt,w.manual_claim_staff_id claimStaffId,w.manual_payee_hint maskedAccount,
+                (SELECT h.next_staff_id FROM staff_handoff h WHERE h.club_id=w.club_id
+                   AND h.withdrawal_id=w.withdraw_id AND h.event_kind='CLAIM_REVIEW'
+                   ORDER BY h.sequence_id DESC LIMIT 1) reviewStaffId,
                 (w.withdraw_status='MANUAL_CLAIMED' AND w.manual_claim_staff_id=? AND m.media_id IS NULL) canUpload,
                 (m.media_id IS NOT NULL AND m.owner_user_id<>? AND m.owner_user_id<>w.player_user_id) canVerify
             FROM fin_player_withdraw w LEFT JOIN media_file m ON m.club_id=w.club_id
@@ -346,12 +351,23 @@ class MerchantController {
     }
     @DeleteMapping("/staff/{id}") @Access(value=MERCHANT,permission="rbac.manage",write=true)
     Api<?> remove(@PathVariable long id,@RequestParam(required=false) String revision) {
-        return writes.run(versioned(id,revision),()->{
+        return endDuty(id,revision,"INACTIVE");
+    }
+    @PostMapping("/staff/{id}/suspend") @Access(value=MERCHANT,permission="rbac.manage",write=true)
+    Api<?> suspend(@PathVariable long id,@RequestParam(required=false) String revision) {
+        return endDuty(id,revision,"SUSPENDED");
+    }
+    private Api<?> endDuty(long id,String revision,String state) {
+        return writes.run(()->{
             require(id!=s.staff(),40302);
+            // Writes locks the acting account before checking access. Wait for any earlier work
+            // by the departing user, then block new transactions until revocation commits.
+            var staff=db.one("SELECT user_id FROM club_staff WHERE club_id=? AND staff_id=?",s.club(),id);
+            db.one("SELECT 1 FROM usr_account WHERE user_id=? FOR UPDATE",staff.get("user_id"));
+            return s.club();
+        },versioned(id,revision),()->{
             checkTarget(id,lockGrants(revision));
-            require(db.update("UPDATE club_staff SET staff_status='INACTIVE',work_duty_status='OFF_DUTY' WHERE club_id=? AND staff_id=?",
-                s.club(),id)==1,40400);
-            return Map.of("staffId",id);
+            return handoffs.revoke(s.club(),s.staff(),id,state);
         });
     }
 }

@@ -121,8 +121,21 @@ class ContractTest {
             assertEquals(40906, (runCatching { occupied.leave(blockers) }.exceptionOrNull() as Rejected).code)
             assertEquals(id,pro.get(BOOSTER+"hall/orders").rows().first().num("orderId"))
             pro.write(BOOSTER+"hall/orders/$id/grab")
+            val group = buyer.openConversation(ChatTarget.Order(id), java.util.UUID.randomUUID().toString())
+            val groupPath = API+"conversations/$group"
+            buyer.write("$groupPath/messages",body("clientMessageId" to java.util.UUID.randomUUID().toString(),"body" to "准备中"))
+            val worker = pro.at(club)
+            try {
+                assertEquals(group, worker.openConversation(ChatTarget.Order(id), java.util.UUID.randomUUID().toString()))
+                assertEquals("准备中",worker.get("$groupPath/messages").rows().single().str("body"))
+            } finally { worker.close() }
             pro.write(BOOSTER+"orders/$id/complete",body("detail" to "完成"))
             assertTrue(buyer.write(API+"orders/$id/accept").flag("settled"))
+            assertTrue(buyer.get(groupPath).flag("closed"))
+            val archived = runCatching {
+                buyer.write("$groupPath/messages",body("clientMessageId" to java.util.UUID.randomUUID().toString(),"body" to "已结束"))
+            }.exceptionOrNull()
+            assertEquals(40907,(archived as Rejected).code)
             val refund = buyer.write(API+"orders/$id/refunds",body("reason" to "退一半","amountCents" to amount/2)).num("refundId")
             val yes = body("approve" to true)
             manager.write(MERCHANT+"refunds/$refund/cs-review",yes)

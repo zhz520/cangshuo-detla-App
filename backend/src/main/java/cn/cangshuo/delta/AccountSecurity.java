@@ -117,7 +117,11 @@ class AccountSecurity {
     @Transactional(isolation=Isolation.READ_COMMITTED)
     Api<?> requestDeletion(@Valid @RequestBody DeleteRequest input) {
         var user=account(true);
-        var previous=db.find("SELECT state FROM usr_delete_request WHERE user_id=? AND request_key=?",s.user(),s.key());
+        // V026 request rows are immutable. Keep legacy retries readable; persist only a tagged digest for new keys.
+        var previous=db.find("""
+            SELECT state FROM usr_delete_request WHERE user_id=?
+                AND request_key IN (?,CONCAT(0x00,UNHEX(SHA2(?,256))))
+            """,s.user(),s.key(),s.key());
         if(previous!=null) {
             require("PENDING".equals(previous.get("state")),40907);
             return ok(pending());
@@ -132,7 +136,7 @@ class AccountSecurity {
         long requestId=id(), sessionId=current();
         db.update("""
             INSERT INTO usr_delete_request(request_id,user_id,request_key,requested_at,review_after)
-            VALUES(?,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3)+INTERVAL 15 DAY)
+            VALUES(?,?,CONCAT(0x00,UNHEX(SHA2(?,256))),UTC_TIMESTAMP(3),UTC_TIMESTAMP(3)+INTERVAL 15 DAY)
             """,requestId,s.user(),s.key());
         // The authenticated action and privacy-version snapshot are evidence, not a new login permission.
         require(db.update("""

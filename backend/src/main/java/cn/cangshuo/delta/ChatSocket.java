@@ -75,9 +75,8 @@ class ChatSocket extends TextWebSocketHandler implements WebSocketConfigurer,Han
     }
     // 即便没有新消息，退出登录、下班、撤权和转接也会在下一次心跳断开旧订阅。
     @Scheduled(fixedDelay=15000)
-    void expireStaff() {
+    void expireSessions() {
         for(var socket:clients) {
-            if(!sub(socket).merchant()) continue;
             try {refresh(socket,null);} catch(Exception denied) {detach(socket);}
         }
     }
@@ -106,8 +105,9 @@ class ChatSocket extends TextWebSocketHandler implements WebSocketConfigurer,Han
                 } else if(db.find("""
                     SELECT 1 FROM chat_participant p JOIN chat_conversation c USING(club_id,conversation_id)
                     WHERE p.club_id=? AND p.conversation_id=? AND p.user_id=? AND p.left_at IS NULL
-                      AND (c.customer_id IS NULL OR c.customer_id=p.user_id)
-                    """,event.club(),event.conversation(),s.user())==null) continue;
+                      AND (c.customer_id IS NULL OR c.customer_id=p.user_id) AND (%s)
+                      AND (?=0 OR ?>p.visible_after_id)
+                    """.formatted(OrderRooms.VISIBLE),event.club(),event.conversation(),s.user(),event.messageId(),event.messageId())==null) continue;
                 send(socket,json.writeValueAsString(Map.of("type","MESSAGE","conversationId",event.conversation(),
                     "messageId",event.messageId())),event);
             } catch(Exception denied) {detach(socket);}

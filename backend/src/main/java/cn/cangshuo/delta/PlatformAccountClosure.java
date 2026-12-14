@@ -128,7 +128,7 @@ class PlatformAccountClosure {
         require(p.keyDigest()==null,40302);
         var r=lock(p);
         require("PENDING".equals(r.state()),40907);
-        var blockers=rules.review(r.user(),p.requestId());
+        var blockers=rules.review(r.user(),p.requestId(),p.tokenHash());
         authority(p);
         return ok(Map.of("state",r.state(),"reviewAfter",r.after(),"mature",r.mature(),"blockers",blockers));
     }
@@ -150,7 +150,7 @@ class PlatformAccountClosure {
             return ok(Map.of("state",next));
         }
         require(r.mature() && r.active() && "PENDING".equals(r.state()),40907);
-        if(approve) require(rules.review(r.user(),p.requestId()).isEmpty(),40906);
+        if(approve) require(rules.review(r.user(),p.requestId(),p.tokenHash()).isEmpty(),40906);
         authority(p);
         db.update("""
             INSERT INTO plat_closure_decision(request_id,operator_user_id,key_digest,outcome,decided_at)
@@ -160,7 +160,10 @@ class PlatformAccountClosure {
             UPDATE usr_delete_request SET state=?,closed_at=(SELECT decided_at FROM plat_closure_decision WHERE request_id=?)
             WHERE request_id=? AND user_id=? AND state='PENDING' AND review_after<=UTC_TIMESTAMP(3)
             """,next,p.requestId(),p.requestId(),r.user())==1,40907);
-        if(approve) close(r.user());
+        if(approve) {
+            close(r.user());
+            FixtureErasure.apply(db,r.user(),p.requestId(),p.tokenHash());
+        }
         // Failure here must roll back the whole decision, including V019 route revocation.
         authority(p);
         return ok(Map.of("state",next));
@@ -175,7 +178,8 @@ class PlatformAccountClosure {
             WHERE user_id=? AND account_status='ACTIVE'
             """,user)==1,40907);
         db.update("""
-            UPDATE usr_login_session SET revoked_at=UTC_TIMESTAMP(3) WHERE user_id=? AND revoked_at IS NULL
+            UPDATE usr_login_session SET revoked_at=COALESCE(revoked_at,UTC_TIMESTAMP(3)),device_label='',app_version=''
+            WHERE user_id=?
             """,user);
         db.update("""
             UPDATE auth_sms_code c JOIN usr_account u USING(phone_hash)
@@ -189,6 +193,6 @@ class PlatformAccountClosure {
               member_status=IF(member_status='JOINED','LEFT',member_status)
             WHERE user_id=?
             """,user);
-        db.update("UPDATE game_card SET nickname='已注销',region='' WHERE user_id=?",user);
+        db.update("DELETE FROM game_card WHERE user_id=?",user);
     }
 }

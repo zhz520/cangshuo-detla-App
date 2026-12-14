@@ -93,30 +93,42 @@ class ChatController {
             return Map.of("conversationId",cid,"name",name,"channel",channel);
         });
     }
+    @PostMapping("/api/v1/orders/{id}/conversation") @Access(value=MEMBER,write=true)
+    Api<?> orderRoom(@PathVariable long id) {
+        return writes.run(()->{
+            OrderRooms.eligible(db,s.club(),id,s.user());
+            return s.club();
+        },id,()->OrderRooms.open(db,s.club(),id,s.user()));
+    }
+
     private boolean merchant(){return s.access().value()==MERCHANT;}
     private List<Map<String,Object>> rows() {
         return db.list("""
             SELECT c.conversation_id conversationId,IF(c.customer_id IS NOT NULL AND NOT ?,c.subject,COALESCE(IF(b.member_status='JOINED',b.club_nickname,NULL),c.subject)) name,
-              IF(?,u.boss_short_id,NULL) bossShortId,d.channel,c.closed_at IS NOT NULL closed,c.rating,
+              IF(?,u.boss_short_id,NULL) bossShortId,COALESCE(d.channel,'ORDER') channel,g.order_id orderId,c.closed_at IS NOT NULL closed,c.rating,
               lastMessage.sent_at lastAt,COALESCE(lastMessage.body,IF(lastMessage.media_id IS NULL,'','[图片]')) preview,
               (SELECT COUNT(*) FROM chat_message m WHERE m.club_id=c.club_id AND m.conversation_id=c.conversation_id
                  AND m.sender_id<>p.user_id AND m.message_id>p.last_read_id) unread
             FROM chat_participant p JOIN chat_conversation c USING(club_id,conversation_id)
-            JOIN direct_chat d USING(club_id,conversation_id)
-            JOIN chat_participant q ON q.club_id=p.club_id AND q.conversation_id=p.conversation_id AND q.user_id<>p.user_id
-            JOIN usr_account u ON u.user_id=q.user_id
+            LEFT JOIN direct_chat d USING(club_id,conversation_id)
+            LEFT JOIN order_chat g USING(club_id,conversation_id)
+            LEFT JOIN chat_participant q ON q.club_id=p.club_id AND q.conversation_id=p.conversation_id AND q.user_id<>p.user_id
+              AND d.conversation_id IS NOT NULL AND q.left_at IS NULL
+            LEFT JOIN usr_account u ON u.user_id=q.user_id
             JOIN club_tenant t ON t.club_id=c.club_id
             LEFT JOIN club_member_binding b ON b.club_id=p.club_id AND b.user_id=q.user_id
             LEFT JOIN chat_message lastMessage ON lastMessage.club_id=c.club_id AND lastMessage.conversation_id=c.conversation_id
+              AND lastMessage.message_id>p.visible_after_id
               AND lastMessage.message_id=(SELECT MAX(m.message_id) FROM chat_message m
                  WHERE m.club_id=c.club_id AND m.conversation_id=c.conversation_id)
-            WHERE p.club_id=? AND p.user_id=? AND p.left_at IS NULL AND
-              IF(?,c.staff_user_id=p.user_id AND c.customer_id=q.user_id AND q.left_at IS NULL
+            WHERE p.club_id=? AND p.user_id=? AND p.left_at IS NULL
+              AND ((d.conversation_id IS NOT NULL AND q.user_id IS NOT NULL) OR g.conversation_id IS NOT NULL)
+              AND (%s) AND IF(?,c.staff_user_id=p.user_id AND c.customer_id=q.user_id AND q.left_at IS NULL
                 AND (%s) AND d.channel IN ('PRESALE','AFTERSALE') AND d.archived_id=0 AND c.closed_at IS NULL
                 AND d.first_user_id=LEAST(c.customer_id,c.staff_user_id) AND d.second_user_id=GREATEST(c.customer_id,c.staff_user_id),
                 c.customer_id IS NULL OR c.customer_id=p.user_id)
             ORDER BY lastAt DESC,c.created_at DESC LIMIT 100
-            """.formatted(SupportChat.BUYER)+(merchant()?" FOR SHARE":""),merchant(),merchant(),s.club(),s.user(),merchant());
+            """.formatted(OrderRooms.VISIBLE,SupportChat.BUYER)+(merchant()?" FOR SHARE":""),merchant(),merchant(),s.club(),s.user(),merchant());
     }
     @GetMapping(USER)
     Api<?> inbox(){return ok(rows());}
@@ -159,18 +171,22 @@ class ChatController {
         if(merchant()) {
             supportChat.lockStaff(s.club(),s.user());
             require(SupportChat.assigned(db,s.club(),s.user(),id,closing,true),40400);
-        }
+        } else access(id,true);
         return s.club();
     }
 
     private Map<String,Object> access(long id,boolean write) {
         return db.one("""
-            SELECT c.subject name,c.staff_user_id,c.closed_at IS NOT NULL closed,c.rating,d.channel
+            SELECT c.subject name,c.staff_user_id,c.closed_at IS NOT NULL closed,c.rating,COALESCE(d.channel,'ORDER') channel,
+                g.order_id orderId
             FROM chat_conversation c JOIN chat_participant p USING(club_id,conversation_id)
-            JOIN direct_chat d USING(club_id,conversation_id)
+            LEFT JOIN direct_chat d USING(club_id,conversation_id)
+            LEFT JOIN order_chat g USING(club_id,conversation_id)
             WHERE c.club_id=? AND c.conversation_id=? AND p.user_id=? AND p.left_at IS NULL
+            AND (d.conversation_id IS NOT NULL OR g.conversation_id IS NOT NULL)
             AND IF(?,c.staff_user_id=p.user_id,c.customer_id IS NULL OR c.customer_id=p.user_id)
-            """+(write?"FOR UPDATE":""),s.club(),id,s.user(),merchant());
+            AND (%s)
+            """.formatted(OrderRooms.VISIBLE)+(write?"FOR UPDATE":"FOR SHARE"),s.club(),id,s.user(),merchant());
     }
     @GetMapping(USER+"/{id}")
     Api<?> details(@PathVariable long id) {
@@ -188,7 +204,9 @@ class ChatController {
         return page(id,after,before,latest);
     }
     @GetMapping(USER+"/{id}/messages")
-    Api<?> messages(@PathVariable long id,@RequestParam(defaultValue="0") long after) {
+    @Transactional(isolation=Isolation.READ_COMMITTED,timeout=4)
+    public Api<?> messages(@PathVariable long id,@RequestParam(defaultValue="0") long after) {
+        require(after>=0,40000);
         access(id,false);
         return page(id,after,0,false);
     }
@@ -197,11 +215,19 @@ class ChatController {
         String cursor=before>0?" AND m.message_id<?":" AND m.message_id>?";
         var messages=db.list("""
             SELECT m.message_id messageId,m.body,m.sent_at sentAt,(m.sender_id=?) mine,f.mime_type mime,
-             CONCAT(?,m.club_id,'/',m.media_id) url,m.product_id productId,m.order_id orderId
+             CONCAT(?,m.club_id,'/',m.media_id) url,m.product_id productId,m.order_id orderId,
+             CASE WHEN g.buyer_id=m.sender_id THEN '下单人'
+                  WHEN g.order_id IS NOT NULL THEN COALESCE(pr.stage_nickname,'服务达人')
+                  WHEN c.customer_id IS NOT NULL AND c.customer_id<>m.sender_id THEN '客服' END senderLabel
             FROM chat_message m LEFT JOIN media_file f USING(club_id,media_id)
-            WHERE m.club_id=? AND m.conversation_id=?
+            JOIN chat_participant p ON p.club_id=m.club_id AND p.conversation_id=m.conversation_id
+            JOIN chat_conversation c ON c.club_id=m.club_id AND c.conversation_id=m.conversation_id
+            LEFT JOIN order_chat g ON g.club_id=m.club_id AND g.conversation_id=m.conversation_id
+            LEFT JOIN club_player_profile pr ON pr.club_id=g.club_id AND pr.user_id=m.sender_id AND pr.audit_status='APPROVED'
+            WHERE p.user_id=? AND p.left_at IS NULL AND m.message_id>p.visible_after_id
+              AND m.club_id=? AND m.conversation_id=?
             """+cursor+" ORDER BY m.message_id "+(descending?"DESC":"ASC")+" LIMIT 100",
-            s.user(),merchant()?"/merchant-api/v1/club/media/":"/api/v1/club/media/",s.club(),id,before>0?before:after);
+            s.user(),merchant()?"/merchant-api/v1/club/media/":"/api/v1/club/media/",s.user(),s.club(),id,before>0?before:after);
         if(descending) Collections.reverse(messages);
         return ok(messages);
     }
@@ -227,7 +253,8 @@ class ChatController {
             SET p.last_read_id=GREATEST(p.last_read_id,(SELECT COALESCE(MAX(m.message_id),0)
                 FROM chat_message m WHERE m.club_id=p.club_id AND m.conversation_id=p.conversation_id))
             WHERE p.club_id=? AND p.user_id=? AND p.left_at IS NULL AND (c.customer_id IS NULL OR c.customer_id=p.user_id)
-            """,s.club(),s.user()));
+              AND (%s)
+            """.formatted(OrderRooms.VISIBLE),s.club(),s.user()));
     }
 
     @PostMapping(STAFF+"/{id}/messages") @Access(value=MERCHANT,permission="cs.lock",write=true)

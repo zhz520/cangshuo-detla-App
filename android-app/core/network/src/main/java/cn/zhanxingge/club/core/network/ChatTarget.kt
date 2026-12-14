@@ -11,6 +11,9 @@ sealed class ChatTarget(val title: String) {
     class Player(val playerId: Long, title: String) : ChatTarget(title) {
         init { require(playerId > 0) }
     }
+    class Order(val orderId: Long) : ChatTarget("订单协同 · " + orderId.toString().takeLast(6)) {
+        init { require(orderId > 0) }
+    }
     object Presale : ChatTarget("售前客服")
     object Aftersale : ChatTarget("售后客服")
 }
@@ -20,6 +23,13 @@ suspend fun ClubApi.openConversation(target: ChatTarget, key: String): Long {
     currentCoroutineContext().ensureActive()
     val channel = when (target) {
         is ChatTarget.Existing -> return target.conversationId
+        is ChatTarget.Order -> {
+            val result = write(API + "orders/${target.orderId}/conversation", key = key)
+            currentCoroutineContext().ensureActive()
+            if (result.str("channel") != "ORDER" || result.num("orderId") != target.orderId ||
+                result.num("conversationId") <= 0) throw Rejected(40907)
+            return result.num("conversationId")
+        }
         is ChatTarget.Player -> "DIRECT"
         ChatTarget.Presale -> "PRESALE"
         ChatTarget.Aftersale -> "AFTERSALE"

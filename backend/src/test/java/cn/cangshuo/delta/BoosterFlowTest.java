@@ -79,6 +79,12 @@ class BoosterFlowTest extends HttpSuite {
               price_cents,price_cents,600,'WAIT_GRAB',UTC_TIMESTAMP(3)-INTERVAL 10 MINUTE
             FROM product_sku WHERE club_id=2 AND sku_id=2103
             """,order,"CT"+order);
+        var buyer=login("4893512");
+        String open="/api/v1/orders/"+order+"/conversation";
+        long room=post(buyer,open,null).path("conversationId").asLong();
+        assertTrue(room>0);
+        String chat="/api/v1/conversations/"+room;
+        call(head.at(2),"POST",open,null,key(),40400);
         assertTrue(get(head,P+"announcements").toString().contains(Long.toString(order)));
         call(head,"PUT",P+"duty-status",Map.of("status","OFF_DUTY"),key(),200);
         assertTrue(get(head,P+"announcements").get("offers").isEmpty());
@@ -96,12 +102,33 @@ class BoosterFlowTest extends HttpSuite {
         call(ally,"POST",path+"teammates/96003/accept",null,key(),40907);
         post(head,path+"teammates",invite);
         post(ally,path+"teammates/96003/accept",null);
+        call(ally.at(2),"GET",chat,null,null,40400);
         post(head,path+"team/start",null);
+        String priorKey=key();
+        var prior=Map.of("clientMessageId",key(),"body","协同开始");
+        assertEquals(room,post(ally.at(2),open,null).path("conversationId").asLong());
+        call(ally.at(2),"POST",chat+"/messages",prior,priorKey,200);
+        long image=Db.id();
+        db.update("""
+            INSERT INTO media_file(club_id,media_id,owner_user_id,scope,mime_type,content)
+            SELECT 2,?,107,'CHAT',mime_type,content FROM media_file WHERE club_id=2 AND media_id=21
+            """,image);
+        post(buyer,chat+"/messages",Map.of("clientMessageId",key(),"mediaId",image));
+        assertEquals(2,get(head.at(2),chat+"/messages").size());
         long request=post(ally,path+"replace-self",Map.of("reason","申请接力","retainedBps",4000,"targetId",96004)).get("requestId").asLong();
         call(head,"POST",path+"complete",Map.of("detail","待审核"),key(),40907);
         assertThrows(Api.Failure.class,()->tx.execute(s->team.review(2,request,96003,true,"不可自审")));
         assertThrows(Api.Failure.class,()->tx.execute(s->team.review(2,request,96004,false,"接力人不可审核")));
         tx.execute(s->team.review(2,request,102,true,"同意接力"));
+        call(ally.at(2),"GET",chat+"/messages",null,null,40400);
+        call(ally.at(2),"POST",chat+"/messages",prior,priorKey,40400);
+        call(ally.at(2),"GET","/api/v1/club/media/2/"+image,null,null,40400);
+        call(next.at(2),"GET","/api/v1/club/media/2/"+image,null,null,40400);
+        assertTrue(get(next.at(2),chat+"/messages").isEmpty());
+        assertEquals(room,post(next.at(2),open,null).path("conversationId").asLong());
+        post(next.at(2),chat+"/messages",Map.of("body","接力","clientMessageId",key()));
+        assertEquals(1,get(next.at(2),chat+"/messages").size());
+        assertEquals(3,get(buyer,chat+"/messages").size());
         assertEquals(7500,db.number("SELECT SUM(share_bps) FROM order_player WHERE club_id=2 AND order_id=?",order));
         assertEquals(1000,db.number("SELECT share_bps FROM order_player WHERE club_id=2 AND order_id=? AND state='REPLACED'",order));
         assertEquals(0,db.number("SELECT active_serving_count FROM usr_player_global_busy_state WHERE user_id=96003"));
@@ -112,7 +139,11 @@ class BoosterFlowTest extends HttpSuite {
         assertThrows(Api.Failure.class,()->tx.execute(s->team.review(2,replace,96003,true,"已被接替的成员不可审核")));
         tx.execute(s->team.review(2,replace,102,true,"同意复派"));
         assertEquals(0,db.number("SELECT SUM(active_serving_count) FROM usr_player_global_busy_state WHERE user_id IN (96002,96003,96004)"));
+        call(next.at(2),"GET",chat,null,null,40400);
         db.update("UPDATE trd_order SET order_status='CANCELLED' WHERE club_id=2 AND order_id=?",order);
+        assertTrue(get(buyer,chat).path("closed").asBoolean());
+        call(buyer,"POST",chat+"/messages",prior,key(),40907);
+        assertEquals(3,get(buyer,chat+"/messages").size());
     }
     @Test void weeklyPlanUsesStartDayForOvernightShift() {
         var plan=new BoosterShifts.Schedule(true,Set.of(1),"22:00","02:00");

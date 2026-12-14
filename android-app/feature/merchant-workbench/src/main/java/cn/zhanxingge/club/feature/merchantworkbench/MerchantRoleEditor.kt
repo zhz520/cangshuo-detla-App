@@ -16,6 +16,7 @@ import cn.zhanxingge.club.core.designsystem.components.*
 import cn.zhanxingge.club.core.designsystem.theme.AppColors
 import cn.zhanxingge.club.core.network.MerchantRbac
 import cn.zhanxingge.club.core.network.str
+import cn.zhanxingge.club.core.network.num
 
 internal fun LazyListScope.rbacItems(state: MerchantData, editor: MerchantRbac?, people: Boolean) {
     if (state.error.isNotEmpty()) return
@@ -52,7 +53,11 @@ private fun MerchantData.confirmEdit(editor: MerchantRbac, change: MerchantRbac.
     store.showConfirm(title, detail, danger = change.method == "DELETE", onConfirm = {
         if (state.fetching || state.error.isNotEmpty() || state.data.str("revision") != editor.revision)
             store.showToast("角色信息已变化，请刷新后重试")
-        else state.send(change.path, change.payload, change.method)
+        else state.send(change.path, change.payload, change.method, success = "") { result ->
+            if (result.str("status") in setOf("SUSPENDED","INACTIVE")) {
+                store.showToast("已撤权，已交接 ${result.num("transferred")} 项，待接手 ${result.num("pending")} 项")
+            } else store.showToast("已保存")
+        }
     })
 }
 
@@ -168,9 +173,15 @@ private fun StaffEditor(state: MerchantData, editor: MerchantRbac, person: Merch
                         "新增 ${added.size} 个、移除 ${removed.size} 个，保存后共 ${ids.size} 个角色。")
                 }
             }, compact = true)
-            if (person != null) OutlineButton("停用员工", {
-                state.confirmEdit(editor, editor.disable(person.id), "停用 $title？", "将立即失去本店后台权限。")
-            }, compact = true)
+            if (person != null) {
+                val detail = "立即收回本店权限、取消排班，交接会话与待核查事项。锁客归因不变，已认领打款禁止重付。"
+                OutlineButton("停职", {
+                    state.confirmEdit(editor, editor.suspendStaff(person.id), "停职 $title？", detail)
+                }, compact = true)
+                OutlineButton("离职", {
+                    state.confirmEdit(editor, editor.disable(person.id), "确认 $title 离职？", detail)
+                }, compact = true)
+            }
         }
     }
 }

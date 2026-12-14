@@ -404,6 +404,10 @@ internal fun ServiceSheet(store:AppLiveStore,order:OrderItem,onDismiss:()->Unit,
                             else Text("投诉"+when(complaint.str("state")){"CLOSED"->"已结案";"APPEALED"->"申诉中";else->"处理中"})
                         }
                     }
+                    SettingRowItem("订单协同群",onClick={
+                        store.chatTarget=ChatTarget.Order(order.id.toLong())
+                        onDismiss();onNavigate(AppRoutes.P22)
+                    })
                     OutlineButton("联系售后",modifier=Modifier.fillMaxWidth(),onClick={
                         store.chatTarget=ChatTarget.Aftersale;store.contactCard="orderId" to order.id.toLong()
                         onDismiss();onNavigate(AppRoutes.P22)
@@ -424,6 +428,7 @@ internal class Room(private val store:AppLiveStore,private val target:ChatTarget
     val messages=mutableStateListOf<JsonObject>()
     private val base=API+"conversations"
     private val key=UUID.randomUUID().toString()
+    val group get()=info?.str("channel")=="ORDER"
     val service get()=info?.str("channel") in listOf("PRESALE","AFTERSALE")
     val closed get()=info?.flag("closed")==true
     private val path get()="$base/$id"
@@ -438,9 +443,22 @@ internal class Room(private val store:AppLiveStore,private val target:ChatTarget
         } catch(e:CancellationException){throw e}
           catch(e:Exception){issue=if(e is Rejected && e.code==50300)"当前没有在线客服" else "暂时无法进入会话"}
     }
+    private suspend fun authorized(work:suspend ()->Unit) {
+        store.request {
+            try { work() }
+            catch(e:Rejected) {
+                if(e.code !in setOf(40100,40301,40302,40400)) throw e
+                messages.clear()
+                info=null
+                id=""
+                issue="你已不在当前会话中"
+                store.inbox()
+            }
+        }
+    }
     suspend fun update() {
         if(id.isBlank())return
-        store.request {
+        authorized {
             info=store.api.get(path)
             val before=messages.lastOrNull()?.num("messageId") ?: 0L
             var cursor=before
@@ -461,7 +479,7 @@ internal class Room(private val store:AppLiveStore,private val target:ChatTarget
         if(id.isBlank() || working)return
         working=true
         try {
-            store.request {
+            authorized {
                 val message=if(step=="messages") JsonObject(data+("clientMessageId" to JsonPrimitive(UUID.randomUUID().toString()))) else data
                 store.api.write("$path/$step",message)
                 done()

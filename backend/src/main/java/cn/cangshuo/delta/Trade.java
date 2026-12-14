@@ -95,6 +95,7 @@ class Trade {
             INSERT INTO order_contract(club_id,order_id,client_type,quantity,config_version,receiver_ref)
             VALUES(?,?,?,?,?,?)
             """,s.club(),oid,s.client(),item.quantity(),q.configVersion(),q.receiver());
+        OrderRooms.create(db,s.club(),oid,buyer,false,false);
         return Map.of("orderId",oid,"orderStatus","WAIT_PAY","payAmountCents",net);
     }
     static void releaseCoupon(Db db,long club,long orderId,boolean demo) {

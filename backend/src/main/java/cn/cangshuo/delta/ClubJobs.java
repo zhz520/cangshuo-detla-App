@@ -22,9 +22,11 @@ class ClubJobs {
     private final FinanceReports reports;
     private final FinanceAudit audit;
     private final MerchantReminders reminders;
+    private final StaffHandoffs handoffs;
 
     ClubJobs(Db db,OrderTimeouts timeouts,BoosterShifts players,MerchantShifts staff,BoosterTeam teams,
-             DispatchJobs dispatch,FinanceReports reports,FinanceAudit audit,MerchantReminders reminders) {
+             DispatchJobs dispatch,FinanceReports reports,FinanceAudit audit,MerchantReminders reminders,StaffHandoffs handoffs) {
+        this.handoffs=handoffs;
         this.reminders=reminders;
         this.db=db; this.timeouts=timeouts; this.players=players; this.staff=staff; this.teams=teams;
         this.dispatch=dispatch; this.reports=reports; this.audit=audit;
@@ -37,6 +39,7 @@ class ClubJobs {
     void minute() {
         each("booster-duty",true,players::applyDue);
         each("staff-duty",true,staff::applyDue);
+        each("staff-handoff",true,handoffs::dispatch);
         each("cs-lock",false,timeouts::expireLocks);
         each("cs-follow-up",true,reminders::locks);
         each("unpaid",false,timeouts::cancelDue);

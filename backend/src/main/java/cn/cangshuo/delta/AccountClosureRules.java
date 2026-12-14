@@ -82,7 +82,8 @@ class AccountClosureRules {
 
     // A terminal account loses App access. Retain the application for manual resolution
     // when protected claims or shared records cannot be separated from that access.
-    List<String> review(long user,long request) {
+    List<String> review(long user,long request) { return review(user,request,null); }
+    List<String> review(long user,long request,byte[] grant) {
         var reasons=new ArrayList<>(blockers(user,true));
         var row=db.one("""
             WITH me AS (SELECT CAST(? AS UNSIGNED) uid)
@@ -99,11 +100,22 @@ class AccountClosureRules {
                 (o.paid_at IS NOT NULL OR o.paid_attempt_no IS NOT NULL OR o.order_status<>'CANCELLED'
                   OR EXISTS(SELECT 1 FROM payment_attempt a WHERE a.club_id=o.club_id AND a.order_id=o.order_id)
                   OR EXISTS(SELECT 1 FROM fin_action f WHERE f.club_id=o.club_id AND f.order_id=o.order_id))) historicalClaims,
-              EXISTS(SELECT 1 FROM media_file m WHERE m.owner_user_id=me.uid AND
-                (m.scope IN ('STORE','REVIEW') OR m.public_path IS NOT NULL)) sharedMedia,
-              (EXISTS(SELECT 1 FROM club_player_profile WHERE user_id=me.uid)
+
+              (EXISTS(SELECT 1 FROM player_card_revision WHERE user_id=me.uid)
+                OR EXISTS(SELECT 1 FROM player_pledge WHERE user_id=me.uid)
+                OR EXISTS(SELECT 1 FROM player_application WHERE user_id=me.uid)
                 OR EXISTS(SELECT 1 FROM club_tenant WHERE owner_user_id=me.uid)
-                OR EXISTS(SELECT 1 FROM club_staff WHERE user_id=me.uid)
+                OR EXISTS(SELECT 1 FROM club_staff f WHERE f.user_id=me.uid AND (
+                  f.staff_status NOT IN ('INACTIVE','SUSPENDED')
+                  OR EXISTS(SELECT 1 FROM club_staff_role_rel r WHERE r.club_id=f.club_id AND r.staff_id=f.staff_id
+                    AND NOT EXISTS(SELECT 1 FROM club_tenant t JOIN gov_close_request q USING(club_id,owner_user_id)
+                      JOIN gov_decision d USING(club_id)
+                      WHERE t.club_id=f.club_id AND t.club_status='CLOSED' AND f.staff_status='INACTIVE'
+                        AND f.work_duty_status='OFF_DUTY' AND d.operation='CLOSE' AND d.target_id=t.club_id))
+                  OR EXISTS(SELECT 1 FROM fin_player_withdraw w WHERE w.club_id=f.club_id
+                    AND w.manual_claim_staff_id=f.staff_id AND w.withdraw_status='MANUAL_CLAIMED')
+                  OR EXISTS(SELECT 1 FROM chat_conversation c WHERE c.club_id=f.club_id
+                    AND c.staff_user_id=f.user_id AND c.closed_at IS NULL)))
                 OR EXISTS(SELECT 1 FROM plat_promoter WHERE user_id=me.uid)
                 OR EXISTS(SELECT 1 FROM plat_closure_operator WHERE operator_user_id=me.uid)) identityArchive,
               EXISTS(SELECT 1 FROM player_card_revision WHERE user_id=me.uid
@@ -111,7 +123,7 @@ class AccountClosureRules {
               EXISTS(SELECT 1 FROM cs_boss_lock_record WHERE boss_user_id=me.uid AND lock_status='ACTIVE'
                 AND expire_at>UTC_TIMESTAMP(3)) activeAttribution,
               EXISTS(SELECT 1 FROM push_device d JOIN push_delivery p USING(club_id,device_id)
-                WHERE d.user_id=me.uid AND p.state='SENDING' AND p.next_at>UTC_TIMESTAMP(3)) delivering,
+                WHERE d.user_id=me.uid AND p.state='SENDING') delivering,
               EXISTS(SELECT 1 FROM fin_player_withdraw w WHERE w.player_user_id=me.uid AND
                 (EXISTS(SELECT 1 FROM fin_action f WHERE f.club_id=w.club_id AND f.kind='WITHDRAW'
                   AND (f.biz_no=w.withdraw_no OR f.order_id=w.withdraw_id) AND f.state IN ('READY','SENT','UNKNOWN','DISPUTED'))
@@ -124,6 +136,10 @@ class AccountClosureRules {
             FROM me
             """,user,request);
         row.forEach((key,value)->{if(flag(row,key)) reasons.add(key);});
-        return reasons;
+        if(reasons.contains("historicalClaims") && grant!=null &&
+                FixtureErasure.covered(db,user,request,grant)) reasons.remove("historicalClaims");
+        if(FixtureErasure.sharedMedia(db,user)) reasons.add("sharedMedia");
+        if(FixtureErasure.protectedData(db,user)) reasons.add("relatedBusiness");
+        return reasons.stream().distinct().toList();
     }
 }

@@ -72,6 +72,7 @@ class DemoController {
             VALUES(?,?,?,?,?,?,?,?,?,?,?,'WAIT_PAY',?,?,?)
             """,s.club(),id,s.user(),q.skuId(),item.quantity(),item.playerId(),Checkout.json(Checkout.ids(item.addonIds())),
             q.title(),q.skuName(),item.urgent(),q.payAmountCents()-discount,batch,Checkout.json(item.fields()),discount);
+        OrderRooms.create(db,s.club(),id,s.user(),true,false);
         return event(id,"WAIT_PAY","");
     }
     private Map<String,Object> event(long id,String type,String detail) { return event(id,type,detail,null); }

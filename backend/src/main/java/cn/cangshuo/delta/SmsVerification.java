@@ -111,10 +111,15 @@ class SmsVerification {
         String hash=secrets.phoneHash(phone);
         String code=String.format(Locale.ROOT,"%06d",random.nextInt(1000000));
         String id=UUID.randomUUID().toString().replace("-","");
-        Api.Failure rejected=tx.execute(status->{
+        record Reservation(Api.Failure error,boolean skip) {}
+        Reservation reservation=tx.execute(status->{
             // 验证失败仍须提交图形码消费和限流；预留失败则整笔回滚。
             try { consume(ip,hash,challengeId,answer); }
-            catch(Api.Failure e) { return e; }
+            catch(Api.Failure e) { return new Reservation(e,false); }
+            // Share the same identity lock as cancellation. Do not recreate a deleted account's
+            // delivery or disclose the tombstone to the public caller.
+            var recipient=db.find("SELECT user_id,account_status FROM usr_account WHERE phone_hash=? FOR SHARE",hash);
+            if(recipient!=null && "DELETED".equals(recipient.get("account_status"))) return new Reservation(null,true);
             byte[] mac=secrets.mac("sms",hash+":"+purpose+":"+code);
             db.update("""
                 INSERT INTO auth_sms_code(phone_hash,purpose,code_mac,attempts_left,expires_at,issue_id)
@@ -122,9 +127,13 @@ class SmsVerification {
                 ON DUPLICATE KEY UPDATE code_mac=n.code_mac,attempts_left=0,expires_at=n.expires_at,issue_id=n.issue_id
                 """,hash,purpose,mac,id);
             receipts.reserve(id,phone,purpose);
-            return null;
+            if(recipient!=null) db.update("INSERT INTO auth_sms_pending_owner(issue_id,user_id) VALUES(?,?)",
+                id,recipient.get("user_id"));
+            return new Reservation(null,false);
         });
-        if(rejected!=null) throw rejected;
+        require(reservation!=null,50300);
+        if(reservation.error()!=null) throw reservation.error();
+        if(reservation.skip()) return;
         // 渠道调用不占用数据库连接。返回受理前 attempts_left=0，验证码不可用。
         String biz;
         try { biz=gateway.send(id,phone,purpose,code); }

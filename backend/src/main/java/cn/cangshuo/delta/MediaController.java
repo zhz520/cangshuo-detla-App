@@ -175,13 +175,15 @@ class MediaController {
         var asset=mapper.media(club,id);
         require(asset!=null && !"WITHDRAW_EVIDENCE".equals(asset.get("scope")),40400);
         boolean allowed="STORE".equals(asset.get("scope")) || Db.num(asset,"owner")==s.viewer();
-        if(!allowed && "CHAT".equals(asset.get("scope"))) {
+        if("CHAT".equals(asset.get("scope")) && (!allowed || db.find(
+            "SELECT 1 FROM chat_message WHERE club_id=? AND media_id=? LIMIT 1",club,id)!=null)) {
             allowed=db.find("""
                 SELECT 1 FROM chat_message m JOIN chat_participant p USING(club_id,conversation_id)
                 JOIN chat_conversation c USING(club_id,conversation_id)
                 WHERE m.club_id=? AND m.media_id=? AND p.user_id=? AND p.left_at IS NULL
-                AND (c.customer_id IS NULL OR c.customer_id=p.user_id) LIMIT 1
-                """,club,id,s.viewer())!=null;
+                AND m.message_id>p.visible_after_id AND (c.customer_id IS NULL OR c.customer_id=p.user_id)
+                AND (%s) LIMIT 1
+                """.formatted(OrderRooms.VISIBLE),club,id,s.viewer())!=null;
         }
         if(!allowed && "EVIDENCE".equals(asset.get("scope")) && s.viewer()>0) {
             allowed=db.find("""

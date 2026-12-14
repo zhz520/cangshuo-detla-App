@@ -16,7 +16,7 @@ class SupportChat {
     }
 
     static final String ON_DUTY="""
-        SELECT f.user_id FROM club_staff f JOIN usr_account u USING(user_id)
+        SELECT f.user_id,f.staff_id,f.staff_name FROM club_staff f JOIN usr_account u USING(user_id)
           JOIN club_tenant t USING(club_id) JOIN club_member_binding b ON b.club_id=f.club_id AND b.user_id=f.user_id
           JOIN club_staff_role_rel x ON x.club_id=f.club_id AND x.staff_id=f.staff_id
           JOIN club_role r ON r.club_id=x.club_id AND r.role_id=x.role_id

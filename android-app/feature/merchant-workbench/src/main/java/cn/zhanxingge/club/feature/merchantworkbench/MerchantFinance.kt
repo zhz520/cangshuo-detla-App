@@ -93,6 +93,9 @@ fun MerchantFinanceScreen(store:AppLiveStore,onNavigate:(String)->Unit) {
                             Caption(if(status.contains("UNKNOWN")||status=="AUTO_PENDING")"渠道未明确结果，禁止线下补打" else status)
                         } else if(manual) {
                             val proof=row.num("evidenceId")
+                            if(status=="MANUAL_CLAIMED" && row.num("reviewStaffId")>0) {
+                                Caption("交接核查人 #"+row.str("reviewStaffId")+" · 仅核对原付款，禁止补打")
+                            }
                             if(row.num("claimStaffId")>0) {
                                 Caption("处理人 #"+row.str("claimStaffId")+" · "+row.str("claimedAt"))
                                 Caption("已核验收款账户 "+row.str("maskedAccount"))

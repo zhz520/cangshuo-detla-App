@@ -37,6 +37,7 @@ class MerchantRbacContractTest {
                 assertEquals(setOf("staff.read"), editor.roles.single { it.id == role }.permissions)
                 assertTrue(editor.roles.single { it.id == role }.push.isEmpty())
                 val target = editor.staff.single { it.id == 202L }
+                assertEquals("staff/202/suspend?revision="+editor.revision,editor.suspendStaff(target.id).path)
                 val previous = target.roleIds
                 assertEquals(setOf(302L), previous)
                 val add = editor.assign(target.id, previous + role)

@@ -75,6 +75,11 @@ class MerchantRbac(client: ClubApi, source: JsonElement) {
         return change("staff/$id/roles", "PUT", body("roleIds" to exact))
     }
 
+    fun suspendStaff(id: Long): Change {
+        checkStaff(id)
+        return change("staff/$id/suspend", "POST", body())
+    }
+
     fun disable(id: Long): Change {
         checkStaff(id)
         return change("staff/$id", "DELETE", body())

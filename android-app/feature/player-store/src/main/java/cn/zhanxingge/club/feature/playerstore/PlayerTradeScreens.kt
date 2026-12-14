@@ -968,14 +968,23 @@ fun ChatRoomScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
     val suggestion=remember(room){store.contactCard}
     var suggested by remember(room){mutableStateOf(suggestion!=null)}
     LaunchedEffect(room){store.contactCard=null;room.connect()}
-    LaunchedEffect(room.id,store.chatRevision,room.revision){room.update()}
+    val lifecycle=LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(room,room.id,store.chatRevision,room.revision,lifecycle){
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            do {
+                room.update()
+                if(!room.group || room.closed)break
+                delay(10000)
+            } while(room.id.isNotBlank())
+        }
+    }
     LaunchedEffect(room.messages.size){if(room.messages.isNotEmpty())scroll.scrollToItem(room.messages.lastIndex)}
     Column(modifier=Modifier.fillMaxSize().background(AppColors.BgCanvas).imePadding()) {
         AppTopBar(title=room.name,onBack=onBack,bordered=true,trailing={
             if(room.service && !room.closed) Text("结束会话",color=AppColors.InkSecondary,modifier=Modifier.clickable {
                 store.showConfirm("结束客服会话？","结束后可以评价本次服务。",onConfirm={scope.launch {room.act("close")}})
             })
-            else SoftTag("下单",bg=AppColors.Obsidian,fg=Color.White,modifier=Modifier.clickable {onNavigate(AppRoutes.T2)})
+            else if(!room.group) SoftTag("下单",bg=AppColors.Obsidian,fg=Color.White,modifier=Modifier.clickable {onNavigate(AppRoutes.T2)})
         })
         if(room.issue.isNotBlank()) {
             Text(room.issue,color=AppColors.InkMuted,modifier=Modifier.padding(16.dp))
@@ -988,7 +997,8 @@ fun ChatRoomScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                 val order=m.str("orderId")
                 Row(modifier=Modifier.fillMaxWidth(),horizontalArrangement=if(mine)Arrangement.End else Arrangement.Start,verticalAlignment=Alignment.Top) {
                     if(!mine) {
-                        Client3DIcon(Client3DIconType.PRESALE,30.dp)
+                        if(room.group) Text(m.str("senderLabel").take(10),fontSize=12.sp,color=AppColors.InkMuted)
+                        else Client3DIcon(Client3DIconType.PRESALE,30.dp)
                         Spacer(Modifier.width(8.dp))
                     }
                     if(m.str("url").isNotBlank()) ServicePhoto(store,m.str("url"),Modifier.size(156.dp))
@@ -1007,7 +1017,9 @@ fun ChatRoomScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
             }
         }
         HorizontalDivider(thickness=0.5.dp,color=AppColors.BorderHairline)
-        if(room.closed) {
+        if(room.closed && !room.service) {
+            Text("订单已归档，仅可查看历史消息",color=AppColors.InkMuted,modifier=Modifier.navigationBarsPadding().padding(16.dp))
+        } else if(room.closed) {
             Column(Modifier.navigationBarsPadding().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 val rating=room.info?.num("rating") ?: 0
                 if(rating>0) Text("会话已结束 · 已评 $rating 星")
@@ -1022,7 +1034,7 @@ fun ChatRoomScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                 PhotoUpload(store,"CHAT","图片"){file->scope.launch {room.act("messages",body("mediaId" to file.num("mediaId")))}}
                 Text("卡片",color=AppColors.VoiceBlue,modifier=Modifier.clickable {cards=true})
-                if(suggested && suggestion!=null) Text(if(suggestion.first=="orderId")"发送该订单" else "发送该商品",
+                if(!room.group && suggested && suggestion!=null) Text(if(suggestion.first=="orderId")"发送该订单" else "发送该商品",
                     color=AppColors.VoiceBlue,modifier=Modifier.clickable {
                         scope.launch {room.act("messages",body(suggestion)){suggested=false}}
                     })
@@ -1041,7 +1053,7 @@ fun ChatRoomScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                 })
             }
         }
-        if(cards)RoomCards(store,room){cards=false}
+        if(cards && room.info!=null && !room.closed)RoomCards(store,room){cards=false}
     }
 }
 

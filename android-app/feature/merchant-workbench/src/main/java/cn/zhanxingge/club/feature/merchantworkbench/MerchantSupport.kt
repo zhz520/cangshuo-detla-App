@@ -77,6 +77,7 @@ private class SupportRoom(val state: MerchantData, val id: Long) {
     var ready by mutableStateOf(false)
     var denied by mutableStateOf(false)
     var issue by mutableStateOf("")
+    var candidates by mutableStateOf<List<JsonObject>?>(null)
     var recent by mutableStateOf<List<JsonObject>>(emptyList())
     var older by mutableStateOf<List<JsonObject>?>(null)
     private var cursor: Long? = null
@@ -92,6 +93,7 @@ private class SupportRoom(val state: MerchantData, val id: Long) {
 
     fun clear() {
         ready = false
+        candidates = null
         recent = emptyList()
         older = null
         cursor = null
@@ -191,11 +193,33 @@ fun MerchantCsChatScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (S
                 if (room.issue.isEmpty()) InlineRegionSkeleton()
                 return@Column
             }
-            Options(listOf("代客建单","结束接待")) {
+            Options(listOf("代客建单","转接","结束接待")) {
                 if (it == "代客建单") onNavigate(AppRoutes.M2_NEW)
+                else if (it == "转接") state.run {
+                    val result = state.client.get(MERCHANT+"conversations/$id/transfer-targets").rows()
+                    if (room.ready && !room.denied) room.candidates = result
+                }
                 else store.showConfirm("结束接待？", "当前会话将不能继续发送消息。", onConfirm = {
                     if (room.ready && !room.denied) state.send("conversations/$id/close", success = "已结束接待") { onBack() }
                 })
+            }
+            room.candidates?.let { targets ->
+                AppBottomSheet("转给本店在岗客服", onDismiss = { room.candidates = null }) {
+                    LazyColumn {
+                        if (targets.isEmpty()) item { Caption("暂无其他可接待的客服") }
+                        items(targets, key = { it.num("staffId") }) { employee ->
+                            val staff = employee.num("staffId")
+                            val label = employee.str("name")+" #"+staff
+                            SettingRowItem(label, onClick = {
+                                room.candidates = null
+                                store.showConfirm("转给 $label？", "对方将接收本会话历史。现有 5 小时业绩归属和到期时间不变。", onConfirm = {
+                                    if (room.ready && !room.denied) state.send("conversations/$id/transfer",
+                                        body("staffId" to staff), success = "已转接") { room.detach(); onBack() }
+                                })
+                            })
+                        }
+                    }
+                }
             }
             val messages = room.older ?: room.recent
             if (room.older != null) OutlineButton("回到最新消息", { room.older = null }, compact = true)
@@ -208,7 +232,7 @@ fun MerchantCsChatScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (S
                         OutlineButton("更早的消息", room::earlier, compact = true)
                 }
                 items(messages, key = { it.num("messageId") }) { msg ->
-                    Caption(if (msg.flag("mine")) "我" else "老板")
+                    Caption(if (msg.flag("mine")) "我" else if (msg.str("senderLabel") == "客服") "原客服" else "老板")
                     if (msg.str("body").isNotEmpty()) Heading(msg.str("body"))
                     if (msg.str("url").isNotEmpty()) MerchantEvidence(state, msg.str("url"))
                     if (msg.num("productId") > 0) Caption("商品 "+msg.str("productId"))

@@ -33,8 +33,11 @@ class OpsController {
     enum Scope { PERSON, DEVICE }
     enum Reason { FRAUD, HARASSMENT, PROHIBITED_CONTENT, REVOKE }
     record Block(@NotNull Scope scope,@NotNull @Pattern(regexp="[0-9]{7,8}") String bossShortId,
-                 @NotNull Boolean blocked,@NotNull Reason reason) {}
-    record Restriction(Scope scope,String alias,boolean blocked,Reason reason,String subjectDigest) {}
+                 @NotNull Boolean blocked,@NotNull Reason reason,String targetRef) {
+        @Override public String toString(){return "[REDACTED]";}
+    }
+    record Restriction(Scope scope,String alias,boolean blocked,Reason reason,String subjectDigest,
+                       String targetRef,String shortProof) {}
     enum Client { APP_ANDROID, APP_IOS, APP_HARMONY }
     record Release(@NotNull Client client,@NotNull @Positive Integer latestCode,
                    @NotNull @Pattern(regexp="[0-9][0-9A-Za-z._-]{0,30}") String latestName,
@@ -102,7 +105,7 @@ class OpsController {
     }
     @PostMapping("/restrictions") @PlatformAccess("A9.write")
     Api<?> block(@RequestBody @Valid Change<Block> c) {
-        return flow.stage("A9",c,()->subjects.block(c.value()));
+        return flow.stage("A9",c,subjects.blockReceipt(c),()->subjects.block(c.value()));
     }
     @PostMapping("/versions") @PlatformAccess("A10.write")
     Api<?> version(@RequestBody @Valid Change<Release> c) {

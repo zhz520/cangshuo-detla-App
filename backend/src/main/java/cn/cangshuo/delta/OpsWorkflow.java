@@ -31,15 +31,18 @@ class OpsWorkflow {
     }
     record Plan(String key,Object value) {}
     Api<?> stage(String area,Change<?> change,Supplier<Plan> plan) {
+        return stage(area,change,change,plan);
+    }
+    Api<?> stage(String area,Change<?> change,Object receiptInput,Supplier<Plan> plan) {
         String[] proof=new String[1];
-        return web.write("ops."+area,change,()->{
+        return web.write("ops."+area,receiptInput,()->{
             if(change.intent()!=null)proof[0]=web.proof(change.intent());
         },()->{
             var p=plan.get();
             long version=Math.addExact(change.expected(),1);
             next(area,p.key(),version);
             String body=web.encode(p.value());
-            String live=subjects.verify(p.key(),body,web.actor(),web.actor());
+            String live=subjects.verify(p.key(),body,web.actor(),web.actor(),change.expected());
             String digest=intent(area,p.key(),version,web.actor(),web.revision(),body,live);
             if(change.intent()==null)return Map.of("state","PREVIEW","intent",digest,"revision",version);
             require(digest.equals(change.intent()),40907);
@@ -75,7 +78,7 @@ class OpsWorkflow {
             require(db.find("SELECT 1 FROM plat_ops_vote WHERE change_id=? FOR UPDATE",v.id())==null,40907);
             if(v.accept()) {
                 next(area,key,revision);
-                String live=subjects.verify(key,body,maker,web.actor());
+                String live=subjects.verify(key,body,maker,web.actor(),revision-1);
                 require(digest.equals(intent(area,key,revision,maker,grant,body,live)),40907);
             }
             db.update("""

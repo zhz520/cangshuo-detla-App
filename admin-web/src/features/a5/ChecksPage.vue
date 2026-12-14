@@ -1,0 +1,59 @@
+<script setup lang="ts">
+import {useAdmin} from '../../core/context.ts'
+import {decodeChecks,money,type Outcome} from '../a4/contracts.ts'
+import {useFinanceRead} from '../a4/useFinance.ts'
+import Filters from './Filters.vue'
+const {api}=useAdmin()
+type Scope={clubId:string;date?:string}
+const names=['渠道日账单','分账授权','抵扣金链与预留','原路退款与额度','分账退款取整','支付契约','一期禁止预存','达人钱包','客服与推广账务']
+const status:Record<Outcome,string>={PASS:'通过',FAIL:'有异常',NOT_VERIFIABLE:'不可核验'}
+const report=useFinanceRead((filter:Scope,signal)=>api.get('/ops/checks',{query:filter,signal,decode:value=>{
+  const data=decodeChecks(value)
+  if(data.clubId!==filter.clubId || filter.date && data.businessDay!==filter.date) throw new TypeError()
+  return data
+}}))
+</script>
+<template>
+  <article class="ui-page">
+    <header class="ui-page-head"><div><h1>三方对账与财务巡检</h1><p>按私域俱乐部和完整账日核对服务端证据。未获得账单不等于无异常。</p></div></header>
+    <Filters show-date :busy="report.loading.value" @search="report.load" @invalidate="report.clear"/>
+    <p v-if="report.loading.value" class="ui-skeleton" role="status">正在核对巡检结果……</p>
+    <p v-else-if="report.error.value" class="ui-error" role="alert">{{report.error.value}}</p>
+    <template v-else-if="report.result.value">
+      <section class="ui-panel" aria-label="巡检摘要">
+        <h2>俱乐部 #{{report.result.value.clubId}} · {{report.result.value.businessDay}}</h2>
+        <p class="ui-status" role="status"><strong>{{report.result.value.audit.grade==='PASS'?'9/9 已通过':status[report.result.value.audit.grade]}}</strong> · 检查时间 {{report.result.value.audit.checkedAt}}</p>
+        <p>未决动作：{{report.result.value.audit.pendingActions}} · 逾期订单：{{report.result.value.audit.overdueOrders}}</p>
+        <dl class="ui-grid">
+          <div><dt>推广佣金</dt><dd>{{money(report.result.value.audit.promoEarnedCents)}}</dd></div>
+          <div><dt>推广扣罚</dt><dd>{{money(report.result.value.audit.promoPenaltyCents)}}</dd></div>
+          <div><dt>推广净额</dt><dd>{{money(report.result.value.audit.promoNetCents)}}</dd></div>
+          <div><dt>推广冻结</dt><dd>{{money(report.result.value.audit.promoFrozenCents)}}</dd></div>
+          <div><dt>推广已付</dt><dd>{{money(report.result.value.audit.promoPaidCents)}}</dd></div>
+          <div><dt>推广追偿</dt><dd>{{money(report.result.value.audit.promoRecoveryCents)}}</dd></div>
+          <div><dt>推广可用</dt><dd>{{money(report.result.value.audit.promoAvailableCents)}}</dd></div>
+        </dl>
+      </section>
+      <section class="ui-panel" aria-label="巡检逐项记录">
+        <h2>逐项巡检</h2>
+        <p v-if="!report.result.value.audit.checks.length" class="ui-empty">没有可核验的检查明细。</p>
+        <div v-else class="ui-table-wrap"><table class="ui-table"><thead><tr>
+          <th scope="col">检查项</th><th scope="col">状态</th><th scope="col">报告异常数</th><th scope="col">服务端原因</th>
+        </tr></thead><tbody><tr v-for="(row,i) in report.result.value.audit.checks" :key="i">
+          <td>{{row.checkNo}} · {{names[row.checkNo-1]}}</td><td>{{status[row.result]}}</td>
+          <td>{{row.result==='NOT_VERIFIABLE'?'不可判定':row.anomalies}}</td><td>{{row.reason}}</td>
+        </tr></tbody></table></div>
+      </section>
+      <section class="ui-panel" aria-label="渠道账单证据">
+        <h2>渠道日账单</h2>
+        <p v-if="!report.result.value.bills.length" class="ui-empty">没有取得该账期的渠道账单记录，不按零交易认定。</p>
+        <div v-else class="ui-table-wrap"><table class="ui-table"><thead><tr>
+          <th scope="col">收款配置版本</th><th scope="col">交易行数</th><th scope="col">分账行数</th><th scope="col">记录时间</th>
+        </tr></thead><tbody><tr v-for="row in report.result.value.bills" :key="row.version">
+          <td>{{row.version}}</td><td>{{row.trades}}</td><td>{{row.splits}}</td><td>{{row.recordedAt}}</td>
+        </tr></tbody></table></div>
+      </section>
+    </template>
+    <p v-else class="ui-empty">输入俱乐部编号以查看财务巡检。</p>
+  </article>
+</template>

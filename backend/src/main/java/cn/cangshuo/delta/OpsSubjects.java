@@ -31,9 +31,10 @@ class OpsSubjects {
     private final AccountClosureRules rules;
     private final PlatformSession web;
     private final PushDelivery push;
+    private final AccountSecrets secrets;
 
-    OpsSubjects(Db db,OpsPolicy policy,AccountClosureRules rules,PlatformSession web,PushDelivery push) {
-        this.db=db;this.policy=policy;this.rules=rules;this.web=web;this.push=push;
+    OpsSubjects(Db db,OpsPolicy policy,AccountClosureRules rules,PlatformSession web,PushDelivery push,AccountSecrets secrets) {
+        this.db=db;this.policy=policy;this.rules=rules;this.web=web;this.push=push;this.secrets=secrets;
     }
     private String setting(String name) {
         return db.one("SELECT config_value FROM plat_system_config WHERE config_key=?",name).get("config_value").toString();
@@ -155,22 +156,78 @@ class OpsSubjects {
             """,after));
     }
 
-    OpsWorkflow.Plan block(Block b) {
-        require(b.blocked()!=(b.reason()==Reason.REVOKE),40000);
-        var target=db.one("SELECT user_id FROM usr_account WHERE boss_short_id=? AND account_status='ACTIVE'",b.bossShortId());
+    private record BoundSubject(String fingerprint,String subjectDigest,String shortProof) {}
+    private String shortProof(String shortId) {
+        return HexFormat.of().formatHex(secrets.mac("platform-ops-a9-short-binding",shortId));
+    }
+
+    // Keep the low-entropy boss short ID out of not only the proposal but also the
+    // generic, externally visible request audit digest. HMAC is secret and domain-separated.
+    Object blockReceipt(Change<Block> c) {
+        var b=c.value();
+        return Arrays.asList(c.expected(),c.intent(),b.scope(),shortProof(b.bossShortId()),
+            b.blocked(),b.reason(),b.targetRef());
+    }
+
+    private BoundSubject resolve(Scope scope,String shortId) {
+        var target=db.find("""
+            SELECT user_id FROM usr_account WHERE boss_short_id=? AND account_status='ACTIVE' FOR SHARE
+            """,shortId);
+        require(target!=null,40907);
         long uid=num(target,"user_id");
-        var ids=b.scope()==Scope.PERSON?db.list("""
+        var ids=scope==Scope.PERSON?db.list("""
             SELECT LOWER(SHA2(CONCAT('PERSON:',LOWER(id_card_hash)),256)) fingerprint FROM usr_account
             WHERE user_id=? AND age_status='ADULT_VERIFIED' AND id_card_hash REGEXP '^[0-9a-fA-F]{64}$'
-              AND id_card_hash<>REPEAT('0',64)
+              AND id_card_hash<>REPEAT('0',64) FOR SHARE
             """,uid):db.list("""
-            SELECT DISTINCT LOWER(SHA2(CONCAT('DEVICE:',HEX(registration_mac)),256)) fingerprint FROM push_device
-            WHERE user_id=? AND verified_at IS NOT NULL AND revoked_at IS NULL
+            SELECT LOWER(SHA2(CONCAT('DEVICE:',HEX(registration_mac)),256)) fingerprint FROM push_device
+            WHERE user_id=? AND verified_at IS NOT NULL AND revoked_at IS NULL LIMIT 2 FOR SHARE
             """,uid);
         require(ids.size()==1,40907);
-        String fp=ids.getFirst().get("fingerprint").toString();
-        return new OpsWorkflow.Plan("BLOCK:"+fp,new Restriction(b.scope(),fp.substring(0,12),b.blocked(),b.reason(),
-            GovernanceKeys.sha("chat-restriction-subject:"+uid)));
+        return new BoundSubject(ids.getFirst().get("fingerprint").toString(),
+            GovernanceKeys.sha("chat-restriction-subject:"+uid),shortProof(shortId));
+    }
+
+    OpsWorkflow.Plan block(Block b) {
+        require(b.blocked()!=(b.reason()==Reason.REVOKE),40907);
+        var subject=resolve(b.scope(),b.bossShortId());
+        return new OpsWorkflow.Plan("BLOCK:"+subject.fingerprint(),new Restriction(b.scope(),
+            subject.fingerprint().substring(0,12),b.blocked(),b.reason(),subject.subjectDigest(),b.targetRef(),subject.shortProof()));
+    }
+
+    private String verifyBlock(String key,Restriction rule,long maker,long checker,long expected) {
+        String fp=key.substring(6),publicRef=key.substring(0,18);
+        require(rule.scope()!=null && rule.alias()!=null && publicRef.equals("BLOCK:"+rule.alias())
+            && rule.shortProof()!=null && rule.shortProof().matches("[a-f0-9]{64}")
+            && rule.subjectDigest()!=null && rule.subjectDigest().matches("[a-f0-9]{64}")
+            && rule.reason()!=null && rule.blocked()!=(rule.reason()==Reason.REVOKE),40907);
+        // Check the redacted alias globally, not only within the requested scope.
+        // Multiple revisions of the same internal key do not make it ambiguous.
+        require(db.find("""
+            SELECT 1 FROM plat_ops_vote WHERE area='A9' AND subject_key LIKE ?
+              AND subject_key<>? AND published IS NOT NULL LIMIT 1 FOR SHARE
+            """,publicRef+"%",key)==null,40907);
+        var existing=OpsPolicy.active(db,"A9",key,true);
+        if(existing==null) {
+            require(expected==0 && rule.targetRef()==null && rule.blocked(),40907);
+        } else {
+            var before=parse(existing.get("body"),Restriction.class);
+            require(expected>0 && expected==num(existing,"revision") && publicRef.equals(rule.targetRef())
+                && before.scope()==rule.scope() && before.blocked()!=rule.blocked()
+                && rule.subjectDigest().equals(before.subjectDigest()),40907);
+        }
+        // The checker re-resolves the still-live binding, without retaining the literal short ID
+        // in the request, receipt, audit, signed proposal or response.
+        var owner=db.find("""
+            SELECT boss_short_id FROM usr_account WHERE account_status='ACTIVE'
+              AND SHA2(CONCAT('chat-restriction-subject:',user_id),256)=? LIMIT 1 FOR SHARE
+            """,rule.subjectDigest());
+        require(owner!=null,40907);
+        var live=resolve(rule.scope(),owner.get("boss_short_id").toString());
+        require(fp.equals(live.fingerprint()) && rule.subjectDigest().equals(live.subjectDigest())
+            && rule.shortProof().equals(live.shortProof()),40907);
+        require(!OpsPolicy.subjects(db,maker).contains(fp) && !OpsPolicy.subjects(db,checker).contains(fp),40302);
+        return "NEW_CHAT_MESSAGES";
     }
 
     private static void publicText(String value) {
@@ -208,7 +265,7 @@ class OpsSubjects {
     }
     // Called both when the maker signs and under the checker's serializable transaction.
     // The digest covers any other writer (e.g. a concurrent official merchant edit).
-    String verify(String key,String body,long maker,long checker) {
+    String verify(String key,String body,long maker,long checker,long expected) {
         switch(key) {
             case "MAINTENANCE" -> {
                 var value=parse(body,Maintenance.class);
@@ -256,27 +313,7 @@ class OpsSubjects {
             }
             case "WORDS" -> {return "NEW_CHAT_MESSAGES";}
             default -> {
-                if(key.startsWith("BLOCK:")) {
-                    var rule=parse(body,Restriction.class);
-                    String fp=key.substring(6);
-                    require(!OpsPolicy.subjects(db,maker).contains(fp) && !OpsPolicy.subjects(db,checker).contains(fp),40302);
-                    var existing=OpsPolicy.active(db,"A9",key,true);
-                    require(existing==null?rule.blocked():parse(existing.get("body"),Restriction.class).blocked()!=rule.blocked(),40907);
-                    if(rule.blocked()) {
-                        String subject=rule.subjectDigest();
-                        var linked=rule.scope()==Scope.PERSON?db.find("""
-                            SELECT 1 FROM usr_account WHERE account_status='ACTIVE' AND age_status='ADULT_VERIFIED'
-                              AND SHA2(CONCAT('chat-restriction-subject:',user_id),256)=?
-                              AND SHA2(CONCAT('PERSON:',LOWER(id_card_hash)),256)=? LIMIT 1
-                            """,subject,fp):db.find("""
-                            SELECT 1 FROM push_device WHERE verified_at IS NOT NULL AND revoked_at IS NULL
-                              AND SHA2(CONCAT('chat-restriction-subject:',user_id),256)=?
-                              AND SHA2(CONCAT('DEVICE:',HEX(registration_mac)),256)=? LIMIT 1
-                            """,subject,fp);
-                        require(linked!=null,40907);
-                    }
-                    return "NEW_CHAT_MESSAGES";
-                }
+                if(key.startsWith("BLOCK:"))return verifyBlock(key,parse(body,Restriction.class),maker,checker,expected);
                 if(key.startsWith("MEDIA:"))return mediaEvidence(parse(body,Media.class),maker,checker);
                 if(key.startsWith("SCREEN:")) {
                     var s=parse(body,Screen.class);

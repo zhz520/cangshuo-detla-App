@@ -1,0 +1,106 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { AdminApiError,createAdminApi,pathFor } from '../src/core/api.ts'
+import { createAdminSession } from '../src/core/session.ts'
+import { allowed,locate,toHash,validateRoutes,groups } from '../src/core/routes.ts'
+import { bridgeAllowed } from '../src/core/bridge.ts'
+import { cents,formatCents,adminId } from '../src/core/decimal.ts'
+
+const token='paw_'+'x'.repeat(43)
+function response(data,code=200){return new Response(JSON.stringify({code,data}),{
+  status:code===200?200:Math.floor(code/100),headers:{'Content-Type':'application/json'},
+})}
+test('admin browser API rejects direct-only or malformed paths and secret queries',()=>{
+  for(const [verb,path] of [['GET','/account-closures/123'],['POST','/ops/governance/intakes/7/open'],
+    ['POST','/ops/clubs/1/payment-config-versions'],['POST','/ops/promotions/7/pay'],
+    ['GET','/merchant-api/v1/web/me'],['GET','//api.invalid/roles'],['GET','/ops/../roles'],
+    ['POST','/ops/account-closures/8/approve'],['GET','/ops/video/8']])assert.throws(()=>pathFor(verb,path),AdminApiError)
+  assert.throws(()=>pathFor('GET','/ops/media',{proof:'ABC'}),AdminApiError)
+  assert.throws(()=>pathFor('POST','/ops/agreements',{clubId:'3'}),AdminApiError)
+  assert.equal(pathFor('GET','/ops/clubs/31/payments',{page:2}),'/platform-api/v1/ops/clubs/31/payments?page=2')
+  assert.equal(pathFor('POST','/ops/payment-change-requests/5/receipt',{clubId:'9007199254740995'}),'/platform-api/v1/ops/payment-change-requests/5/receipt?clubId=9007199254740995')
+  assert.throws(()=>pathFor('POST','/ops/payment-change-requests/5/receipt',{clubId:'01'}))
+  assert.throws(()=>pathFor('POST','/ops/payment-change-requests/5/receipt',{clubId:71}))
+  assert.throws(()=>pathFor('POST','/ops/payment-change-requests/5/receipt',{clubId:'9223372036854775808'}))
+})
+test('login uses a real Bearer only after authentication and role refresh rotates scope',async t=>{
+  const received=[]
+  const expiresAt=new Date(Date.now()+180000).toISOString()
+  const base={actorId:'9007199254740997',roles:['OPS_CHECKER'],permissions:['A11.read','A11.approve'],expiresAt,tokenType:'PLATFORM_ADMIN_TOKEN'}
+  const app=createAdminSession(async(url,init)=>{
+    const h=init.headers
+    received.push({url,init})
+    assert.equal(h.get('X-Client-Type'),'PLATFORM_WEB')
+    assert.equal(h.has('X-Club-Id'),false)
+    assert.equal(h.has('X-Workspace-Mode'),false)
+    assert.equal(init.referrerPolicy,'strict-origin')
+    assert.equal(init.mode,'same-origin')
+    assert.equal(init.redirect,'error')
+    if(url.endsWith('/auth/login')){assert.equal(h.has('Authorization'),false);return response({...base,accessToken:token})}
+    assert.equal(h.get('Authorization'),'Bearer '+token)
+    if(url.endsWith('/auth/me'))return response({...base,permissions:['A11.read']})
+    return response({revoked:true})
+  })
+  t.after(()=>app.clear())
+  await app.login('ops_a','temporary test phrase')
+  const old=app.session.value.epoch
+  assert.equal(app.session.value.actorId,'9007199254740997')
+  assert.equal(Object.hasOwn(app.session.value,'token'),false)
+  const mutation=app.api.prepareWrite('POST','/ops/A11/review',{body:{id:'9',intent:'a'.repeat(64),accept:true},decode:v=>v})
+  await app.refreshIdentity()
+  assert.equal(app.can('A11.approve'),false)
+  assert.ok(app.session.value.epoch>old)
+  await assert.rejects(mutation.run(undefined,'aa.bb.cc'),e=>e.kind==='scope')
+  assert.equal(received.length,2)
+  await app.logout()
+  assert.equal(app.session.value,null)
+})
+test('same idempotency key and snapshotted body are reused; proof is sent only by that explicit attempt',async()=>{
+  const life=new AbortController(),scope={token,epoch:1,signal:life.signal}
+  const calls=[]
+  const api=createAdminApi({capture:()=>scope,current:()=>!life.signal.aborted,reject(){},fetcher:async(url,init)=>{
+    calls.push({url,key:init.headers.get('Idempotency-Key'),proof:init.headers.get('X-Operator-Proof'),body:init.body})
+    return response({ok:true})
+  }})
+  const payload={id:'9223372036854775807',accept:true}
+  const write=api.prepareWrite('POST','/ops/A9/review',{body:payload,decode:v=>v})
+  payload.accept=false
+  await write.run(undefined,'aaa.bbb.ccc')
+  await write.run()
+  assert.deepEqual(calls.map(c=>c.key),[write.key,write.key])
+  assert.deepEqual(calls.map(c=>c.proof),['aaa.bbb.ccc',null])
+  assert.equal(calls[0].body,calls[1].body)
+  assert.equal(JSON.parse(calls[0].body).accept,true)
+  assert.ok(!calls[0].url.includes('aaa'))
+  assert.throws(()=>api.prepareWrite('POST','/ops/A9/review',{body:{operatorProof:'x'},decode:v=>v}))
+})
+test('stale response is not committed across a session epoch and never rendered with dropped authority',async()=>{
+  let resolve
+  const abort=new AbortController(),scope={token,epoch:1,signal:abort.signal}
+  const api=createAdminApi({capture:()=>scope,current:()=>!abort.signal.aborted,reject(){},fetcher:()=>new Promise(ok=>{resolve=ok})})
+  const loading=api.get('/ops/media',{query:{clubId:'2'},decode:v=>v})
+  abort.abort()
+  resolve(response({items:[]}))
+  await assert.rejects(loading,e=>e.kind==='scope')
+})
+test('groups, permissions, and decimal value display do not spill route credentials',()=>{
+  const row={id:'a7.media',path:'/a7/media/:id',title:'复核',access:{allOf:['A7.read']},load:()=>Promise.resolve({default:{}})}
+  assert.equal(groups.length,7)
+  validateRoutes([row])
+  assert.throws(()=>validateRoutes([row,row]))
+  assert.equal(allowed(row.access,['A7.write']),false)
+  const hash=toHash(row,{params:{id:'9007199254740993'}})
+  assert.equal(locate(hash,[row]).params.id,'9007199254740993')
+  assert.equal(locate(hash+'?proof=abc',[row]),null)
+  assert.equal(formatCents(cents('-9007199254740993')),'-90071992547409.93')
+  assert.throws(()=>adminId(9007199254740993))
+})
+
+test('development proxy rejects direct-only paths and duplicate receipt query even if a caller bypasses the API',()=>{
+  assert.equal(bridgeAllowed('POST','/platform-api/v1/auth/login'),true)
+  assert.equal(bridgeAllowed('POST','/platform-api/v1/auth/login?x='),false)
+  assert.equal(bridgeAllowed('POST','/platform-api/v1/ops/payment-change-requests/5/receipt?clubId=9'),true)
+  assert.equal(bridgeAllowed('POST','/platform-api/v1/ops/payment-change-requests/5/receipt?clubId=9&clubId=9'),false)
+  assert.equal(bridgeAllowed('POST','/platform-api/v1/ops/clubs/5/payment-config-versions/2/activate'),false)
+  assert.equal(bridgeAllowed('GET','/platform-api/v1/ops/media?clubId=2'),true)
+})

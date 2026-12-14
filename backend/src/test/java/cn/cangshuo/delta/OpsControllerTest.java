@@ -105,7 +105,7 @@ class OpsControllerTest extends HttpSuite {
         call(buyer,"POST",path,Map.of("body","日程安排","clientMessageId",key()),key(),40302);
         assertFalse(read("safety").toString().contains("日程安排"));
         var revoke=submit("A9","restrictions","safety",1,
-            Map.of("scope","PERSON","bossShortId","4893512","blocked",false,"reason","REVOKE"));
+            Map.of("scope","PERSON","bossShortId","4893512","blocked",false,"reason","REVOKE","targetRef",person.path("target").asText()));
         vote("A9",revoke,true,key(),200);
         post(buyer,path,Map.of("body","重新发送","clientMessageId",key()));
     }
@@ -205,5 +205,113 @@ class OpsControllerTest extends HttpSuite {
         vote("A1",off,true,key(),200);
         assertFalse(get(GUEST,"/api/v1/bootstrap").path("maintenance").path("enabled").asBoolean());
         get(customer,"/api/v1/account/delete-check");
+    }
+
+    private Map<String,Object> restriction(String owner,boolean blocked,String ref) {
+        var body=new LinkedHashMap<String,Object>();
+        body.put("scope","PERSON");body.put("bossShortId",owner);body.put("blocked",blocked);
+        body.put("reason",blocked?"FRAUD":"REVOKE");
+        if(ref!=null)body.put("targetRef",ref);
+        return body;
+    }
+    private long a9Changes(){return db.number("SELECT COUNT(*) FROM plat_ops_change WHERE area='A9'");}
+    private long a9Votes(){return db.number("SELECT COUNT(*) FROM plat_ops_vote WHERE area='A9'");}
+
+    @Test void sameRevisionRestrictionCannotSubstituteAnotherTargetBeforeOrAfterIndependentSigning() throws Exception {
+        String hashA=sha(key()),hashB=sha(key());
+        db.update("UPDATE usr_account SET id_card_hash=? WHERE user_id=107",hashA);
+        db.update("UPDATE usr_account SET id_card_hash=? WHERE user_id=108",hashB);
+        var a=submit("A9","restrictions","safety",0,restriction("4893512",true,null));
+        var b=submit("A9","restrictions","safety",0,restriction("7539264",true,null));
+        String refA=a.path("target").asText(),refB=b.path("target").asText();
+        assertNotEquals(refA,refB);
+        assertEquals("1",a.path("revision").asText());
+        assertEquals(a.path("revision").asText(),b.path("revision").asText());
+        vote("A9",a,true,key(),200);
+        vote("A9",b,true,key(),200);
+        long changes=a9Changes(),votes=a9Votes();
+        preview("restrictions",1,restriction("7539264",false,refA),40907);
+        preview("restrictions",1,restriction("4893512",false,refB),40907);
+        preview("restrictions",1,restriction("4893512",false,null),40907);
+        preview("restrictions",0,restriction("4893512",false,null),40907);
+        preview("restrictions",0,restriction("4893512",true,refA),40907);
+        var wrongScope=restriction("4893512",false,refA);
+        wrongScope.put("scope","DEVICE");
+        preview("restrictions",1,wrongScope,40907);
+        var correct=restriction("4893512",false,refA);
+        String intent=preview("restrictions",1,correct,200).path("intent").asText();
+        // Even changing the target reference and short ID together cannot reuse A's signed intent for B.
+        api(maker,"restrictions",Map.of("expected",1,"value",restriction("7539264",false,refB),"intent",intent),
+            key(),"A9.write",intent,40907);
+        assertEquals(changes,a9Changes());
+        assertEquals(votes,a9Votes());
+
+        var pending=submit("A9","restrictions","safety",1,correct);
+        assertEquals(refA,pending.path("target").asText());
+        assertFalse(pending.toString().contains("shortProof"));
+        assertFalse(pending.toString().contains("subjectDigest"));
+        assertEquals(0,db.number("""
+            SELECT COUNT(*) FROM plat_ops_change WHERE area='A9' AND JSON_CONTAINS_PATH(body,'one','$.bossShortId')
+            """));
+        db.update("UPDATE usr_account SET boss_short_id='62104679' WHERE user_id=107");
+        vote("A9",pending,true,key(),40907);
+        assertEquals(votes,a9Votes());
+        db.update("UPDATE usr_account SET boss_short_id='4893512' WHERE user_id=107");
+        var chosen=vote("A9",pending,true,key(),200);
+        assertEquals("ACTIVE",chosen.path("state").asText());
+        assertEquals("2",chosen.path("revision").asText());
+        var applied=read("safety").path("active");
+        var afterA=applied.findValuesAsText("target").indexOf(refA);
+        var afterB=applied.findValuesAsText("target").indexOf(refB);
+        assertFalse(applied.get(afterA).path("value").path("blocked").asBoolean());
+        assertTrue(applied.get(afterB).path("value").path("blocked").asBoolean());
+        assertEquals("1",applied.get(afterB).path("revision").asText());
+    }
+
+    @Test void legacyActiveRestrictionRemainsEnforcedButUnboundLegacyPendingAndAmbiguousAliasesFailClosed() throws Exception {
+        String hash=sha(key()),fingerprint=sha("PERSON:"+hash),internal="BLOCK:"+fingerprint;
+        String ref=internal.substring(0,18);
+        db.update("UPDATE usr_account SET id_card_hash=? WHERE user_id=107",hash);
+        long active=legacyRule(internal,1,true);
+        legacyAccept(internal,1,active);
+        var buyer=login("4893512");
+        String room=post(buyer,"/api/v1/conversations",Map.of("channel","PRESALE")).path("conversationId").asText();
+        call(buyer,"POST","/api/v1/conversations/"+room+"/messages",Map.of("body","日程安排","clientMessageId",key()),key(),40302);
+        long pending=legacyRule(internal,2,false);
+        JsonNode old=null;
+        for(var item:read("safety").path("pending"))if(item.path("id").asLong()==pending)old=item;
+        assertNotNull(old);
+        long votes=a9Votes();
+        vote("A9",old,true,key(),40907);
+        assertEquals(votes,a9Votes());
+        String correct=preview("restrictions",1,restriction("4893512",false,ref),200).path("state").asText();
+        assertEquals("PREVIEW",correct);
+        // Simulates a collision in the truncated public alias, while retaining distinct internal subjects.
+        String collision=ref+(internal.charAt(18)=='a'?"b":"a").repeat(52);
+        long duplicate=legacyRule(collision,1,true);
+        legacyAccept(collision,1,duplicate);
+        long changes=a9Changes();
+        preview("restrictions",1,restriction("4893512",false,ref),40907);
+        assertEquals(changes,a9Changes());
+        assertEquals(votes+1,a9Votes());
+    }
+
+    private long legacyRule(String subject,long revision,boolean blocked) {
+        long id=Db.id();
+        db.update("""
+            INSERT INTO plat_ops_change(change_id,area,subject_key,revision,maker,maker_revision,maker_person,body,digest,proof_digest)
+            SELECT ?,'A9',?,?,a.actor,a.revision,g.person_digest,?,UNHEX(?),UNHEX(?)
+            FROM plat_web_admin a JOIN gov_operator g USING(actor) WHERE a.actor=?
+            """,id,subject,revision,Checkout.json(Map.of("scope","PERSON","alias",subject.substring(6,18),
+                "blocked",blocked,"reason",blocked?"FRAUD":"REVOKE","subjectDigest",sha("chat-restriction-subject:107"))),
+            sha(key()),sha(key()),maker.op().id());
+        return id;
+    }
+    private void legacyAccept(String subject,long revision,long id) {
+        db.update("""
+            INSERT INTO plat_ops_vote(change_id,area,subject_key,revision,maker,digest,checker,proof_digest,allowed)
+            SELECT change_id,area,subject_key,revision,maker,digest,?,UNHEX(?),1 FROM plat_ops_change
+            WHERE change_id=? AND subject_key=? AND revision=?
+            """,checker.op().id(),sha(key()),id,subject,revision);
     }
 }

@@ -8,7 +8,7 @@ CREATE TABLE player_application (
     FOREIGN KEY (club_id,player_profile_id,user_id) REFERENCES club_player_profile(club_id,player_profile_id,user_id),
     FOREIGN KEY (club_id,proof_media_id) REFERENCES media_file(club_id,media_id),
     FOREIGN KEY (code_id) REFERENCES club_invite_code(code_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE player_pledge (
     club_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL, commit_hash CHAR(64) NOT NULL,
@@ -16,7 +16,7 @@ CREATE TABLE player_pledge (
     PRIMARY KEY (club_id,user_id,commit_hash), FOREIGN KEY (user_id) REFERENCES usr_account(user_id),
     FOREIGN KEY (club_id) REFERENCES club_tenant(club_id),
     CHECK (commit_hash=SHA2(signed_text,256))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 CREATE TRIGGER pledge_no_update BEFORE UPDATE ON player_pledge FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='IMMUTABLE_PLEDGE';
 CREATE TRIGGER pledge_no_delete BEFORE DELETE ON player_pledge FOR EACH ROW
@@ -34,7 +34,7 @@ CREATE TABLE player_team (
     CHECK ((trade_id IS NOT NULL AND trade_id=order_id AND demo_id IS NULL) OR
            (demo_id IS NOT NULL AND demo_id=order_id AND trade_id IS NULL)),
     CHECK (capacity BETWEEN 1 AND 5 AND pool_bps<=10000)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE player_team_member (
     club_id BIGINT UNSIGNED NOT NULL, order_id BIGINT UNSIGNED NOT NULL, player_profile_id BIGINT UNSIGNED NOT NULL,
@@ -45,7 +45,7 @@ CREATE TABLE player_team_member (
     FOREIGN KEY(club_id,order_id) REFERENCES player_team(club_id,order_id),
     FOREIGN KEY(club_id,player_profile_id,user_id) REFERENCES club_player_profile(club_id,player_profile_id,user_id),
     CHECK (share_bps<=10000)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE player_replacement (
     club_id BIGINT UNSIGNED NOT NULL, request_id BIGINT UNSIGNED NOT NULL, order_id BIGINT UNSIGNED NOT NULL,
@@ -62,7 +62,7 @@ CREATE TABLE player_replacement (
     FOREIGN KEY (reviewer_user_id) REFERENCES usr_account(user_id),
     CHECK (reviewer_user_id IS NULL OR requester_user_id<>reviewer_user_id),
     CHECK (retained_bps<10000 AND ((kind='REPLACE_SELF')=(target_id IS NOT NULL)))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE player_payee (
     club_id BIGINT UNSIGNED NOT NULL, player_profile_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL,
@@ -70,7 +70,7 @@ CREATE TABLE player_payee (
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     PRIMARY KEY(club_id,player_profile_id),
     FOREIGN KEY(club_id,player_profile_id,user_id) REFERENCES club_player_profile(club_id,player_profile_id,user_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 ALTER TABLE player_deposit
     ADD COLUMN refund_no VARCHAR(64) NULL,

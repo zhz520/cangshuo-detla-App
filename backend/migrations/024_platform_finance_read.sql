@@ -3,7 +3,7 @@ CREATE TABLE plat_finance_reader (
     reader_id BIGINT UNSIGNED PRIMARY KEY,
     subject_hash BINARY(32) NOT NULL UNIQUE,
     revoked_at DATETIME(3) NULL
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE plat_finance_session (
     session_hash BINARY(32) PRIMARY KEY,
@@ -11,7 +11,7 @@ CREATE TABLE plat_finance_session (
     expires_at DATETIME(3) NOT NULL,
     revoked_at DATETIME(3) NULL,
     FOREIGN KEY(reader_id) REFERENCES plat_finance_reader(reader_id)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE plat_finance_scope (
     reader_id BIGINT UNSIGNED NOT NULL,
@@ -22,7 +22,7 @@ CREATE TABLE plat_finance_scope (
     PRIMARY KEY(reader_id,club_id,operation),
     FOREIGN KEY(reader_id) REFERENCES plat_finance_reader(reader_id),
     FOREIGN KEY(club_id) REFERENCES club_tenant(club_id)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- No subject, token, channel ID, customer information, URL, or request body in the audit.
 CREATE TABLE plat_finance_read_audit (
@@ -38,7 +38,7 @@ CREATE TABLE plat_finance_read_audit (
     FOREIGN KEY(club_id) REFERENCES club_tenant(club_id),
     CHECK ((outcome='ALLOWED' AND club_id IS NOT NULL AND business_day IS NOT NULL)
         OR (outcome='DENIED' AND club_id IS NULL AND business_day IS NULL))
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TRIGGER plat_finance_read_no_update BEFORE UPDATE ON plat_finance_read_audit FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable platform read audit';

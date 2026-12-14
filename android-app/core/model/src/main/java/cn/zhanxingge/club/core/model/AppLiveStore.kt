@@ -794,7 +794,7 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         }
         read(MERCHANT+trade+"refunds",merchant){ data->
             val pending=if(demo) setOf("PENDING_FIRST","PENDING_FINAL") else setOf("WAIT_CS_REVIEW","WAIT_MANAGER_APPROVE")
-            merchantRefunds.replaceAllWith(data.rows().filter { it.str("status") in pending }.map {
+            merchantRefunds.replaceAllWith(data.rows().filter { it.str("status") in pending && (!demo || it.flag("canReview")) }.map {
                 RefundRequest(it.str("refundId"),it.str("title"),it.str("orderId"),it.num("amountCents"),it.str("reason"),it.str("status"))
             })
         }

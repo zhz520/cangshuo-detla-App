@@ -13,7 +13,7 @@ CREATE TABLE order_chat (
     FOREIGN KEY(club_id,conversation_id) REFERENCES chat_conversation(club_id,conversation_id),
     CHECK ((trade_id IS NOT NULL AND trade_id=order_id AND demo_id IS NULL)
         OR (demo_id IS NOT NULL AND demo_id=order_id AND trade_id IS NULL))
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- Each replacement sees only messages sent AFTER their assignment, including for media/backfill.
 ALTER TABLE chat_participant ADD visible_after_id BIGINT UNSIGNED NOT NULL DEFAULT 0;
@@ -59,7 +59,7 @@ CREATE TABLE staff_handoff (
     CHECK (previous_staff_id<>next_staff_id),
     CHECK ((event_kind IN ('SUPPORT','TRANSFER'))=(conversation_id IS NOT NULL)),
     CHECK ((event_kind='CLAIM_REVIEW')=(withdrawal_id IS NOT NULL))
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 CREATE TRIGGER handoff_no_update BEFORE UPDATE ON staff_handoff FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable staff handoff';
 CREATE TRIGGER handoff_no_delete BEFORE DELETE ON staff_handoff FOR EACH ROW

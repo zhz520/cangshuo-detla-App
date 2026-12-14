@@ -12,7 +12,7 @@ CREATE TABLE promo_grant (
     FOREIGN KEY(club_id) REFERENCES club_tenant(club_id),
     FOREIGN KEY(promoter_id) REFERENCES plat_promoter(promoter_id),
     CHECK(club_id IS NOT NULL OR operation IN ('CERTIFY','DECLINE'))
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE promo_decision (
     decision_id BIGINT UNSIGNED PRIMARY KEY,
@@ -47,7 +47,7 @@ CREATE TABLE promo_decision (
     CHECK((operation IN ('PENALTY','RELEASE','PAY'))=(prior_decision IS NOT NULL)),
     CHECK(club_id IS NOT NULL OR operation IN ('CERTIFY','DECLINE')),
     CHECK(amount_cents>=0 AND tax_cents>=0 AND (tax_cents=0 OR (tax_cents<amount_cents AND operation IN ('REVIEW','PAY'))))
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE promo_month (
     club_id BIGINT UNSIGNED NOT NULL,
@@ -64,7 +64,7 @@ CREATE TABLE promo_month (
     FOREIGN KEY(club_id,promoter_id,decision_id) REFERENCES promo_decision(club_id,promoter_id,decision_id),
     CHECK(entries>0 AND earned_cents>=0 AND refund_cents>=0 AND penalty_cents>=0 AND release_cents>=0),
     CHECK(net_cents=earned_cents-refund_cents-penalty_cents+release_cents)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- Existing invoices still require private evidence. Personal withholding is a separate route.
 ALTER TABLE merchant_promo_request

@@ -26,7 +26,7 @@ CREATE TABLE gov_proof (
         OR (application_id IS NOT NULL AND application_id=entity_id AND entity_id>0 AND
              ((stage='LICENSE' AND result='LICENSE_LIVE') OR (stage='MANDATE' AND result='SEAL_DELEGATE')
              OR (stage='SERVICE' AND result='PLATFORM_MERCHANT'))))
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE gov_operator (
     actor BIGINT UNSIGNED PRIMARY KEY,
@@ -34,7 +34,7 @@ CREATE TABLE gov_operator (
     person_digest BINARY(32) NOT NULL UNIQUE,
     revoked_at DATETIME(3),
     FOREIGN KEY(actor) REFERENCES usr_account(user_id)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- Pinned, short-lived, exact-token grants. An intake does not yet have a tenant.
 CREATE TABLE gov_grant (
@@ -49,7 +49,7 @@ CREATE TABLE gov_grant (
     FOREIGN KEY(club_id) REFERENCES club_tenant(club_id),
     CHECK ((operation IN ('REVIEW','OPEN','REJECT'))=(club_id IS NULL)),
     CHECK (operation NOT IN ('CHECK','CLOSE') OR club_id=target_id)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE gov_decision (
     decision_id BIGINT UNSIGNED PRIMARY KEY,
@@ -68,7 +68,7 @@ CREATE TABLE gov_decision (
     FOREIGN KEY(club_id) REFERENCES club_tenant(club_id),
     FOREIGN KEY(token_digest) REFERENCES gov_grant(token_digest),
     CHECK ((operation IN ('REVIEW','REJECT'))=(club_id IS NULL))
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TRIGGER gov_proof_lock BEFORE UPDATE ON gov_proof FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable verification proof';

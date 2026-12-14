@@ -31,6 +31,8 @@ class Writes {
         if(s.access()!=null) {
             if(s.access().value()==Access.Scope.MERCHANT && "withdraw.approve".equals(s.access().permission()))
                 lockWithdrawalGrant(club);
+            if(s.access().value()==Access.Scope.MERCHANT && DemoController.FINAL_REFUND.equals(s.access().permission()))
+                DemoController.lockFinalGrant(db,s);
             try { gateway.authorize(s.access(),club,s.user()); }
             catch(Api.Failure denied){throw denied;}
             catch(Exception e){throw new IllegalStateException(e);}

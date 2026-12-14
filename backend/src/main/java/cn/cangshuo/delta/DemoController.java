@@ -21,6 +21,7 @@ class DemoController {
     DemoController(Db db,Session s,Writes writes,BoosterTeam team,BoosterShifts shifts) {
         this.db=db;this.s=s;this.writes=writes;this.team=team;this.shifts=shifts;
     }
+    static final String FINAL_REFUND="demo.refund.final";
     static final String CHANNEL="DEMO_SIMULATED";
     static final String ORDERS="/api/v1/demo/orders", HALL="/api/v1/player/demo/hall/orders",
         JOBS="/api/v1/player/demo/orders", REVIEWS="/merchant-api/v1/demo/refunds";
@@ -198,32 +199,86 @@ class DemoController {
             return Map.of("channel",CHANNEL,"refundId",refund,"status","PENDING_FIRST");
         });
     }
-    @GetMapping(REVIEWS) @Access(value=MERCHANT,permission="demo.read")
+    // Recheck the exact assignment under lock both for the redacted queue and before idempotent replay.
+    static void lockFinalGrant(Db db,Session s) {
+        long uid=s.user(),club=s.club();
+        // Match Writes' lock order; new staff, player, owner and membership rows reference this account.
+        require(club==1 && db.find("SELECT 1 FROM usr_account WHERE user_id=? AND account_status='ACTIVE' FOR UPDATE",uid)!=null,40302);
+        require(db.find("""
+            SELECT 1 FROM club_tenant WHERE club_id=? AND is_official_demo=1 AND club_status='ACTIVE'
+              AND owner_user_id<>? FOR SHARE
+            """,club,uid)!=null,40302);
+        rejectOtherClubAuthority(db,club,uid);
+        var player=db.find("SELECT work_duty_status FROM club_player_profile WHERE club_id=? AND user_id=? FOR SHARE",club,uid);
+        require(player==null || "OFF_DUTY".equals(player.get("work_duty_status")),40302);
+        var roles=db.list("""
+            SELECT r.role_code<>'OWNER' AND r.permissions_json=JSON_ARRAY(?) sole_grant
+            FROM club_staff st JOIN club_member_binding b USING(club_id,user_id)
+            JOIN club_staff_role_rel sr USING(club_id,staff_id) JOIN club_role r USING(club_id,role_id)
+            WHERE st.club_id=? AND st.user_id=? AND st.staff_id=? AND b.member_status='JOINED'
+              AND st.staff_status='ACTIVE' AND st.is_super_manager=0 AND st.work_duty_status='OFF_DUTY'
+            FOR SHARE
+            """,FINAL_REFUND,club,uid,s.staff());
+        require(roles.size()==1 && flag(roles.getFirst(),"sole_grant"),40302);
+    }
+    private static void rejectOtherClubAuthority(Db db,long club,long uid) {
+        // Leaving a store does not revoke its merchant/player identity. Lock existing rows
+        // even when inactive/unapproved so in-flight grant changes cannot bypass this check.
+        require(db.find("SELECT 1 FROM club_tenant WHERE owner_user_id=? AND club_id<>? LIMIT 1 FOR SHARE",uid,club)==null,40302);
+        require(db.list("SELECT staff_status='ACTIVE' live FROM club_staff WHERE user_id=? AND club_id<>? FOR SHARE",uid,club)
+            .stream().noneMatch(row->flag(row,"live")),40302);
+        require(db.list("SELECT audit_status='APPROVED' live FROM club_player_profile WHERE user_id=? AND club_id<>? FOR SHARE",uid,club)
+            .stream().noneMatch(row->flag(row,"live")),40302);
+        require(db.list("SELECT member_status='JOINED' live FROM club_member_binding WHERE user_id=? AND club_id<>? FOR SHARE",uid,club)
+            .stream().noneMatch(row->flag(row,"live")),40302);
+    }
+    // Worker may have been cleared by a reassignment. V009 orders can also predate team membership.
+    private static final String INDEPENDENT="""
+        AND o.buyer<>? AND (o.worker IS NULL OR o.worker<>?)
+        AND NOT EXISTS (SELECT 1 FROM player_team_member m JOIN player_team t USING(club_id,order_id)
+            WHERE m.club_id=o.club_id AND m.order_id=o.order_id AND t.demo_id=m.order_id AND m.user_id=?
+              AND m.status IN ('ACCEPTED','SERVING','REPLACED','COMPLETED'))
+        AND NOT EXISTS (SELECT 1 FROM demo_event e WHERE e.club_id=o.club_id AND e.order_id=o.order_id
+            AND e.actor=? AND e.event_type IN ('SERVING','PROGRESS','WAIT_ACCEPT'))
+        """;
+    @org.springframework.transaction.annotation.Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    @GetMapping(REVIEWS) @Access(value=MERCHANT,permission="demo.read",alternativeRead=FINAL_REFUND)
     Api<?> refunds(){
+        long uid=s.user();
+        if(s.permissions().contains(FINAL_REFUND)) {
+            lockFinalGrant(db,s);
+            return ok(db.list("""
+                SELECT r.refund_id refundId,r.order_id orderId,r.amount_cents amountCents,r.status,
+                       o.channel,o.title,1 canReview FROM demo_refund r JOIN demo_order o USING(club_id,order_id)
+                WHERE r.club_id=? AND r.status='PENDING_FINAL' AND r.first_uid<>? AND r.final_uid IS NULL
+                  AND o.channel='DEMO_SIMULATED' AND o.paid_at IS NOT NULL AND o.reserved_cents=r.amount_cents
+                """+INDEPENDENT+" ORDER BY r.created_at,r.refund_id LIMIT 100",s.club(),uid,uid,uid,uid,uid));
+        }
         official();
         return ok(db.list("""
             SELECT refund_id refundId,r.order_id orderId,r.reason,r.amount_cents amountCents,
-              r.status,o.channel,o.title,r.created_at createdAt FROM demo_refund r JOIN demo_order o USING(club_id,order_id)
+              r.status,o.channel,o.title,r.created_at createdAt,
+              (r.status='PENDING_FIRST' AND ?
+            """+INDEPENDENT+"""
+              ) canReview FROM demo_refund r JOIN demo_order o USING(club_id,order_id)
             WHERE r.club_id=? ORDER BY r.created_at DESC LIMIT 100
-            """,s.club()));
+            """,s.permissions().contains("demo.review"),uid,uid,uid,uid,s.club()));
     }
     @PostMapping(REVIEWS+"/{id}/cs-review") @Access(value=MERCHANT,permission="demo.review",write=true)
     Api<?> first(@PathVariable long id,@Valid @RequestBody TradeController.Review review){return review(id,review,false);}
-    @PostMapping(REVIEWS+"/{id}/approve-online") @Access(value=MERCHANT,permission="demo.approve",write=true)
+    @PostMapping(REVIEWS+"/{id}/approve-online") @Access(value=MERCHANT,permission=FINAL_REFUND,write=true)
     Api<?> last(@PathVariable long id,@Valid @RequestBody TradeController.Review review){return review(id,review,true);}
     private Api<?> review(long id,TradeController.Review input,boolean last){
         return write(List.of(id,input),()->{
             var r=db.one("SELECT * FROM demo_refund WHERE club_id=? AND refund_id=? FOR UPDATE",s.club(),id);
             long order=num(r,"order_id"),amount=num(r,"amount_cents");
             var row=lock(order);
-            require((last?"PENDING_FINAL":"PENDING_FIRST").equals(r.get("status")) && num(row,"reserved_cents")==amount,40905);
-            require(num(row,"buyer")!=s.user() && (row.get("worker")==null || num(row,"worker")!=s.user())
-                && (!last || num(r,"first_uid")!=s.user())
-                && db.find("""
-                    SELECT 1 FROM player_team_member m JOIN player_team t USING(club_id,order_id)
-                    WHERE m.club_id=? AND m.order_id=? AND t.demo_id=m.order_id AND m.user_id=?
-                      AND m.status IN ('SERVING','REPLACED','COMPLETED') FOR SHARE
-                    """,s.club(),order,s.user())==null,40905);
+            long uid=s.user();
+            require(CHANNEL.equals(row.get("channel")) && row.get("paid_at")!=null && num(row,"reserved_cents")==amount
+                && r.get("final_uid")==null && (last?"PENDING_FINAL":"PENDING_FIRST").equals(r.get("status"))
+                && (last?r.get("first_uid")!=null && num(r,"first_uid")!=uid:r.get("first_uid")==null),40905);
+            require(db.find("SELECT 1 FROM demo_order o WHERE o.club_id=? AND o.order_id=? "+INDEPENDENT+" FOR SHARE",
+                s.club(),order,uid,uid,uid,uid)!=null,40905);
             String status=!input.approve()?"REJECTED":last?"RETURNED":"PENDING_FINAL";
             if(!input.approve() || last) {
                 boolean full=input.approve() && num(row,"returned_cents")+amount==num(row,"amount_cents");
@@ -234,7 +289,9 @@ class DemoController {
                     """,input.approve()?amount:0,full,s.club(),order);
             }
             db.update("UPDATE demo_refund SET status=?,"+(last?"final_uid":"first_uid")+"=? WHERE club_id=? AND refund_id=?",status,s.user(),s.club(),id);
-            return event(order,status,"");
+            var updated=event(order,status,"");
+            return last?Map.of("channel",CHANNEL,"orderId",order,"refundId",id,"status",updated.get("status"),
+                "refundStatus",status):updated;
         });
     }
 }

@@ -11,6 +11,7 @@ ALTER TABLE club_payment_sub_merchant
     ADD COLUMN ps_reason VARCHAR(32) NOT NULL DEFAULT 'INITIAL',
     ADD COLUMN ps_serial BIGINT UNSIGNED NOT NULL DEFAULT 0;
 
+-- Both channel foreign keys must match the explicit V003 collation, not the database default.
 -- Only independently signed local observations. No operator or tenant ingestion endpoint.
 CREATE TABLE lab_ps_observation (
     club_id BIGINT UNSIGNED NOT NULL,
@@ -25,7 +26,7 @@ CREATE TABLE lab_ps_observation (
     PRIMARY KEY(club_id,config_version,serial_no),
     FOREIGN KEY(club_id,channel,config_version) REFERENCES pay_config_version(club_id,channel,config_version),
     CHECK (serial_no BETWEEN 1 AND 9223372036854775807)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 CREATE TRIGGER ps_report_keep BEFORE DELETE ON lab_ps_observation FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable authorization observation';
 CREATE TRIGGER ps_report_lock BEFORE UPDATE ON lab_ps_observation FOR EACH ROW
@@ -41,7 +42,7 @@ CREATE TABLE ps_activation (
     UNIQUE(club_id,config_version),
     FOREIGN KEY(club_id,channel,config_version) REFERENCES pay_config_version(club_id,channel,config_version),
     FOREIGN KEY(club_id,decision_id) REFERENCES gov_decision(club_id,decision_id)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 CREATE TRIGGER ps_activation_keep BEFORE DELETE ON ps_activation FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable activation';
 CREATE TRIGGER ps_activation_lock BEFORE UPDATE ON ps_activation FOR EACH ROW
@@ -60,7 +61,7 @@ CREATE TABLE ps_risk_alert (
     FOREIGN KEY(club_id) REFERENCES club_tenant(club_id),
     FOREIGN KEY(owner_user_id) REFERENCES usr_account(user_id),
     CHECK ((category='AGING_HOLD')=(episode=0))
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 CREATE TRIGGER ps_alert_keep BEFORE DELETE ON ps_risk_alert FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable channel alert';
 CREATE TRIGGER ps_alert_lock BEFORE UPDATE ON ps_risk_alert FOR EACH ROW

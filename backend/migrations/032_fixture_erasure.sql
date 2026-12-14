@@ -18,7 +18,7 @@ CREATE TABLE plat_fixture_claim_custody (
     FOREIGN KEY(club_id,order_id,user_id) REFERENCES trd_order(club_id,order_id,customer_user_id),
     FOREIGN KEY(custodian_id) REFERENCES plat_closure_operator(operator_user_id),
     CHECK (custodian_id<>user_id)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 CREATE TRIGGER custody_no_update BEFORE UPDATE ON plat_fixture_claim_custody FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable fixture receipt';
 CREATE TRIGGER custody_no_delete BEFORE DELETE ON plat_fixture_claim_custody FOR EACH ROW
@@ -35,7 +35,7 @@ CREATE TABLE plat_erased_request (
     PRIMARY KEY(request_id,club_id,operation,key_digest),
     FOREIGN KEY(request_id) REFERENCES plat_closure_decision(request_id),
     FOREIGN KEY(club_id) REFERENCES club_tenant(club_id)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 CREATE TRIGGER erased_request_no_update BEFORE UPDATE ON plat_erased_request FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable request digest';
 CREATE TRIGGER erased_request_no_delete BEFORE DELETE ON plat_erased_request FOR EACH ROW
@@ -50,7 +50,7 @@ CREATE TABLE plat_erasure_result (
     erased_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     FOREIGN KEY(request_id) REFERENCES plat_closure_decision(request_id),
     FOREIGN KEY(grant_hash) REFERENCES plat_closure_grant(token_hash)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 CREATE TRIGGER erasure_result_no_update BEFORE UPDATE ON plat_erasure_result FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable erasure result';
 CREATE TRIGGER erasure_result_no_delete BEFORE DELETE ON plat_erasure_result FOR EACH ROW
@@ -64,7 +64,7 @@ CREATE TABLE auth_sms_pending_owner (
     KEY ix_pending_recipient(user_id),
     FOREIGN KEY(issue_id) REFERENCES auth_sms_delivery(issue_id) ON DELETE CASCADE,
     FOREIGN KEY(user_id) REFERENCES usr_account(user_id)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 DELIMITER $$
 CREATE TRIGGER drop_sms_pending_owner AFTER UPDATE ON auth_sms_delivery FOR EACH ROW
 BEGIN

@@ -13,7 +13,7 @@ CREATE TABLE usr_delete_consent (
     verified_at DATETIME(3) NOT NULL,
     FOREIGN KEY(request_id,user_id) REFERENCES usr_delete_request(request_id,user_id),
     FOREIGN KEY(session_id) REFERENCES usr_login_session(session_id)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- An operator is a separate platform identity. The user mapping is for separation of duties only.
 CREATE TABLE plat_closure_operator (
@@ -21,7 +21,7 @@ CREATE TABLE plat_closure_operator (
     subject_hash BINARY(32) NOT NULL UNIQUE,
     revoked_at DATETIME(3),
     FOREIGN KEY(operator_user_id) REFERENCES usr_account(user_id)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- A short-lived, revocable, exact-token permit for ONE explicitly identified local fixture.
 CREATE TABLE plat_closure_grant (
@@ -35,7 +35,7 @@ CREATE TABLE plat_closure_grant (
     FOREIGN KEY(operator_user_id) REFERENCES plat_closure_operator(operator_user_id),
     FOREIGN KEY(request_id,fixture_user_id) REFERENCES usr_delete_request(request_id,user_id),
     CHECK(operator_user_id<>fixture_user_id)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE plat_closure_decision (
     request_id BIGINT UNSIGNED PRIMARY KEY,
@@ -46,7 +46,7 @@ CREATE TABLE plat_closure_decision (
     UNIQUE KEY ux_closure_key(operator_user_id,key_digest),
     FOREIGN KEY(request_id) REFERENCES usr_delete_request(request_id),
     FOREIGN KEY(operator_user_id) REFERENCES plat_closure_operator(operator_user_id)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TRIGGER closure_proof_no_update BEFORE UPDATE ON usr_delete_consent FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable account request proof';

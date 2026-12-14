@@ -8,5 +8,6 @@ import java.lang.annotation.*;
     enum Scope { PUBLIC, ACCOUNT, STORE, MEMBER, BOOSTER, MERCHANT }
     Scope value();
     String permission() default "";
+    String alternativeRead() default "";
     boolean write() default false;
 }

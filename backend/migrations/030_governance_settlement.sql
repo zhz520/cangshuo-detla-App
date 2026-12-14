@@ -6,7 +6,7 @@ CREATE TABLE gov_close_request (
     requested_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     FOREIGN KEY(club_id) REFERENCES club_tenant(club_id),
     FOREIGN KEY(club_id,owner_user_id) REFERENCES club_staff(club_id,user_id)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 CREATE TRIGGER gov_close_request_lock BEFORE UPDATE ON gov_close_request FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable closure request';
 CREATE TRIGGER gov_close_request_keep BEFORE DELETE ON gov_close_request FOR EACH ROW
@@ -25,7 +25,7 @@ CREATE TABLE gov_finance_alert (
     PRIMARY KEY(club_id,business_day,check_no,alert_digest),
     FOREIGN KEY(club_id) REFERENCES club_tenant(club_id),
     CHECK(check_no BETWEEN 1 AND 9)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 CREATE TRIGGER gov_alert_lock BEFORE UPDATE ON gov_finance_alert FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable audit observation';
 CREATE TRIGGER gov_alert_keep BEFORE DELETE ON gov_finance_alert FOR EACH ROW
@@ -55,7 +55,7 @@ CREATE TABLE gov_finance_case (
     CHECK(check_no=1 AND posted_cents>0 AND business_cents>0 AND bill_cents>0 AND (
         (finding='WRONG_CONTROL_AMOUNT' AND posted_cents<>business_cents AND business_cents=bill_cents)
         OR (finding='CHANNEL_CONFLICT' AND business_cents<>bill_cents)))
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 CREATE TRIGGER gov_case_lock BEFORE UPDATE ON gov_finance_case FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable difference';
 CREATE TRIGGER gov_case_keep BEFORE DELETE ON gov_finance_case FOR EACH ROW
@@ -76,7 +76,7 @@ CREATE TABLE gov_adjustment (
     FOREIGN KEY(club_id,red_id) REFERENCES fin_action(club_id,action_id),
     FOREIGN KEY(club_id,blue_id) REFERENCES fin_action(club_id,action_id),
     CHECK(original_day<=correction_day AND red_id<>blue_id AND red_id<>original_id AND blue_id<>original_id)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 CREATE TRIGGER gov_adjustment_lock BEFORE UPDATE ON gov_adjustment FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable correction';
 CREATE TRIGGER gov_adjustment_keep BEFORE DELETE ON gov_adjustment FOR EACH ROW

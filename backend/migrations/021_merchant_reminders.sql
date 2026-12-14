@@ -7,7 +7,7 @@ CREATE TABLE merchant_team_observation (
     observed_at DATETIME(3) NOT NULL,
     PRIMARY KEY (club_id,order_id),
     FOREIGN KEY (club_id,order_id) REFERENCES player_team(club_id,order_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- A team may fill, disband and form again between sweeps. Keep a separate
 -- generation, even if both transitions have the same millisecond timestamp.
@@ -51,4 +51,4 @@ CREATE TABLE merchant_reminder (
         OR (event_type='LOCK' AND source_id>0 AND event_cycle=0)
         OR (event_type='WITHDRAWAL' AND source_id=0 AND event_cycle>0)),
     CHECK (read_at IS NULL OR read_at>=created_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

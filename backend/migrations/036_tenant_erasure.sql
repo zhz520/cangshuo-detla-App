@@ -21,7 +21,7 @@ CREATE TABLE plat_tenant_claim_custody (
     FOREIGN KEY(club_id,order_id,user_id) REFERENCES trd_order(club_id,order_id,customer_user_id),
     FOREIGN KEY(custodian_id) REFERENCES plat_closure_operator(operator_user_id),
     CHECK(custodian_id<>user_id AND approver_person<>custodian_person)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TRIGGER tenant_custody_no_update BEFORE UPDATE ON plat_tenant_claim_custody FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable tenant claim receipt';

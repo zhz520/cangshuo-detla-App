@@ -50,7 +50,7 @@ fun MerchantOrdersScreen(store:AppLiveStore,onNavigate:(String)->Unit) {
                             status=="SUCCEEDED" -> "已原路退回"
                             else -> status
                         }
-                        Caption(label+" · ¥"+row.num("amountCents").toYuan()+" · "+row.str("reason"))
+                        Caption(label+" · ¥"+row.num("amountCents").toYuan()+row.str("reason").let { if(it.isBlank()) "" else " · "+it })
                         var responsible:Long?=null
                         var note:String?=null
                         var entered=false
@@ -78,7 +78,7 @@ fun MerchantOrdersScreen(store:AppLiveStore,onNavigate:(String)->Unit) {
                             if(confirmed) responsible=row.num("responsiblePlayerId")
                             else Caption("不确认责任时仍可原路退款，不向团队成员追偿。")
                         }
-                        if(first || last) Options(listOf("驳回",if(first)"通过初审" else "通过终审")) { choice ->
+                        if((first || last) && (!store.demo || row.flag("canReview"))) Options(listOf("驳回",if(first)"通过初审" else "通过终审")) { choice ->
                             val approve=choice!="驳回"
                             val step=if(first)"cs-review" else "approve-online"
                             if(approve && entered && (responsible==null || note.isNullOrBlank()))store.showToast("请核对责任达人与依据")

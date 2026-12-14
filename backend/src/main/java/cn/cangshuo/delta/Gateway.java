@@ -154,7 +154,11 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
                 """,club,uid);
             Set<String> grants=new TreeSet<>();
             for(var role:roles) grants.addAll(Arrays.asList(json.readValue(role.get("permissions_json").toString(),String[].class)));
-            require(grants.contains(a.permission()),40302);
+            // A mixed role must never open the complaint/evidence or real-money routes for this reviewer.
+            if(grants.contains(DemoController.FINAL_REFUND))
+                require(club==1 && roles.size()==1 && grants.size()==1,40302);
+            require(grants.contains(a.permission()) || (!a.write() && !a.alternativeRead().isBlank()
+                && grants.contains(a.alternativeRead())),40302);
             session.merchant(Db.num(roles.getFirst(),"staff_id"),grants);
         } else if(a.value()==BOOSTER) {
             var p=db.find("""

@@ -228,7 +228,15 @@ class BoosterWallet {
             JOIN club_tenant t ON t.club_id=c.club_id
             WHERE c.club_id=? AND c.state='ACTIVE' AND c.is_verified=1 AND m.applyment_status='ACTIVE'
               AND m.profit_sharing_authorized=1 AND m.ps_circuit_broken=0 AND t.wechat_pay_enabled=1
-              AND m.last_ps_check_at>=UTC_TIMESTAMP(3)-INTERVAL 1 DAY FOR SHARE
+              AND m.last_ps_check_at>UTC_TIMESTAMP(3)-INTERVAL 15 MINUTE AND m.last_ps_check_at<=UTC_TIMESTAMP(3)
+              AND (m.ps_valid_until>UTC_TIMESTAMP(3) OR (m.ps_valid_until IS NULL AND m.ps_serial=0
+                  AND NOT EXISTS(SELECT 1 FROM ps_activation a WHERE a.club_id=t.club_id FOR SHARE)))
+              AND m.max_profit_sharing_bps BETWEEN 1 AND 10000
+              AND m.max_profit_sharing_bps>=COALESCE(t.custom_fee_rate_bps,(SELECT CAST(config_value AS UNSIGNED)
+                  FROM plat_system_config WHERE config_key='default_fee_bps' AND config_value REGEXP '^[0-9]{1,5}$' FOR SHARE))
+              AND NOT EXISTS(SELECT 1 FROM gov_close_request r WHERE r.club_id=t.club_id FOR SHARE)
+              AND NOT EXISTS(SELECT 1 FROM lab_ps_observation r WHERE r.club_id=t.club_id
+                  AND r.config_version=c.config_version AND r.serial_no>m.ps_serial FOR SHARE) FOR SHARE
             """,id,club);
         require(cfg!=null,40203);
         String no="DP"+id;

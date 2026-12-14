@@ -104,7 +104,11 @@ class GovernanceSettlement {
           EXISTS(SELECT 1 FROM player_earning WHERE club_id=c.id AND recovery_due_cents>0) recovery,
           (EXISTS(SELECT 1 FROM merchant_promo_request WHERE c.id IN (club_id,rebate_club_id,invoice_club_id)
               AND state IN ('PENDING_INVOICE','PENDING_TAX','REVIEWED'))
-            OR EXISTS(SELECT 1 FROM promoter_receivable WHERE club_id=c.id AND recovery_cents>0)) promotion,
+            OR EXISTS(SELECT 1 FROM promoter_receivable WHERE club_id=c.id AND recovery_cents>0)
+            OR EXISTS(SELECT 1 FROM promo_balance b JOIN plat_promoter p USING(promoter_id)
+              WHERE c.id IN (b.club_id,p.linked_club_id) AND (b.net<>b.paid OR b.held>0 OR b.frozen>0))
+            OR EXISTS(SELECT 1 FROM promo_open_hold h JOIN plat_promoter p USING(promoter_id)
+              WHERE c.id IN (h.club_id,p.linked_club_id))) promotion,
           NOT EXISTS(SELECT 1 FROM club_fee_rebate_account WHERE club_id=c.id AND reserved_rebate_cents=0) reserved,
           EXISTS(SELECT 1 FROM wx_bill_conflict WHERE club_id=c.id) billConflict,
           EXISTS(SELECT 1 FROM gov_finance_case f WHERE f.club_id=c.id AND NOT EXISTS(

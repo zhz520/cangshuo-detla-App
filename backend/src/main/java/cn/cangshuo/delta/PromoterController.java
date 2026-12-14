@@ -13,7 +13,10 @@ class PromoterController implements AccountClosureCheck {
     private final Db db;
     private final Session s;
     private final Writes writes;
-    PromoterController(Db db,Session s,Writes writes){this.db=db;this.s=s;this.writes=writes;}
+    private final FinanceAudit audit;
+    PromoterController(Db db,Session s,Writes writes,FinanceAudit audit) {
+        this.db=db; this.s=s; this.writes=writes; this.audit=audit;
+    }
 
     public boolean blocked(long userId) {
         return db.find("""
@@ -42,27 +45,21 @@ class PromoterController implements AccountClosureCheck {
         // Only own referral totals. Never expose another tenant's customers, orders or merchant number.
         result.put("clubs",db.list("""
             SELECT t.club_id sourceClubId,t.club_name name,t.promoter_bind_is_lifetime lifetime,
-                t.promoter_bind_expire_at expiresAt,COALESCE(l.earned,0) earnedCents,
-                COALESCE(l.monthly,0) monthCents,COALESCE(r.held,0) heldCents,COALESCE(r.disbursed,0) settledCents,
-                IF(t.club_status='ACTIVE' AND COALESCE(l.frozen,0)=0,
-                    GREATEST(0,COALESCE(l.earned,0)-COALESCE(l.paid,0)-COALESCE(r.total,0)),0) payableCents
-            FROM club_tenant t LEFT JOIN (
-                SELECT club_id,SUM(commission_delta_cents) earned,
-                    SUM(IF(settle_month=DATE_FORMAT(UTC_TIMESTAMP()+INTERVAL 8 HOUR,'%Y-%m'),commission_delta_cents,0)) monthly,
-                    SUM(IF(payout_status IN ('PAID','CREDITED_TO_REBATE'),commission_delta_cents,0)) paid,
-                    MAX(payout_status='FROZEN_VIOLATION') frozen
-                FROM fin_promoter_commission_ledger WHERE promoter_id=? GROUP BY club_id
-            ) l USING(club_id)
-            LEFT JOIN (
-                SELECT club_id,SUM(amount_cents) total,
-                    SUM(IF(state IN ('CONVERTED','PAID'),amount_cents,0)) disbursed,
-                    SUM(IF(state IN ('PENDING_TAX','PENDING_INVOICE','REVIEWED'),amount_cents,0)) held
-                FROM merchant_promo_request WHERE promoter_id=? AND state<>'REJECTED' GROUP BY club_id
-            ) r USING(club_id)
+                t.promoter_bind_expire_at expiresAt,COALESCE(b.net,0) earnedCents,COALESCE(b.monthly,0) monthCents,
+                COALESCE(b.held,0) heldCents,COALESCE(b.paid,0) settledCents,COALESCE(b.frozen,0) frozenCents,
+                COALESCE(b.recovery,0) recoveryCents,IF(t.club_status='ACTIVE',COALESCE(b.payable,0),0) payableCents
+            FROM club_tenant t LEFT JOIN promo_balance b USING(club_id,promoter_id)
             WHERE t.promoter_id=? ORDER BY t.club_id
-            """,pid,pid,pid));
+            """,pid));
+        result.put("statements",db.list("""
+            SELECT m.club_id sourceClubId,t.club_name name,m.settle_month settleMonth,m.earned_cents earnedCents,
+                m.refund_cents refundCents,m.penalty_cents penaltyCents,m.release_cents releaseCents,m.net_cents netCents
+            FROM promo_month m JOIN club_tenant t USING(club_id,promoter_id)
+            WHERE m.promoter_id=? ORDER BY m.settle_month DESC,m.club_id LIMIT 100
+            """,pid));
         result.put("requests",db.list("""
-            SELECT request_id requestId,club_id sourceClubId,kind,state,amount_cents amountCents,created_at createdAt
+            SELECT request_id requestId,club_id sourceClubId,kind,state,amount_cents amountCents,tax_cents taxCents,
+                settle_month settleMonth,created_at createdAt
             FROM merchant_promo_request WHERE promoter_id=? ORDER BY created_at DESC LIMIT 100
             """,pid));
         return ok(result);
@@ -99,8 +96,13 @@ class PromoterController implements AccountClosureCheck {
                       (a.id_card_hash<>'' AND a.id_card_hash IN (p.tax_id_or_idcard_hash,u.id_card_hash)) OR
                       (t.unified_credit_code<>'' AND SHA2(UPPER(TRIM(t.unified_credit_code)),256)=p.tax_id_or_idcard_hash) OR
                       (p.entity_name<>'' AND p.entity_name IN (t.company_name,t.legal_person_name)) OR
-                      EXISTS(SELECT 1 FROM club_staff st WHERE st.club_id=t.club_id AND st.user_id=p.user_id
-                          AND st.is_super_manager=1 AND st.staff_status='ACTIVE')) selfMatch
+                      EXISTS(SELECT 1 FROM gov_decision d JOIN gov_proof k ON k.application_id=d.target_id
+                        WHERE d.club_id=t.club_id AND d.operation='OPEN' AND k.stage='LICENSE' AND
+                          (k.person_digest IN (UNHEX(u.id_card_hash),UNHEX(p.tax_id_or_idcard_hash)) OR
+                           k.principal_digest IN (UNHEX(u.id_card_hash),UNHEX(p.tax_id_or_idcard_hash)))) OR
+                      EXISTS(SELECT 1 FROM club_staff st JOIN usr_account v USING(user_id)
+                        WHERE st.club_id=t.club_id AND st.is_super_manager=1 AND st.staff_status='ACTIVE' AND
+                          (st.user_id=p.user_id OR (v.id_card_hash<>'' AND v.id_card_hash IN (u.id_card_hash,p.tax_id_or_idcard_hash))))) selfMatch
                 FROM club_tenant t JOIN usr_account a ON a.user_id=t.owner_user_id
                 JOIN plat_promoter p ON p.promo_code_norm=? JOIN usr_account u ON u.user_id=p.user_id
                 JOIN plat_promoter_level l ON l.level_id=p.level_id
@@ -129,43 +131,59 @@ class PromoterController implements AccountClosureCheck {
 
     private Api<?> claim(Claim v,boolean rebate,boolean merchant){
         return writes.run(v,()->{
-            require(v.acknowledged() && (rebate==(v.invoiceMediaId()==null)),40000);
+            require(v.acknowledged(),40000);
             var p=db.one(PLAN+" FOR UPDATE",s.user());
             long pid=num(p,"promoterId");
             require(merchant?num(p,"linkedClubId")==s.club():num(p,"linkedClubId")==0,40302);
-            if(!rebate) {
-                require(!"NATURAL_PERSON".equals(p.get("entityType")),40302);
-                db.one("""
-                    SELECT 1 FROM media_file WHERE club_id=? AND media_id=? AND owner_user_id=?
-                    AND scope='EVIDENCE' AND mime_type LIKE 'image/%' FOR UPDATE
-                    """,s.club(),v.invoiceMediaId(),s.user());
-            }
-            require(balance(pid,v.sourceClubId())>=v.amountCents(),40906);
+            boolean personal="NATURAL_PERSON".equals(p.get("entityType"));
+            require(!personal || !merchant,40302);
+            boolean invoice=!personal && !rebate;
+            require(invoice==(v.invoiceMediaId()!=null),40000);
+            if(invoice)db.one("""
+                SELECT 1 FROM media_file WHERE club_id=? AND media_id=? AND owner_user_id=?
+                  AND scope='EVIDENCE' AND mime_type LIKE 'image/%' AND public_path IS NULL AND content IS NOT NULL FOR UPDATE
+                """,s.club(),v.invoiceMediaId(),s.user());
+            require(balance(db,pid,v.sourceClubId())>=v.amountCents(),40906);
             long rid=id();
-            String state=rebate?"PENDING_TAX":"PENDING_INVOICE";
+            String state=invoice?"PENDING_INVOICE":"PENDING_TAX";
+            String kind=rebate?"REBATE":personal?"WITHHOLD":"BANK_INVOICE";
+            String month=(String)db.one("""
+                SELECT MAX(settle_month) period_month FROM promo_month WHERE club_id=? AND promoter_id=?
+                """,v.sourceClubId(),pid).get("period_month");
+            require(month!=null,40906);
             db.update("""
                 INSERT INTO merchant_promo_request(request_id,club_id,promoter_id,rebate_club_id,applicant_user_id,
-                    kind,amount_cents,state,invoice_club_id,invoice_media_id) VALUES(?,?,?,?,?,?,?,?,?,?)
-                """,rid,v.sourceClubId(),pid,rebate?s.club():null,s.user(),rebate?"REBATE":"BANK_INVOICE",
-                v.amountCents(),state,rebate?null:s.club(),v.invoiceMediaId());
+                    kind,amount_cents,state,invoice_club_id,invoice_media_id,settle_month) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                """,rid,v.sourceClubId(),pid,rebate?s.club():null,s.user(),kind,
+                v.amountCents(),state,invoice?s.club():null,v.invoiceMediaId(),month);
             return Map.of("requestId",rid,"state",state);
         });
     }
-    private long balance(long pid,long source){
-        db.one("SELECT 1 FROM club_tenant WHERE club_id=? AND promoter_id=? AND club_status='ACTIVE' FOR SHARE",source,pid);
-        long earned=0;
+    // Caller holds the promoter row. Claims reserve closed-period entitlements, never an unsealed estimate.
+    static long balance(Db db,long pid,long source){
+        db.one("SELECT 1 FROM club_tenant WHERE club_id=? AND promoter_id=? AND club_status='ACTIVE' FOR UPDATE",source,pid);
+        require(db.find("SELECT 1 FROM promo_open_hold WHERE club_id=? AND promoter_id=? LIMIT 1",source,pid)==null,40906);
+        long earned=0,paid=0;
         for(var line:db.list("""
             SELECT commission_delta_cents,payout_status FROM fin_promoter_commission_ledger
             WHERE club_id=? AND promoter_id=? FOR UPDATE
             """,source,pid)){
             require(!"FROZEN_VIOLATION".equals(line.get("payout_status")),40906);
-            if(!Set.of("PAID","CREDITED_TO_REBATE").contains(line.get("payout_status")))
-                earned=Math.addExact(earned,num(line,"commission_delta_cents"));
+            earned=Math.addExact(earned,num(line,"commission_delta_cents"));
+            if(Set.of("PAID","CREDITED_TO_REBATE").contains(line.get("payout_status")))
+                paid=Math.addExact(paid,num(line,"commission_delta_cents"));
         }
-        return Math.subtractExact(earned,db.number("""
+        long sealed=db.number("""
+            SELECT COALESCE(SUM(net_cents),0) FROM promo_month WHERE club_id=? AND promoter_id=?
+            """,source,pid);
+        return Math.subtractExact(eligible(earned,sealed,paid),db.number("""
             SELECT COALESCE(SUM(amount_cents),0) FROM merchant_promo_request
             WHERE club_id=? AND promoter_id=? AND state<>'REJECTED'
             """,source,pid));
+    }
+
+    static long eligible(long earned,long sealed,long paid) {
+        return Math.subtractExact(Math.min(earned,sealed),paid);
     }
 
     // A merchant can never set REVIEWED. Only a platform tax review with independent evidence
@@ -178,9 +196,18 @@ class PromoterController implements AccountClosureCheck {
             require(num(p,"linkedClubId")==s.club(),40302);
             var r=db.one("""
                 SELECT * FROM merchant_promo_request WHERE request_id=? AND promoter_id=? AND rebate_club_id=?
-                  AND kind='REBATE' AND state='REVIEWED' AND reviewed_by<>applicant_user_id AND review_ref<>'' FOR UPDATE
+                  AND kind='REBATE' AND state='REVIEWED' AND settle_month IS NOT NULL
+                  AND reviewed_by<>applicant_user_id AND review_ref<>'' FOR UPDATE
                 """,id,p.get("promoterId"),s.club());
-            require(balance(num(p,"promoterId"),num(r,"club_id"))>=0,40906);
+            long pid=num(p,"promoterId"),source=num(r,"club_id");
+            require(balance(db,pid,source)>=0 && db.find("""
+                SELECT 1 FROM promo_decision d JOIN promo_grant g USING(token_digest) JOIN gov_operator a ON a.actor=d.actor
+                WHERE d.club_id=? AND d.promoter_id=? AND d.target_id=? AND d.operation='REVIEW'
+                  AND d.actor=? AND d.amount_cents=? AND d.evidence_digest=UNHEX(?)
+                  AND g.revoked_at IS NULL AND a.revoked_at IS NULL FOR SHARE
+                """,source,pid,id,r.get("reviewed_by"),r.get("amount_cents"),r.get("review_ref"))!=null,40906);
+            PlatformPromotion.recheckRebate(db,source,pid,s.club(),s.user(),num(r,"reviewed_by"));
+            PlatformPromotion.verifyPeriod(db,audit,source,pid,(String)r.get("settle_month"));
             var account=db.one("SELECT * FROM club_fee_rebate_account WHERE club_id=? FOR UPDATE",s.club());
             long amount=num(r,"amount_cents"),before=num(account,"available_rebate_cents");
             long held=num(account,"reserved_rebate_cents"),after=Math.addExact(before,amount);

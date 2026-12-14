@@ -52,11 +52,9 @@ class FinanceAudit {
         checks.add(check(8,db.number(WALLET,club,club,club),"PLAYER_WALLET"));
 
         long cs=db.number(PERFORMANCE,club,club);
-        var promo=db.one(PROMOTION,club,club,club);
-        long errors=cs+num(promo,"errors");
-        boolean unverified=num(promo,"penalized")>0;
-        checks.add(new Check(9,errors>0?"FAIL":unverified?"NOT_VERIFIABLE":"PASS",errors,
-            unverified?"PENALTY_APPROVAL_NOT_VERIFIED":"CS_PERFORMANCE_AND_PROMOTION"));
+        var promo=db.one(PROMOTION,club,club,club,club);
+        long errors=cs+num(promo,"errors")+db.number(PROMOTION_PROOFS,club);
+        checks.add(check(9,errors,"CS_PERFORMANCE_AND_PROMOTION"));
         String result=checks.stream().anyMatch(c->"FAIL".equals(c.result()))?"FAIL":
             checks.size()==9 && checks.stream().allMatch(c->"PASS".equals(c.result()))?"PASS":"NOT_VERIFIABLE";
         return new Report(now,result,checks,pending,overdue,num(promo,"earned"),num(promo,"penalty"),
@@ -102,7 +100,14 @@ class FinanceAudit {
         LEFT JOIN plat_system_config d ON d.config_key='default_fee_bps'
         WHERE t.club_id=? AND t.wechat_pay_enabled=1 AND COALESCE(m.ps_circuit_broken,0)=0 AND (
             m.club_id IS NULL OR m.applyment_status<>'ACTIVE' OR m.profit_sharing_authorized<>1
-            OR m.last_ps_check_at IS NULL OR m.last_ps_check_at<UTC_TIMESTAMP(3)-INTERVAL 1 DAY
+            OR m.last_ps_check_at IS NULL OR m.last_ps_check_at<=UTC_TIMESTAMP(3)-INTERVAL 15 MINUTE
+            OR m.last_ps_check_at>UTC_TIMESTAMP(3) OR m.ps_valid_until<=UTC_TIMESTAMP(3)
+            OR (m.ps_valid_until IS NULL AND (m.ps_serial<>0 OR EXISTS(
+                SELECT 1 FROM ps_activation a WHERE a.club_id=t.club_id)))
+            OR EXISTS(SELECT 1 FROM lab_ps_observation r JOIN pay_config_version cfg ON cfg.club_id=r.club_id
+                AND cfg.config_version=r.config_version AND cfg.state='ACTIVE'
+                WHERE r.club_id=t.club_id AND cfg.channel=m.channel AND r.serial_no>m.ps_serial)
+            OR m.max_profit_sharing_bps NOT BETWEEN 1 AND 10000
             OR (t.custom_fee_rate_bps IS NULL AND COALESCE(d.config_value,'') NOT REGEXP '^[0-9]{1,5}$')
             OR m.max_profit_sharing_bps<COALESCE(t.custom_fee_rate_bps,CAST(d.config_value AS UNSIGNED)))
         """;
@@ -233,6 +238,73 @@ class FinanceAudit {
         ) mismatches
         """;
 
+    // Rebuild approvals independently of the writer: every executed sanction must have exactly
+    // one granted risk freeze, one different finance operator and one matching immutable entry.
+    // A missing, detached or mutated approval cannot turn into PASS just because totals balance.
+    private static final String PROMOTION_PROOFS="""
+        WITH c AS (SELECT CAST(? AS UNSIGNED) cid),
+        decisions AS (SELECT d.* FROM promo_decision d JOIN c ON d.club_id=c.cid),
+        promo_lines AS (SELECT l.* FROM fin_promoter_commission_ledger l JOIN c ON l.club_id=c.cid),
+        sanctions AS (
+            SELECT d.decision_id,d.club_id,d.promoter_id,d.target_id,d.amount_cents,d.settle_month
+            FROM decisions d JOIN decisions f ON f.decision_id=d.prior_decision
+            JOIN promo_grant g ON g.token_digest=d.token_digest AND g.operation='PENALTY' AND g.actor=d.actor
+            JOIN promo_grant k ON k.token_digest=f.token_digest AND k.operation='FREEZE' AND k.actor=f.actor
+            JOIN gov_operator a ON a.actor=d.actor JOIN gov_operator b ON b.actor=f.actor
+            WHERE d.operation='PENALTY' AND f.operation='FREEZE' AND f.promoter_id=d.promoter_id
+              AND f.target_id=d.target_id AND f.actor<>d.actor AND a.person_digest<>b.person_digest
+              AND f.amount_cents=d.amount_cents AND d.amount_cents>0 AND f.decided_at<=d.decided_at
+              AND g.club_id=d.club_id AND k.club_id=d.club_id AND g.target_id=d.target_id AND k.target_id=d.target_id
+              AND g.promoter_id=d.promoter_id AND k.promoter_id=d.promoter_id
+              AND g.expires_at>d.decided_at AND k.expires_at>f.decided_at
+              AND (g.revoked_at IS NULL OR g.revoked_at>d.decided_at)
+              AND (k.revoked_at IS NULL OR k.revoked_at>d.decided_at)
+        ), period_totals AS (
+            SELECT club_id,promoter_id,settle_month,COUNT(*) entries,SUM(commission_delta_cents) net,
+              SUM(IF(event_type='FEE_SETTLED_EARN',commission_delta_cents,0)) earned,
+              SUM(IF(event_type='ONLINE_REFUND_CLAWBACK',-commission_delta_cents,0)) refunded,
+              SUM(IF(event_type='COMPLIANCE_PENALTY_CLAWBACK',-commission_delta_cents,0)) charge,
+              SUM(IF(event_type='PENALTY_RELEASE_ON_REFUND',commission_delta_cents,0)) released
+            FROM promo_lines GROUP BY club_id,promoter_id,settle_month
+        )
+        SELECT (SELECT COUNT(*) FROM promo_lines l
+            LEFT JOIN sanctions s ON s.decision_id=l.comm_id AND s.promoter_id=l.promoter_id AND s.target_id=l.order_id
+              AND s.amount_cents=-l.commission_delta_cents AND s.settle_month=l.settle_month
+            LEFT JOIN trd_order_refund r ON r.club_id=l.club_id AND r.order_id=l.order_id AND r.refund_id=l.refund_id
+            LEFT JOIN trd_wechat_profit_sharing ps ON ps.club_id=l.club_id AND ps.order_id=l.order_id
+            WHERE CASE l.event_type
+              WHEN 'COMPLIANCE_PENALTY_CLAWBACK' THEN s.decision_id IS NULL OR l.refund_id<>0
+                  OR BINARY l.idempotency_key<>BINARY CONCAT('PENALTY:',l.comm_id)
+              WHEN 'FEE_SETTLED_EARN' THEN l.refund_id<>0 OR l.commission_delta_cents<=0
+                  OR BINARY l.idempotency_key<>BINARY CONCAT('FEE_SETTLED_EARN:',l.order_id)
+                  OR l.platform_net_fee_base_cents<>ps.actual_split_cents
+                  OR l.commission_delta_cents<>(CAST(ps.actual_split_cents AS DECIMAL(30,0))*l.snapshot_share_bps+5000) DIV 10000
+              WHEN 'ONLINE_REFUND_CLAWBACK' THEN r.refund_id IS NULL OR r.refund_status<>'SUCCEEDED'
+                  OR l.commission_delta_cents>=0 OR BINARY l.idempotency_key<>BINARY CONCAT('ONLINE_REFUND_CLAWBACK:',l.refund_id)
+              WHEN 'PENALTY_RELEASE_ON_REFUND' THEN r.refund_id IS NULL OR r.refund_status<>'SUCCEEDED'
+                  OR l.commission_delta_cents<=0 OR BINARY l.idempotency_key<>BINARY CONCAT('PENALTY_RELEASE_ON_REFUND:',l.refund_id)
+              ELSE TRUE END)
+          +(SELECT COUNT(*) FROM decisions d WHERE d.operation='PENALTY' AND NOT EXISTS(
+              SELECT 1 FROM promo_lines l WHERE l.comm_id=d.decision_id AND l.event_type='COMPLIANCE_PENALTY_CLAWBACK'))
+          +(SELECT COUNT(*) FROM promo_month m JOIN c ON m.club_id=c.cid
+              LEFT JOIN period_totals t USING(club_id,promoter_id,settle_month)
+              LEFT JOIN decisions d ON d.decision_id=m.decision_id AND d.operation='SEAL'
+                  AND d.promoter_id=m.promoter_id AND d.settle_month=m.settle_month
+              WHERE d.decision_id IS NULL OR t.entries IS NULL OR t.entries<>m.entries OR t.net<>m.net_cents
+                OR t.earned<>m.earned_cents OR t.refunded<>m.refund_cents OR t.charge<>m.penalty_cents OR t.released<>m.release_cents)
+          +(SELECT COUNT(*) FROM merchant_promo_request r JOIN c ON r.club_id=c.cid
+              LEFT JOIN decisions v ON v.operation='REVIEW' AND v.target_id=r.request_id AND v.promoter_id=r.promoter_id
+                  AND v.amount_cents=r.amount_cents AND v.tax_cents=r.tax_cents AND v.actor=r.reviewed_by
+                  AND v.settle_month=r.settle_month AND v.evidence_digest=UNHEX(r.review_ref)
+              LEFT JOIN decisions z ON z.operation='PAY' AND z.prior_decision=v.decision_id AND z.actor<>v.actor
+                  AND z.amount_cents=r.amount_cents AND z.tax_cents=r.tax_cents AND z.settle_month=r.settle_month
+              WHERE (r.state IN ('REVIEWED','PAID','CONVERTED') AND v.decision_id IS NULL)
+                 OR (r.state='PAID' AND z.decision_id IS NULL)
+                 OR (r.state='CONVERTED' AND NOT EXISTS(SELECT 1 FROM club_fee_rebate_ledger l
+                    WHERE l.club_id=r.rebate_club_id AND l.biz_type='PROMO_CONVERSION'
+                      AND l.idempotency_key=CONCAT('PROMO:',r.request_id) AND l.avail_delta_cents=r.amount_cents)))
+        """;
+
     // Entitlement comes from the immutable split snapshot, not the promoter's
     // current level. Recovery is scoped by BOTH source club and promoter.
     private static final String PROMOTION="""
@@ -264,13 +336,16 @@ class FinanceAudit {
                 state IN ('CONVERTED','PAID') AND (reviewed_by IS NULL OR reviewed_by=applicant_user_id OR review_ref IS NULL)
             FROM merchant_promo_request WHERE club_id=? AND state<>'REJECTED'
         ), balances AS (
-            SELECT pid,SUM(earned) earned,SUM(penalty) penalty,SUM(net) net,SUM(frozen) frozen,
-                SUM(paid) paid,SUM(held) held,SUM(penalized) penalized,SUM(bad) bad FROM activity GROUP BY pid
+            SELECT pid,SUM(earned) earned,SUM(penalty) penalty,SUM(net) net,
+                IF(MAX(h.promoter_id IS NOT NULL) OR SUM(frozen)>0,SUM(net),0) frozen,
+                SUM(paid) paid,SUM(held) held,SUM(penalized) penalized,SUM(bad) bad
+            FROM activity LEFT JOIN (SELECT DISTINCT promoter_id FROM promo_open_hold WHERE club_id=?) h
+              ON h.promoter_id=activity.pid GROUP BY pid
         )
         SELECT COALESCE(SUM(earned),0) earned,COALESCE(SUM(penalty),0) penalty,COALESCE(SUM(net),0) net,
             COALESCE(SUM(frozen),0) frozen,COALESCE(SUM(paid),0) paid,COALESCE(SUM(penalized),0) penalized,
             COALESCE(SUM(GREATEST(0,paid-net)),0) recovery,
             COALESCE(SUM(GREATEST(0,net-frozen-paid-held)),0) available,
-            COALESCE(SUM(bad+(held>GREATEST(0,net-frozen-paid))),0) errors FROM balances
+            COALESCE(SUM(bad+(held>GREATEST(0,net-paid))),0) errors FROM balances
         """;
 }

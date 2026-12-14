@@ -15,6 +15,10 @@ class PlatformGovernance {
     static final String ATTRIBUTE="delta.governance.permit";
     static final String OPEN="/platform-api/v1/governance/intakes/";
     static final String CLOSE="/platform-api/v1/governance/closures/";
+    static final String CLUBS="/platform-api/v1/clubs/";
+    static final String DRAFT=CLUBS+"{clubId}/payment-config-versions";
+    static final String ACTIVATE=DRAFT+"/{version}/activate";
+    static final String CHECK_PS=CLUBS+"{clubId}/wechat-ps-check";
     static final String CASE="/platform-api/v1/finance/exceptions";
     private static final Set<String> HEADERS=Set.of("host","authorization","x-client-type","idempotency-key","user-agent",
         "accept","accept-encoding","accept-language","cache-control","pragma","connection","content-length","http2-settings","upgrade");
@@ -23,11 +27,14 @@ class PlatformGovernance {
     private final GovernanceOpening opening;
     private final GovernanceSettlement settlement;
     private final GovernanceExceptions corrections;
+    private final PaymentGovernance payments;
     PlatformGovernance(Db db,GovernanceKeys keys,GovernanceOpening opening,GovernanceSettlement settlement,
-                       GovernanceExceptions corrections) {
+                       GovernanceExceptions corrections,PaymentGovernance payments) {
+        this.payments=payments;
         this.db=db; this.keys=keys; this.opening=opening; this.settlement=settlement; this.corrections=corrections;
     }
-    record Permit(String subject,String token,Instant expires,String op,long target,long club,String snapshot,String idem) {}
+    record Permit(String subject,String token,Instant expires,String op,long target,long club,String snapshot,String idem,
+                  PaymentGovernance.Terms terms) {}
     record Actor(long id,String person) {}
     record Plan(String digest,Long club,Map<String,?> details,Runnable bootstrap,LongConsumer commit) {}
 
@@ -42,19 +49,26 @@ class PlatformGovernance {
         require(bearer.startsWith("Bearer "),40100);
         String raw=bearer.substring(7);
         var c=keys.verified(raw,"operator");
-        String op=field(c,"operation","REVIEW|OPEN|REJECT|PROPOSE|RESOLVE|CHECK|CLOSE");
+        String op=field(c,"operation","REVIEW|OPEN|REJECT|PROPOSE|RESOLVE|CHECK|CLOSE|PAY_DRAFT|ACTIVATE|PS_CHECK");
         String target=field(c,"target","[1-9][0-9]{0,18}");
         String prefix=switch(op) {
             case "REVIEW","OPEN","REJECT" -> OPEN;
             case "CHECK","CLOSE" -> CLOSE;
+            case "PAY_DRAFT","ACTIVATE","PS_CHECK" -> CLUBS;
             default -> CASE+"/";
         };
         String club=field(c,"club",prefix.equals(OPEN)?"0":"[1-9][0-9]{0,18}");
-        String path=prefix+target+"/"+op.toLowerCase(Locale.ROOT);
+        String path=switch(op) {
+            case "PAY_DRAFT" -> CLUBS+club+"/payment-config-versions";
+            case "ACTIVATE" -> CLUBS+club+"/payment-config-versions/"+target+"/activate";
+            case "PS_CHECK" -> CLUBS+club+"/wechat-ps-check";
+            default -> prefix+target+"/"+op.toLowerCase(Locale.ROOT);
+        };
         require(path.equals(r.getRequestURI()) || (!write && prefix.equals(CASE+"/") && CASE.equals(r.getRequestURI())),40302);
         String snapshot=field(c,"snapshot",write?"[a-f0-9]{64}":"PREVIEW");
         return new Permit(sha(field(c,"sub","[A-Za-z0-9_-]{16,96}")),sha(raw),c.getExpirationTime().toInstant(),
-            op,Long.parseLong(target),Long.parseLong(club),snapshot,write?sha(idem):null);
+            op,Long.parseLong(target),Long.parseLong(club),snapshot,write?sha(idem):null,
+            "PAY_DRAFT".equals(op)?PaymentGovernance.Terms.from(c):null);
     }
 
     private Actor authority(Permit p) {
@@ -93,11 +107,12 @@ class PlatformGovernance {
         return switch(p.op()) {
             case "REVIEW","OPEN","REJECT" -> opening.prepare(a,p);
             case "CHECK","CLOSE" -> settlement.prepare(p);
+            case "PAY_DRAFT","ACTIVATE","PS_CHECK" -> payments.prepare(a,p);
             default -> corrections.prepare(a,p);
         };
     }
 
-    @GetMapping({OPEN+"{id}/{operation}",CLOSE+"{id}/{operation}",CASE,CASE+"/{id}/{operation}"})
+    @GetMapping({OPEN+"{id}/{operation}",CLOSE+"{id}/{operation}",CASE,CASE+"/{id}/{operation}",DRAFT,ACTIVATE,CHECK_PS})
     @Transactional(isolation=Isolation.SERIALIZABLE)
     public Api<?> preview(@RequestAttribute(ATTRIBUTE) Permit permit,HttpServletRequest r) {
         keys.direct(r);
@@ -112,6 +127,7 @@ class PlatformGovernance {
             case "OPEN","REJECT" -> "REVIEW";
             case "CLOSE" -> "CHECK";
             case "RESOLVE" -> "PROPOSE";
+            case "ACTIVATE" -> "PAY_DRAFT";
             default -> null;
         };
         if(first==null)return;
@@ -131,7 +147,7 @@ class PlatformGovernance {
         require(plan(previous,p).digest().equals(snapshot),40907);
     }
 
-    @PostMapping({OPEN+"{id}/{operation}",CLOSE+"{id}/{operation}",CASE+"/{id}/{operation}"})
+    @PostMapping({OPEN+"{id}/{operation}",CLOSE+"{id}/{operation}",CASE+"/{id}/{operation}",DRAFT,ACTIVATE,CHECK_PS})
     @Transactional(isolation=Isolation.SERIALIZABLE)
     public Api<?> decide(@RequestAttribute(ATTRIBUTE) Permit permit,HttpServletRequest r) {
         keys.direct(r);
@@ -146,6 +162,7 @@ class PlatformGovernance {
             require(permit.op().equals(prior.get("operation")) && permit.target()==num(prior,"target_id")
                 && permit.snapshot().equals(prior.get("snapshot"))
                 && (permit.club()==0 || permit.club()==num(prior,"club_id")),40900);
+            if(permit.terms()!=null) payments.checkReplay(permit);
             authority(permit);
             return ok(result(permit,num(prior,"decision_id"),asLong(prior.get("club_id"))));
         }

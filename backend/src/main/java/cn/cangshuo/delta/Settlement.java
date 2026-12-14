@@ -11,7 +11,11 @@ class Settlement {
     private final Session s;
     private final Db db;
     private final Trade trade;
-    Settlement(Session s,Db db,Trade trade){ this.s=s; this.db=db; this.trade=trade; }
+    private final PlatformPromotion.Calendar periods;
+    Settlement(Session s,Db db,Trade trade,Optional<PlatformPromotion.Calendar> periods){
+        this.s=s; this.db=db; this.trade=trade;
+        this.periods=periods.orElse(()->java.time.YearMonth.from(db.jdbcTime().plusHours(8)));
+    }
 
     private void discount(long club,long oid,long rid,String kind,long availableDelta,long reservedDelta) {
         var wallet=db.one("SELECT * FROM club_fee_rebate_account WHERE club_id=? FOR UPDATE",club);
@@ -436,7 +440,7 @@ class Settlement {
         db.update("""
             INSERT INTO fin_promoter_commission_ledger(comm_id,promoter_id,club_id,order_id,refund_id,event_type,
                 platform_net_fee_base_cents,snapshot_share_bps,commission_delta_cents,settle_month,idempotency_key)
-            VALUES(?,?,?,?,?,?,?,?,?,DATE_FORMAT(UTC_TIMESTAMP()+INTERVAL 8 HOUR,'%Y-%m'),?)
-            """,id(),pid,club,oid,rid,event,base,rate,delta,event+":"+(rid==0?oid:rid));
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)
+            """,id(),pid,club,oid,rid,event,base,rate,delta,periods.current().toString(),event+":"+(rid==0?oid:rid));
     }
 }

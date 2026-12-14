@@ -45,7 +45,7 @@ class GovernanceKeys implements IdentityProvider,ContractProvider {
             || server.getForwardHeadersStrategy()!=ServerProperties.ForwardHeadersStrategy.NONE)
             throw new IllegalStateException("Governance lab requires direct loopback");
         Set<java.math.BigInteger> moduli=new HashSet<>();
-        for(String use:List.of("identity","signature","operator","platform-read","account-closure")) {
+        for(String use:List.of("identity","signature","operator","platform-read","account-closure","ps-authority")) {
             boolean own=Set.of("identity","signature","operator").contains(use);
             String encoded=env.getProperty("delta."+(own?"governance.":"")+use+".public-key","");
             if(!own && encoded.isEmpty())continue;
@@ -53,8 +53,18 @@ class GovernanceKeys implements IdentityProvider,ContractProvider {
                 new X509EncodedKeySpec(Base64.getDecoder().decode(encoded)));
             if(key.getModulus().bitLength()<2048 || !moduli.add(key.getModulus()))
                 throw new IllegalStateException("Dedicated governance verification keys required");
-            if(own)keys.put(use,key);
+            if(own || "ps-authority".equals(use))keys.put(use,key);
         }
+    }
+    boolean signedObservation(String message,byte[] proof) {
+        var key=keys.get("ps-authority");
+        if(key==null)return false;
+        try {
+            var check=Signature.getInstance("SHA256withRSA");
+            check.initVerify(key);
+            check.update(message.getBytes(StandardCharsets.UTF_8));
+            return check.verify(proof);
+        } catch(GeneralSecurityException invalid){return false;}
     }
     static String sha(String text) {
         try {

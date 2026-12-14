@@ -16,7 +16,7 @@ class Trade {
     Trade(Db db,Session s,Optional<WeChatIsv> gateway) { this.db=db; this.s=s; this.gateway=gateway; }
 
     record Quote(long skuId,long productId,String title,String skuName,long unitPriceCents,int quantity,
-                 long payAmountCents,long feeRateBps,long configVersion,String receiver) {}
+                 long payAmountCents,long feeRateBps,long configVersion,@com.fasterxml.jackson.annotation.JsonIgnore String receiver) {}
     private void checkAge(long uid) {
         require(db.find("SELECT 1 FROM usr_account WHERE user_id=? AND age_status='MINOR'",uid)==null,40319);
     }
@@ -46,12 +46,17 @@ class Trade {
             SELECT cfg.config_version,cfg.receiver_ref,cfg.app_ref,cfg.credential_ref,m.max_profit_sharing_bps,
                 COALESCE(t.custom_fee_rate_bps,CAST(d.config_value AS UNSIGNED)) bps
             FROM club_tenant t JOIN club_payment_sub_merchant m USING(club_id)
-            JOIN pay_config_version cfg ON cfg.club_id=t.club_id AND cfg.channel=m.channel AND cfg.receiver_ref=m.sub_mchid
+            JOIN pay_config_version cfg ON cfg.club_id=t.club_id AND cfg.channel=m.channel AND BINARY cfg.receiver_ref=BINARY m.sub_mchid
             JOIN plat_system_config d ON d.config_key='default_fee_bps'
             WHERE t.club_id=? AND t.is_official_demo=0 AND t.club_status='ACTIVE' AND t.wechat_pay_enabled=1 AND m.applyment_status='ACTIVE'
               AND NOT EXISTS(SELECT 1 FROM gov_close_request r WHERE r.club_id=t.club_id)
               AND m.profit_sharing_authorized=1 AND m.ps_circuit_broken=0 AND cfg.state='ACTIVE' AND cfg.is_verified=1
-              AND m.last_ps_check_at>=UTC_TIMESTAMP(3)-INTERVAL 1 DAY AND d.config_value REGEXP '^[0-9]{1,5}$' FOR SHARE
+              AND m.last_ps_check_at>UTC_TIMESTAMP(3)-INTERVAL 15 MINUTE AND m.last_ps_check_at<=UTC_TIMESTAMP(3)
+              AND (m.ps_valid_until>UTC_TIMESTAMP(3) OR (m.ps_valid_until IS NULL AND m.ps_serial=0
+                  AND NOT EXISTS(SELECT 1 FROM ps_activation a WHERE a.club_id=t.club_id FOR SHARE)))
+              AND m.max_profit_sharing_bps BETWEEN 1 AND 10000 AND d.config_value REGEXP '^[0-9]{1,5}$'
+              AND NOT EXISTS(SELECT 1 FROM lab_ps_observation r WHERE r.club_id=t.club_id
+                  AND r.config_version=cfg.config_version AND r.serial_no>m.ps_serial FOR SHARE) FOR SHARE
             """,s.club());
         require(gateway.isPresent() && config!=null && num(config,"max_profit_sharing_bps")>=num(config,"bps"),40203);
         if(gateway.get() instanceof WeChatPayProvider route) {

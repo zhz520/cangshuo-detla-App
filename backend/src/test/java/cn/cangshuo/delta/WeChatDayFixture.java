@@ -24,7 +24,7 @@ final class WeChatDayFixture {
         Settlement.Observation compressedDays() { return days->2*days; }
     }
     private long expire;
-    private boolean signedPost;
+    private boolean signedPost,remainder;
     private String booked;
     private final WeChatPaySuite suite;
     private final PlatformTransactionManager tx;
@@ -104,10 +104,11 @@ final class WeChatDayFixture {
                     case "/v3/profitsharing/return-orders" -> {
                         assertEquals(split,in.path("out_order_no").asText());
                         assertEquals(SP,in.path("return_mchid").asText());
-                        assertEquals(60,in.path("amount").asInt());
+                        assertEquals(remainder?59:60,in.path("amount").asInt());
                         back=in.get("out_return_no").asText();
                         out.put("order_id",splitId).put("out_order_no",split).put("out_return_no",back)
-                            .put("return_mchid",SP).put("amount",60).put("result","SUCCESS").put("return_id",backId)
+                            .put("return_mchid",SP).put("amount",remainder?59:60).put("result","SUCCESS")
+                            .put("return_id",remainder?"54"+Db.id():backId)
                             .put("create_time",time).put("finish_time",time);
                         query=path+"/"+back+"?sub_mchid="+SUB+"&out_order_no="+split;
                     }
@@ -235,6 +236,26 @@ final class WeChatDayFixture {
         worker.follow(id);
         assertEquals("SUCCESS",db.one("SELECT state FROM fin_action WHERE action_id=?",id).get("state"));
         assertEquals(1,db.number("SELECT COUNT(*) FROM wx_settlement_proof WHERE action_id=?",id));
+    }
+
+    void refundRemainder(long order) {
+        remainder=true;
+        booked=null;
+        long rid=suite.post(suite.buyer,"/api/v1/orders/"+order+"/refunds",
+            Map.of("amountCents",995,"reason","remaining")).path("refundId").asLong();
+        String path="/merchant-api/v1/refunds/"+rid;
+        suite.post(suite.login("3902785").merchant(2),path+"/cs-review",Map.of("approve",true));
+        suite.post(suite.login("6942803").merchant(2),path+"/approve-online",Map.of("approve",true));
+        for(String leg:List.of("CUSTOMER_REFUND","COMMISSION_RETURN")) {
+            long id=suite.db.number("SELECT action_id FROM refund_leg WHERE club_id=2 AND refund_id=? AND leg=?",rid,leg);
+            worker.follow(id);
+            worker.follow(id);
+            worker.follow(id);
+            assertEquals("SUCCESS",suite.db.one("SELECT state FROM fin_action WHERE action_id=?",id).get("state"));
+            assertEquals(1,suite.db.number("SELECT COUNT(*) FROM wx_settlement_proof WHERE action_id=?",id));
+        }
+        assertEquals(119,suite.db.number("SELECT returned_split_cents FROM trd_wechat_profit_sharing WHERE order_id=?",order));
+        assertEquals(5,submitted.size());
     }
 
     void team() {

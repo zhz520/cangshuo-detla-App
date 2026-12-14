@@ -210,31 +210,42 @@ private fun LazyListScope.promoterItems(state:MerchantData,merchant:Boolean) {
     if(merchant||tab=="俱乐部")items(clubs,key={it.str("sourceClubId")}) { row ->
         SurfaceCard {
             Heading(row.str("name")+" · "+if(row.flag("lifetime"))"终身" else row.str("expiresAt"))
-            Caption("未转换应付 ¥"+row.num("payableCents").toYuan()+" · 审核中 ¥"+row.num("heldCents").toYuan())
+            Caption("已结账可领 ¥"+row.num("payableCents").toYuan()+" · 审核中 ¥"+row.num("heldCents").toYuan())
+            if(row.num("frozenCents")>0) Caption("临时冻结 ¥"+row.num("frozenCents").toYuan())
+            if(row.num("recoveryCents")>0) Caption("待追回 ¥"+row.num("recoveryCents").toYuan())
             if(row.num("payableCents")>0 && (merchant||d.num("linkedClubId")==0L)) {
-                if(!merchant && d.str("entityType")=="NATURAL_PERSON")Caption("自然人推广费需平台代扣审核")
-                else {
-                    val amount=FormField("申请金额（元）").cents()
-                    var rebate by remember { mutableStateOf(merchant) }
-                    if(merchant) Toggle("转为商业折扣抵扣金",rebate){rebate=it}
-                    val invoice=if(rebate)null else MerchantImageField(state,"市场推广服务费发票",privateFile=true)
-                    val path=when {rebate->"convert-to-rebate";merchant->"surplus-cashout";else->"settlements"}
-                    PrimaryButton(if(rebate)"申请转抵扣金" else "申请对公结算",{
-                        state.store.showConfirm("提交结算申请？",if(rebate)"财税复核后入账抵扣金，不可提现或撤销。" else "仅提交票税审核，不会直接打款。",onConfirm={
-                            state.send("promoter/"+path,body("sourceClubId" to row.num("sourceClubId"),"amountCents" to amount,
-                                "acknowledged" to true,"invoiceMediaId" to invoice),success="已提交审核")
-                        })
+                val personal=!merchant && d.str("entityType")=="NATURAL_PERSON"
+                val amount=FormField("申请金额（元）").cents()
+                var rebate by remember { mutableStateOf(merchant) }
+                if(merchant) Toggle("转为商业折扣抵扣金",rebate){rebate=it}
+                val invoice=if(rebate || personal)null else MerchantImageField(state,"市场推广服务费发票",privateFile=true)
+                val path=when {rebate->"convert-to-rebate";merchant->"surplus-cashout";else->"settlements"}
+                val label=when {rebate->"申请转抵扣金";personal->"申请代扣月结";else->"申请对公结算"}
+                PrimaryButton(label,{
+                    state.store.showConfirm("提交结算申请？",if(rebate)"财税复核后入账抵扣金，不可提现或撤销。" else "仅提交票税审核，不会直接打款。",onConfirm={
+                        state.send("promoter/"+path,body("sourceClubId" to row.num("sourceClubId"),"amountCents" to amount,
+                            "acknowledged" to true,"invoiceMediaId" to invoice),success="已提交审核")
                     })
-                }
+                })
             }
         }
     }
     if(merchant||tab=="月结发票") {
+        items(d.rows("statements")) {row->
+            SurfaceCard {
+                Heading(row.str("name")+" · "+row.str("settleMonth")+"  ¥"+row.num("netCents").toYuan())
+                Caption("计提 ¥"+row.num("earnedCents").toYuan()+" · 退佣 ¥"+row.num("refundCents").toYuan())
+                Caption("扣回 ¥"+row.num("penaltyCents").toYuan()+" · 重叠释放 ¥"+row.num("releaseCents").toYuan())
+            }
+        }
         if(d.rows("requests").isEmpty())item {Caption("暂无结算申请")}
         items(d.rows("requests")) {row->
             SurfaceCard {
                 Heading(row.str("state")+" · ¥"+row.num("amountCents").toYuan())
-                Caption(row.str("createdAt")+" · "+if(row.str("kind")=="REBATE")"抵扣金" else "对公结算")
+                val kind=when(row.str("kind")) {"REBATE"->"抵扣金";"WITHHOLD"->"代扣月结";else->"对公结算"}
+                Caption(row.str("settleMonth")+" · "+kind)
+                if(row.num("taxCents")>0) Caption("代扣 ¥"+row.num("taxCents").toYuan()+" · 税后 ¥"+
+                    (row.num("amountCents")-row.num("taxCents")).toYuan())
                 if(merchant && row.str("state")=="REVIEWED" && row.str("kind")=="REBATE")
                     PrimaryButton("确认入账抵扣金",{
                         state.store.showConfirm("确认入账？","入账后不能撤销，不能提现。",onConfirm={

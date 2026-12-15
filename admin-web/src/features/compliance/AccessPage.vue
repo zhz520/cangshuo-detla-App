@@ -2,6 +2,7 @@
 import { computed,nextTick,onBeforeUnmount,onMounted,ref } from 'vue'
 import { useAdmin } from '../../core/context.ts'
 import { readableError,type AdminPath } from '../../core/api.ts'
+import { csvLine } from './accessCsv.ts'
 import { adminId,cursor } from '../../core/decimal.ts'
 import { flag,list,numeric,object,optionalText,string } from './data.ts'
 
@@ -134,12 +135,6 @@ async function save(event:SubmitEvent){
     await load(true)
   }catch(e){if(alive())formError.value=readableError(e)}
   finally{saving.value=false}
-}
-function csvLine(row:string[]){
-  return row.map(raw=>{
-    const safe=/^[\s]*[=+@-]|^\d{15,}$/.test(raw)?"'"+raw:raw
-    return '"'+safe.replaceAll('"','""')+'"'
-  }).join(',')
 }
 async function download(){
   if(exporting.value||!can('A12.read'))return

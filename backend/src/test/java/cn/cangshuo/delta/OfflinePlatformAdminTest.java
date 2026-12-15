@@ -137,6 +137,38 @@ class OfflinePlatformAdminTest {
         assertEquals(1,db.count("plat_web_audit"));
     }
 
+    @Test void v043OwnerUpgradePreservesCredentialAndAuthorizesExactlyOnce() throws Exception {
+        var fixture=Fixture.empty();
+        fixture.migrate("43");
+        String password=secret();
+        byte[] body=body("root",LocalMysql.PASSWORD,"first_admin",password);
+        assertResult(CREATED,fixture.args(),body);
+        String[] promotion=fixture.args();
+        promotion[0]=OfflinePlatformAdmin.PROMOTE;
+        promotion[4]=promotion[4].replace("INIT-FIRST","PROMOTE-FIRST");
+        assertResult(SCHEMA,promotion,body);
+        String fingerprint=fixture.ownerCredentialFingerprint();
+        fixture.migrate(Integer.toString(OfflinePlatformAdmin.CANDIDATE_VERSION));
+        assertEquals(1,fixture.number("""
+            SELECT COUNT(*) FROM plat_web_admin WHERE actor=9223372036854775807 AND enabled=1 AND revision=1
+              AND identity_source='INDEPENDENT' AND legacy_governance_actor IS NULL AND JSON_LENGTH(roles_json)=4
+              AND JSON_CONTAINS(roles_json,JSON_ARRAY('OPERATIONS_READER','FINANCE_READER','AUDITOR','BASIC_ADMIN_DRAFT'))
+            """));
+        assertResult(DENIED,promotion,body("root",LocalMysql.PASSWORD,"other_admin",password));
+        assertResult(DENIED,promotion,body("root",LocalMysql.PASSWORD,"first_admin",secret()));
+        assertThrows(SQLException.class,()->fixture.sql("UPDATE plat_web_admin SET roles_json=JSON_ARRAY('SUPER_ADMIN')"));
+        assertResult(PROMOTED,promotion,body);
+        assertResult(EXISTS,promotion,body);
+        assertTrue(fingerprint.equals(fixture.ownerCredentialFingerprint()));
+        assertEquals(1,fixture.number("""
+            SELECT COUNT(*) FROM plat_web_admin WHERE actor=9223372036854775807 AND revision=2
+               AND identity_source='INDEPENDENT' AND roles_json=JSON_ARRAY('SUPER_ADMIN') AND enabled=1
+            """));
+        assertEquals(1,fixture.number("SELECT COUNT(*) FROM plat_web_audit WHERE permission_code='OFFLINE-PROMOTE'"));
+        assertEquals(0,fixture.count("gov_operator"));
+        assertEquals(0,fixture.count("usr_account"));
+    }
+
     private record Reply(int code,String output) {}
     private static Reply run(String[] args,byte[] content) {
         var buffer=new ByteArrayOutputStream();
@@ -192,6 +224,15 @@ class OfflinePlatformAdminTest {
             }
         }
         int count(String table) throws SQLException {return number("SELECT COUNT(*) FROM "+table);}
+        String ownerCredentialFingerprint() throws SQLException {
+            try(var c=connect(); var st=c.createStatement();var rs=st.executeQuery("""
+                SELECT SHA2(CONCAT(username,':',password_hash),256)
+                FROM plat_web_admin WHERE actor=9223372036854775807
+                """)) {
+                assertTrue(rs.next());
+                return rs.getString(1);
+            }
+        }
         boolean pristine() throws SQLException {
             return count("plat_web_admin")==0 && count("plat_web_audit")==0
                 && number("SELECT COUNT(*) FROM plat_web_bootstrap_guard WHERE consumed_at IS NULL")==1;

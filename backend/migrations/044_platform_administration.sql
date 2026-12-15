@@ -18,7 +18,7 @@ ALTER TABLE plat_web_admin
          OR (identity_source='INDEPENDENT' AND actor BETWEEN 1 AND 9223372036854775806
             AND JSON_CONTAINS(JSON_ARRAY('OPS_MAKER','OPS_CHECKER','FINANCE_MAKER','FINANCE_CHECKER',
                 'AUDITOR','OPERATIONS_READER','FINANCE_READER','MODERATION_MAKER','MODERATION_CHECKER',
-                'BILLING_MAKER','BILLING_CHECKER','PARTNER_MAKER','PARTNER_CHECKER'),roles_json))));
+                'BILLING_MAKER','BILLING_CHECKER','PARTNER_MAKER','PARTNER_CHECKER'),roles_json)));
 
 -- One immutable record per controlling action. No password data, not even a password digest.
 CREATE TABLE plat_web_delegation (

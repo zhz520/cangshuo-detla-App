@@ -64,11 +64,16 @@ class PlatformOperationsDesk {
         @Override public String toString(){return "[account lookup]";}
     }
 
+    // Audit and receipt digests are readable/immutable. Never commit a guessable hash of a search or note.
+    // Binding to the request key leaves retries stable without correlating repeated lookups under new keys.
+    private String privateIntent(String scope,String value) {
+        return HexFormat.of().formatHex(secrets.mac("platform.catalog.intent.v1."+scope,web.key()+"\n"+value));
+    }
     // Private search does not put a phone or nickname in URLs, request receipts, or resource identifiers.
     @PostMapping("/users/search") @PlatformAccess("A3-B.write")
     Api<?> search(@RequestBody @Valid Search s) {
         String term=s.term().strip();
-        return web.confirmedWrite("desk.users.search",List.of(s.type(),GovernanceKeys.sha(term),s.page()),
+        return web.confirmedWrite("desk.users.search",List.of(s.type(),privateIntent("lookup."+s.type().name(),term),s.page()),
             s.currentPassword(),web::requireSuperAdmin,()->{
                 String where=switch(s.type()) {
                     case SHORT_ID -> {require(term.matches("[0-9]{7,8}"),40000);yield "u.boss_short_id=?";}
@@ -113,7 +118,8 @@ class PlatformOperationsDesk {
     @PostMapping("/users/change") @PlatformAccess("A3-B.write")
     Api<?> change(@RequestBody @Valid UserChange input) {
         long id=input.id();
-        var intent=List.of(id,input.version(),input.action(),input.reason(),GovernanceKeys.sha(Objects.toString(input.note(),"")));
+        var intent=List.of(id,input.version(),input.action(),input.reason(),
+            input.note()==null?"":privateIntent("account-note",input.note()));
         return web.confirmedWrite(resource("account",0,id),intent,input.currentPassword(),web::requireSuperAdmin,()->{
             var user=account(id,true);
             check(user,input.version());
@@ -140,8 +146,16 @@ class PlatformOperationsDesk {
                         UNION ALL SELECT 1 FROM club_staff WHERE user_id=? AND staff_status='ACTIVE'
                         UNION ALL SELECT 1 FROM gov_operator WHERE actor=? AND revoked_at IS NULL
                         UNION ALL SELECT 1 FROM usr_player_global_busy_state WHERE user_id=? AND active_serving_count>0
-                        UNION ALL SELECT 1 FROM trd_order WHERE customer_user_id=? AND order_status NOT IN ('CANCELLED','COMPLETED','REFUNDED')
-                        UNION ALL SELECT 1 FROM demo_order WHERE (buyer=? OR worker=?) AND status NOT IN ('CANCELLED','COMPLETED','REFUNDED')
+                        UNION ALL SELECT 1 FROM trd_order o WHERE o.customer_user_id=? AND
+                            (o.order_status NOT IN ('CANCELLED','COMPLETED','REFUNDED') OR o.refund_pending_cents>0
+                             OR EXISTS(SELECT 1 FROM order_complaint c
+                                WHERE c.club_id=o.club_id AND c.order_id=o.order_id AND c.customer_user_id=o.customer_user_id
+                                  AND c.state IN ('OPEN','APPEALED')))
+                        UNION ALL SELECT 1 FROM demo_order o WHERE (o.buyer=? OR o.worker=?) AND
+                            (o.status NOT IN ('CANCELLED','COMPLETED','REFUNDED') OR o.reserved_cents>0
+                             OR EXISTS(SELECT 1 FROM demo_complaint c
+                                WHERE c.club_id=o.club_id AND c.order_id=o.order_id AND c.customer_user_id=o.buyer
+                                  AND c.state IN ('OPEN','APPEALED')))
                         LIMIT 1
                         """,id,id,id,id,id,id,id)==null,40906);
                     for(var p:db.list("SELECT club_id,player_profile_id FROM club_player_profile WHERE user_id=? FOR UPDATE",id))

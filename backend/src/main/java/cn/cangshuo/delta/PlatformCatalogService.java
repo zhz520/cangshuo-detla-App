@@ -29,7 +29,7 @@ class PlatformCatalogService {
                    @NotNull Boolean hot,@NotNull Boolean active,@NotNull Mode mode,@NotNull Boolean serviceReviewed,
                    @NotEmpty @Size(max=100) List<@Valid @NotNull Sku> skus) {}
     record Category(@NotBlank @Size(max=64) String title,@Positive Long parentId,@NotNull Boolean active,
-                    @NotNull Integer sortOrder,@NotNull @Size(max=4) List<@NotNull CatalogAdmin.Input> orderFields) {}
+                    @NotNull Integer sortOrder,@NotNull @Size(max=4) List<CatalogAdmin.@NotNull Input> orderFields) {}
     record Banner(@NotBlank @Size(max=80) String title,@NotNull @Positive Long mediaId,@Positive Long productId,
                   @NotNull Boolean active,@NotNull Integer sortOrder) {}
     record News(@NotBlank @Size(max=100) String title,@NotNull @Size(max=256) String summary,

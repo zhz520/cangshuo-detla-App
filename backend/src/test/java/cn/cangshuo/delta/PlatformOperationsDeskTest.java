@@ -22,8 +22,41 @@ class PlatformOperationsDeskTest extends HttpSuite {
         throw new AssertionError("record absent");
     }
     private JsonNode apply(String path,Map<String,Object> body,int status) throws Exception {
+        return apply(path,body,key(),status);
+    }
+    private JsonNode apply(String path,Map<String,Object> body,String requestKey,int status) throws Exception {
         var request=new HashMap<>(body);request.put("currentPassword",root.password());
-        return fixture.api(root.token(),"/ops/catalog/"+path,request,key(),status);
+        return fixture.api(root.token(),"/ops/catalog/"+path,request,requestKey,status);
+    }
+    private Map<String,Object> receipt(String requestKey) {
+        return db.one("""
+            SELECT LOWER(HEX(intent_digest)) digest,result_json result FROM plat_web_receipt
+            WHERE actor=? AND key_digest=UNHEX(?)
+            """,root.actor(),GovernanceKeys.sha(requestKey));
+    }
+    private void verifySearchReplay(String type,String term,String other,String forbiddenDigest) throws Exception {
+        String first=key(),second=key();
+        var query=Map.<String,Object>of("type",type,"term",term,"page",1);
+        var hit=apply("users/search",query,first,200);
+        assertEquals("107",hit.required("items").get(0).required("id").textValue());
+        assertEquals(hit,apply("users/search",query,first,200));
+        apply("users/search",Map.of("type",type,"term",other,"page",1),first,40900);
+        assertEquals(hit,apply("users/search",query,second,200));
+        var saved=receipt(first);
+        String raw=saved.get("result").toString();
+        assertFalse(raw.contains(term));
+        assertFalse(raw.contains(forbiddenDigest));
+        assertEquals(hit,json.readTree(raw));
+        String digest=saved.get("digest").toString();
+        assertNotEquals(digest,receipt(second).get("digest"));
+        String legacy=GovernanceKeys.sha(json.writeValueAsString(List.of("A3-B.write","PlatformOperationsDesk.search",
+            "POST","/platform-api/v1/ops/catalog/users/search","desk.users.search",List.of(type,GovernanceKeys.sha(term),1))));
+        assertNotEquals(legacy,digest);
+        assertEquals(0,db.number("SELECT COUNT(*) FROM plat_web_audit WHERE actor=? AND evidence_digest=UNHEX(?)",root.actor(),legacy));
+        assertEquals(2,db.number("""
+            SELECT COUNT(*) FROM plat_web_audit WHERE actor=? AND resource_id='desk.users.search'
+            AND evidence_digest=UNHEX(?) AND outcome IN ('OK','REPLAY')
+            """,root.actor(),digest));
     }
     private void decide(String path,JsonNode row,String action,int code) throws Exception {
         var data=new HashMap<String,Object>();
@@ -42,9 +75,10 @@ class PlatformOperationsDeskTest extends HttpSuite {
         String digest=secrets.phoneHash(phone);
         db.update("UPDATE usr_account SET phone_hash=?,phone_cipher=? WHERE user_id=107",digest,secrets.encrypt("phone:"+digest,phone));
         var oldSession=login("4893512");
-        var hit=apply("users/search",Map.of("type","PHONE","term",phone,"page",1),200);
-        assertEquals("107",hit.required("items").get(0).required("id").textValue());
-        assertFalse(hit.toString().contains(phone));
+        verifySearchReplay("PHONE",phone,phone.endsWith("0")?phone.substring(0,10)+"1":phone.substring(0,10)+"0",digest);
+        String nickname="合成昵称-"+key();
+        db.update("UPDATE club_member_binding SET club_nickname=? WHERE club_id=2 AND user_id=107",nickname);
+        verifySearchReplay("NICKNAME",nickname,nickname+"-other",GovernanceKeys.sha(nickname));
         var profile=read("users/107");
         assertFalse(profile.toString().contains(phone));assertFalse(profile.toString().contains(digest));
         assertTrue(profile.required("phone").textValue().contains("****"));
@@ -57,6 +91,9 @@ class PlatformOperationsDeskTest extends HttpSuite {
         decide("users/change",read("users/107"),"RESTORE",200);
         assertNotNull(oldSession.token());
         assertEquals(0,db.number("SELECT COUNT(*) FROM usr_login_session WHERE user_id=107 AND revoked_at IS NULL"));
+        assertEquals(1,db.number("SELECT COUNT(*) FROM usr_account WHERE user_id=107 AND account_status='ACTIVE'"));
+        assertEquals(1,db.number("SELECT COUNT(*) FROM trd_order WHERE club_id=2 AND order_id=503 AND customer_user_id=107"));
+        assertEquals(1,db.number("SELECT COUNT(*) FROM club_member_binding WHERE club_id=2 AND user_id=107"));
         decide("users/change",read("users/102"),"BAN",40906);
         assertEquals(0,db.number("SELECT COUNT(*) FROM plat_web_receipt WHERE LOCATE(?,result_json)>0 OR LOCATE('已确认店内昵称',result_json)>0",phone));
         var reader=fixture.delegate(root,"OPERATIONS_READER");
@@ -77,10 +114,17 @@ class PlatformOperationsDeskTest extends HttpSuite {
         decide("2/reviews",hidden,"RESTORE",200);
         assertEquals(before,db.one("SELECT body,published_at FROM player_review WHERE club_id=2 AND order_id=503 AND player_profile_id=210"));
         db.update("INSERT INTO order_complaint(club_id,order_id,customer_user_id,reason) VALUES(2,503,107,'服务纠纷')");
+        var buyer=login("4893512").at(2);
         var open=find("2/complaints",503);
+        decide("users/change",read("users/107"),"PAUSE",40906);
+        assertEquals("OPEN",get(buyer,"/api/v1/orders/503/service").path("complaint").path("state").asText());
         decide("2/complaints",open,"CLOSE",40907);
         decide("2/complaints",open,"CLAIM",200);
         decide("2/complaints",open,"RELEASE",40907);
+        db.update("UPDATE order_complaint SET state='APPEALED' WHERE club_id=2 AND order_id=503 AND customer_user_id=107");
+        decide("users/change",read("users/107"),"BAN",40906);
+        assertEquals("APPEALED",get(buyer,"/api/v1/orders/503/service").path("complaint").path("state").asText());
+        assertEquals("ACTIVE",read("users/107").path("status").asText());
         decide("2/complaints",find("2/complaints",503),"CLOSE",200);
         assertEquals("CLOSED",find("2/complaints",503).required("status").asText());
         assertEquals(0,db.number("SELECT COUNT(*) FROM trd_order_refund WHERE club_id=2 AND order_id=503"));

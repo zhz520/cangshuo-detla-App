@@ -130,25 +130,61 @@ class OpsPolicy {
     // places the order) is checked inside the business transaction after idempotent replay.
     static void assertNewBusiness(Db db,long user) {
         require(db.find("SELECT 1 FROM usr_account WHERE user_id=? AND account_status='ACTIVE' FOR SHARE",user)!=null,40302);
-        if(db.find("""
+
+        require(!hasWebRestrictions(db) || !webRestricted(db,user),40302);
+    }
+    private static boolean hasWebRestrictions(Db db) {
+        return db.find("""
             SELECT 1 FROM plat_web_publication WHERE area='A9' AND subject_key LIKE 'BLOCK:%'
             AND published IS NOT NULL LIMIT 1 FOR SHARE
-            """)==null)return;
+            """)!=null;
+    }
+    private static boolean webRestricted(Db db,long user) {
         for(String key:subjects(db,user)) {
             var entry=active(db,"A9","BLOCK:"+key,true);
-            if(entry!=null && entry.containsKey("web_published"))
-                require(!parse(entry.get("body"),OpsController.Restriction.class).blocked(),40302);
+            if(entry!=null && entry.containsKey("web_published") && parse(entry.get("body"),OpsController.Restriction.class).blocked())
+                return true;
         }
+        return false;
     }
-    private static boolean protectedConversation(Db db,long club,long conversation) {
-        return db.find("""
-            SELECT 1 FROM direct_chat WHERE club_id=? AND conversation_id=? AND channel='AFTERSALE'
-            AND archived_id=0 LIMIT 1 FOR SHARE
-            """,club,conversation)!=null || db.find("""
-            SELECT 1 FROM order_chat WHERE club_id=? AND conversation_id=? LIMIT 1 FOR SHARE
-            """,club,conversation)!=null;
+    static void assertAfterSaleOpen(Db db,long club,long buyer) {
+        if(hasWebRestrictions(db) && webRestricted(db,buyer))require(afterSaleCase(db,club,buyer),40302);
     }
-    static void assertSend(Db db,Session s,long conversation,String text,int extras) {
+    // A channel label is not authorization. Do not accept an order ID or a
+    // claim of payment supplied by the caller. Match a server-held case to the buyer AND store.
+    private static boolean afterSaleCase(Db db,long club,long buyer) {
+        var tenant=db.one("SELECT is_official_demo FROM club_tenant WHERE club_id=? FOR SHARE",club);
+        return db.find(flag(tenant,"is_official_demo")?"""
+            SELECT 1 FROM demo_order o WHERE o.club_id=? AND o.buyer=? AND o.channel='DEMO_SIMULATED'
+            AND (o.paid_at IS NOT NULL OR EXISTS(
+                SELECT 1 FROM demo_complaint c WHERE c.club_id=o.club_id AND c.order_id=o.order_id
+                  AND c.customer_user_id=o.buyer AND c.state IN ('OPEN','APPEALED') FOR SHARE)
+              OR EXISTS(SELECT 1 FROM demo_refund r WHERE r.club_id=o.club_id AND r.order_id=o.order_id
+                  AND r.status IN ('PENDING_FIRST','PENDING_FINAL','RETURNED') FOR SHARE))
+            LIMIT 1 FOR SHARE
+            """:"""
+            SELECT 1 FROM trd_order o WHERE o.club_id=? AND o.customer_user_id=?
+            AND (o.paid_at IS NOT NULL OR EXISTS(
+                SELECT 1 FROM order_complaint c WHERE c.club_id=o.club_id AND c.order_id=o.order_id
+                  AND c.customer_user_id=o.customer_user_id AND c.state IN ('OPEN','APPEALED') FOR SHARE)
+              OR EXISTS(SELECT 1 FROM trd_order_refund r WHERE r.club_id=o.club_id AND r.order_id=o.order_id
+                  AND r.customer_user_id=o.customer_user_id AND r.refund_status NOT IN ('REJECTED','FAILED') FOR SHARE))
+            LIMIT 1 FOR SHARE
+            """,club,buyer)!=null;
+    }
+    private static long afterSaleBuyer(Db db,long club,long conversation,long sender) {
+        // ChatController has already authorized the actual participant/assigned staff.
+        // Resolve the customer from the same live room, never from a staff sender or order card.
+        return Db.num(db.one("""
+            SELECT c.customer_id FROM chat_conversation c JOIN direct_chat d USING(club_id,conversation_id)
+            WHERE c.club_id=? AND c.conversation_id=? AND d.channel='AFTERSALE' AND d.archived_id=0
+              AND c.closed_at IS NULL AND ? IN (c.customer_id,c.staff_user_id)
+              AND d.first_user_id=LEAST(c.customer_id,c.staff_user_id)
+              AND d.second_user_id=GREATEST(c.customer_id,c.staff_user_id)
+            FOR SHARE
+            """,club,conversation,sender),"customer_id");
+    }
+    static void assertSend(Db db,Session s,long conversation,boolean afterSale,String text,int extras) {
         // New-message transaction only. No change to history, appeals, system events or retries.
         var policy=active(db,"A9","WORDS",true);
         if(policy!=null && extras==0) {
@@ -156,13 +192,24 @@ class OpsPolicy {
             require(parse(policy.get("body"),OpsController.Words.class).terms().stream()
                 .noneMatch(canonical::contains),40302);
         }
-        if(db.find("SELECT 1 FROM plat_ops_vote WHERE area='A9' AND subject_key LIKE 'BLOCK:%' AND allowed=1 LIMIT 1 FOR SHARE")==null
-            && db.find("SELECT 1 FROM plat_web_publication WHERE area='A9' AND subject_key LIKE 'BLOCK:%' AND published IS NOT NULL LIMIT 1 FOR SHARE")==null)
+
+        boolean hasWeb=hasWebRestrictions(db);
+        if(!hasWeb && db.find("SELECT 1 FROM plat_ops_vote WHERE area='A9' AND subject_key LIKE 'BLOCK:%' AND allowed=1 LIMIT 1 FOR SHARE")==null)
             return;
+        boolean restricted=false;
         for(String key:subjects(db,s.user())) {
             var entry=active(db,"A9","BLOCK:"+key,true);
-            if(entry!=null && parse(entry.get("body"),OpsController.Restriction.class).blocked())
-                require(entry.containsKey("web_published") && protectedConversation(db,s.club(),conversation),40302);
+            if(entry!=null && parse(entry.get("body"),OpsController.Restriction.class).blocked()) {
+                // Keep existing V039 message policy, even for a protected room.
+                require(entry.containsKey("web_published"),40302);
+                restricted=true;
+            }
         }
+        if(afterSale && hasWeb) {
+            long buyer=afterSaleBuyer(db,s.club(),conversation,s.user());
+            if(restricted || buyer!=s.user() && webRestricted(db,buyer))require(afterSaleCase(db,s.club(),buyer),40302);
+        } else if(restricted)require(db.find("""
+            SELECT 1 FROM order_chat WHERE club_id=? AND conversation_id=? FOR SHARE
+            """,s.club(),conversation)!=null,40302);
     }
 }

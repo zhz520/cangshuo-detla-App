@@ -8,6 +8,8 @@ import org.junit.jupiter.api.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static cn.cangshuo.delta.GovernanceKeys.sha;
 
+@org.springframework.test.annotation.DirtiesContext(
+    classMode=org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class WebModerationTest extends HttpSuite {
     private PlatformAdminFixture.Account admin;
     @BeforeEach void loginTestAdmin() throws Exception {
@@ -113,6 +115,58 @@ class WebModerationTest extends HttpSuite {
             SELECT COUNT(*) FROM club_player_profile WHERE club_id=2 AND player_profile_id=210 AND audit_status='APPROVED'
               AND voice_media_id IS NULL AND voice_duration_sec=0
             """));
+    }
+
+
+    @Test void afterSaleRetainsLegitimateServiceButNotAnUnrelatedContact() throws Exception {
+        db.update("UPDATE usr_account SET id_card_hash=? WHERE user_id=107",sha(key()));
+        long duplicate=Db.id();
+        db.update("""
+            INSERT INTO usr_account(user_id,boss_short_id,age_status,password_hash,id_card_hash,last_active_club_id)
+            SELECT ?,'93188157',age_status,password_hash,id_card_hash,2 FROM usr_account WHERE user_id=107
+            """,duplicate);
+        db.update("INSERT INTO club_member_binding(club_id,user_id,source_invite_code,club_nickname) VALUES(2,?,'','合成验收')",duplicate);
+        var buyer=login("4893512");
+        var pendingCustomer=login("93188157");
+        String conversations="/api/v1/conversations";
+        var afterSale=Map.of("channel","AFTERSALE");
+        var item=Map.of("skuId",2103,"quantity",1);
+        long paid=post(buyer,"/api/v1/orders",item).required("orderId").asLong();
+        long pending=post(pendingCustomer,"/api/v1/orders",item).required("orderId").asLong();
+        var attempt=post(buyer,"/api/v1/pay/prepay",Map.of("orderId",paid)).required("paymentAttemptId").asText();
+        post(buyer,"/api/v1/local/pay/"+attempt+"/confirm",Map.of("state","PAID_CONFIRMED","amountCents",3990));
+        long contact=post(pendingCustomer,conversations,afterSale).required("conversationId").asLong();
+        String pendingMessages=conversations+"/"+contact+"/messages";
+        post(pendingCustomer,pendingMessages,Map.of("body","保存既有会话内容","clientMessageId",key()));
+        long staff=Db.num(db.one("SELECT staff_user_id FROM chat_conversation WHERE club_id=2 AND conversation_id=?",contact),"staff_user_id");
+        var assigned=login(staff==102?"3902785":"5371692").merchant(2);
+
+        api("restrictions",Map.of("seq",0,"expected",0,"draft",false,"value",Map.of("scope","PERSON",
+            "bossShortId","4893512","blocked",true,"reason","HARASSMENT")),key(),200);
+        // The settled order is retained for its buyer only. The other account's unpaid
+        // reservation and pre-existing customer service room do not establish that case.
+        call(pendingCustomer,"POST",conversations,afterSale,key(),40302);
+        call(pendingCustomer,"POST",pendingMessages,Map.of("body","一般客服接待","clientMessageId",key()),key(),40302);
+        String merchantMessages="/merchant-api/v1/conversations/"+contact+"/messages";
+        call(assigned,"POST",merchantMessages,Map.of("body","客服跟进","clientMessageId",key()),key(),40302);
+        assertEquals(1,get(pendingCustomer,pendingMessages).size());
+        get(pendingCustomer,"/api/v1/orders/"+pending);
+
+        long eligible=post(buyer,conversations,afterSale).required("conversationId").asLong();
+        post(buyer,conversations+"/"+eligible+"/messages",Map.of("body","已付订单售后","clientMessageId",key()));
+        long bound=Db.num(db.one("SELECT staff_user_id FROM chat_conversation WHERE club_id=2 AND conversation_id=?",eligible),"staff_user_id");
+        var reviewer=login(bound==102?"3902785":"5371692").merchant(2);
+        post(reviewer,"/merchant-api/v1/conversations/"+eligible+"/messages",
+            Map.of("body","继续受理售后","clientMessageId",key()));
+        long orderRoom=post(buyer,"/api/v1/orders/"+paid+"/conversation",Map.of()).required("conversationId").asLong();
+        post(buyer,conversations+"/"+orderRoom+"/messages",Map.of("body","保留履约沟通","clientMessageId",key()));
+
+        var rule=api("blacklist",null,null,200).required("records").get(0);
+        api("restrictions",Map.of("seq",1,"expected",1,"draft",false,"value",Map.of("scope","PERSON",
+            "bossShortId","4893512","blocked",false,"reason","REVOKE","targetRef",rule.required("target").asText())),key(),200);
+        assertEquals(contact,post(pendingCustomer,conversations,afterSale).required("conversationId").asLong());
+        post(pendingCustomer,pendingMessages,Map.of("body","恢复客服会话","clientMessageId",key()));
+        post(assigned,merchantMessages,Map.of("body","恢复后台回复","clientMessageId",key()));
     }
 
     @Test void noChatBodyOrIdentityLeavesReviewAndRestrictionResolvesOnlyTheActualSender() throws Exception {

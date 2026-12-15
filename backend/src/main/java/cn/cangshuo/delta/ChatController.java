@@ -59,6 +59,7 @@ class ChatController {
             long uid=s.user();
             Map<String,Object> other;
             if(support) {
+                if(channel==Channel.AFTERSALE)OpsPolicy.assertAfterSaleOpen(db,s.club(),uid);
                 var existing=currentSupport(s.club(),uid,channel);
                 if(existing!=null)return existing;
                 other=db.find(ON_DUTY+"""
@@ -309,7 +310,7 @@ class ChatController {
             String text=Objects.toString(msg.body(),"").strip();
             int extras=(msg.mediaId()!=null?1:0)+(msg.productId()!=null?1:0)+(msg.orderId()!=null?1:0);
             require(extras==0?!text.isEmpty():extras==1 && text.isEmpty(),40000);
-            OpsPolicy.assertSend(db,s,id,text,extras);
+            OpsPolicy.assertSend(db,s,id,"AFTERSALE".equals(room.get("channel")),text,extras);
             if(msg.mediaId()!=null) MediaController.requireImage(db,s.club(),s.user(),msg.mediaId(),"CHAT");
             // A Web support agent is not a customer catalog client. These
             // merchant cards target the Android storefront, as proxy orders do.

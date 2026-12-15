@@ -61,6 +61,60 @@ class WebModerationTest extends HttpSuite {
         assertEquals(2,db.number("SELECT COUNT(*) FROM plat_web_media_review WHERE club_id=1 AND item_id=71001"));
     }
 
+    @Test void platformDisplayRequiresAnActualLiveCommercialBindingAndNoPrivateOverlap() throws Exception {
+        db.update("""
+            INSERT INTO media_file(club_id,media_id,platform_actor,platform_label,scope,mime_type,content,sha256,bytes_count,voice_sec)
+            SELECT 2,71002,?,'roster','STORE','audio/wav',content,SHA2(content,256),OCTET_LENGTH(content),4
+            FROM media_file WHERE club_id=2 AND media_id=22
+            """,admin.actor());
+        String path="preview?clubId=2&kind=STORE&itemId=71002&revision=1&purpose=MODERATION&chunk=0";
+        api(path,null,null,40400); // A platform uploader alone conveys no moderation scope.
+        api(path.replace("71002","22"),null,null,40400); // A private profile source remains private.
+        db.update("""
+            INSERT INTO media_file(club_id,media_id,platform_actor,platform_label,scope,mime_type,content,sha256,bytes_count)
+            SELECT 2,71003,?,'image','STORE',mime_type,content,SHA2(content,256),OCTET_LENGTH(content)
+            FROM media_file WHERE club_id=1 AND media_id=11
+            """,admin.actor());
+        db.update("""
+            INSERT INTO merchant_storefront(club_id,hours,public_license_media_id,price_list_media_id)
+            VALUES(2,'09:00',71003,71003)
+            ON DUPLICATE KEY UPDATE public_license_media_id=71003,price_list_media_id=71003
+            """);
+        String photo=path.replace("71002","71003");
+        api(photo,null,null,40400);
+        db.update("UPDATE merchant_storefront SET public_license_media_id=NULL WHERE club_id=2");
+        db.update("UPDATE club_member_binding SET background_id=71003 WHERE club_id=2 AND user_id=107");
+        api(photo,null,null,40400);
+        db.update("UPDATE club_member_binding SET background_id=NULL WHERE club_id=2 AND user_id=107");
+        if(db.number("SELECT COUNT(*) FROM flyway_schema_history WHERE version IN ('049','49') AND success=1")==0) {
+            api(photo,null,null,40400);
+            return;
+        }
+        assertEquals("image/png",api(photo,null,null,200).required("mime").asText());
+        db.update("UPDATE merchant_storefront SET price_list_media_id=NULL WHERE club_id=2");
+        api(photo,null,null,40400);
+        db.update("UPDATE club_player_profile SET voice_media_id=71002 WHERE club_id=2 AND player_profile_id=210");
+        api(path.replace("clubId=2","clubId=1"),null,null,40400);
+        api(path.replace("MODERATION","DOWNLOAD"),null,null,40302);
+        var owner=admin;
+        admin=new PlatformAdminFixture(this).delegate(owner,"OPERATIONS_READER");
+        try { api(path,null,null,40302); } finally { admin=owner; }
+        var clip=api(path,null,null,200);
+        assertEquals("audio/wav",clip.required("mime").textValue());
+        var viewer=login("4893512");
+        String resource="/api/v1/club/media/2/71002";
+        assertEquals(200,http.send(request(viewer,resource).GET().build(),HttpResponse.BodyHandlers.discarding()).statusCode());
+        var body=Map.of("clubId",2,"kind","STORE","itemId","71002","revision","1","allow",false,
+            "snapshot",clip.required("snapshot").textValue());
+        assertEquals("REMOVED",api("media",body,key(),200).required("state").asText());
+        api(path,null,null,40400);
+        assertEquals(404,http.send(request(viewer,resource).GET().build(),HttpResponse.BodyHandlers.discarding()).statusCode());
+        assertEquals(1,db.number("""
+            SELECT COUNT(*) FROM club_player_profile WHERE club_id=2 AND player_profile_id=210 AND audit_status='APPROVED'
+              AND voice_media_id IS NULL AND voice_duration_sec=0
+            """));
+    }
+
     @Test void noChatBodyOrIdentityLeavesReviewAndRestrictionResolvesOnlyTheActualSender() throws Exception {
         var buyer=login("4893512");
         var club=buyer.club();

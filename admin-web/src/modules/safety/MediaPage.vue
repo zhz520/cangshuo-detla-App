@@ -9,7 +9,7 @@ import ConfirmAction from './ConfirmAction.vue'
 const {session}=useAdmin()
 const {write,error,notice,busy,confirm,prepare,load,read,commit}=useDesk('A7')
 const club=ref(''),kind=ref<'STORE'|'CARD'>('STORE'),after=ref('0')
-const stages:Record<string,string>={WAIT_SCAN:'待安全扫描',WAIT_OWNER:'待店主审核',PUBLISHED:'已发布',UPLOAD:'已上传'}
+const stages:Record<string,string>={WAIT_SCAN:'待安全扫描',WAIT_OWNER:'待店主审核',PUBLISHED:'已发布',UPLOAD:'已上传',DISPLAY:'商业展示中'}
 function contentType(x:unknown){
   if(x!=='audio/wav'&&x!=='image/png'&&x!=='image/jpeg')throw new TypeError()
   return x

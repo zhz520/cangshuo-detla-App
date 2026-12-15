@@ -25,7 +25,12 @@ class FinanceDocuments {
     }
     record Copy(byte[] source,byte[] stored,String ref,long amount,String mime) {
         @Override public String toString(){return "Private document [redacted]";}
-        Object intent(){return List.of(hex(source),hex(stored),ref,Long.toString(amount),mime);}
+        Object intent() {
+            String input=hex(source),persisted=hex(stored),cents=Long.toString(amount);
+            // Keep the original raster receipt identity for A6 and A15 retries.
+            return "application/pdf".equals(mime)?List.of(input,persisted,ref,cents,mime)
+                :List.of(input,persisted,ref,cents);
+        }
     }
     private final Db db;
     private final PlatformSession web;

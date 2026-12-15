@@ -102,7 +102,22 @@ class PlatformWebInvoiceTest extends WeChatPaySuite {
             fields.put("mime","application/pdf");
             assertEquals(0,db.number("SELECT COUNT(*) FROM pcf_document"));
         }
-        var result=api.post(maker.token(),route+"/register",upload,key(),200);
+        var terms=new FinanceDocuments.Upload((String)fields.get("mime"),(String)fields.get("file"),
+            (String)fields.get("reference"),(String)fields.get("amountCents"),
+            com.fasterxml.jackson.databind.node.BooleanNode.TRUE);
+        var candidate=FinanceDocuments.decodeInvoice(terms);
+        var originalIntent=new ArrayList<>(List.of(FinanceDocuments.hex(candidate.source()),
+            FinanceDocuments.hex(candidate.stored()),GovernanceKeys.sha(terms.reference()),terms.amountCents()));
+        if(pdf)originalIntent.add("application/pdf");
+        assertEquals(originalIntent,candidate.intent());
+        String idem=key();
+        var result=api.post(maker.token(),route+"/register",upload,idem,200);
+        assertEquals(result,api.post(maker.token(),route+"/register",upload,idem,200));
+        var otherFormat=Map.of("mime",pdf?"image/png":"application/pdf",
+            "file",pdf?testCopy(0x102033):Base64.getEncoder().encodeToString(pdfCopy()),
+            "amountCents",terms.amountCents(),"reference",terms.reference(),"checked",true);
+        api.post(maker.token(),route+"/register",
+            Map.of("terms",otherFormat,"currentPassword",maker.password()),idem,40900);
         assertEquals("OFFLINE_DOCUMENT_REGISTERED",result.path("state").asText());
         var copy=api.get(reviewer.token(),"/finance/files/"+id,200);
         var bytes=Base64.getDecoder().decode(copy.path("file").asText());

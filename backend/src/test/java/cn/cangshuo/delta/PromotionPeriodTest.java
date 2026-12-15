@@ -244,6 +244,9 @@ class PromotionPeriodTest extends WeChatPaySuite {
         assertEquals("WEB_VERIFIED_SEAL",history.at("/statements/items/0/webVerification/state").asText());
         assertEquals("WEB_OFFLINE_SETTLED",history.at("/requests/items/0/webVerification/state").asText());
         assertEquals("8",history.at("/requests/items/0/webVerification/paidNetCents").asText());
+        assertEquals(1,db.update("UPDATE plat_web_admin SET enabled=0 WHERE actor=?",applicant.actor()));
+        api.post(reviewer.token(),route+"/settle",settleBody,idem,40302);
+        assertEquals("PASS",audit.inspect(2,partnerDay.day()).result());
         assertThrows(DataAccessException.class,()->db.update("DELETE FROM pcf_promotion WHERE operation='PAY'"));
     }
 

@@ -9,6 +9,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import static org.junit.jupiter.api.Assertions.*;
 
 @org.springframework.context.annotation.Import(WeChatDayFixture.Observation.class)
+@org.springframework.test.annotation.DirtiesContext(classMode=org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class PlatformMoneyTest extends WeChatPaySuite {
     @DynamicPropertySource static void configLab(DynamicPropertyRegistry r){GovernanceFixture.configure(r);}
     @Autowired PlatformTransactionManager tx;
@@ -69,6 +70,9 @@ class PlatformMoneyTest extends WeChatPaySuite {
             """,action));
         assertEquals(0,db.number("SELECT COUNT(*) FROM gov_decision WHERE operation='RESOLVE' AND target_id=?",action));
         assertEquals("PASS",audit.inspect(2,fixture.day()).result());
+        assertEquals(1,db.update("UPDATE plat_web_admin SET enabled=0 WHERE actor=?",maker.actor()));
+        api.post(checker.token(),vote,approval,reviewKey,40302);
+        assertEquals(1,db.number("SELECT COUNT(*) FROM pcf_adjustment WHERE original_id=? AND state='APPLIED'",action));
         assertThrows(DataAccessException.class,()->db.update("DELETE FROM pcf_adjustment WHERE original_id=?",action));
         assertThrows(DataAccessException.class,()->db.update("UPDATE fin_action SET state='CLOSED' WHERE action_id=?",action));
     }

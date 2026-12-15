@@ -163,6 +163,11 @@ class PlatformMoney {
         String note=reason(terms.reason());
         return web.confirmedWrite("case:"+club+":"+original,terms,input.currentPassword(),()->{
             tenant(club,true);
+            if(db.find("""
+                SELECT 1 FROM gov_finance_case WHERE club_id=? AND original_id=?
+                  AND finding='WRONG_CONTROL_AMOUNT' FOR SHARE
+                """,club,original)!=null)web.requireFinancialCustody();
+        },()->{
             checkSource(club,original,web.actor());
             var data=db.find("""
                 SELECT finding,LOWER(HEX(evidence_digest)) evidence FROM gov_finance_case
@@ -179,7 +184,6 @@ class PlatformMoney {
             long ticket=id();
             boolean correction="WRONG_CONTROL_AMOUNT".equals(finding);
             if(correction) {
-                web.requireFinancialCustody();
                 verified.orElseThrow(()->fail(50300)).verifyWeb(club,original,evidence,ticket,false);
             }
             db.update("""
@@ -211,6 +215,14 @@ class PlatformMoney {
         String note=reason(terms.reason());
         return web.confirmedWrite("correction:"+club+":"+ticket,terms,input.currentPassword(),()->{
             tenant(club,true);
+            // Immutable provenance also survives terminal states. Never replay a financial
+            // receipt after either human lost the mandate, even with the original key.
+            var author=db.one("SELECT maker,maker_revision,finding FROM pcf_ticket WHERE club_id=? AND ticket_id=? FOR SHARE",club,ticket);
+            long maker=num(author,"maker");
+            if(approve || "WRONG_CONTROL_AMOUNT".equals(author.get("finding")))
+                web.requireIndependentReview(maker,num(author,"maker_revision"),"A5.write");
+            else require(web.actor()!=maker,40302); // close a non-posting inquiry only
+        },()->{
             var row=db.one("""
                 SELECT t.original_id,t.maker,t.maker_revision,t.finding,LOWER(HEX(t.evidence_digest)) evidence
                 FROM pcf_ticket t WHERE t.club_id=? AND t.ticket_id=?
@@ -219,7 +231,6 @@ class PlatformMoney {
                 FOR UPDATE
                 """,club,ticket);
             long maker=num(row,"maker"),original=num(row,"original_id");
-            web.requireIndependentReview(maker,num(row,"maker_revision"),"A5.write");
             if(approve) {
                 require("WRONG_CONTROL_AMOUNT".equals(row.get("finding")),40906);
                 checkSource(club,original,maker);

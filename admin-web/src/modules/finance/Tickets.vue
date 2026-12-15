@@ -8,7 +8,7 @@ import PageControls from '../../features/a4/PageControls.vue'
 import FinanceAction from './FinanceAction.vue'
 const props=defineProps<{clubId:string}>()
 const emit=defineEmits<{refresh:[]}>()
-const {api,can}=useAdmin()
+const {api,can,session}=useAdmin()
 const original=ref(''),reason=ref(''),notes=ref<Record<string,string>>({}),page=ref(1)
 const titles:Record<string,string>={PENDING:'待异人复核',INVESTIGATE:'待调查',APPLIED:'已冲正',STALE:'经办权限已变',REJECTED:'已驳回',EXPIRED:'已过期',UNCONFIRMED:'需核查'}
 function item(value:unknown){
@@ -35,6 +35,9 @@ onMounted(()=>load(1))
   <section class="ui-panel">
     <div class="ui-toolbar"><h2>差错工单</h2><button type="button" class="ui-btn" @click="load(page)">刷新</button></div>
     <p>只允许按原单查证。已有账单、回执与业务凭证一致且控制分录金额有误时提交红蓝冲正，否则仅登记调查。</p>
+    <p v-if="!session?.financiallyAccredited&&(can('A5.write')||can('A5.approve'))" role="status">
+      红蓝冲正须由两位已通过「资金资格」的管理员经办与复核，互相创建或重置过账号的两人不能互审。
+    </p>
     <div v-if="can('A5.write')" class="ui-toolbar">
       <label>原动作编号 <input v-model.trim="original" class="ui-input" inputmode="numeric" maxlength="19"></label>
       <label>差错说明 <input v-model.trim="reason" class="ui-input" maxlength="240" placeholder="不要填写账号或个人资料"></label>
@@ -56,10 +59,10 @@ onMounted(()=>load(1))
             <input v-model.trim="notes[t.ticket]" class="ui-input" placeholder="复核意见" maxlength="240">
             <div class="ui-toolbar">
               <FinanceAction v-if="t.state==='PENDING'" permission="A5.approve" :path="`/ops/finance/tickets/${clubId}/${t.ticket}/review`"
-                :body="{terms:{approve:true,reason:notes[t.ticket]}}" title="批准冲正" :disabled="(notes[t.ticket]?.length??0)<2" @done="refresh"
+                :body="{terms:{approve:true,reason:notes[t.ticket]}}" title="批准冲正" :disabled="!session?.financiallyAccredited||(notes[t.ticket]?.length??0)<2" @done="refresh"
                 :detail="`工单 #${t.ticket}，原动作 #${t.action}。追加红字冲销 ${money(t.posted)} 与蓝字更正 ${money(t.bill)}，不触发真实转账。`"/>
               <FinanceAction permission="A5.approve" :path="`/ops/finance/tickets/${clubId}/${t.ticket}/review`"
-                :body="{terms:{approve:false,reason:notes[t.ticket]}}" title="驳回" danger :disabled="(notes[t.ticket]?.length??0)<2" @done="refresh"
+                :body="{terms:{approve:false,reason:notes[t.ticket]}}" title="驳回" danger :disabled="t.state==='PENDING'&&!session?.financiallyAccredited||(notes[t.ticket]?.length??0)<2" @done="refresh"
                 :detail="`驳回 #${t.ticket}：${notes[t.ticket]}`"/>
             </div>
           </td><td v-else>{{t.own?'本人经办，须回避':'无待办'}}</td>

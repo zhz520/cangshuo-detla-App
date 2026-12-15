@@ -69,7 +69,7 @@ class PlatformPayouts {
     @PostMapping("/periods/{club}/{pid}") @PlatformAccess("A15.write")
     Api<?> seal(@PathVariable long club,@PathVariable long pid,@RequestBody Confirm<Period> input) {
         var period=input.terms();
-        return web.confirmedWrite("seal:"+club+":"+pid,period,input.currentPassword(),()->{
+        return web.confirmedWrite("seal:"+club+":"+pid,period,input.currentPassword(),web::requireFinancialCustody,()->{
             var owner=PlatformPromotion.webPartner(db,pid);
             PlatformPromotion.noSelf(db,club,pid,owner);
             require(db.find("SELECT 1 FROM promo_open_hold WHERE club_id=? AND promoter_id=? LIMIT 1 FOR SHARE",club,pid)==null,40906);
@@ -156,6 +156,7 @@ class PlatformPayouts {
         long tax="0".equals(v.taxCents())?0:identifier(v.taxCents());
         return web.confirmedWrite("claim-review:"+request,v,input.currentPassword(),()->{
             if(approve)web.requireFinancialCustody();
+        },()->{
             var c=claim(request,false,approve,approve?tax:0);
             require(c.gross()==identifier(v.amountCents()),40907);
             String evidence=sha("op:"+web.actor()+":"+c.basis()+":"+approve);
@@ -171,6 +172,14 @@ class PlatformPayouts {
         });
     }
 
+    private Map<String,Object> reviewAuthority(long request) {
+        return db.one("""
+            SELECT d.actor,d.actor_revision FROM pcf_promotion d JOIN merchant_promo_request r
+              ON r.club_id=d.club_id AND r.promoter_id=d.promoter_id AND r.request_id=d.target_id
+              AND r.reviewed_by=d.actor AND d.evidence_digest=UNHEX(r.review_ref)
+            WHERE d.operation='REVIEW' AND d.target_id=? FOR SHARE
+            """,request);
+    }
     private Map<String,Object> prior(Claim c) {
         return db.one("""
             SELECT d.decision_id,d.actor_revision FROM pcf_verified d JOIN merchant_promo_request r ON r.request_id=d.target_id
@@ -186,6 +195,9 @@ class PlatformPayouts {
         var copy=FinanceDocuments.decode(input.terms().image());
         return web.confirmedWrite("claim-proof:"+request+":"+purpose,List.of(copy.intent(),purpose),input.currentPassword(),()->{
             web.requireFinancialCustody();
+            var prior=reviewAuthority(request);
+            require(web.actor()==num(prior,"actor") && web.revision()==num(prior,"actor_revision"),40302);
+        },()->{
             var c=claim(request,true,true,0);
             var old=prior(c);
             require(web.actor()==c.reviewer() && web.revision()==num(old,"actor_revision"),40302);
@@ -219,9 +231,11 @@ class PlatformPayouts {
         String note=reason(v.reason()),bank=reference(v.transferRef()),tax=v.taxRef()==null||v.taxRef().isEmpty()?"":reference(v.taxRef());
         long net=identifier(v.netCents());
         return web.confirmedWrite("offline-settlement:"+request,List.of(bank,tax,net,note),input.currentPassword(),()->{
+            var author=reviewAuthority(request);
+            web.requireIndependentReview(num(author,"actor"),num(author,"actor_revision"),"A15.write");
+        },()->{
             var c=claim(request,true,true,0);
             var earlier=prior(c);
-            web.requireIndependentReview(c.reviewer(),num(earlier,"actor_revision"),"A15.write");
             require(net==c.gross()-c.tax() && (c.tax()==0)==tax.isEmpty(),40907);
             String transfer=checked(c,"TRANSFER",bank,net);
             String withheld=c.tax()==0?"none":checked(c,"TAX",tax,c.tax());

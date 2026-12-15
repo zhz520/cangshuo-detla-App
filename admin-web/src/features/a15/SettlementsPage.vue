@@ -9,7 +9,7 @@ import EvidenceInput from '../../modules/finance/EvidenceInput.vue'
 import FinanceAction from '../../modules/finance/FinanceAction.vue'
 import FileCopy from '../../modules/finance/FileCopy.vue'
 import type {ReceiptImage} from '../../modules/finance/privateFile.ts'
-const {can}=useAdmin()
+const {can,session}=useAdmin()
 function openPeriod(value:unknown){
   const r=object(value),period=text(r.period)
   if(!/^20\d{2}-(?:0[1-9]|1[0-2])$/.test(period))throw new TypeError()
@@ -46,6 +46,9 @@ const kind=(k:string)=>({BANK_INVOICE:'对公发票',WITHHOLD:'自然人代扣',
       <div><h1>推广月结与付款凭证</h1><p>按来源门店逐月核算。只登记线下已发生的付款，不发起银行转账。</p></div>
       <button class="ui-btn" type="button" @click="refresh">刷新</button>
     </header>
+    <p v-if="!session?.financiallyAccredited&&(can('A15.write')||can('A15.approve'))" role="status">
+      封账、审核通过与凭证登记需先完成「资金资格」验证。线下结清须另一名独立管理员核对，不能互相代建或重置账号。
+    </p>
     <section class="ui-panel">
       <h2>待封账月份</h2>
       <p v-if="pending.busy.value" role="status">核算中…</p>
@@ -59,7 +62,7 @@ const kind=(k:string)=>({BANK_INVOICE:'对公发票',WITHHOLD:'自然人代扣',
             <td>{{formatCents(r.terms.refundCents)}} / {{formatCents(r.terms.penaltyCents)}} / {{formatCents(r.terms.releaseCents)}}</td>
             <td>{{formatCents(r.terms.netCents)}}</td><td>
               <FinanceAction permission="A15.write" :path="`/ops/finance/periods/${r.club}/${r.pid}`" :body="{terms:r.terms}"
-                title="核算封账" :detail="r.terms.period+' · 门店 #'+r.club+' · 推广员 #'+r.pid+'，核算 '+r.terms.entries+' 笔，净额 ¥'+formatCents(r.terms.netCents)+'。缺少可信账证时拒绝封账。'" @done="refresh"/>
+                title="核算封账" :disabled="!session?.financiallyAccredited" :detail="r.terms.period+' · 门店 #'+r.club+' · 推广员 #'+r.pid+'，核算 '+r.terms.entries+' 笔，净额 ¥'+formatCents(r.terms.netCents)+'。缺少可信账证时拒绝封账。'" @done="refresh"/>
             </td>
           </tr></tbody>
         </table></div>
@@ -83,7 +86,7 @@ const kind=(k:string)=>({BANK_INVOICE:'对公发票',WITHHOLD:'自然人代扣',
         <FinanceAction v-for="approve in [true,false]" :key="String(approve)" permission="A15.write"
           :path="`/ops/finance/claims/${current.requestId}/review`"
           :body="{terms:{approve,amountCents:current.amountCents,taxCents:approve?tax:'0',reason,checked}}"
-          :title="approve?'确认审核':'驳回申请'" :danger="!approve" :disabled="reason.length<2||approve&&(!checked||!/^(0|[1-9][0-9]{0,18})$/.test(tax))"
+          :title="approve?'确认审核':'驳回申请'" :danger="!approve" :disabled="reason.length<2||approve&&(!session?.financiallyAccredited||!checked||!/^(0|[1-9][0-9]{0,18})$/.test(tax))"
           :detail="reason+(approve?'。审核后尚未付款。':'。释放本次申请占额。')" @done="refresh"/>
       </div>
       <template v-if="current.web&&current.state==='REVIEWED'&&current.kind!=='REBATE'">
@@ -94,7 +97,7 @@ const kind=(k:string)=>({BANK_INVOICE:'对公发票',WITHHOLD:'自然人代扣',
           <label><input v-model="checked" type="checkbox"> 已核实线下凭证、收款主体、金额及账期</label>
           <FinanceAction permission="A15.write" :path="`/ops/finance/claims/${current.requestId}/proof`"
             :body="{terms:{purpose:upload,image:{...image,checked,reference:transfer,amountCents:upload==='TAX'?current.taxCents:net}}}"
-            :title="upload==='TAX'?'登记完税凭证':'登记付款回单'" :disabled="!checked||!image||!permitted(transfer)"
+            :title="upload==='TAX'?'登记完税凭证':'登记付款回单'" :disabled="!session?.financiallyAccredited||!checked||!image||!permitted(transfer)"
             detail="仅限原审核人按已核实的线下凭证登记。凭证不可覆盖，登记不会直接结清。" @done="refresh"/>
         </div>
         <div v-else-if="!upload&&can('A15.approve')" class="ui-toolbar">
@@ -104,7 +107,7 @@ const kind=(k:string)=>({BANK_INVOICE:'对公发票',WITHHOLD:'自然人代扣',
           <label><input v-model="checked" type="checkbox"> 已独立核实线下到账、税额与凭证</label>
           <FinanceAction permission="A15.approve" :path="`/ops/finance/claims/${current.requestId}/settle`"
             :body="{terms:{transferRef:transfer,taxRef,netCents:net,reason,checked}}" title="确认线下结清"
-            :disabled="!checked||reason.length<2||!permitted(transfer)||(current.taxCents!=='0'&&!permitted(taxRef))"
+            :disabled="!session?.financiallyAccredited||!checked||reason.length<2||!permitted(transfer)||(current.taxCents!=='0'&&!permitted(taxRef))"
             :detail="'工单 #'+current.requestId+' 线下实付 ¥'+formatCents(net)+'。不发起银行转账，原审核人不得自批。'" @done="refresh"/>
         </div>
         <p v-else>等待{{upload?'经办人登记回单':'另一位管理员独立复核'}}。</p>

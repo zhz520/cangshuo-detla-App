@@ -153,8 +153,11 @@ class StoreController {
             """,club)!=null;
     }
     private List<Map<String,Object>> roster(Long id,String game,String keyword,String status,String group,int size,int start) {
-        if(!displayRoster(db,s.club()))
-            return mapper.players(id,game,keyword,status,size,start);
+        if(!displayRoster(db,s.club())) {
+            var players=mapper.players(id,game,keyword,status,size,start);
+            players.forEach(row->row.put("album",strings(row.get("album"))));
+            return players;
+        }
         var rows=db.list("""
             SELECT t.player_id playerId,t.name,t.game,t.group_name groupName,t.title,t.bio,t.specialty,t.rating,
                 t.order_count orderCount,t.designation_bps designationBps,t.positive_bps positiveBps,
@@ -163,7 +166,7 @@ class StoreController {
             FROM demo_talent t LEFT JOIN media_file a ON a.club_id=t.club_id AND a.media_id=t.avatar_id AND a.scope='STORE'
             LEFT JOIN media_file c ON c.club_id=t.club_id AND c.media_id=t.cover_id AND c.scope='STORE'
             LEFT JOIN media_file v ON v.club_id=t.club_id AND v.media_id=t.voice_id AND v.scope='STORE'
-            WHERE t.club_id=? AND (? IS NULL OR t.player_id=?) AND (? IS NULL OR t.game=?)
+            WHERE t.club_id=? AND t.catalog_state='PUBLISHED' AND (? IS NULL OR t.player_id=?) AND (? IS NULL OR t.game=?)
                 AND (? IS NULL OR t.group_name=?) AND LOCATE(?,CONCAT_WS(' ',t.name,t.specialty,t.game))>0
             HAVING (? IS NULL OR status=?) ORDER BY t.order_count DESC,t.player_id LIMIT ? OFFSET ?
             """,s.club(),id,id,game,game,group,group,keyword,status,status,size,start);

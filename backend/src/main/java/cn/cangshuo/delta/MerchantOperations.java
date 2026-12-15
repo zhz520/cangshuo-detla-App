@@ -211,7 +211,7 @@ class MerchantOperations {
     Api<?> complaints(){
         var rows=db.list("""
             SELECT order_id orderId,state,reason,evidence_media_id evidenceId FROM order_complaint
-            WHERE club_id=? AND state IN ('OPEN','APPEALED') ORDER BY order_id LIMIT 100
+            WHERE club_id=? AND platform_claimed_by IS NULL AND state IN ('OPEN','APPEALED') ORDER BY order_id LIMIT 100
             """,s.club());
         return ok(MerchantReviewHints.apply(db,s,rows,MerchantReviewHints.Kind.COMPLAINT));
     }
@@ -231,7 +231,7 @@ class MerchantOperations {
                   AND t.club_status='ACTIVE' AND t.is_official_demo=0 FOR UPDATE
                 """,s.club(),id);
             var complaint=db.one("""
-                SELECT * FROM order_complaint WHERE club_id=? AND order_id=? AND state IN ('OPEN','APPEALED') FOR UPDATE
+                SELECT * FROM order_complaint WHERE club_id=? AND order_id=? AND platform_claimed_by IS NULL AND state IN ('OPEN','APPEALED') FOR UPDATE
                 """,s.club(),id);
             long buyer=num(order,"customer_user_id");
             require(num(complaint,"customer_user_id")==buyer && buyer!=s.user(),40302);
@@ -265,7 +265,7 @@ class MerchantOperations {
         official();
         return ok(db.list("""
             SELECT order_id orderId,state,reason,evidence_media_id evidenceId FROM demo_complaint
-            WHERE club_id=? AND state IN ('OPEN','APPEALED') ORDER BY order_id LIMIT 100
+            WHERE club_id=? AND platform_claimed_by IS NULL AND state IN ('OPEN','APPEALED') ORDER BY order_id LIMIT 100
             """,s.club()));
     }
     @PostMapping("/demo/complaints/{id}/resolve") @Access(value=MERCHANT,permission="demo.approve",write=true)
@@ -276,7 +276,7 @@ class MerchantOperations {
                 SELECT * FROM demo_order WHERE club_id=? AND order_id=? AND channel='DEMO_SIMULATED' FOR UPDATE
                 """,s.club(),id);
             var c=db.one("""
-                SELECT * FROM demo_complaint WHERE club_id=? AND order_id=? AND state IN ('OPEN','APPEALED') FOR UPDATE
+                SELECT * FROM demo_complaint WHERE club_id=? AND order_id=? AND platform_claimed_by IS NULL AND state IN ('OPEN','APPEALED') FOR UPDATE
                 """,s.club(),id);
             require(num(o,"buyer")!=s.user() && (o.get("worker")==null || num(o,"worker")!=s.user()),40302);
             independent(id);
@@ -392,7 +392,7 @@ class MerchantOperations {
                     level=v.levelId();yield status;
                 }
                 case FREEZE -> {require(status.equals("APPROVED"),40907);yield "FROZEN";}
-                case UNFREEZE -> {require(status.equals("FROZEN"),40907);yield "APPROVED";}
+                case UNFREEZE -> {require(!flag(p,"catalog_hold"),40302);require(status.equals("FROZEN"),40907);yield "APPROVED";}
                 case TERMINATE -> {
                     require(Set.of("FROZEN","APPROVED").contains(status),40907);
                     for(String amount:List.of("withdrawable_cents","pending_settle_cents","frozen_withdraw_cents","deposit_paid_cents"))
@@ -416,7 +416,7 @@ class MerchantOperations {
                 require(!"MINOR".equals(p.get("age_status")),40319);
                 require("ADULT_VERIFIED".equals(p.get("age_status")) && "ACTIVE".equals(p.get("account_status")),40318);
             }
-            if(Set.of("FROZEN","TERMINATED").contains(next))checkOpenWork(id,num(p,"user_id"));
+            if(Set.of("FROZEN","TERMINATED").contains(next))checkOpenWork(db,s.club(),id,num(p,"user_id"));
             db.update("""
                 UPDATE club_player_profile SET level_id=?,audit_status=?,version=version+1,
                     work_duty_status=IF(?='APPROVED',work_duty_status,'OFF_DUTY')
@@ -429,7 +429,7 @@ class MerchantOperations {
 
     // The profile is already locked. Solo jobs may have no team row. A completed full
     // refund can legitimately have no profit-sharing record and remain UNSETTLED.
-    private void checkOpenWork(long id,long uid){
+    static void checkOpenWork(Db db,long club,long id,long uid){
         require(db.find("""
             SELECT 1 FROM trd_order o
             LEFT JOIN order_player p ON p.club_id=o.club_id AND p.order_id=o.order_id AND p.player_profile_id=?
@@ -441,7 +441,7 @@ class MerchantOperations {
                 OR EXISTS(SELECT 1 FROM order_complaint c WHERE c.club_id=o.club_id AND c.order_id=o.order_id
                     AND c.state<>'CLOSED'))
             LIMIT 1 FOR UPDATE
-            """,id,s.club(),id)==null,40906);
+            """,id,club,id)==null,40906);
         require(db.find("""
             SELECT 1 FROM demo_order o
             LEFT JOIN player_team_member m ON m.club_id=o.club_id AND m.order_id=o.order_id AND m.player_profile_id=?
@@ -451,13 +451,13 @@ class MerchantOperations {
                 OR EXISTS(SELECT 1 FROM demo_refund r WHERE r.club_id=o.club_id AND r.order_id=o.order_id
                     AND r.status IN ('PENDING_FIRST','PENDING_FINAL')))
             LIMIT 1 FOR UPDATE
-            """,id,s.club(),uid)==null,40906);
+            """,id,club,uid)==null,40906);
         require(db.find("""
             SELECT 1 FROM player_team_member m JOIN player_team t USING(club_id,order_id)
             LEFT JOIN trd_order o ON o.club_id=t.club_id AND o.order_id=t.trade_id
             WHERE m.club_id=? AND m.player_profile_id=? AND m.status IN ('INVITED','ACCEPTED','SERVING')
               AND t.status<>'RELEASED' AND o.order_status NOT IN ('REFUNDED','CANCELLED','COMPLETED') LIMIT 1 FOR UPDATE
-            """,s.club(),id)==null,40906);
+            """,club,id)==null,40906);
     }
 
     @GetMapping("/deposits") @Access(value=MERCHANT,permission="withdraw.approve")

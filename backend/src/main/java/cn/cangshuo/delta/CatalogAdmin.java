@@ -59,6 +59,7 @@ class CatalogAdmin {
                 """,s.club())));
     }
     private void image(long id) {
+        PlatformCatalogMedia.permitted(db,s.club(),id);
         db.one("""
             SELECT 1 FROM media_file f WHERE f.club_id=? AND f.media_id=? AND f.scope='STORE'
               AND f.mime_type IN ('image/png','image/jpeg') AND (

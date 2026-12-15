@@ -49,7 +49,7 @@ class DemoController {
         long unit=Checkout.unit(db,s.club(),p,item.addonIds());
         long total=Math.multiplyExact(unit,item.quantity());
         if(item.playerId()!=null) {
-            var card=db.one("SELECT designation_bps FROM demo_talent WHERE club_id=? AND player_id=? AND available=1 FOR SHARE",s.club(),item.playerId());
+            var card=db.one("SELECT designation_bps FROM demo_talent WHERE club_id=? AND player_id=? AND available=1 AND catalog_state='PUBLISHED' FOR SHARE",s.club(),item.playerId());
             total=Math.addExact(total,Math.ceilDiv(Math.multiplyExact(total,num(card,"designation_bps")),10000L));
         }
         require(total>0 && total<=Integer.MAX_VALUE,40000);

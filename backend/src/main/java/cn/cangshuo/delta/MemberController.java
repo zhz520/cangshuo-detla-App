@@ -206,7 +206,7 @@ class MemberController {
                 SELECT p.player_id playerId,p.name,p.game,m.media_url avatarUrl
                 FROM demo_favorite f JOIN demo_talent p USING(club_id,player_id)
                 LEFT JOIN media_file m ON m.club_id=p.club_id AND m.media_id=p.avatar_id AND m.scope='STORE'
-                WHERE f.club_id=? AND f.user_id=?
+                WHERE f.club_id=? AND f.user_id=? AND p.catalog_state='PUBLISHED'
                 """,s.club(),s.user()));
         return ok(db.list("""
             SELECT p.player_profile_id playerId,p.stage_nickname name,p.game,
@@ -219,7 +219,7 @@ class MemberController {
     Api<?> favorite(@PathVariable long id) {
         return writes.run(id,()->{
             if(StoreController.displayRoster(db,s.club())) {
-                db.one("SELECT 1 FROM demo_talent WHERE club_id=? AND player_id=? FOR SHARE",s.club(),id);
+                db.one("SELECT 1 FROM demo_talent WHERE club_id=? AND player_id=? AND catalog_state='PUBLISHED' FOR SHARE",s.club(),id);
                 db.update("INSERT INTO demo_favorite VALUES(?,?,?) ON DUPLICATE KEY UPDATE player_id=player_id",s.club(),s.user(),id);
                 return Map.of("playerId",id);
             }

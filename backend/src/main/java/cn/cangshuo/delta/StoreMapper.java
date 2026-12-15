@@ -24,7 +24,7 @@ interface StoreMapper {
 
     @Select("""
         SELECT p.player_profile_id playerId,p.stage_nickname name,p.game,p.price_cents priceCents,
-          p.title_badge title,p.designation_bps designationBps,u.boss_short_id bossShortId,
+          p.title_badge title,p.catalog_album album,p.designation_bps designationBps,u.boss_short_id bossShortId,
           COALESCE(b.pretty_id,0) prettyId,p.rating_avg rating,p.paid_order_count orderCount,p.specialty_badge specialty,p.honor_slogan bio,
           CONCAT('/api/v1/club/media/',p.club_id,'/',p.avatar_media_id) avatarUrl,
           CASE WHEN p.live_voice_revision IS NOT NULL

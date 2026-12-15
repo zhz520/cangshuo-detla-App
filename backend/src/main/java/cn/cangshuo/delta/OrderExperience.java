@@ -108,7 +108,7 @@ class OrderExperience implements AccountClosureCheck {
         boolean display=!product && demo && StoreController.displayRoster(db,s.club());
         if(product) db.one("SELECT 1 "+StoreController.ADMITTED+" AND p.product_id=? LIMIT 1",s.club(),s.client(),id);
         else if(display)
-            db.one("SELECT 1 FROM demo_talent WHERE club_id=? AND player_id=?",s.club(),id);
+            db.one("SELECT 1 FROM demo_talent WHERE club_id=? AND player_id=? AND catalog_state='PUBLISHED'",s.club(),id);
         else db.one(StoreMapper.VISIBLE_BY_ID,s.club(),id);
         String from=demo?"""
             FROM demo_review r JOIN demo_order o USING(club_id,order_id) JOIN product_sku sk USING(club_id,sku_id)

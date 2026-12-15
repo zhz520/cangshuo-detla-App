@@ -186,6 +186,7 @@ class MediaController {
         require(s.club()==club,40400);
         var asset=mapper.media(club,id);
         require(asset!=null && !"WITHDRAW_EVIDENCE".equals(asset.get("scope")),40400);
+        if("STORE".equals(asset.get("scope")))PlatformCatalogMedia.permitted(db,club,id);
         if(asset.get("platformActor")!=null)
             require(PlatformCatalogMedia.released(db,club,id,s.client()),40400);
         boolean allowed="STORE".equals(asset.get("scope")) || Db.num(asset,"owner")==s.viewer();

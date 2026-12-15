@@ -22,7 +22,10 @@ class PlatformCatalogMedia {
 
     // STORE also contains customer and player pictures; never treat a scope or a guessed ID as provenance.
     static final String ELIGIBLE="""
-        FROM media_file f WHERE f.club_id=? AND f.scope='STORE' AND (
+        FROM media_file f WHERE f.club_id=? AND f.scope='STORE'
+        AND NOT EXISTS(SELECT 1 FROM merchant_media_asset m WHERE m.club_id=f.club_id AND m.media_id=f.media_id AND m.archived_at IS NOT NULL)
+        AND NOT EXISTS(SELECT 1 FROM plat_web_media_review z WHERE z.club_id=f.club_id AND z.allowed=0
+            AND ((z.kind='STORE' AND z.item_id=f.media_id) OR z.content_digest=UNHEX(f.sha256))) AND (
           (f.platform_actor IS NOT NULL AND f.mime_type IN ('image/jpeg','image/png','audio/wav')) OR
           (f.mime_type IN ('image/jpeg','image/png') AND (
              EXISTS(SELECT 1 FROM merchant_media_asset m WHERE m.club_id=f.club_id AND m.media_id=f.media_id AND m.archived_at IS NULL)
@@ -40,16 +43,30 @@ class PlatformCatalogMedia {
         db.one("SELECT 1 "+ELIGIBLE+" AND f.media_id=? AND f.mime_type IN ('image/png','image/jpeg') FOR SHARE",club,id);
     }
 
+    static void permitted(Db db,long club,long id) {
+        require(db.find("""
+            SELECT 1 FROM media_file f JOIN plat_web_media_review z ON z.club_id=f.club_id
+              AND z.allowed=0 AND ((z.kind='STORE' AND z.item_id=f.media_id) OR z.content_digest=UNHEX(f.sha256))
+            WHERE f.club_id=? AND f.media_id=? LIMIT 1
+            """,club,id)==null,40400);
+    }
     // Draft uploads are never written to a public directory. The App may fetch only live references.
     static boolean released(Db db,long club,long id,String client) {
         return db.find("""
-            SELECT 1 FROM merchant_storefront WHERE club_id=? AND price_list_media_id=?
+            SELECT 1 FROM demo_talent WHERE club_id=? AND club_id=1 AND catalog_state='PUBLISHED'
+              AND (? IN (avatar_id,cover_id,voice_id) OR JSON_CONTAINS(album,JSON_QUOTE(CONCAT('/api/v1/club/media/1/',?))))
+            UNION ALL SELECT 1 FROM club_player_profile p
+            """+StoreMapper.PUBLIC_PROFILE_JOINS+" WHERE "+StoreMapper.PUBLIC_PROFILE+"""
+              AND p.club_id=? AND p.club_id<>1 AND (? IN (p.avatar_media_id,p.voice_media_id)
+                OR JSON_CONTAINS(p.catalog_album,JSON_QUOTE(CONCAT('/api/v1/club/media/',p.club_id,'/',?))))
+            UNION ALL SELECT 1 FROM merchant_storefront WHERE club_id=? AND price_list_media_id=?
             UNION ALL SELECT 1 FROM club_announcement WHERE club_id=? AND cover_id=?
               AND published_at<=UTC_TIMESTAMP(3) AND (withdrawn_at IS NULL OR withdrawn_at>UTC_TIMESTAMP(3))
             UNION ALL SELECT 1 FROM club_banner b WHERE b.club_id=? AND b.media_id=? AND b.starts_at<=UTC_TIMESTAMP(3)
               AND (b.ends_at IS NULL OR b.ends_at>UTC_TIMESTAMP(3)) AND (b.product_id IS NULL OR EXISTS(SELECT 1
             """+StoreController.ADMITTED+" AND p.product_id=b.product_id)) UNION ALL SELECT 1 "+
-            StoreController.ADMITTED+" AND p.cover_media_id=? LIMIT 1",club,id,club,id,club,id,club,client,club,client,id)!=null;
+            StoreController.ADMITTED+" AND p.cover_media_id=? LIMIT 1",
+                club,id,id,club,id,id,club,id,club,id,club,id,club,client,club,client,id)!=null;
     }
 
     private static String digest(byte[] bytes) {
@@ -76,6 +93,10 @@ class PlatformCatalogMedia {
         byte[] bytes=decode(club,input.base64());
         var asset=MediaController.validate(new ByteArrayInputStream(bytes),input.mime());
         require(asset.bytes().length<=MediaController.MAX_IMAGE_BYTES,41300);
+        require(db.find("""
+            SELECT 1 FROM plat_web_media_review WHERE club_id=? AND allowed=0
+              AND content_digest=UNHEX(?) LIMIT 1 FOR SHARE
+            """,club,digest(asset.bytes()))==null,40302);
         long id=id();
         db.update("""
             INSERT INTO media_file(club_id,media_id,platform_actor,platform_label,scope,mime_type,

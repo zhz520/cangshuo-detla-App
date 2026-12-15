@@ -80,7 +80,7 @@ class OrderArchiveController {
         boolean review=restricted && canSeekReview(club,false);
         order.put("canApply",restricted && refunds.fromArchive(club,id,s.user(),false));
         order.put("refunds",db.list(REFUNDS+" AND order_id=? ORDER BY created_at DESC,refund_id DESC LIMIT 100",club,s.user(),id));
-        var complaint=db.find("SELECT state FROM order_complaint WHERE club_id=? AND order_id=? AND customer_user_id=?",club,id,s.user());
+        var complaint=db.find("SELECT state,platform_closed FROM order_complaint WHERE club_id=? AND order_id=? AND customer_user_id=?",club,id,s.user());
         order.put("canComplain",review && complaint==null);
         order.put("canAppeal",review && complaint!=null && "CLOSED".equals(complaint.get("state"))
             && !gateway.maintenance() && !appealed(club,id));
@@ -96,7 +96,8 @@ class OrderArchiveController {
                     FROM merchant_audit WHERE club_id=? AND target_id=? AND action='VERDICT'
                     ORDER BY (previous_value='APPEALED') DESC,created_at DESC,audit_id DESC LIMIT 1
                     """,club,id);
-                if(outcome!=null) order.put("complaintOutcome",outcome.get("outcome"));
+                if(Db.flag(complaint,"platform_closed"))order.put("complaintOutcome","NO_REFUND_REQUEST");
+                else if(outcome!=null) order.put("complaintOutcome",outcome.get("outcome"));
             }
         }
         return ok(order);
@@ -161,15 +162,16 @@ class OrderArchiveController {
     private boolean appealed(long club,long id) {
         return db.find("""
             SELECT 1 FROM merchant_audit WHERE club_id=? AND action='VERDICT' AND target_id=?
-                AND previous_value='APPEALED' LIMIT 1
-            """,club,id)!=null;
+                AND previous_value='APPEALED'
+            UNION ALL SELECT 1 FROM order_complaint WHERE club_id=? AND order_id=? AND platform_appeal_done=1 LIMIT 1
+            """,club,id,club,id)!=null;
     }
     @PostMapping("/orders/{id}/complaints/appeal") @Access(value=ACCOUNT,write=true)
     Api<?> appeal(@RequestHeader("X-Club-Id") long club,@PathVariable long id) {
         return writes.run(()->target(club,id),id,()->{
             require(canSeekReview(club,true),40907);
             require(!appealed(club,id) && db.update("""
-                UPDATE order_complaint SET state='APPEALED' WHERE club_id=? AND order_id=?
+                UPDATE order_complaint SET state='APPEALED',platform_closed=0 WHERE club_id=? AND order_id=?
                     AND customer_user_id=? AND state='CLOSED'
                 """,club,id,s.user())==1,40907);
             return Map.of("orderId",id,"state","APPEALED");

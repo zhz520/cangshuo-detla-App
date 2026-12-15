@@ -109,12 +109,18 @@ class WebClosures {
                     WHERE request_id=? AND user_id=? AND state='PENDING' AND review_after<=UTC_TIMESTAMP(3)
                     """,status,id,id,c.user())==1,40907);
                 if(execute) {
-                    // V047 can run on its own. V048 must be present as a complete unit.
+                    // A V047-only database has neither history nor tables for V048. Missing
+                    // tables on an upgraded schema must never be mistaken for that baseline.
+                    long applied=db.number("""
+                        SELECT COUNT(*) FROM flyway_schema_history
+                        WHERE type='SQL' AND success=1 AND version IN ('048','48')
+                        """);
                     long oauth=db.number("""
                         SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
+                          AND table_type='BASE TABLE'
                           AND table_name IN ('auth_oauth_binding','auth_oauth_flow','auth_oauth_retired')
                         """);
-                    require(oauth==0 || oauth==3,40906);
+                    require(applied==0 && oauth==0 || applied==1 && oauth==3,40906);
                     var bindings=oauth==0?List.<Map<String,Object>>of():db.list("""
                         SELECT provider,subject_mac FROM auth_oauth_binding WHERE user_id=? FOR UPDATE
                         """,c.user());

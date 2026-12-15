@@ -87,6 +87,9 @@ class WebClosuresTest extends HttpSuite {
         boolean oauth=db.number("""
             SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='auth_oauth_binding'
             """)==1;
+        assertEquals(oauth?1L:0L,db.number("""
+            SELECT COUNT(*) FROM flyway_schema_history WHERE type='SQL' AND success=1 AND version IN ('048','48')
+            """));
         if(oauth) {
             db.update("INSERT INTO auth_oauth_binding(provider,subject_mac,user_id) VALUES('qq',RANDOM_BYTES(32),?)",lastUser);
             db.update("""

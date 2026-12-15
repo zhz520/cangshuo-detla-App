@@ -284,6 +284,7 @@ class PromoterWorkbenchController {
                   AND v.amount_cents=q.amount_cents AND v.tax_cents=q.tax_cents
                 LEFT JOIN pcf_verified z ON z.operation='PAY' AND z.prior_decision=v.decision_id AND z.target_id=q.request_id
                 WHERE q.request_id=? AND q.promoter_id=? AND q.applicant_user_id=?
+                  AND q.kind IN ('BANK_INVOICE','WITHHOLD')
                   AND (q.state='REVIEWED' OR (q.state='PAID' AND z.decision_id IS NOT NULL))
                 """,entry.get("requestId"),pid,session.user());
             if(web!=null) {

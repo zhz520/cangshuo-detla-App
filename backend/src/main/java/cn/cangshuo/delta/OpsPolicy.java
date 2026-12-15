@@ -154,7 +154,7 @@ class OpsPolicy {
     // claim of payment supplied by the caller. Match a server-held case to the buyer AND store.
     private static boolean afterSaleCase(Db db,long club,long buyer) {
         var tenant=db.one("SELECT is_official_demo FROM club_tenant WHERE club_id=? FOR SHARE",club);
-        return db.find(flag(tenant,"is_official_demo")?"""
+        return db.find(Db.flag(tenant,"is_official_demo")?"""
             SELECT 1 FROM demo_order o WHERE o.club_id=? AND o.buyer=? AND o.channel='DEMO_SIMULATED'
             AND (o.paid_at IS NOT NULL OR EXISTS(
                 SELECT 1 FROM demo_complaint c WHERE c.club_id=o.club_id AND c.order_id=o.order_id

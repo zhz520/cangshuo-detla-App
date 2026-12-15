@@ -7,7 +7,7 @@ import java.util.stream.Collectors;
 // Embedded rule triage only. SQL projects counts, never messages, sender IDs or contact details.
 // Separate 3h windows prevent a single busy morning from occupying the whole daily sample.
 final class LabPrivacyPlan {
-    private static final Map<String,String> TERMS=Map.of(
+    static final Map<String,String> TERMS=Map.of(
         "SEXUAL","色情|招嫖|裸聊",
         "GAMBLING","赌博|下注|博彩",
         "OFF_PLATFORM","私单|私下转账|脱离平台交易",

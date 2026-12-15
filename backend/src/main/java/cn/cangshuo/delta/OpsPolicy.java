@@ -61,6 +61,13 @@ class OpsPolicy {
         catch(com.fasterxml.jackson.core.JsonProcessingException invalid) { throw fail(50300); }
     }
     static Map<String,Object> active(Db db,String area,String subject,boolean lock) {
+        if("A9".equals(area) || "A10".equals(area) || "A11".equals(area) && "AGREEMENT".equals(subject)) {
+            var latest=db.find("""
+                SELECT body,published revision,change_id,1 web_published FROM plat_web_publication
+                WHERE area=? AND subject_key=? AND published IS NOT NULL ORDER BY published DESC LIMIT 1
+                """+(lock?" FOR SHARE":""),area,subject);
+            if(latest!=null)return latest;
+        }
         return db.find("""
             SELECT c.body,v.published revision,v.change_id FROM plat_ops_vote v JOIN plat_ops_change c USING(change_id)
             WHERE v.area=? AND v.subject_key=? AND v.published IS NOT NULL
@@ -74,6 +81,10 @@ class OpsPolicy {
             var policy=parse(doc.get("body"),OpsController.Agreement.class);
             require(policy.version().equals(data.get("privacyVersion")),50300);
             data.put("agreement",policy);
+            // The consent key changes only on explicit re-sign. Clients can refresh corrected copy
+            // without invalidating privacy acknowledgements, push permissions or closure receipts.
+            if(doc.containsKey("web_published"))
+                data.put("agreementRevision",Db.num(doc,"revision"));
         }
         boolean android=AndroidReleaseGate.CLIENT.equals(s.client());
         // Use the same revision that authorized (or redacted) this bootstrap request.
@@ -123,7 +134,8 @@ class OpsPolicy {
             require(parse(policy.get("body"),OpsController.Words.class).terms().stream()
                 .noneMatch(canonical::contains),40302);
         }
-        if(db.find("SELECT 1 FROM plat_ops_vote WHERE area='A9' AND subject_key LIKE 'BLOCK:%' AND allowed=1 LIMIT 1 FOR SHARE")==null)
+        if(db.find("SELECT 1 FROM plat_ops_vote WHERE area='A9' AND subject_key LIKE 'BLOCK:%' AND allowed=1 LIMIT 1 FOR SHARE")==null
+            && db.find("SELECT 1 FROM plat_web_publication WHERE area='A9' AND subject_key LIKE 'BLOCK:%' AND published IS NOT NULL LIMIT 1 FOR SHARE")==null)
             return;
         for(String key:subjects(db,s.user())) {
             var entry=active(db,"A9","BLOCK:"+key,true);

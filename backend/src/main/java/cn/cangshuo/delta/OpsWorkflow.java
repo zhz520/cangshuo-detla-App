@@ -27,6 +27,8 @@ class OpsWorkflow {
     }
     private void next(String area,String subject,long revision) {
         var active=OpsPolicy.active(db,area,subject,true);
+        // Once a subject has moved to the Web publication lane, stale signed proposals must not supersede it.
+        require(active==null || !active.containsKey("web_published"),40907);
         require(revision==(active==null?1:num(active,"revision")+1),40907);
     }
     record Plan(String key,Object value) {}
@@ -107,6 +109,8 @@ class OpsWorkflow {
                 LOWER(HEX(c.digest)) intent,c.created_at createdAt
             FROM plat_ops_change c
             WHERE c.area=? AND c.subject_key LIKE ? AND c.created_at>UTC_TIMESTAMP(3)-INTERVAL 1 DAY
+              AND NOT EXISTS(SELECT 1 FROM plat_web_publication w
+                 WHERE w.area=c.area AND w.subject_key=c.subject_key AND w.published IS NOT NULL)
               AND NOT EXISTS(SELECT 1 FROM plat_ops_vote v WHERE v.change_id=c.change_id)
               AND NOT EXISTS(SELECT 1 FROM plat_ops_vote v
                 WHERE v.area=c.area AND v.subject_key=c.subject_key AND v.published>=c.revision)
@@ -129,8 +133,16 @@ class OpsWorkflow {
             WHERE v.area=? AND c.subject_key LIKE ? AND v.published IS NOT NULL AND NOT EXISTS(
                 SELECT 1 FROM plat_ops_vote n
                 WHERE n.area=v.area AND n.subject_key=v.subject_key AND n.published>v.published)
-            ORDER BY v.decided_at DESC,v.change_id LIMIT 200
-            """,area,prefix+"%");
+              AND NOT EXISTS(SELECT 1 FROM plat_web_publication w
+                WHERE w.area=c.area AND w.subject_key=c.subject_key AND w.published IS NOT NULL)
+            UNION ALL
+            SELECT w.subject_key target,w.body,w.published revision,w.created_at decidedAt
+            FROM plat_web_publication w
+            WHERE w.area=? AND w.subject_key LIKE ? AND w.published IS NOT NULL AND NOT EXISTS(
+                SELECT 1 FROM plat_web_publication n
+                WHERE n.area=w.area AND n.subject_key=w.subject_key AND n.published>w.published)
+            ORDER BY decidedAt DESC,target LIMIT 200
+            """,area,prefix+"%",area,prefix+"%");
         for(var row:active) {
             String subject=row.get("target").toString();
             row.put("target",label(subject));

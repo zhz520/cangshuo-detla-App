@@ -36,6 +36,8 @@ class MerchantMedia {
         FROM merchant_media_asset a JOIN media_file f USING(club_id,media_id)
         WHERE a.club_id=? AND a.archived_at IS NULL AND f.scope='STORE'
         AND f.mime_type IN ('image/png','image/jpeg')
+        AND NOT EXISTS(SELECT 1 FROM plat_web_media_review v WHERE v.club_id=f.club_id
+              AND v.allowed=0 AND v.content_digest=UNHEX(f.sha256))
         """;
     private List<Map<String,Object>> references(long id) {
         return db.list("""

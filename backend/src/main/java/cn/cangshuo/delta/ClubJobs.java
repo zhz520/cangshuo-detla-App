@@ -66,6 +66,13 @@ class ClubJobs {
         each("daily",false,club->reports.save(club,day));
     }
 
+    @org.springframework.beans.factory.annotation.Autowired private DailySignals signals;
+    @Scheduled(cron="0 20 2 * * *",zone="Asia/Shanghai")
+    void screenMessages() {
+        var day=FinanceReports.yesterday();
+        each("chat-screen",true,club->signals.sample(club,day));
+    }
+
     @Scheduled(cron="0 30 9 * * *",zone="Asia/Shanghai")
     void reconcile() {
         var day=FinanceReports.yesterday();

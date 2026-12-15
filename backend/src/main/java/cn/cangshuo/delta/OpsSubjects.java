@@ -206,6 +206,9 @@ class OpsSubjects {
         require(db.find("""
             SELECT 1 FROM plat_ops_vote WHERE area='A9' AND subject_key LIKE ?
               AND subject_key<>? AND published IS NOT NULL LIMIT 1 FOR SHARE
+            """,publicRef+"%",key)==null && db.find("""
+            SELECT 1 FROM plat_web_publication WHERE area='A9' AND subject_key LIKE ?
+              AND subject_key<>? AND published IS NOT NULL LIMIT 1 FOR SHARE
             """,publicRef+"%",key)==null,40907);
         var existing=OpsPolicy.active(db,"A9",key,true);
         if(existing==null) {

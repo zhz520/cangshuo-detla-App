@@ -215,7 +215,7 @@ class PlatformAccountClosure {
             WHERE request_id=? AND user_id=? AND state='PENDING' AND review_after<=UTC_TIMESTAMP(3)
             """,next,p.requestId(),p.requestId(),r.user())==1,40907);
         if(approve) {
-            close(r.user());
+            TerminalAccount.close(db,r.user(),p.requestId());
             FixtureErasure.apply(db,r.user(),p.requestId(),p.tokenHash());
         }
         // Failure here must roll back the whole decision, including V019 route revocation.
@@ -223,30 +223,4 @@ class PlatformAccountClosure {
         return ok(Map.of("state",next));
     }
 
-    private void close(long user) {
-        // Keep the keyed phone index so SMS cannot recreate a fresh identity and evade age/risk restrictions.
-        // V001 pairs NULL phone_hash with NULL phone_cipher. No reversible phone material survives here.
-        require(db.update("""
-            UPDATE usr_account SET account_status='DELETED',password_hash='',phone_cipher=IF(phone_hash IS NULL,NULL,''),
-              verified_wechat_cipher='',real_name_cipher='',last_active_club_id=0
-            WHERE user_id=? AND account_status='ACTIVE'
-            """,user)==1,40907);
-        db.update("""
-            UPDATE usr_login_session SET revoked_at=COALESCE(revoked_at,UTC_TIMESTAMP(3)),device_label='',app_version=''
-            WHERE user_id=?
-            """,user);
-        db.update("""
-            UPDATE auth_sms_code c JOIN usr_account u USING(phone_hash)
-            SET c.attempts_left=0,c.expires_at=UTC_TIMESTAMP(3) WHERE u.user_id=?
-            """,user);
-        db.update("""
-            UPDATE club_member_binding SET club_nickname='已注销',avatar_media_id=NULL,background_id=NULL,
-              gender=NULL,birthday=NULL,city=NULL,signature=NULL,show_games=0,mute_notifications=1,
-              switch_wealth_stealth=1,switch_upgrade_broadcast=0,switch_colored_nickname=0,is_pinned=0,
-              left_at=IF(member_status='JOINED',UTC_TIMESTAMP(3),left_at),
-              member_status=IF(member_status='JOINED','LEFT',member_status)
-            WHERE user_id=?
-            """,user);
-        db.update("DELETE FROM game_card WHERE user_id=?",user);
-    }
 }

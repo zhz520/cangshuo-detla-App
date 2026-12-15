@@ -1,0 +1,96 @@
+<script setup lang="ts">
+import {onMounted,ref,computed} from 'vue'
+import {words} from './contracts.ts'
+import {safety} from '../../features/compliance/data.ts'
+import {restrictionDraft,type RestrictionChoice,type RestrictionScope} from '../../features/compliance/restrictions.ts'
+import {useDesk} from './useDesk.ts'
+import ConfirmAction from './ConfirmAction.vue'
+
+const {write,error,notice,busy,confirm,prepare,read,load,commit}=useDesk('A9')
+const dictionary=ref<ReturnType<typeof words>>(),choices=ref<RestrictionChoice[]>([])
+const query=ref(''),input=ref(''),editing=ref('')
+const shortId=ref(''),scope=ref<RestrictionScope>('PERSON'),reason=ref('FRAUD'),selected=ref<RestrictionChoice|null>(null)
+const terms=computed(()=>dictionary.value?.active?.terms??[])
+const visible=computed(()=>terms.value.filter(t=>t.includes(query.value.normalize('NFKC').toLowerCase())))
+function reset(){shortId.value='';selected.value=null;scope.value='PERSON';reason.value='FRAUD'}
+function refresh(){
+  reset();editing.value='';input.value=''
+  return load(()=>Promise.all([read('/ops/publishing/words',words),read('/ops/safety',safety)]),([v,state])=>{
+    dictionary.value=v;choices.value=state.board.active.flatMap(e=>e.restriction?[e.restriction]:[])
+  })
+}
+onMounted(refresh)
+function save(remove?:string){
+  const b=dictionary.value
+  if(!b)return
+  const term=input.value.trim().normalize('NFKC').toLowerCase()
+  if(!remove&&(!/^[\p{Script=Han}a-z0-9]{2,30}$/u.test(term)||terms.value.includes(term))){
+    error.value='请输入 2 至 30 个汉字、英文字母或数字，不得与现有词重复。';return
+  }
+  const entries=terms.value.filter(t=>t!==(remove??editing.value))
+  if(!remove)entries.push(term)
+  const action=remove?'删除「'+remove+'」':editing.value?'将「'+editing.value+'」改为「'+term+'」':'添加「'+term+'」'
+  prepare('/ops/publishing/words',{expected:b.revision,seq:b.seq,draft:false,value:{terms:entries}},action+'，新消息立即使用新词库。')
+}
+function select(row:RestrictionChoice){reset();selected.value=row;scope.value=row.scope}
+function restrict(){
+  try{
+    const d=restrictionDraft({shortId:shortId.value,scope:scope.value,reason:reason.value,selected:selected.value},choices.value)
+    prepare('/ops/publishing/restrictions',{seq:Number(d.expected),expected:Number(d.expected),draft:false,value:d.value},d.label+'。适用于全部俱乐部。')
+    shortId.value=''
+  }catch{error.value='请核对 7–8 位短号与所选限制对象。'}
+}
+</script>
+<template>
+  <main class="ui-page">
+    <header class="ui-page-head"><div><h1>违禁词与跨店限制</h1><p>仅影响新消息。既有记录、查单与申诉不变。</p></div>
+      <button class="ui-btn" :disabled="busy" @click="refresh">刷新</button>
+    </header>
+    <p v-if="error" class="ui-error" role="alert">{{error}}</p><p v-if="notice" class="ui-status" role="status">{{notice}}</p>
+    <section v-if="dictionary" class="ui-panel">
+      <h2>全平台违禁词 · {{terms.length}} / 256</h2>
+      <div class="ui-toolbar"><input v-model.trim="query" class="ui-input" aria-label="搜索违禁词" placeholder="搜索词库">
+        <form v-if="write" class="ui-toolbar" @submit.prevent="save()">
+          <input v-model.trim="input" class="ui-input" required maxlength="30" aria-label="违禁词" :placeholder="editing?'修改 '+editing:'新违禁词'">
+          <button class="ui-btn ui-btn--primary" :disabled="busy||!editing&&terms.length>=256">{{editing?'保存修改':'新增'}}</button>
+          <button v-if="editing" type="button" class="ui-btn" @click="editing='';input=''">取消</button>
+        </form>
+      </div>
+      <p v-if="!visible.length" class="ui-empty">{{terms.length?'没有匹配的条目':'尚未添加违禁词'}}</p>
+      <div v-else class="ui-table-wrap"><table class="ui-table"><thead><tr><th>违禁词</th><th v-if="write">操作</th></tr></thead>
+        <tbody><tr v-for="t in visible" :key="t"><td>{{t}}</td><td v-if="write">
+          <button class="ui-btn ui-btn--quiet" :disabled="busy" @click="editing=t;input=t">编辑</button>
+          <button class="ui-btn ui-btn--danger" :disabled="busy" @click="save(t)">删除</button>
+        </td></tr></tbody>
+      </table></div>
+    </section>
+    <section v-if="dictionary" class="ui-panel">
+      <h2>跨店发送限制</h2>
+      <p>按已实名主体或唯一有效的推送设备登记匹配。没有可信登记或匹配多台设备时拒绝变更，不使用设备名称推断。</p>
+      <form v-if="write" class="ui-toolbar" @submit.prevent="restrict">
+        <input v-model.trim="shortId" class="ui-input" type="text" required autocomplete="off" maxlength="8" pattern="[0-9]{7,8}" placeholder="确认用户短号" aria-label="用户短号">
+        <select v-model="scope" class="ui-input" :disabled="!!selected" aria-label="限制范围">
+          <option value="PERSON">实名主体</option><option value="DEVICE">已验证设备登记</option>
+        </select>
+        <select v-if="!selected?.blocked" v-model="reason" class="ui-input" aria-label="限制原因">
+          <option value="FRAUD">欺诈</option><option value="HARASSMENT">骚扰</option><option value="PROHIBITED_CONTENT">违禁内容</option>
+        </select>
+        <button class="ui-btn ui-btn--primary" :disabled="busy">{{selected?.blocked?'确认解封':'确认拉黑'}}</button>
+        <button v-if="selected" class="ui-btn" type="button" @click="reset">取消 {{selected.target.slice(6)}}</button>
+      </form>
+      <p v-if="!choices.length" class="ui-empty">暂无跨店限制记录</p>
+      <div v-else class="ui-table-wrap"><table class="ui-table">
+        <thead><tr><th>脱敏编号</th><th>范围</th><th>状态</th><th v-if="write">操作</th></tr></thead>
+        <tbody><tr v-for="c in choices" :key="c.target">
+          <td>{{c.target.slice(6)}}</td><td>{{c.scope==='PERSON'?'实名主体':'设备登记'}}</td><td>{{c.blocked?'限制中':'已解除'}}</td>
+          <td v-if="write"><button class="ui-btn" :disabled="busy" @click="select(c)">{{c.blocked?'解封':'重新拉黑'}}</button></td>
+        </tr></tbody>
+      </table></div>
+    </section>
+    <ConfirmAction v-if="confirm" :label="confirm.label" @cancel="confirm=null" @confirm="commit($event,refresh)"/>
+  </main>
+</template>
+<style scoped>
+.ui-panel p{color:var(--ui-muted);font-size:13px}.ui-panel>.ui-toolbar,.ui-table-wrap{margin-top:14px}
+.ui-table-wrap{max-height:420px}.ui-table td button+button{margin-left:8px}
+</style>

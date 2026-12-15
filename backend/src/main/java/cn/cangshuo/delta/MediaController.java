@@ -112,6 +112,11 @@ class MediaController {
         },List.of(scope,hash),()->{
             long id=Db.id();
             String digest=HexFormat.of().formatHex(hash);
+            if("STORE".equals(scope) && s.access().value()==MERCHANT)
+                require(db.find("""
+                    SELECT 1 FROM plat_web_media_review WHERE club_id=? AND allowed=0
+                      AND content_digest=UNHEX(?) LIMIT 1 FOR SHARE
+                    """,s.club(),digest)==null,40302);
             String path=null;
             if(scope.equals("STORE") && s.club()==1 && !directory.isBlank() &&
                 db.find("SELECT 1 FROM club_tenant WHERE club_id=? AND is_official_demo=1",s.club())!=null) {

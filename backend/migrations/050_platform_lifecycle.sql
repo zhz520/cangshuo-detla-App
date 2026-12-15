@@ -119,17 +119,23 @@ CREATE TABLE plat_lc_runoff (
     CHECK(actor_revision>0 AND purpose<>'START' AND (purpose='CLOSE')=(checked_issue IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-DELIMITER $
+DELIMITER $$
 CREATE TRIGGER lc_person_insert BEFORE INSERT ON plat_lc_person_subject FOR EACH ROW
 BEGIN
-    IF BINARY SESSION_USER() NOT IN ('root@localhost','root@127.0.0.1') THEN
+    IF BINARY SESSION_USER() NOT IN ('root@localhost','root@127.0.0.1') OR NEW.revoked_at IS NOT NULL THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 independent local identity evidence required';
     END IF;
-END$
+END$$
+CREATE TRIGGER lc_person_update BEFORE UPDATE ON plat_lc_person_subject FOR EACH ROW
+BEGIN
+    IF BINARY SESSION_USER() NOT IN ('root@localhost','root@127.0.0.1') OR OLD.revoked_at IS NOT NULL
+        OR NEW.revoked_at IS NULL OR NEW.person_ref<>OLD.person_ref OR NEW.subject_digest<>OLD.subject_digest THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 immutable independent identity evidence';
+    END IF;
+    SET NEW.revoked_at=UTC_TIMESTAMP(3);
+END$$
 DELIMITER ;
 
-CREATE TRIGGER lc_person_update BEFORE UPDATE ON plat_lc_person_subject FOR EACH ROW
-SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable independent identity evidence';
 CREATE TRIGGER lc_person_delete BEFORE DELETE ON plat_lc_person_subject FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable independent identity evidence';
 CREATE TRIGGER lc_screening_update BEFORE UPDATE ON plat_lc_screening FOR EACH ROW
@@ -156,7 +162,7 @@ SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable platform runoff';
 
 DROP TRIGGER gov_intake_guard;
 DROP TRIGGER gov_terminal_guard;
-DELIMITER $
+DELIMITER $$
 CREATE TRIGGER lc_transfer_interest_guard BEFORE INSERT ON plat_lc_review FOR EACH ROW
 BEGIN
     IF NEW.purpose='TRANSFER' AND NOT EXISTS(
@@ -175,7 +181,7 @@ BEGIN
     ) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 independent transfer review required';
     END IF;
-END$
+END$$
 
 CREATE TRIGGER gov_intake_guard BEFORE UPDATE ON usr_merchant_intake FOR EACH ROW
 BEGIN

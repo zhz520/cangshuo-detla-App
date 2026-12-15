@@ -73,9 +73,9 @@ export const timestamp=(v:string|null|undefined)=>{
 }
 export const display=(value:string|null)=>{
     const labels:Readonly<Record<string,string>>={
-        PENDING_IDENTITY:'待主体核验',PENDING_MANDATE:'待授权委托',PENDING_SERVICE:'待服务签约',PENDING_REVIEW:'待独立初审',PENDING_FINAL:'待异人终审',
+        PENDING_IDENTITY:'待主体核验',PENDING_MANDATE:'待授权委托',PENDING_SERVICE:'待服务签约',PENDING_REVIEW:'待审查',PENDING_FINAL:'已提交复核',
         OPENED:'已开店',REJECTED:'已驳回',WITHDRAWN:'已撤回',EXPIRED:'已过期',ACTIVE:'当前有效',INACTIVE:'未启用',CLOSED:'已关闭',
-        SUSPENDED:'已暂停',RETIRED:'已退役（保留旧单链）',DRAFT:'草稿',HEALTHY:'记录为正常（非实收证明）',NO_PROOF:'缺独立证据',
+        FROZEN:'已冻结',SUSPENDED:'已暂停',RETIRED:'已退役（保留旧单链）',DRAFT:'申请记录（复核结论见上方）',HEALTHY:'记录为正常（非实收证明）',NO_PROOF:'缺独立证据',
         NO_ACTIVE_CONFIGURATION:'无有效配置',OFF:'关闭',DISABLED:'未授权',CHECK_PENDING:'待下一次检查',STALE_PROOF:'证据过期或过旧',
         BELOW_FEE:'授权不足',INVALID_PROOF:'证据无效',INVALID_RATE:'比例无效',NEED_NEW_PROOF:'需重新获取证据',SETTLING:'清偿中',
         WECHAT_ISV_PS:'微信服务商分账',OPEN:'待登记回执',REFERRED:'已登记转介',DECLINED:'已登记不转介',
@@ -85,7 +85,7 @@ export const display=(value:string|null)=>{
     return value?(Object.hasOwn(labels,value)?labels[value]:value):'未观测'
 }
 export function handoff(x:Intake){
-    if(x.state==='PENDING_REVIEW')return {label:'入驻初审',permission:'A2.write',instruction:'由独立经办核对证据后，在受控签名客户端执行初审。'}
-    if(x.state==='PENDING_FINAL')return {label:'入驻终审',permission:'A2.approve',instruction:'由未参与初审且无利益冲突的审核员，在受控签名客户端复核。'}
+    if(x.state==='PENDING_REVIEW')return {label:'入驻初审',permission:'A2.write',instruction:'核验主体与签章。'}
+    if(x.state==='PENDING_FINAL')return {label:'入驻终审',permission:'A2.approve',instruction:'核对复核状态。'}
     return null
 }

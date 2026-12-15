@@ -1,63 +1,117 @@
 <script setup lang="ts">
 import {onBeforeUnmount,ref,shallowRef,watch} from 'vue'
 import {useAdmin} from '../../core/context'
-import {display,handoff,intakes,timestamp} from './contracts'
-const {api,session,can}=useAdmin()
-const data=shallowRef<ReturnType<typeof intakes>>()
-const page=ref(1),busy=ref(false),error=ref(''),chosen=ref<string>()
-let ctl:AbortController|undefined
-let serial=0
-const abbreviated=(s:string|null)=>s?s.slice(0,12)+'…'+s.slice(-8):'未提供摘要'
-async function load(change=0){
-    ctl?.abort()
-    page.value=Math.max(1,page.value+change)
-    const own=new AbortController();ctl=own
-    const seq=++serial, epoch=session.value?.epoch
-    const good=()=>!own.signal.aborted&&seq===serial&&epoch===session.value?.epoch
-    busy.value=true;error.value='';data.value=undefined;chosen.value=undefined
-    try{
-        if(!session.value||!can('A2.read'))return
-        const out=await api.get('/ops/intakes',{query:{page:page.value},decode:intakes,signal:own.signal})
-        if(good())data.value=out
-    }catch(e){if(good())error.value=e instanceof Error?e.message:'未读取到当前入驻记录。'}
-    finally{if(good())busy.value=false}
+import {display,intakes,timestamp,type Intake} from './contracts'
+import {hint,image,review,type Action} from '../a1/lifecycle'
+import ConfirmAction from '../a1/ConfirmAction.vue'
+const {api,session,can,navigate}=useAdmin()
+const data=shallowRef<ReturnType<typeof intakes>>(),chosen=shallowRef<Intake>(),details=shallowRef<ReturnType<typeof review>>()
+const page=ref(1),busy=ref(false),error=ref(''),notice=ref(''),reason=ref(''),preview=ref('')
+const action=shallowRef<Action>()
+let ctrl:AbortController|undefined,timer:ReturnType<typeof setTimeout>|undefined
+function clear(){
+  if(preview.value)URL.revokeObjectURL(preview.value)
+  preview.value='';clearTimeout(timer)
 }
-watch(()=>[session.value?.actorId,session.value?.epoch,session.value?.permissions.join('|')],()=>{
-    page.value=1;void load()
-},{immediate:true})
-onBeforeUnmount(()=>{ctl?.abort();serial++})
+function reset(){
+  ctrl?.abort();clear()
+  details.value=undefined;chosen.value=undefined;action.value=undefined
+  reason.value='';busy.value=false;error.value=''
+}
+async function perform(work:(signal:AbortSignal)=>Promise<void>){
+  ctrl?.abort();ctrl=new AbortController()
+  const signal=ctrl.signal;busy.value=true;error.value=''
+  try{await work(signal)}catch(e){if(!signal.aborted)error.value=hint(e)}
+  finally{if(!signal.aborted)busy.value=false}
+}
+function load(change=0){
+  reset();data.value=undefined;page.value=Math.max(1,page.value+change)
+  if(!session.value||!can('A2.read'))return
+  void perform(async signal=>{
+    const out=await api.get('/ops/intakes',{query:{page:page.value},decode:intakes,signal})
+    if(!signal.aborted)data.value=out
+  })
+}
+watch(()=>session.value?.epoch,()=>{notice.value='';page.value=1;load()},{immediate:true})
+onBeforeUnmount(reset)
+function select(r:Intake){
+  reset();chosen.value=r
+  if(!can('A2.write')||!r.state.startsWith('PENDING_'))return
+  void perform(async signal=>{
+    const out=await api.get(`/ops/lifecycle/intakes/${r.applicationId}`,{decode:review,signal})
+    if(!signal.aborted)details.value=out
+  })
+}
+function view(){
+  const item=chosen.value,d=details.value
+  if(!d?.verified||!item||busy.value)return
+  clear()
+  void perform(async signal=>{
+    const bytes=await api.get(`/ops/lifecycle/intakes/${item.applicationId}/evidence`,{decode:image(d.revision),signal})
+    if(!signal.aborted){preview.value=URL.createObjectURL(bytes);timer=setTimeout(clear,60_000)}
+  })
+}
+function decide(reject:boolean){
+  const item=chosen.value,d=details.value
+  if(!item||!d||(!reject&&!d.verified))return
+  if(reject&&!reason.value.trim()){error.value='请填写驳回原因。';return}
+  clear()
+  action.value={title:reject?'驳回申请':d.transferClub?'变更俱乐部归属':'通过并新建俱乐部',
+    description:d.company+' · '+d.name+'\n'+(reject?'原因：'+reason.value.trim():d.transferClub
+      ?'将俱乐部 '+d.transferClub+' 店主权限移交给已核验的新经营人。':'为申请人创建私域店及店主工作台。收款默认关闭。'),
+    path:`/ops/lifecycle/intakes/${item.applicationId}/decision`,
+    body:{revision:d.revision,action:reject?'REJECT':d.transferClub?'TRANSFER':'OPEN',
+      clubId:reject?undefined:d.transferClub,reason:reject?reason.value.trim():''},
+    expect:reject?'REJECTED':d.transferClub?'TRANSFERRED':'OPENED'}
+}
+function saved(status:string,club?:string){
+  notice.value=status==='REJECTED'?'申请已驳回。':status==='TRANSFERRED'?'已变更俱乐部归属：'+club:'已创建私域俱乐部：'+club
+  load()
+}
 </script>
 <template>
 <section class="ui-page">
-    <header class="ui-page-head"><div><h1>俱乐部入驻依据</h1><p>仅查看主体核验、授权委托、服务签约的状态与证据摘要。</p></div>
-        <button class="ui-btn" :disabled="busy" @click="load()">刷新</button></header>
-    <p class="ui-status">电子签和执照原件不在浏览器下发。初审与终审必须由各自授权、互不关联的人员使用隔离签名客户端完成。</p>
-    <p v-if="busy" class="ui-skeleton" role="status">正在读取真实入驻记录…</p>
-    <p v-if="error" class="ui-error" role="alert">{{ error }}</p>
-    <p v-if="data&&!data.items.length" class="ui-empty">没有当前页的入驻记录。</p>
-    <article v-for="r in data?.items??[]" :key="r.applicationId" class="ui-panel">
-        <h2>申请 {{ r.applicationId }} · {{ display(r.state) }}</h2>
-        <p>提交 {{ timestamp(r.submittedAt) }} · 申请有效期 {{ timestamp(r.expiresAt) }} · {{ r.delegated?'委托经营':'本人经营' }}</p>
-        <dl class="ui-grid a2-facts">
-            <div><dt>营业主体核验：{{ display(r.license.status) }}</dt><dd>{{ timestamp(r.license.at) }} · 证据 {{ abbreviated(r.license.digest) }}</dd></div>
-            <div><dt>授权委托：{{ r.delegated?display(r.mandate.status):'不适用' }}</dt>
-                <dd v-if="r.delegated">{{ timestamp(r.mandate.at) }} · 证据 {{ abbreviated(r.mandate.digest) }} · 文档摘要 {{ abbreviated(r.mandate.document) }}</dd></div>
-            <div><dt>服务签约：{{ display(r.service.status) }}</dt><dd>{{ timestamp(r.service.at) }} · 证据 {{ abbreviated(r.service.digest) }} · 文档摘要 {{ abbreviated(r.service.document) }}</dd></div>
-        </dl>
-        <button v-if="handoff(r)" class="ui-btn" :aria-expanded="chosen===r.applicationId"
-            @click="chosen=chosen===r.applicationId?undefined:r.applicationId">查看签名交接信息</button>
-        <div v-if="chosen===r.applicationId" class="ui-status">
-            <p>申请 {{ r.applicationId }} · {{ handoff(r)?.label }} · 受控角色 {{ handoff(r)?.permission }}</p>
-            <p>{{ handoff(r)?.instruction }}</p><p>这里只显示交接信息，未提交审核，也未联系审查员。</p>
-        </div>
-    </article>
-    <div v-if="data" class="ui-toolbar">
-        <button class="ui-btn" :disabled="busy||page===1" @click="load(-1)">上一页</button>
-        <span>第 {{ page }} 页</span><button class="ui-btn" :disabled="busy||!data.hasMore" @click="load(1)">下一页</button>
-    </div>
+  <header class="ui-page-head"><div><h1>俱乐部入驻审查</h1><p>核对营业主体与签约状态，依据授权创建新店或变更归属。</p></div>
+    <div class="ui-toolbar"><button v-if="can('A3.read')" class="ui-btn" @click="navigate('a3.clubs')">管理俱乐部</button>
+      <button class="ui-btn" :disabled="busy" @click="load()">刷新</button></div></header>
+  <p v-if="busy" class="ui-skeleton" role="status">读取申请中…</p>
+  <p v-if="error" class="ui-error" role="alert">{{error}}</p>
+  <p v-if="notice" class="ui-status" role="status">{{notice}}</p>
+  <article v-if="chosen" class="ui-panel">
+    <header class="ui-page-head"><h2>申请 {{chosen.applicationId}}</h2><button class="ui-btn" @click="reset">收起</button></header>
+    <p v-if="details">{{details.name}} · {{details.company}} · {{details.type==='ENTERPRISE'?'企业':'个体户'}} · 信用代码尾号 {{details.creditSuffix}}</p>
+    <p>营业执照：{{chosen.license.status==='LICENSE_LIVE'?'已收到核验记录':'待核验'}} ·
+       经营授权：{{!chosen.delegated?'本人经营':chosen.mandate.status==='SEAL_DELEGATE'?'已收到委托签章':'待签章'}} ·
+       服务协议：{{chosen.service.status==='PLATFORM_MERCHANT'?'已收到签章':'待签约'}}</p>
+    <p v-if="details&&!details.verified" class="ui-status">资质、签约或限时审查凭证未完成核验，不能通过或开店。</p>
+    <template v-if="details?.verified">
+      <button class="ui-btn" @click="preview?clear():view()" :disabled="busy">{{preview?'关闭预览':'预览营业执照（仅限入驻审查，60 秒）'}}</button>
+      <img v-if="preview" class="lc-evidence" :src="preview" alt="入驻核验专用脱敏副本" @error="clear"/>
+    </template>
+    <template v-if="details&&can('A2.write')">
+      <label class="lc-reason">驳回原因<textarea v-model="reason" class="ui-input" maxlength="180" placeholder="请描述待补正的材料，不填写个人敏感信息。"/></label>
+      <div class="ui-toolbar">
+        <button class="ui-btn" :disabled="busy||!reason.trim()" @click="decide(true)">驳回</button>
+        <button v-if="!details.transferClub||session?.roles.includes('SUPER_ADMIN')" class="ui-btn ui-btn--primary"
+          :disabled="busy||!details.verified||!!reason.trim()" @click="decide(false)">{{details.transferClub?'通过并变更归属':'通过并新建俱乐部'}}</button>
+      </div>
+    </template>
+  </article>
+  <p v-if="data&&!data.items.length" class="ui-empty">没有当前页的入驻记录。</p>
+  <div v-if="data?.items.length" class="ui-table-wrap"><table class="ui-table"><thead>
+    <tr><th>申请编号</th><th>经营方式</th><th>状态</th><th>申请时间</th><th>截止时间</th><th>操作</th></tr></thead>
+    <tbody><tr v-for="r in data.items" :key="r.applicationId">
+      <td>{{r.applicationId}}</td><td>{{r.delegated?'委托':'本人'}}</td><td>{{display(r.state)}}</td>
+      <td>{{timestamp(r.submittedAt)}}</td><td>{{timestamp(r.expiresAt)}}</td>
+      <td><button class="ui-btn" :disabled="busy" @click="select(r)">{{can('A2.write')&&r.state.startsWith('PENDING_')?'审查':'查看'}}</button></td>
+    </tr></tbody>
+  </table></div>
+  <div v-if="data" class="ui-toolbar"><button class="ui-btn" :disabled="busy||page===1" @click="load(-1)">上一页</button>
+    <span>第 {{page}} 页</span><button class="ui-btn" :disabled="busy||!data.hasMore" @click="load(1)">下一页</button></div>
+  <ConfirmAction v-if="action" v-bind="action" @cancel="action=undefined" @saved="saved"/>
 </section>
 </template>
 <style scoped>
-.a2-facts{grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));}
-.a2-facts dd{margin:.35rem 0;overflow-wrap:anywhere;}
+.lc-reason{display:grid;gap:.4rem;max-width:40rem;margin:1rem 0}
+.lc-evidence{display:block;max-width:100%;max-height:52vh;margin:.8rem 0}
 </style>

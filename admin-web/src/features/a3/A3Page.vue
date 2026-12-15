@@ -1,185 +1,230 @@
 <script setup lang="ts">
-import {computed,onBeforeUnmount,ref,shallowRef,watch} from 'vue'
+import {computed,onBeforeUnmount,reactive,ref,shallowRef,watch} from 'vue'
 import {useAdmin} from '../../core/context'
-import type {Mutation} from '../../core/api'
-import {clubs,closures,display,id,paymentVersions,receipt,receiptFor,referrals,timestamp,
-    type ReceiptChoice,type Referral} from '../a2/contracts'
+import {formatCents} from '../../core/decimal'
+import {clubs,closures,display,id,paymentVersions,referrals,timestamp,type Referral} from '../a2/contracts'
+import {hint,profile,settlement,type Action} from '../a1/lifecycle'
+import ConfirmAction from '../a1/ConfirmAction.vue'
+import PaymentActivation from '../../modules/finance/PaymentActivation.vue'
+
 const {api,session,route,can,navigate}=useAdmin()
 const mode=computed(()=>route.value?.id??'a3.clubs')
-const page=ref(1),busy=ref(false),saving=ref(false),warning=ref(''),notice=ref(''),readError=ref('')
-const pendingOnly=ref(true),handoff=ref<string>()
-const tenants=shallowRef<ReturnType<typeof clubs>>()
-const versions=shallowRef<ReturnType<typeof paymentVersions>>()
-const closing=shallowRef<ReturnType<typeof closures>>()
-const inbox=shallowRef<ReturnType<typeof referrals>>()
-const offer=shallowRef<{row:Referral;outcome:ReceiptChoice;call:Mutation<ReturnType<ReturnType<typeof receipt>>>}>()
-const activeData=computed(()=>tenants.value??versions.value??closing.value??inbox.value)
 const activeClub=computed(()=>route.value?.params.clubId??'')
 const filterClub=computed(()=>route.value?.query.clubId)
-const tabs=[['a3.clubs','俱乐部'],['a3.closures','清偿记录'],['a3.referrals','收款变更转介']] as const
-const title=computed(()=>mode.value==='a3.payments'?'俱乐部支付版本':tabs.find(x=>x[0]===mode.value)?.[1]??'俱乐部')
-const stop=computed(()=>busy.value||saving.value||!!offer.value)
-const message=(e:unknown)=>e instanceof Error?e.message:'当前请求未完成。'
-let reader:AbortController|undefined,mutator:AbortController|undefined
-let sequence=0
-async function read(){
-    reader?.abort()
-    const ctrl=new AbortController();reader=ctrl
-    const signal=ctrl.signal,seq=++sequence,epoch=session.value?.epoch
-    const good=()=>!signal.aborted&&seq===sequence&&epoch===session.value?.epoch
-    busy.value=true;readError.value='';handoff.value=undefined
-    tenants.value=undefined;versions.value=undefined;closing.value=undefined;inbox.value=undefined
-    try{
-        if(!session.value||!can('A3.read'))return
-        const query={page:page.value}
-        if(mode.value==='a3.clubs'){
-            const out=await api.get('/ops/clubs',{decode:clubs,query,signal});if(good())tenants.value=out
-        }else if(mode.value==='a3.payments'){
-            const club=id(activeClub.value)
-            if(club==='1')throw new Error('官方体验空间不走私域支付版本，请到官方体验页面查看。')
-            const out=await api.get(`/ops/clubs/${club}/payments`,{decode:paymentVersions,query,signal});if(good())versions.value=out
-        }else if(mode.value==='a3.closures'){
-            const out=await api.get('/ops/closures',{decode:closures,query,signal});if(good())closing.value=out
-        }else if(mode.value==='a3.referrals'){
-            const out=await api.get('/ops/payment-change-requests',{decode:referrals,signal,query:{...query,pending:pendingOnly.value,
-                ...(filterClub.value?{clubId:id(filterClub.value)}:{})}});if(good())inbox.value=out
-        }
-    }catch(e){if(good())readError.value=message(e)}finally{if(good())busy.value=false}
+const superAdmin=computed(()=>session.value?.roles.includes('SUPER_ADMIN'))
+const finance=computed(()=>session.value?.financiallyAccredited===true)
+const tabs=[['a3.clubs','俱乐部'],['a3.closures','关店清偿'],['a3.referrals','收款变更']] as const
+const title=computed(()=>mode.value==='a3.payments'?'微信支付配置':tabs.find(x=>x[0]===mode.value)?.[1]??'俱乐部')
+const page=ref(1),busy=ref(false),pending=ref(true),error=ref(''),notice=ref('')
+const tenants=shallowRef<ReturnType<typeof clubs>>(),versions=shallowRef<ReturnType<typeof paymentVersions>>()
+const closing=shallowRef<ReturnType<typeof closures>>(),inbox=shallowRef<ReturnType<typeof referrals>>()
+const activeData=computed(()=>tenants.value??versions.value??closing.value??inbox.value)
+const action=shallowRef<Action>(),editor=ref<ReturnType<ReturnType<typeof profile>>>()
+const runoff=shallowRef<ReturnType<typeof settlement>>(),selected=ref('')
+const latest=computed(()=>versions.value?.items[0]?.version??'0')
+const next=computed(()=>String(BigInt(latest.value)+1n))
+const payment=reactive({receiver:'',app:'',evidence:''})
+let ctrl:AbortController|undefined
+function clear(){
+  ctrl?.abort();busy.value=false;error.value='';action.value=undefined
+  editor.value=undefined;runoff.value=undefined;selected.value=''
+  Object.assign(payment,{receiver:'',app:'',evidence:''})
 }
-watch(()=>[mode.value,activeClub.value,filterClub.value,session.value?.actorId,session.value?.epoch,session.value?.permissions.join('|')],()=>{
-    mutator?.abort();saving.value=false;offer.value=undefined;notice.value='';warning.value=''
-    page.value=1;pendingOnly.value=true;void read()
+async function perform(work:(signal:AbortSignal)=>Promise<void>){
+  ctrl?.abort();ctrl=new AbortController()
+  const signal=ctrl.signal;busy.value=true;error.value=''
+  try{await work(signal)}catch(e){if(!signal.aborted)error.value=hint(e)}
+  finally{if(!signal.aborted)busy.value=false}
+}
+function read(change=0){
+  clear();page.value=Math.max(1,page.value+change)
+  tenants.value=undefined;versions.value=undefined;closing.value=undefined;inbox.value=undefined
+  if(!session.value||!can('A3.read'))return
+  void perform(async signal=>{
+    const query={page:page.value}
+    if(mode.value==='a3.clubs'){
+      const out=await api.get('/ops/clubs',{decode:clubs,query,signal});if(!signal.aborted)tenants.value=out
+    }else if(mode.value==='a3.payments'){
+      const club=id(activeClub.value)
+      if(club==='1')throw new Error('官方体验空间不使用私域收款配置。')
+      const out=await api.get(`/ops/clubs/${club}/payments`,{decode:paymentVersions,query,signal});if(!signal.aborted)versions.value=out
+    }else if(mode.value==='a3.closures'){
+      const out=await api.get('/ops/lifecycle/closures',{decode:closures,query,signal});if(!signal.aborted)closing.value=out
+    }else if(mode.value==='a3.referrals'){
+      const out=await api.get('/ops/payment-change-requests',{decode:referrals,signal,query:{...query,pending:pending.value,
+        ...(filterClub.value?{clubId:id(filterClub.value)}:{})}});if(!signal.aborted)inbox.value=out
+    }
+  })
+}
+watch(()=>[mode.value,activeClub.value,filterClub.value,session.value?.epoch],()=>{
+  notice.value='';page.value=1;pending.value=true;read()
 },{immediate:true})
-onBeforeUnmount(()=>{reader?.abort();mutator?.abort();sequence++})
-function pageBy(delta:number){if(stop.value)return;page.value=Math.max(1,page.value+delta);void read()}
-function open(offerRow:Referral,outcome:ReceiptChoice){
-    if(stop.value)return
-    try{
-        if(!inbox.value?.items.some(r=>r.requestId===offerRow.requestId&&r.clubId===offerRow.clubId&&r.status==='OPEN'))
-            throw new Error('此条请求已不在当前可处理范围。')
-        const {path,body,query}=receiptFor(offerRow,outcome,can('A3.write'))
-        const call=api.prepareWrite('POST',path,{body,query,decode:receipt({clubId:offerRow.clubId,requestId:offerRow.requestId,outcome})})
-        offer.value={row:offerRow,outcome,call};warning.value='';notice.value=''
-    }catch(e){warning.value=message(e)}
+onBeforeUnmount(clear)
+
+function inspect(club:string,close=false){
+  clear();selected.value=club;notice.value=''
+  void perform(async signal=>{
+    if(close){
+      const data=await api.get(`/ops/lifecycle/clubs/${club}/runoff`,{decode:settlement,signal})
+      if(!signal.aborted)runoff.value=data
+    }else{
+      const data=await api.get(`/ops/lifecycle/clubs/${club}`,{decode:profile(club),signal})
+      if(!signal.aborted)editor.value=data
+    }
+  })
 }
-function cancel(){if(!saving.value){offer.value=undefined;warning.value=''}}
-async function submit(){
-    const current=offer.value
-    if(!current||saving.value||!can('A3.write'))return
-    const ctrl=new AbortController();mutator=ctrl
-    const seq=sequence,epoch=session.value?.epoch
-    const good=()=>!ctrl.signal.aborted&&seq===sequence&&epoch===session.value?.epoch&&offer.value===current
-    saving.value=true;warning.value=''
-    try{
-        const out=await current.call.run(ctrl.signal)
-        if(!good())return
-        notice.value=out.status==='REFERRED'?'转介回执已登记。没有启用或变更任何收款配置。':'已登记不转介。当前收款配置未变更。'
-        offer.value=undefined;saving.value=false;await read()
-    }catch(e){
-        if(!good())return
-        const a=e as {kind?:string}
-        if(a.kind==='transport'||a.kind==='protocol')warning.value='未确认回执是否落库，可用原请求重试；不要创建重复回执。'
-        else{offer.value=undefined;warning.value=message(e)}
-    }finally{if(!ctrl.signal.aborted&&epoch===session.value?.epoch)saving.value=false}
+function edit(){
+  const row=editor.value
+  if(!row||!superAdmin.value)return
+  try{
+    action.value={title:'更新俱乐部资料',description:row.name+' · '+row.id,path:`/ops/lifecycle/clubs/${row.id}/profile`,
+      body:{name:row.name.trim(),profile:row.profile.trim(),logoId:row.logo?id(row.logo):null,revision:row.revision},
+      club:row.id,expect:'UPDATED'}
+  }catch(e){error.value=hint(e)}
+}
+const changes={DISABLE:['停用','INACTIVE'],ENABLE:['启用','ACTIVE'],FREEZE:['冻结','FROZEN'],UNFREEZE:['解冻','ACTIVE']} as const
+function status(change:keyof typeof changes){
+  const row=editor.value
+  if(!row||!superAdmin.value)return
+  action.value={title:changes[change][0]+'俱乐部',description:'目标俱乐部：'+row.id+'。此操作会改变整店访问状态，不会保存本页资料改动。',
+    path:`/ops/lifecycle/clubs/${row.id}/status`,body:{action:change,revision:row.revision},club:row.id,expect:changes[change][1]}
+}
+const labels:Record<string,string>={orders:'未结订单',originalRefundWindow:'原路退款保障期内',refunds:'退款未结',splits:'分账在途',
+  paymentEvidence:'支付证据待核',outstanding:'未完结资金指令',complaints:'待办投诉',replacements:'换人未结',assignments:'履约在途',
+  activeSupport:'客服会话或锁客中',sending:'通知发送中',withdrawals:'提现或收益未清',deposits:'押金未清',recovery:'待追偿',
+  promotion:'推广未结',reserved:'抵扣金占用',billConflict:'账单冲突',openDispute:'差错未决',missingBill:'缺渠道账单',
+  reconciliation:'对账未通过',wallet:'预付余额未清',paymentDraft:'收款版本待审',paymentReferral:'收款变更待处理'}
+const steps={START:['发起关店清偿','SETTLING','将停止新增订单与支付，保留历史售后。提交后不能自行撤回。'],
+  CHECK:['提交清偿核查','CHECKED','核查结果交由另一位具备资金权限的管理员复核。'],
+  CLOSE:['确认永久关店','CLOSED','将清退成员、停用员工、退役支付配置并使剩余抵扣金失效。不可撤销。']} as const
+function advance(step:keyof typeof steps){
+  const s=runoff.value,club=selected.value
+  if(!s||!club)return
+  action.value={title:steps[step][0],description:'门店 '+club+' · 剩余抵扣金 ¥'+formatCents(s.rebate)+'\n'+steps[step][2],
+    path:`/ops/lifecycle/clubs/${club}/${step==='CLOSE'?'close':'runoff'}`,
+    body:{action:step,revision:s.revision,checkId:step==='CLOSE'?s.checkId:undefined},club,expect:steps[step][1]}
+}
+function createVersion(){
+  const club=activeClub.value
+  if(!versions.value||page.value!==1||!can('A3.write')||!finance.value)return
+  action.value={title:'提交收款版本 '+next.value,description:'门店 '+club+' · 微信商户号尾号 '+payment.receiver.slice(-4)+'。提交后等待异人复核，不开启实收。',
+    path:`/ops/lifecycle/clubs/${club}/payments`,body:{...payment,previousVersion:latest.value},club,expect:'DRAFT'}
+}
+function receipt(r:Referral,outcome:'REFERRED'|'DECLINED'){
+  if(!can('A3.write')||r.status!=='OPEN')return
+  action.value={title:outcome==='REFERRED'?'接收变更请求':'驳回变更请求',
+    description:'门店 '+r.clubId+' · '+display(r.category)+'。仅登记受理结果，不切换收款配置。',
+    path:`/ops/lifecycle/clubs/${r.clubId}/referrals/${r.requestId}`,body:{outcome},club:r.clubId,expect:outcome}
+}
+function saved(result:string){
+  notice.value=({UPDATED:'俱乐部资料已更新。',CHECKED:'已核查，待另一位管理员终审。',DRAFT:'新版本已提交，待异人复核。'} as Record<string,string>)[result]
+    ??'操作已完成：'+display(result)
+  read()
 }
 </script>
 <template>
 <section class="ui-page">
-    <header class="ui-page-head"><div><h1>{{ title }}</h1><p>浏览器不处理支付签名、收款凭据、配置启用或关店终审。</p></div>
-        <button class="ui-btn" :disabled="stop" @click="read()">刷新</button></header>
-    <nav class="ui-toolbar" aria-label="A3 俱乐部治理">
-        <button v-for="[r,name] in tabs" :key="r" class="ui-btn" :aria-current="mode===r?'page':undefined" :disabled="stop" @click="navigate(r)">{{ name }}</button>
-    </nav>
-    <p v-if="busy" class="ui-skeleton" role="status">正在读取真实俱乐部记录…</p>
-    <p v-if="readError" class="ui-error" role="alert">{{ readError }}</p>
-    <p v-if="warning" class="ui-error" role="alert">{{ warning }}</p>
-    <p v-if="notice" class="ui-status" role="status">{{ notice }}</p>
-
-    <template v-if="tenants">
-        <p class="ui-status">收款开关只是配置，不证明真实收款、分账或退款已经可用。</p>
-        <article v-for="c in tenants.items" :key="c.clubId" class="ui-panel">
-            <h2>{{ c.clubName }}（{{ c.clubId }}）</h2><p>{{ c.officialDemo?'官方直营体验':'私域俱乐部' }} · {{ display(c.status) }}</p>
-            <template v-if="!c.officialDemo">
-                <dl class="ui-grid a3-facts">
-                    <div><dt>收款开关</dt><dd>{{ c.paymentEnabled?'已打开（配置）':'已关闭' }}</dd></div>
-                    <div><dt>结算模式</dt><dd>{{ display(c.channel) }}</dd></div>
-                    <div><dt>通道进件</dt><dd>{{ display(c.onboarding) }}</dd></div>
-                    <div><dt>授权巡检记录</dt><dd>{{ display(c.lastInspection) }} · 有效期 {{ timestamp(c.validUntil) }}</dd></div>
-                    <div><dt>授权熔断标记</dt><dd>{{ c.circuitBroken===null?'无观测':c.circuitBroken?'已熔断':'记录未熔断' }}</dd></div>
-                    <div><dt>当前核验版本</dt><dd>{{ c.activeVersion??'无' }}</dd></div>
-                </dl>
-                <p v-if="c.closingSince">已登记退店清偿，申请于 {{ timestamp(c.closingSince) }}；不等于已关店。</p>
-                <div class="ui-toolbar">
-                    <button class="ui-btn" :disabled="stop" @click="navigate('a3.payments',{params:{clubId:c.clubId}})">去敏版本列表</button>
-                    <button class="ui-btn" :disabled="stop" @click="navigate('a3.referrals',{query:{clubId:c.clubId}})">本店收款变更转介</button>
-                </div>
-            </template>
-            <p v-else>官方模拟单不从该私域配置路径办理。</p>
-        </article>
-    </template>
-
-    <template v-if="versions">
-        <p class="ui-status">俱乐部 {{ activeClub }}。已退役版本保留给旧单查退，不会被此页面重新启用。只返回去敏版本信息。</p>
-        <article v-for="v in versions.items" :key="v.version" class="ui-panel">
-            <h2>配置版本 {{ v.version }} · {{ display(v.state) }}</h2>
-            <p>{{ display(v.channel) }} · 收款标识 {{ v.maskedReceiver??'未显示' }} · {{ v.verified?'核验标记已记录':'无已核验标记' }}</p>
-            <p>{{ v.reviewed?'已有审核留痕':'未有审核留痕' }}<span v-if="v.ownDraft"> · 本人经办</span></p>
-            <button v-if="v.state==='DRAFT'" class="ui-btn" :aria-expanded="handoff===v.version"
-                @click="handoff=handoff===v.version?undefined:v.version">查看签名交接信息</button>
-            <div v-if="handoff===v.version" class="ui-status">
-                <p>俱乐部 {{ activeClub }} · 配置版本 {{ v.version }} · 支付配置复核（A3.approve）。</p>
-                <p>由独立审核员核对已存在的经办草案、版本、原渠道证据与审批材料后，在隔离签名客户端处理。这里未执行激活或发送凭据。</p>
-            </div>
-        </article>
-    </template>
-
-    <template v-if="closing">
-        <p class="ui-status">显示真实关店申请、签名检查和终审时点。申请、检查与关闭是不同阶段。</p>
-        <article v-for="r in closing.items" :key="r.clubId" class="ui-panel">
-            <h2>{{ r.name }}（{{ r.clubId }}）</h2><p>当前状态：{{ display(r.status) }}</p>
-            <dl class="ui-grid a3-facts"><div><dt>申请</dt><dd>{{ timestamp(r.requestedAt) }}</dd></div>
-                <div><dt>清偿检查</dt><dd>{{ timestamp(r.checkedAt) }}</dd></div><div><dt>签名终审关闭</dt><dd>{{ timestamp(r.closedAt) }}</dd></div></dl>
-            <button v-if="!r.closedAt" class="ui-btn" :aria-expanded="handoff===r.clubId"
-                @click="handoff=handoff===r.clubId?undefined:r.clubId">查看清偿交接信息</button>
-            <div v-if="handoff===r.clubId" class="ui-status">
-                <p>俱乐部 {{ r.clubId }} · {{ r.checkedAt?'异人清偿终审（A3.approve）':'清偿核查（A3.write）' }}。</p>
-                <p>已查不等于清偿通过。需受控客户端重新核验全部持有、未决退款及账务；未在网页结案。</p>
-            </div>
-        </article>
-    </template>
-
-    <template v-if="mode==='a3.referrals'">
-        <form class="ui-toolbar" @submit.prevent="page=1;read()">
-            <label><input v-model="pendingOnly" type="checkbox" :disabled="stop" />仅待登记回执</label>
-            <span v-if="filterClub">门店 {{ filterClub }}</span>
-            <button class="ui-btn" :disabled="stop">应用筛选</button>
-            <button v-if="filterClub" type="button" class="ui-btn" :disabled="stop" @click="navigate('a3.referrals')">全部门店</button>
-        </form>
-        <p class="ui-status">转介回执是独立运营记录。不创建收款版本，不表示渠道已激活，不代表已联系银行或其他第三方。</p>
-        <article v-for="r in inbox?.items??[]" :key="r.clubId+':'+r.requestId" class="ui-panel">
-            <h2>{{ display(r.category) }} · {{ display(r.status) }}</h2>
-            <p>门店 {{ r.clubId }} · 请求 {{ r.requestId }} · {{ display(r.reasonCode) }}</p>
-            <p>发起 {{ timestamp(r.openedAt) }} · 回执 {{ timestamp(r.handledAt) }}</p>
-            <div v-if="r.status==='OPEN'&&can('A3.write')" class="ui-toolbar">
-                <button class="ui-btn" :disabled="stop" @click="open(r,'DECLINED')">准备不转介</button>
-                <button class="ui-btn ui-btn--primary" :disabled="stop" @click="open(r,'REFERRED')">准备登记转介</button>
-            </div>
-        </article>
-        <section v-if="offer" class="ui-panel" aria-label="确认转介回执">
-            <h2>确认{{ display(offer.outcome) }}</h2><p>门店 {{ offer.row.clubId }} · 请求 {{ offer.row.requestId }}</p>
-            <p>服务端会检查当前角色、门店和与发起人独立性。只登记一次，不变更支付配置。</p>
-            <div class="ui-toolbar"><button class="ui-btn" :disabled="saving" @click="cancel">取消</button>
-                <button class="ui-btn ui-btn--primary" :disabled="saving" @click="submit">{{ saving?'正在核实回执…':'确认登记' }}</button></div>
-        </section>
-    </template>
-    <p v-if="activeData&&!activeData.items.length" class="ui-empty">没有该条件下的记录。</p>
-    <div v-if="activeData" class="ui-toolbar">
-        <button class="ui-btn" :disabled="stop||page===1" @click="pageBy(-1)">上一页</button><span>第 {{ page }} 页</span>
-        <button class="ui-btn" :disabled="stop||!activeData.hasMore" @click="pageBy(1)">下一页</button>
+  <header class="ui-page-head"><div><h1>{{title}}</h1><p v-if="activeClub">俱乐部 {{activeClub}}</p></div>
+    <div class="ui-toolbar">
+      <button v-if="mode==='a3.clubs'&&can('A2.write')" class="ui-btn ui-btn--primary" @click="navigate('a2.intakes')">从入驻申请新建俱乐部</button>
+      <button class="ui-btn" :disabled="busy" @click="read()">刷新</button>
     </div>
+  </header>
+  <nav class="ui-toolbar" aria-label="俱乐部治理">
+    <button v-for="[r,name] in tabs" :key="r" class="ui-btn" :aria-current="mode===r?'page':undefined" @click="navigate(r)">{{name}}</button>
+  </nav>
+  <p v-if="busy" class="ui-skeleton" role="status">读取中…</p>
+  <p v-if="error" class="ui-error" role="alert">{{error}}</p>
+  <p v-if="notice" class="ui-status" role="status">{{notice}}</p>
+  <section v-if="editor&&superAdmin" class="ui-panel">
+    <header class="ui-page-head"><h2>俱乐部 {{editor.id}} · {{display(editor.status)}}</h2>
+      <button class="ui-btn" @click="clear">收起</button></header>
+    <form class="lc-form" @submit.prevent="edit">
+      <label>俱乐部名称<input v-model="editor.name" class="ui-input" required maxlength="64"/></label>
+      <label>同店素材库 Logo 编号<input v-model.trim="editor.logo" class="ui-input" inputmode="numeric" pattern="[1-9][0-9]{0,18}" placeholder="留空不展示 Logo"/></label>
+      <label class="wide">简介<textarea v-model="editor.profile" class="ui-input" maxlength="500"/></label>
+      <div class="ui-toolbar wide">
+        <button class="ui-btn ui-btn--primary">保存资料</button>
+        <span>店主短 ID：{{editor.owner}}</span>
+        <button v-if="!editor.official&&can('A2.write')" type="button" class="ui-btn" @click="navigate('a2.intakes')">审查主体授权并变更归属</button>
+      </div>
+    </form>
+    <div v-if="!editor.official&&!editor.closing" class="ui-toolbar">
+      <template v-if="editor.status==='ACTIVE'">
+        <button class="ui-btn" @click="status('DISABLE')">停用</button><button class="ui-btn" @click="status('FREEZE')">冻结</button>
+      </template>
+      <button v-if="editor.status==='INACTIVE'" class="ui-btn" @click="status('ENABLE')">启用</button>
+      <button v-if="editor.status==='FROZEN'" class="ui-btn" @click="status('UNFREEZE')">解冻</button>
+    </div>
+  </section>
+  <section v-if="runoff" class="ui-panel">
+    <header class="ui-page-head"><h2>清偿预检 · {{selected}}</h2><button class="ui-btn" @click="clear">收起</button></header>
+    <p>剩余抵扣金 ¥{{formatCents(runoff.rebate)}} · {{display(runoff.state)}}</p>
+    <p v-if="runoff.blockers.length" class="ui-error">尚未清结：{{runoff.blockers.map(s=>labels[s]??'资金审计未通过').join('、')}}</p>
+    <p v-if="!finance" class="ui-status">清偿操作需具备资金经办或复核资质。</p>
+    <div v-else class="ui-toolbar">
+      <button v-if="runoff.state==='ACTIVE'&&can('A3.write')" class="ui-btn" @click="advance('START')">发起关店清偿</button>
+      <button v-if="runoff.state==='SETTLING'&&can('A3.write')" class="ui-btn" :disabled="!!runoff.blockers.length" @click="advance('CHECK')">提交核查</button>
+      <button v-if="runoff.checkId&&can('A3.approve')" class="ui-btn" :disabled="runoff.myCheck||!!runoff.blockers.length" @click="advance('CLOSE')">终审关店</button>
+      <span v-if="runoff.myCheck">已核查，请另一人终审。</span>
+    </div>
+  </section>
+  <div v-if="tenants?.items.length" class="ui-table-wrap"><table class="ui-table">
+    <thead><tr><th>俱乐部</th><th>状态</th><th>收款配置</th><th>授权巡检</th><th>操作</th></tr></thead>
+    <tbody><tr v-for="c in tenants.items" :key="c.clubId">
+      <td>{{c.clubName}}<br><small>{{c.clubId}}</small></td>
+      <td>{{c.officialDemo?'官方体验':c.closingSince&&c.status!=='CLOSED'?'清偿中':display(c.status)}}</td>
+      <td>{{c.officialDemo?'不适用':c.paymentEnabled?'版本 '+c.activeVersion:'关闭'}}</td>
+      <td>{{display(c.lastInspection)}}<br><small v-if="c.validUntil">{{timestamp(c.validUntil)}}</small></td>
+      <td><div class="ui-toolbar">
+        <button v-if="superAdmin&&c.status!=='CLOSED'&&!c.closingSince" class="ui-btn" @click="inspect(c.clubId)">编辑</button>
+        <template v-if="!c.officialDemo">
+          <button class="ui-btn" @click="navigate('a3.payments',{params:{clubId:c.clubId}})">支付版本</button>
+          <button class="ui-btn" @click="navigate('a3.referrals',{query:{clubId:c.clubId}})">变更请求</button>
+          <button v-if="c.status==='ACTIVE'" class="ui-btn" @click="inspect(c.clubId,true)">清偿</button>
+        </template>
+      </div></td>
+    </tr></tbody>
+  </table></div>
+  <template v-if="versions">
+    <section v-if="can('A3.write')&&page===1" class="ui-panel"><h2>录入版本 {{next}}</h2>
+      <p v-if="!finance" class="ui-status">当前身份尚未核验资金经办资质。</p>
+      <form v-else class="lc-form" @submit.prevent="createVersion">
+        <label>微信子商户号<input v-model.trim="payment.receiver" class="ui-input" inputmode="numeric" required pattern="[1-9][0-9]{7,11}" maxlength="12"/></label>
+        <label>微信应用 ID<input v-model.trim="payment.app" class="ui-input" required pattern="wx[0-9a-f]{16}" maxlength="18"/></label>
+        <label class="wide">渠道授权材料 SHA-256<input v-model.trim="payment.evidence" class="ui-input" required pattern="[0-9a-f]{64}" maxlength="64"/></label>
+        <div class="ui-toolbar wide"><span>受控密钥别名：club-{{activeClub}}-v{{next}}</span>
+          <button class="ui-btn ui-btn--primary">提交异人复核</button></div>
+      </form>
+    </section>
+    <PaymentActivation :key="activeClub+'-'+latest" :club-id="activeClub" @refresh="read()"/>
+    <div v-if="versions.items.length" class="ui-table-wrap"><table class="ui-table"><thead><tr><th>版本</th><th>状态</th><th>通道</th><th>商户号</th><th>渠道核验</th></tr></thead>
+      <tbody><tr v-for="v in versions.items" :key="v.version"><td>{{v.version}}</td><td>{{display(v.state)}}</td><td>{{display(v.channel)}}</td>
+        <td>{{v.maskedReceiver??'未披露'}}</td><td>{{v.verified?'已核验':'未核验'}}</td></tr></tbody></table></div>
+  </template>
+  <div v-if="closing?.items.length" class="ui-table-wrap"><table class="ui-table"><thead><tr><th>俱乐部</th><th>申请</th><th>核查</th><th>终审</th></tr></thead>
+    <tbody><tr v-for="r in closing.items" :key="r.clubId"><td>{{r.name}} · {{r.clubId}}</td><td>{{timestamp(r.requestedAt)}}</td>
+      <td>{{timestamp(r.checkedAt)}}</td><td><button v-if="!r.closedAt" class="ui-btn" @click="inspect(r.clubId,true)">进度与清偿</button>
+      <span v-else>{{timestamp(r.closedAt)}}</span></td></tr></tbody></table></div>
+  <template v-if="mode==='a3.referrals'">
+    <form class="ui-toolbar" @submit.prevent="page=1;read()">
+      <label><input v-model="pending" type="checkbox"/> 仅待处理</label><span v-if="filterClub">门店 {{filterClub}}</span>
+      <button class="ui-btn">筛选</button><button v-if="filterClub" type="button" class="ui-btn" @click="navigate('a3.referrals')">全部门店</button>
+    </form>
+    <div v-if="inbox?.items.length" class="ui-table-wrap"><table class="ui-table"><thead><tr><th>门店</th><th>类别</th><th>发起时间</th><th>处理结果</th></tr></thead>
+      <tbody><tr v-for="r in inbox.items" :key="r.clubId+':'+r.requestId"><td>{{r.clubId}}</td><td>{{display(r.category)}} · {{display(r.reasonCode)}}</td>
+        <td>{{timestamp(r.openedAt)}}</td><td><div v-if="r.status==='OPEN'&&can('A3.write')" class="ui-toolbar">
+          <button class="ui-btn" @click="receipt(r,'DECLINED')">驳回</button><button class="ui-btn" @click="receipt(r,'REFERRED')">受理</button>
+        </div><span v-else>{{display(r.status)}} · {{timestamp(r.handledAt)}}</span></td></tr></tbody></table></div>
+  </template>
+  <p v-if="activeData&&!activeData.items.length" class="ui-empty">没有该条件下的记录。</p>
+  <div v-if="activeData" class="ui-toolbar"><button class="ui-btn" :disabled="busy||page===1" @click="read(-1)">上一页</button>
+    <span>第 {{page}} 页</span><button class="ui-btn" :disabled="busy||!activeData.hasMore" @click="read(1)">下一页</button></div>
+  <ConfirmAction v-if="action" v-bind="action" @cancel="action=undefined" @saved="saved"/>
 </section>
 </template>
 <style scoped>
-.a3-facts{grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));}
-.a3-facts dd{margin:.4rem 0;}
+.lc-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(17rem,100%),1fr));gap:1rem;margin:1rem 0}
+.lc-form .wide{grid-column:1/-1}.lc-form .ui-input{width:100%;display:block;margin-top:.35rem}
+.ui-table td{overflow-wrap:anywhere}.ui-table small{font-variant-numeric:tabular-nums}
 </style>

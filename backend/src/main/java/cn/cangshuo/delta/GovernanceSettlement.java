@@ -136,7 +136,9 @@ class GovernanceSettlement {
         FROM c
         """;
 
-    private Map<String,Object> inspect(long club) {
+    private Map<String,Object> inspect(long club) {return inspect(db,audit,club);}
+
+    static Map<String,Object> inspect(Db db,FinanceAudit audit,long club) {
         var entries=db.one(CHECKS,club);
         var blockers=new ArrayList<String>();
         entries.forEach((key,value)->{if(flag(entries,key))blockers.add(key);});
@@ -186,9 +188,9 @@ class GovernanceSettlement {
         require("SETTLING".equals(state.get("state")),40907);
         return new Plan(sha("closure:"+club+":"+new TreeMap<>(state)),club,state,()->{
             require(((List<?>)state.get("blockers")).isEmpty(),40906);
-        },decision->{if("CLOSE".equals(p.op()))finish(club);});
+        },decision->{if("CLOSE".equals(p.op()))finish(db,club);});
     }
-    private void finish(long club) {
+    static void finish(Db db,long club) {
         // Only after all channel claims have run off, including the original-refund window.
         db.update("UPDATE pay_config_version SET state='RETIRED' WHERE club_id=? AND state='ACTIVE'",club);
         require(db.update("""

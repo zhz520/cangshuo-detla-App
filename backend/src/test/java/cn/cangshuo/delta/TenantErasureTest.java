@@ -153,6 +153,13 @@ class TenantErasureTest extends WeChatPaySuite {
 
     @Test void ordinaryPrivateTenantErasureRetainsSignedReconciliationAndRemovesContactData() throws Exception {
         var a=ordinary();
+        String subject=sha(key());
+        db.update("INSERT INTO auth_oauth_binding(provider,subject_mac,user_id) VALUES('qq',UNHEX(?),?)",subject,a.id());
+        db.update("""
+            INSERT INTO auth_oauth_flow(flow_mac,provider,state_mac,challenge,step,code_mac,subject_mac,expires_at)
+            VALUES(RANDOM_BYTES(32),'qq',RANDOM_BYTES(32),RANDOM_BYTES(32),'BIND',RANDOM_BYTES(32),UNHEX(?),
+                UTC_TIMESTAMP(3)+INTERVAL 5 MINUTE)
+            """,subject);
         var book=new WeChatDayFixture(this,manager,settlement);
         long order=book.completeForClosure(false);
         var before=audit.inspect(2,book.day());
@@ -206,6 +213,11 @@ class TenantErasureTest extends WeChatPaySuite {
               AND phone_cipher='' AND password_hash='' AND real_name_cipher='' AND verified_wechat_cipher=''
             """,a.id(),a.phoneHash()));
         assertEquals(0,db.number("SELECT COUNT(*) FROM usr_login_session WHERE user_id=? AND revoked_at IS NULL",a.id()));
+        assertEquals(0,db.number("SELECT COUNT(*) FROM auth_oauth_binding WHERE user_id=?",a.id()));
+        assertEquals(0,db.number("SELECT COUNT(*) FROM auth_oauth_flow WHERE subject_mac=UNHEX(?)",subject));
+        assertEquals(1,db.number("""
+            SELECT COUNT(*) FROM auth_oauth_retired WHERE deny_mac=UNHEX(SHA2(CONCAT('oauth-retired:',UPPER(?)),256))
+            """,subject));
         assertEquals(0,db.number("SELECT COUNT(*) FROM usr_feedback WHERE user_id=?",a.id()));
         assertEquals(0,db.number("SELECT COUNT(*) FROM game_card WHERE user_id=?",a.id()));
         assertEquals(0,db.number("SELECT COUNT(*) FROM api_idempotency WHERE user_id=?",a.id()));

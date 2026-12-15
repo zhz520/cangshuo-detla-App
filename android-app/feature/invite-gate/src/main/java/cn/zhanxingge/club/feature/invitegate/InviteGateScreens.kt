@@ -190,7 +190,7 @@ private fun Throwable.authMessage(): String = when ((this as? Rejected)?.code) {
 }
 
 @Composable
-private fun LoginSoftField(
+internal fun LoginSoftField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
@@ -322,8 +322,6 @@ private fun LoginGamepadArtwork(modifier: Modifier = Modifier) {
     }
 }
 
-private enum class SocialProvider(val label: String) { WECHAT("微信"), QQ("QQ"), APPLE("Apple") }
-
 @Composable
 private fun SocialLoginIconButton(provider: SocialProvider, onClick: () -> Unit) {
     Box(
@@ -433,7 +431,8 @@ fun SmsCodeField(
     purpose: String,
     code: String,
     onCode: (String) -> Unit,
-    pillStyle: Boolean = false
+    pillStyle: Boolean = false,
+    bindSender: (suspend (JsonObject) -> kotlinx.serialization.json.JsonElement)? = null
 ) {
     val scope = rememberCoroutineScope()
     var wait by remember { mutableIntStateOf(0) }
@@ -471,7 +470,8 @@ fun SmsCodeField(
                     val data = body("phone" to recipient, "purpose" to purpose, "challengeId" to challengeId, "answer" to answer)
                     captcha = null
                     answer = ""
-                    val result = store.api.write(API + "auth/sms-code", data)
+                    val result = if (purpose == "OAUTH_BIND") requireNotNull(bindSender)(data)
+                        else store.api.write(API + "auth/sms-code", data)
                     wait = result.num("retryAfter").toInt()
                     store.showToast("验证码已发送，5 分钟内有效")
                 }
@@ -561,7 +561,7 @@ private enum class Entry(val title: String, val subtitle: String) {
 @Composable
 fun LoginScreen(
     store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit, resetOnly: Boolean = false,
-    maintenance: Boolean = false
+    maintenance: Boolean = false, oauth: OAuthReturnState? = null
 ) {
     val scope = rememberCoroutineScope()
     var mode by remember { mutableStateOf(if (resetOnly) Entry.RESET else Entry.SMS) }
@@ -574,6 +574,8 @@ fun LoginScreen(
     var agreed by remember { mutableStateOf(true) }
     var error by remember(mode) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    val state = oauth ?: remember(store) { OAuthReturnState() }
+    val startOAuth = rememberOAuthLogin(store, state, agreed, busy, { busy = it }, { error = it })
     fun submit() {
         if (busy) return
         if (!resetOnly && !agreed) {
@@ -844,13 +846,7 @@ fun LoginScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             listOf(SocialProvider.WECHAT, SocialProvider.QQ, SocialProvider.APPLE).forEach { provider ->
-                                SocialLoginIconButton(provider = provider) {
-                                    if (!agreed) {
-                                        error = "请先阅读并同意《用户协议》和《隐私政策》"
-                                    } else {
-                                        store.showToast("${provider.label}快捷登录待接入正式应用凭证后启用，当前请使用手机号或账号密码登录")
-                                    }
-                                }
+                                SocialLoginIconButton(provider = provider) { startOAuth(provider) }
                             }
                         }
                     }

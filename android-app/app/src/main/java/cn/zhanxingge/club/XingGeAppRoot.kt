@@ -102,6 +102,7 @@ import cn.zhanxingge.club.feature.invitegate.ClubLicenseScreen
 import cn.zhanxingge.club.feature.invitegate.ClubSwitchScreen
 import cn.zhanxingge.club.feature.invitegate.InviteCodeScreen
 import cn.zhanxingge.club.feature.invitegate.LoginScreen
+import cn.zhanxingge.club.feature.invitegate.OAuthReturnState
 import cn.zhanxingge.club.feature.invitegate.MaintenanceScreen
 import cn.zhanxingge.club.feature.invitegate.OfficialExperienceScreen
 import cn.zhanxingge.club.feature.invitegate.OnboardGamesScreen
@@ -269,10 +270,12 @@ private fun SessionRoot(
         ClubApi.configure(context.cacheDir)
         ClubApi(BuildConfig.API_BASE_URL, BuildConfig.VERSION_NAME, token, buildCode = BuildConfig.VERSION_CODE)
     }
+    val oauth = remember(token, agreement) { OAuthReturnState() }
     val dispatch = remember(client) { DispatchSlot() }
     DisposableEffect(dispatch) { onDispose { dispatch.stop() } }
     key(generation) {
         val turn = generation
+        var resumeLogin by remember { mutableStateOf(token.isBlank() && oauth.waiting) }
         val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
         val lease = remember { PolicyLease(agreement, BuildConfig.VERSION_CODE) { android.os.SystemClock.elapsedRealtime() } }
         val scope=rememberCoroutineScope()
@@ -442,11 +445,11 @@ private fun SessionRoot(
         } else store?.let { current ->
             val policy = maintenance
             when {
-                policy != null -> EntryRoot(current, policy, agreement) { recheck() }
-                offerLogin -> EntryRoot(current, null, agreement) { offerLogin = false }
+                policy != null -> EntryRoot(current, policy, agreement, oauth) { recheck() }
+                offerLogin || resumeLogin -> EntryRoot(current, null, agreement, oauth) { offerLogin = false; resumeLogin = false }
                 // A new Activity must start at a fresh bootstrap, never a restored account's routes.
                 else -> CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
-                    LiveRoot(current, onUpdateStatusBarLightContent, agreement, reloadPolicy = { recheck() },
+                    LiveRoot(current, onUpdateStatusBarLightContent, agreement, oauth, reloadPolicy = { recheck() },
                         invite = invitation ?: pendingInvite, consumeInvite = {
                             pendingInvite = null
                             invitation?.let(consumeInvitation)
@@ -471,7 +474,7 @@ private fun SessionRoot(
 }
 
 @Composable
-private fun EntryRoot(store: AppLiveStore, policy: JsonObject?, agreement: AppAgreement, proceed: () -> Unit) {
+private fun EntryRoot(store: AppLiveStore, policy: JsonObject?, agreement: AppAgreement, oauth: OAuthReturnState, proceed: () -> Unit) {
     var page by remember { mutableStateOf(if (policy == null) AppRoutes.P03 else AppRoutes.P00) }
     val back: () -> Unit = {
         if (page == AppRoutes.P03 && policy == null) proceed()
@@ -485,7 +488,7 @@ private fun EntryRoot(store: AppLiveStore, policy: JsonObject?, agreement: AppAg
                 AppRoutes.P28_PRIV -> PrivacyPolicyScreen(back, agreement)
                 AppRoutes.P03 -> LoginScreen(store, back, {
                     if (it == AppRoutes.T1 && policy == null) proceed() else page = it
-                }, maintenance = policy != null)
+                }, maintenance = policy != null, oauth = oauth)
                 else -> if (policy != null) MaintenanceScreen(store, policy, proceed) { page = AppRoutes.P03 }
             }
             FrostedTopToastHost(toast = store.activeToast)
@@ -499,7 +502,7 @@ private fun EntryRoot(store: AppLiveStore, policy: JsonObject?, agreement: AppAg
 @Composable
 private fun LiveRoot(
     store: AppLiveStore, onUpdateStatusBarLightContent: (Boolean) -> Unit,
-    agreement: AppAgreement, reloadPolicy: () -> Unit,
+    agreement: AppAgreement, oauth: OAuthReturnState, reloadPolicy: () -> Unit,
     invite: String?, consumeInvite: () -> Unit, afterLogin: (String?) -> Unit
 ) {
     val navController = rememberNavController()
@@ -769,7 +772,7 @@ private fun LiveRoot(
                     LoginScreen(store, { afterLogin(null); goBack() }, { route ->
                         if (route == AppRoutes.T1) afterLogin(null)
                         navigateTo(route)
-                    })
+                    }, oauth = oauth)
                 }
                 composable(AppRoutes.P03_A) { OnboardGenderScreen(store, goBack, navigateTo) }
                 composable(AppRoutes.P03_B) { OnboardGamesScreen(store, goBack) { navigateTo(AppRoutes.T1) } }

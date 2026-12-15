@@ -31,7 +31,8 @@ class Errors {
         Map.entry(40905,"REFUND_QUOTA_EXCEEDED"),
         Map.entry(40906,"UNSETTLED"), Map.entry(40907,"INVALID_STATE"),
         Map.entry(41300,"FILE_TOO_LARGE"), Map.entry(AndroidReleaseGate.REQUIRED,AndroidReleaseGate.REASON),
-        Map.entry(42900,"RATE_LIMIT"),
+        Map.entry(40101,"OAUTH_INVALID"), Map.entry(40908,"OAUTH_LINK_CONFLICT"),
+        Map.entry(50301,"PROVIDER_NOT_CONFIGURED"), Map.entry(42900,"RATE_LIMIT"),
         Map.entry(50300,"UNAVAILABLE"), Map.entry(50000,"INTERNAL_ERROR"));
 
     @ExceptionHandler(Exception.class)

@@ -63,13 +63,20 @@ final class AliyunSmsGateway implements SmsGateway {
         sign=env.getRequiredProperty("delta.sms.sign");
         templates=Map.of("LOGIN",env.getRequiredProperty("delta.sms.template.login"),
             "RESET",env.getRequiredProperty("delta.sms.template.reset"),
-            "DELETE",env.getRequiredProperty("delta.sms.template.delete"));
+            "DELETE",env.getRequiredProperty("delta.sms.template.delete"),
+            "OAUTH_BIND",env.getProperty("delta.sms.template.oauthbind",""));
         client=ProviderHttp.client();
+    }
+
+    @Override public boolean supports(String purpose) {
+        String template=templates.getOrDefault(purpose,"");
+        return template.matches("SMS_[0-9]{1,30}") && (!"OAUTH_BIND".equals(purpose)
+            || List.of("LOGIN","RESET","DELETE").stream().noneMatch(k->template.equals(templates.get(k))));
     }
 
     @Override public String send(String requestId,String phone,String purpose,String code) {
         require(requestId.matches("[a-f0-9]{32}") && phone.matches("1[3-9][0-9]{9}")
-            && templates.containsKey(purpose) && code.matches("[0-9]{6}"),50300);
+            && supports(purpose) && code.matches("[0-9]{6}"),50300);
         var response=call("SendSms",Map.of("PhoneNumbers",phone,"OutId",requestId,
             "TemplateCode",templates.get(purpose),"SignName",sign,"TemplateParam","{\"code\":\""+code+"\"}"));
         String result=response.path("Code").textValue();

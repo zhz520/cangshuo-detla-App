@@ -19,6 +19,7 @@ import static cn.cangshuo.delta.Api.*;
 // 没有发送器就拒绝发码。仅测试源码提供内存收件箱，HTTP 响应和日志均不回显验证码。
 interface SmsGateway {
     enum Result { WAITING, DELIVERED, FAILED }
+    default boolean supports(String purpose) { return true; }
     // 有效流水号表示已受理，空串表示明确拒绝；网络结果未知时抛异常，绝不自动重发。
     String send(String requestId,String phone,String purpose,String code);
     Result query(String requestId,String phone,String purpose,String bizId,String day);
@@ -106,8 +107,18 @@ class SmsVerification {
 
     @Transactional(propagation=Propagation.NEVER)
     public void send(String ip,String phone,String purpose,String challengeId,String answer,Runnable authorizeReservation) {
+        sendScoped(ip,phone,purpose,challengeId,answer,authorizeReservation,"");
+    }
+
+    @Transactional(propagation=Propagation.NEVER)
+    public void sendBinding(String ip,String phone,String challengeId,String answer,Runnable authorize,String flowId) {
+        sendScoped(ip,phone,"OAUTH_BIND",challengeId,answer,authorize,":"+flowId);
+    }
+
+    private void sendScoped(String ip,String phone,String purpose,String challengeId,String answer,
+                            Runnable authorizeReservation,String scope) {
         SmsGateway gateway=gateways.getIfAvailable();
-        require(gateway!=null,50300);
+        require(gateway!=null && gateway.supports(purpose),50300);
         String hash=secrets.phoneHash(phone);
         String code=String.format(Locale.ROOT,"%06d",random.nextInt(1000000));
         String id=UUID.randomUUID().toString().replace("-","");
@@ -121,7 +132,7 @@ class SmsVerification {
             var recipient=db.find("SELECT user_id,account_status FROM usr_account WHERE phone_hash=? FOR SHARE",hash);
             authorizeReservation.run();
             if(recipient!=null && "DELETED".equals(recipient.get("account_status"))) return new Reservation(null,true);
-            byte[] mac=secrets.mac("sms",hash+":"+purpose+":"+code);
+            byte[] mac=secrets.mac("sms",hash+":"+purpose+scope+":"+code);
             db.update("""
                 INSERT INTO auth_sms_code(phone_hash,purpose,code_mac,attempts_left,expires_at,issue_id)
                 VALUES(?,?,?,0,UTC_TIMESTAMP(3)+INTERVAL 5 MINUTE,?) AS n
@@ -157,13 +168,22 @@ class SmsVerification {
     // 无论随后的登录、改密或注销事务是否成功，错误次数与一次性消费都必须提交。
     @Transactional(propagation=Propagation.REQUIRES_NEW,noRollbackFor=Api.Failure.class)
     public void verify(String hash,String purpose,String code) {
+        verifyScoped(hash,purpose,code,"");
+    }
+
+    @Transactional(propagation=Propagation.REQUIRES_NEW,noRollbackFor=Api.Failure.class)
+    public void verifyBinding(String hash,String code,String flowId) {
+        verifyScoped(hash,"OAUTH_BIND",code,":"+flowId);
+    }
+
+    private void verifyScoped(String hash,String purpose,String code,String scope) {
         require(code!=null && code.matches("[0-9]{6}"),40000);
         var row=db.find("""
             SELECT code_mac FROM auth_sms_code WHERE phone_hash=? AND purpose=? AND
             expires_at>UTC_TIMESTAMP(3) AND attempts_left>0 FOR UPDATE
             """,hash,purpose);
         require(row!=null,40100);
-        if(!MessageDigest.isEqual((byte[])row.get("code_mac"),secrets.mac("sms",hash+":"+purpose+":"+code))) {
+        if(!MessageDigest.isEqual((byte[])row.get("code_mac"),secrets.mac("sms",hash+":"+purpose+scope+":"+code))) {
             db.update("UPDATE auth_sms_code SET attempts_left=attempts_left-1 WHERE phone_hash=? AND purpose=?",hash,purpose);
             throw fail(40100);
         }

@@ -69,6 +69,12 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
             req.setAttribute(PlatformFinanceRead.ATTRIBUTE,reader.authenticate(req));
             return true;
         }
+        if(method.getBeanType()==OAuthReturnController.class) {
+            // Only a provider's three exact browser returns. Never creates an App session.
+            require(OAuthReturnController.allowed(req),40400);
+            limit("oauth-return:"+req.getRemoteAddr());
+            return true;
+        }
         if(method.getBean() instanceof WeChatPayNotice) {
             // A bounded, loopback-only channel webhook. It authenticates the raw
             // envelope itself; neither app headers nor a JWT can authorize it.

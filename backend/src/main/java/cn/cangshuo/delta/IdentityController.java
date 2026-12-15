@@ -146,12 +146,36 @@ class IdentityController {
     Api<?> smsLogin(@Valid @RequestBody SmsLogin input) {
         String hash=secrets.phoneHash(input.phone());
         verification.verify(hash,"LOGIN",input.code());
+        var account=phoneOwner(input.phone(),hash);
+        return signedIn(account.uid(),account.shortId(),"SMS",input.deviceName());
+    }
+
+    Api<?> oauthSession(long uid,String provider,String device) {
+        require(Set.of("wechat","qq","apple").contains(provider) && "APP_ANDROID".equals(s.client())
+            && s.viewer()==0 && org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive(),40101);
+        var active=db.find("""
+            SELECT boss_short_id FROM usr_account WHERE user_id=? AND account_status='ACTIVE'
+             AND phone_hash IS NOT NULL AND phone_cipher<>'' FOR UPDATE
+            """,uid);
+        require(active!=null && db.find("SELECT 1 FROM usr_delete_request WHERE pending_user_id=? FOR SHARE",uid)==null,40101);
+        gateway.recheckAndroidMutation();
+        return signedIn(uid,active.get("boss_short_id").toString(),"OAUTH_"+provider.toUpperCase(Locale.ROOT),device);
+    }
+
+    long oauthPhoneOwner(String phone,String code,String flowId) {
+        String hash=secrets.phoneHash(phone);
+        verification.verifyBinding(hash,code,flowId);
+        return phoneOwner(phone,hash).uid();
+    }
+
+    private record PhoneAccount(long uid,String shortId) {}
+    private PhoneAccount phoneOwner(String phone,String hash) {
         for(int n=0;n<8;n++) {
             var existing=db.find("SELECT user_id,boss_short_id,account_status FROM usr_account WHERE phone_hash=? FOR UPDATE",hash);
             gateway.recheckAndroidMutation();
             if(existing!=null) {
                 require("ACTIVE".equals(existing.get("account_status")),40100);
-                return signedIn(num(existing,"user_id"),existing.get("boss_short_id").toString(),"SMS",input.deviceName());
+                return new PhoneAccount(num(existing,"user_id"),existing.get("boss_short_id").toString());
             }
             require(!gateway.maintenance(),50300);
             String shortId=Integer.toString(random.nextInt(1000000,100000000));
@@ -160,9 +184,9 @@ class IdentityController {
             try {
                 db.update("""
                     INSERT INTO usr_account(user_id,boss_short_id,phone_hash,phone_cipher) VALUES(?,?,?,?)
-                    """,uid,shortId,hash,secrets.encrypt("phone:"+hash,input.phone()));
+                    """,uid,shortId,hash,secrets.encrypt("phone:"+hash,phone));
             } catch(DuplicateKeyException collision) { continue; }
-            return signedIn(uid,shortId,"SMS",input.deviceName());
+            return new PhoneAccount(uid,shortId);
         }
         throw fail(50300);
     }

@@ -139,11 +139,14 @@ class TradeTest extends HttpSuite {
         assertEquals(0,db.number("SELECT SUM(commission_delta_cents) FROM fin_promoter_commission_ledger WHERE order_id=?",oid));
         assertEquals(20,db.number("SELECT commission_delta_cents FROM fin_promoter_commission_ledger WHERE order_id=? AND event_type='PENALTY_RELEASE_ON_REFUND'",oid));
         db.update("UPDATE club_fee_rebate_account SET available_rebate_cents=100,total_rebate_credited_cents=100 WHERE club_id=3");
-        db.update("UPDATE club_tenant SET club_status='CLOSED' WHERE club_id=3");
         try {
-            assertEquals(0,db.number("SELECT available_rebate_cents FROM club_fee_rebate_account WHERE club_id=3"));
-            assertEquals(-100,db.number("SELECT avail_delta_cents FROM club_fee_rebate_ledger WHERE club_id=3 AND biz_type='CLOSE_EXPIRE'"));
-        } finally { db.update("UPDATE club_tenant SET club_status='ACTIVE' WHERE club_id=3"); }
+            assertThrows(DataAccessException.class,()->db.update("UPDATE club_tenant SET club_status='CLOSED' WHERE club_id=3"));
+            assertEquals(1,db.number("SELECT COUNT(*) FROM club_tenant WHERE club_id=3 AND club_status='ACTIVE'"));
+            assertEquals(100,db.number("SELECT available_rebate_cents FROM club_fee_rebate_account WHERE club_id=3"));
+            assertEquals(0,db.number("SELECT COUNT(*) FROM club_fee_rebate_ledger WHERE club_id=3 AND biz_type='CLOSE_EXPIRE'"));
+        } finally {
+            db.update("UPDATE club_fee_rebate_account SET available_rebate_cents=0,total_rebate_credited_cents=0 WHERE club_id=3");
+        }
     }
 
     @Test void inFlightReservation() {

@@ -279,10 +279,30 @@ END$$
 
 CREATE TRIGGER gov_terminal_guard BEFORE UPDATE ON club_tenant FOR EACH ROW
 BEGIN
-    IF EXISTS (SELECT 1 FROM gov_close_request r WHERE r.club_id=OLD.club_id) AND (
-        OLD.club_status='CLOSED' OR (NEW.club_status='CLOSED' AND (
-        NEW.wechat_pay_enabled<>0 OR NOT EXISTS(SELECT 1 FROM gov_decision d
-            WHERE d.operation='CLOSE' AND d.target_id=OLD.club_id AND d.club_id=OLD.club_id)
+    -- CLOSE triggers irreversible rebate expiry (V005). No outer request gate:
+    -- a missing request is itself a hard failure, including direct SQL first-close.
+    IF (OLD.club_status='CLOSED' AND (NEW.club_status<>'CLOSED'
+         OR EXISTS(SELECT 1 FROM gov_close_request r WHERE r.club_id=OLD.club_id)))
+       OR (OLD.club_status<>'CLOSED' AND NEW.club_status='CLOSED' AND (
+           OLD.club_status<>'ACTIVE' OR OLD.is_official_demo=1 OR NEW.is_official_demo<>OLD.is_official_demo
+           OR NEW.club_id<>OLD.club_id OR NEW.owner_user_id<>OLD.owner_user_id OR NEW.wechat_pay_enabled<>0
+           OR NOT EXISTS(SELECT 1 FROM gov_close_request r
+                 WHERE r.club_id=OLD.club_id AND r.owner_user_id=OLD.owner_user_id)
+           OR NOT EXISTS(
+                SELECT 1 FROM gov_decision f JOIN gov_decision m
+                  ON m.operation='CHECK' AND m.club_id=f.club_id AND m.target_id=f.target_id
+                     AND m.actor<>f.actor AND m.evidence_digest=f.evidence_digest
+                JOIN gov_operator x ON x.actor=m.actor AND x.revoked_at IS NULL
+                JOIN gov_operator y ON y.actor=f.actor AND y.revoked_at IS NULL
+                JOIN gov_grant g ON g.token_digest=f.token_digest AND g.revoked_at IS NULL
+                JOIN gov_grant w ON w.token_digest=m.token_digest AND w.revoked_at IS NULL
+                JOIN gov_close_request r ON r.club_id=f.club_id AND r.owner_user_id=OLD.owner_user_id
+                WHERE f.operation='CLOSE' AND f.target_id=OLD.club_id AND f.club_id=OLD.club_id
+                  AND f.actor<>r.owner_user_id AND m.actor<>r.owner_user_id
+                  AND w.expires_at>m.decided_at AND g.expires_at>UTC_TIMESTAMP(3)
+                  AND m.decided_at BETWEEN r.requested_at AND f.decided_at
+                  AND f.decided_at BETWEEN UTC_TIMESTAMP(3)-INTERVAL 1 MINUTE AND UTC_TIMESTAMP(3)
+            )
             AND NOT EXISTS (
               SELECT 1 FROM plat_lc_runoff f JOIN plat_lc_runoff m
                 ON m.club_id=f.club_id AND m.issue_id=f.checked_issue AND m.purpose='CHECK'
@@ -304,7 +324,7 @@ BEGIN
                AND (y.roles_json=JSON_ARRAY('SUPER_ADMIN') OR JSON_CONTAINS(y.roles_json,JSON_QUOTE('FINANCE_CHECKER')))
                AND NOT EXISTS (SELECT 1 FROM plat_web_delegation z WHERE z.action_code IN ('CREATE','RESET')
                    AND ((z.subject=x.actor AND z.controller=y.actor) OR (z.controller=x.actor AND z.subject=y.actor)))
-            )))) THEN
+            ))) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40906 settlement required';
     END IF;
 END$$

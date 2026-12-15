@@ -30,9 +30,11 @@ class PlatformLifecycleRunoff {
                 COALESCE(c.requested_at,p.requested_at) requestedAt,
                 IF(c.club_id IS NULL,'PLATFORM','OWNER') source,p.requested_at platformRequestedAt,
                 CAST(p.actor AS CHAR) platformActor,
-                COALESCE(IF(response.action='ACCEPT' AND c.club_id IS NULL,'PENDING_VERIFIED_OWNER',response.action),
-                    IF(p.ticket_id IS NULL,NULL,
-                    IF(p.requested_at<UTC_TIMESTAMP(3)-INTERVAL 2 DAY,'EXPIRED','PENDING_OWNER'))) platformStatus,
+                CASE WHEN c.club_id IS NOT NULL THEN 'OWNER_REQUEST_RECORDED'
+                    WHEN response.ticket_id IS NOT NULL THEN 'RESPONSE_PENDING_VERIFICATION'
+                    WHEN p.ticket_id IS NULL THEN NULL
+                    WHEN p.requested_at<UTC_TIMESTAMP(3)-INTERVAL 2 DAY THEN 'EXPIRED'
+                    ELSE 'PENDING_OWNER' END platformStatus,
                 COALESCE((SELECT MAX(w.issued_at) FROM plat_lc_runoff w WHERE w.club_id=c.club_id AND w.purpose='CHECK'),
                     (SELECT MAX(d.decided_at) FROM gov_decision d WHERE d.club_id=c.club_id AND d.operation='CHECK')) checkedAt,
                 COALESCE((SELECT MAX(w.issued_at) FROM plat_lc_runoff w WHERE w.club_id=c.club_id AND w.purpose='CLOSE'),

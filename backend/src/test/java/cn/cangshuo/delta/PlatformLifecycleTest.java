@@ -71,6 +71,32 @@ class PlatformLifecycleTest extends HttpSuite {
         assertTrue(get(user,"/api/v1/club/home").has("club"));
     }
 
+    @Test void logoNeedsTheSameClubAndIsOnlyReleasedWhilePublished() throws Exception {
+        var root=fx.first();
+        var image=new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(128,128,BufferedImage.TYPE_INT_RGB),"png",image);
+        var upload=fx.api(root.token(),"/ops/catalog/1/assets",Map.of("mime","image/png","label","门店标识",
+            "base64",Base64.getEncoder().encodeToString(image.toByteArray()),"currentPassword",root.password()),key(),200);
+        String logo=upload.required("id").asText();
+        var path="/clubs/1";
+        var original=read(root,path);
+        var foreign=read(root,"/clubs/2");
+        save(root,"/clubs/2/profile",Map.of("revision",foreign.required("revision").asText(),
+            "name","禁止跨店","profile","不应发布","logoId",logo),key(),40400);
+        assertEquals(foreign.required("revision"),read(root,"/clubs/2").required("revision"));
+        assertFalse(PlatformCatalogMedia.released(db,1,Long.parseLong(logo),"APP_ANDROID"));
+        save(root,path+"/profile",Map.of("revision",original.required("revision").asText(),
+            "name","体验空间","profile","简介","logoId",logo),key(),200);
+        var shop=get(GUEST,"/api/v1/club/home").required("club");
+        assertEquals("简介",shop.required("profileText").asText());
+        assertEquals("/api/v1/club/media/1/"+logo,shop.required("logoUrl").asText());
+        assertFalse(shop.has("logoMediaId"));
+        assertTrue(PlatformCatalogMedia.released(db,1,Long.parseLong(logo),"APP_ANDROID"));
+        save(root,path+"/profile",Map.of("revision",read(root,path).required("revision").asText(),
+            "name",original.required("name").asText(),"profile",original.required("profile").asText()),key(),200);
+        assertFalse(PlatformCatalogMedia.released(db,1,Long.parseLong(logo),"APP_ANDROID"));
+    }
+
     private long apply(User owner) {
         var docs=get(owner,"/api/v1/merchant-agreements");
         return post(owner,"/api/v1/club/merchant-intake",Map.of("companyName","隔离测试主体","settlementName","隔离测试主体",

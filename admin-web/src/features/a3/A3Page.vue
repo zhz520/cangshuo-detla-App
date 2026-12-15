@@ -5,6 +5,7 @@ import {formatCents} from '../../core/decimal'
 import {clubs,closures,display,id,paymentVersions,referrals,timestamp,type Referral} from '../a2/contracts'
 import {hint,profile,settlement,type Action} from '../a1/lifecycle'
 import ConfirmAction from '../a1/ConfirmAction.vue'
+import CatalogPicker from '../a3b/CatalogPicker.vue'
 import PaymentActivation from '../../modules/finance/PaymentActivation.vue'
 
 const {api,session,route,can,navigate}=useAdmin()
@@ -141,7 +142,8 @@ function saved(result:string){
       <button class="ui-btn" @click="clear">收起</button></header>
     <form class="lc-form" @submit.prevent="edit">
       <label>俱乐部名称<input v-model="editor.name" class="ui-input" required maxlength="64"/></label>
-      <label>同店素材库 Logo 编号<input v-model.trim="editor.logo" class="ui-input" inputmode="numeric" pattern="[1-9][0-9]{0,18}" placeholder="留空不展示 Logo"/></label>
+      <CatalogPicker v-if="editor.status==='ACTIVE'" :key="editor.id" v-model="editor.logo" :club="editor.id" kind="assets" label="门店 Logo" optional/>
+      <span v-else>恢复营业后可更换 Logo。</span>
       <label class="wide">简介<textarea v-model="editor.profile" class="ui-input" maxlength="500"/></label>
       <div class="ui-toolbar wide">
         <button class="ui-btn ui-btn--primary">保存资料</button>

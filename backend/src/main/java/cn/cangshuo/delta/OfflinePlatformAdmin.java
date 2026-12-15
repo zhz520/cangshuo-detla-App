@@ -15,6 +15,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 final class OfflinePlatformAdmin {
     static final String COMMAND="offline-first-platform-admin";
     static final String PROMOTE="offline-promote-platform-super-admin";
+    static final String CUSTODY="offline-authorize-finance-operator";
     static final int CANDIDATE_VERSION=44;
     private static final int BOOTSTRAP_VERSION=43, MAX_INPUT_BYTES=4096;
     private static final long FIRST_ACTOR=Long.MAX_VALUE;
@@ -32,7 +33,7 @@ final class OfflinePlatformAdmin {
     private OfflinePlatformAdmin() {}
 
     enum Outcome {
-        CREATED(0), PROMOTED(0), INVALID(2), SCHEMA(3), EXISTS(4), DENIED(5), ABORTED(6), VERIFY_STATE(7);
+        CREATED(0), PROMOTED(0), ISSUED(0), INVALID(2), SCHEMA(3), EXISTS(4), DENIED(5), ABORTED(6), VERIFY_STATE(7);
         final int code;
         Outcome(int code){this.code=code;}
     }
@@ -41,7 +42,8 @@ final class OfflinePlatformAdmin {
         Outcome result;
         try {
             Target target=Target.parse(args);
-            try(Secrets secrets=read(in)) {
+            try(Secrets secrets=read(in,target.custody)) {
+                if(target.promote || target.custody)demand("root".equals(secrets.dbUser));
                 result=initialize(target,secrets);
             }
         } catch(IllegalArgumentException | IOException rejected) {
@@ -53,9 +55,9 @@ final class OfflinePlatformAdmin {
         return result.code;
     }
 
-    private record Target(String database,int port,boolean promote) {
+    private record Target(String database,int port,boolean promote,boolean custody) {
         static Target parse(String[] args) {
-            demand(args.length==5 && Set.of(COMMAND,PROMOTE).contains(args[0]) && args[3].matches("[1-9][0-9]{0,4}"));
+            demand(args.length==5 && Set.of(COMMAND,PROMOTE,CUSTODY).contains(args[0]) && args[3].matches("[1-9][0-9]{0,4}"));
             var mode=args[1];
             var db=args[2];
             int port=Integer.parseInt(args[3]);
@@ -64,9 +66,10 @@ final class OfflinePlatformAdmin {
                 case "test" -> DATABASE_TEST.matcher(db).matches() && port!=3306;
                 default -> false;
             });
-            boolean promote=PROMOTE.equals(args[0]);
-            demand(((promote?"PROMOTE":"INIT")+"-FIRST-PLATFORM-ADMIN:"+mode+":"+db+":127.0.0.1:"+port).equals(args[4]));
-            return new Target(db,port,promote);
+            boolean promote=PROMOTE.equals(args[0]),custody=CUSTODY.equals(args[0]);
+            String operation=custody?"AUTHORIZE-FINANCE-OPERATOR":(promote?"PROMOTE":"INIT")+"-FIRST-PLATFORM-ADMIN";
+            demand((operation+":"+mode+":"+db+":127.0.0.1:"+port).equals(args[4]));
+            return new Target(db,port,promote,custody);
         }
         String url() {
             // Never accept a full driver URL, hostname, arbitrary URL parameters or failover hosts.
@@ -78,14 +81,16 @@ final class OfflinePlatformAdmin {
 
     private static final class Secrets implements AutoCloseable {
         String dbUser,username;
-        char[] dbPassword,password;
+        char[] dbPassword,password,subject;
+        long actor,revision;
         @Override public void close() {
             if(dbPassword!=null) Arrays.fill(dbPassword,'\0');
             if(password!=null) Arrays.fill(password,'\0');
+            if(subject!=null) Arrays.fill(subject,'\0');
         }
     }
 
-    private static Secrets read(InputStream in) throws IOException {
+    private static Secrets read(InputStream in,boolean custody) throws IOException {
         byte[] bytes=in.readNBytes(MAX_INPUT_BYTES+1);
         var secrets=new Secrets();
         boolean accepted=false;
@@ -101,7 +106,11 @@ final class OfflinePlatformAdmin {
                         case "dbUser" -> secrets.dbUser=p.getText();
                         case "username" -> secrets.username=p.getText();
                         case "dbPassword" -> secrets.dbPassword=copyText(p);
-                        case "password" -> secrets.password=copyText(p);
+                        case "password" -> {demand(!custody); secrets.password=copyText(p);}
+                        case "enrollmentCode" -> {demand(custody); secrets.password=copyText(p);}
+                        case "subject" -> {demand(custody); secrets.subject=copyText(p);}
+                        case "actor" -> {demand(custody); secrets.actor=Long.parseLong(p.getText());}
+                        case "revision" -> {demand(custody); secrets.revision=Long.parseLong(p.getText());}
                         default -> demand(false);
                     }
                 }
@@ -116,6 +125,12 @@ final class OfflinePlatformAdmin {
             // Input is generated with a CSPRNG in the trusted operator wrapper; format alone isn't entropy.
             long distinct=java.nio.CharBuffer.wrap(secrets.password).chars().distinct().count();
             demand(distinct>=16);
+            if(custody) {
+                demand(secrets.actor>0 && secrets.revision>0 && secrets.subject!=null
+                    && PASSWORD.matcher(java.nio.CharBuffer.wrap(secrets.subject)).matches()
+                    && java.nio.CharBuffer.wrap(secrets.subject).chars().distinct().count()>=16
+                    && !Arrays.equals(secrets.password,secrets.subject));
+            }
             accepted=true;
             return secrets;
         } finally {
@@ -134,11 +149,11 @@ final class OfflinePlatformAdmin {
     }
 
     private static Outcome initialize(Target target,Secrets secrets) {
-        String hash=target.promote?null:new BCryptPasswordEncoder(12,new SecureRandom()).encode(java.nio.CharBuffer.wrap(secrets.password));
+        String hash=target.promote||target.custody?null:new BCryptPasswordEncoder(12,new SecureRandom()).encode(java.nio.CharBuffer.wrap(secrets.password));
         boolean commitAttempted=false;
         try(Connection c=DriverManager.getConnection(target.url(),secrets.dbUser,new String(secrets.dbPassword))) {
             if(!localMaintainer(c,target,secrets.dbUser)) return Outcome.DENIED;
-            if(!schemaReady(c,target.promote)) return Outcome.SCHEMA;
+            if(!schemaReady(c,target.promote||target.custody)) return Outcome.SCHEMA;
             c.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
             c.setAutoCommit(false);
             try {
@@ -146,13 +161,13 @@ final class OfflinePlatformAdmin {
                     SELECT consumed_at FROM plat_web_bootstrap_guard WHERE guard_id=1 FOR UPDATE
                     """)) {
                     if(!lock.next()) return Outcome.SCHEMA;
-                    if(target.promote) {
+                    if(target.promote||target.custody) {
                         if(lock.getTimestamp(1)==null)return Outcome.DENIED;
                     } else if(lock.getTimestamp(1)!=null) return Outcome.EXISTS;
                 }
-                if(target.promote) {
-                    Outcome result=promote(c,secrets);
-                    if(result!=Outcome.PROMOTED)return result;
+                if(target.promote||target.custody) {
+                    Outcome result=target.custody?issue(c,secrets):promote(c,secrets);
+                    if(result!=Outcome.PROMOTED && result!=Outcome.ISSUED)return result;
                     commitAttempted=true;
                     c.commit();
                     return result;
@@ -252,6 +267,72 @@ final class OfflinePlatformAdmin {
         }
         return Outcome.PROMOTED;
     }
+    // The independent custodian supplies an upstream, stable, opaque 256-bit subject and a distinct
+    // random 256-bit one-time code, delivered privately to that person, never to their Web provisioner.
+    private static Outcome issue(Connection c,Secrets secrets) throws SQLException {
+        try(var st=c.prepareStatement("""
+            SELECT a.actor FROM plat_web_admin a WHERE a.actor=? AND a.username=? AND a.revision=?
+              AND a.identity_source='INDEPENDENT' AND a.enabled=1 AND a.must_rotate=0 AND a.retired_at IS NULL
+              AND JSON_OVERLAPS(a.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_MAKER','FINANCE_CHECKER',
+                  'PARTNER_MAKER','PARTNER_CHECKER','BILLING_MAKER','BILLING_CHECKER'))
+              AND (a.actor=9223372036854775807 OR EXISTS(SELECT 1 FROM plat_web_delegation d
+                   WHERE d.subject=a.actor AND d.controller=9223372036854775807 AND d.action_code='CREATE'))
+              AND EXISTS(SELECT 1 FROM plat_web_audit q WHERE q.actor=9223372036854775807
+                   AND q.permission_code='OFFLINE-PROMOTE' AND q.operation='authorize-first-admin' AND q.outcome='OK')
+            FOR UPDATE
+            """)) {
+            st.setLong(1,secrets.actor);
+            st.setString(2,secrets.username);
+            st.setLong(3,secrets.revision);
+            try(var r=st.executeQuery()){if(!r.next())return Outcome.DENIED;}
+        }
+        String subject=GovernanceKeys.sha("CUSTODY_SUBJECT:v1:"+new String(secrets.subject));
+        String proof=GovernanceKeys.sha("CUSTODY_CODE:v1:"+new String(secrets.password));
+        byte[] commitment;
+        try {
+            commitment=java.security.MessageDigest.getInstance("SHA-256").digest(HexFormat.of().parseHex(proof));
+        } catch(java.security.NoSuchAlgorithmException impossible) {throw new IllegalStateException(impossible);}
+        boolean known;
+        try(var st=c.prepareStatement("""
+            SELECT actor,subject_digest=UNHEX(?) FROM plat_web_custody_subject
+            WHERE actor=? OR subject_digest=UNHEX(?) FOR UPDATE
+            """)) {
+            st.setString(1,subject);
+            st.setLong(2,secrets.actor);
+            st.setString(3,subject);
+            try(var r=st.executeQuery()) {
+                known=r.next();
+                if(known && (r.getLong(1)!=secrets.actor || !r.getBoolean(2) || r.next()))return Outcome.DENIED;
+            }
+        }
+        if(!known)try(var st=c.prepareStatement("""
+            INSERT INTO plat_web_custody_subject(actor,subject_digest) VALUES(?,UNHEX(?))
+            """)) {
+            st.setLong(1,secrets.actor);
+            st.setString(2,subject);
+            one(st.executeUpdate());
+        }
+        try(var st=c.prepareStatement("""
+            INSERT INTO plat_web_custody_challenge(actor,issued_revision,commitment,issued_at,expires_at)
+            VALUES(?,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3)+INTERVAL 15 MINUTE)
+            """)) {
+            st.setLong(1,secrets.actor);
+            st.setLong(2,secrets.revision);
+            st.setBytes(3,commitment);
+            one(st.executeUpdate());
+        }
+        try(var st=c.prepareStatement("""
+            INSERT INTO plat_web_audit(actor,permission_code,operation,resource_id,outcome,evidence_digest)
+            VALUES(?,'OFFLINE-FINANCE','issue-custody-challenge',?,'OK',?)
+            """)) {
+            st.setLong(1,secrets.actor);
+            st.setString(2,"revision:"+secrets.revision);
+            st.setBytes(3,commitment);
+            one(st.executeUpdate());
+        }
+        return Outcome.ISSUED;
+    }
+
     private static boolean localMaintainer(Connection c,Target target,String dbUser) throws SQLException {
         try(var st=c.createStatement(); var result=st.executeQuery("SELECT DATABASE(), CURRENT_USER()")) {
             return result.next() && target.database.equals(result.getString(1))

@@ -1,6 +1,9 @@
 package cn.cangshuo.delta;
 
 import java.util.*;
+import java.net.URI;
+import java.net.http.*;
+import java.util.concurrent.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessException;
 import static org.junit.jupiter.api.Assertions.*;
@@ -14,9 +17,18 @@ class PlatformAdministrationTest extends HttpSuite {
         assertTrue(PlatformRole.grants(List.of("FINANCE_CHECKER")).contains("A5.approve"));
         assertFalse(PlatformRole.webAssignable("SUPER_ADMIN"));
         assertFalse(PlatformRole.webAssignable("ACCESS_CHECKER"));
-        assertEquals(48,PlatformRole.grants(List.of("SUPER_ADMIN")).size());
+        assertEquals(49,PlatformRole.grants(List.of("SUPER_ADMIN")).size());
         assertThrows(Api.Failure.class,()->PlatformRole.grants(List.of("SUPER_ADMIN","AUDITOR")));
         assertThrows(Api.Failure.class,()->PlatformRole.grants(List.of("FINANCE_MAKER","BILLING_CHECKER")));
+    }
+
+    private CompletableFuture<Integer> rotate(String token,String old,String fresh) throws Exception {
+        var request=HttpRequest.newBuilder(URI.create(base()+"/platform-api/v1/auth/change-password"))
+            .header("Authorization","Bearer "+token).header("X-Client-Type","PLATFORM_WEB")
+            .header("Idempotency-Key",key()).header("Content-Type","application/json")
+            .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(
+                Map.of("currentPassword",old,"newPassword",fresh)))).build();
+        return http.sendAsync(request,HttpResponse.BodyHandlers.discarding()).thenApply(HttpResponse::statusCode);
     }
 
     @Test void singleOwnerProtectedTemporaryLoginRotationRevocationAndRetirement() throws Exception {
@@ -46,7 +58,10 @@ class PlatformAdministrationTest extends HttpSuite {
         String idempotency=key();
         var created=fx.api(token,"/admins",body,idempotency,200);
         String actor=created.required("actorId").asText(),path="/admins/"+actor;
-        assertEquals(created,fx.api(token,"/admins",body,idempotency,200));
+        fx.api(token,"/admins",body,idempotency,40900);
+        body.put("newPassword",secret());
+        fx.api(token,"/admins",body,idempotency,40900);
+        body.put("newPassword",temporary);
         body.put("currentPassword",secret());
         fx.api(token,"/admins",body,idempotency,40302);
         body.put("currentPassword",password);
@@ -59,8 +74,16 @@ class PlatformAdministrationTest extends HttpSuite {
         assertTrue(restricted.required("passwordChangeRequired").booleanValue());
         assertEquals(0,restricted.required("permissions").size());
         fx.api(before.token(),"/audit-logs",null,null,40302);
+        fx.api(before.token(),"/auth/finance-enrollment",Map.of("currentPassword",temporary,"newPassword",secret(),
+            "enrollmentCode",secret()),key(),40302);
         fx.api(before.token(),"/auth/change-password",Map.of("currentPassword",temporary,"newPassword",temporary),key(),40000);
-        fx.api(before.token(),"/auth/change-password",Map.of("currentPassword",temporary,"newPassword",next),key(),200);
+        var parallel=fx.login(name,temporary);
+        var one=rotate(before.token(),temporary,next);
+        var two=rotate(parallel.token(),temporary,next);
+        var statuses=new ArrayList<>(List.of(one.get(25,TimeUnit.SECONDS),two.get(25,TimeUnit.SECONDS)));
+        statuses.sort(Integer::compareTo);
+        assertEquals(List.of(200,401),statuses);
+        fx.api(parallel.token(),"/auth/me",null,null,40100);
         fx.api(before.token(),"/auth/me",null,null,40100);
         var reader=fx.login(name,next);
         fx.api(reader.token(),"/audit-logs?module=A12&actor="+root.actor()+"&from=1",null,null,200);
@@ -68,7 +91,9 @@ class PlatformAdministrationTest extends HttpSuite {
         fx.api(reader.token(),"/admins",body,key(),40302);
         var stale=Map.of("revision","1","enabled",false,"roles",List.of("AUDITOR"),"currentPassword",password);
         fx.api(token,path+"/access",stale,key(),40907);
-        fx.api(token,path+"/reset",Map.of("revision","2","newPassword",reset,"currentPassword",password),key(),200);
+        String resetKey=key();
+        fx.api(token,path+"/reset",Map.of("revision","2","newPassword",reset,"currentPassword",password),resetKey,200);
+        fx.api(token,path+"/reset",Map.of("revision","2","newPassword",secret(),"currentPassword",password),resetKey,40900);
         fx.api(reader.token(),"/auth/me",null,null,40100);
         assertTrue(fx.api(fx.login(name,reset).token(),"/auth/me",null,null,200)
             .required("passwordChangeRequired").booleanValue());

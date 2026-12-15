@@ -31,6 +31,7 @@ class PlatformSession {
     private Long loginActor;
     private String confirmingPassword; // Lives only for this confirmed mutation, never in a receipt / grant.
     private boolean confirmed;
+    private boolean credentialMutation;
 
     PlatformSession(Db db,ObjectMapper json,ObjectProvider<GovernanceKeys> signatures) {
         this.db=db;
@@ -68,7 +69,7 @@ class PlatformSession {
             key=GovernanceKeys.one(r,"Idempotency-Key",40002);
             require(key.matches("[A-Za-z0-9_.:-]{1,128}"),40002);
         }
-        if(Set.of("LOGIN","SELF","LOGOUT","CHANGE_PASSWORD").contains(permission)) {
+        if(Set.of("LOGIN","SELF","LOGOUT","CHANGE_PASSWORD","FINANCE_ENROLLMENT").contains(permission)) {
             require(PlatformIdentity.class.isAssignableFrom(method.getBeanType())
                 && write!=permission.equals("SELF"),40302);
             if(permission.equals("LOGIN")) {
@@ -138,7 +139,9 @@ class PlatformSession {
             Instant.ofEpochSecond(num(row,"expires")),rotate);
         if(self!=null)require(self.equals(principal),40100);
         self=principal;
-        if(Set.of("LOGIN","SELF","LOGOUT","CHANGE_PASSWORD").contains(permission))return;
+        if(independent)require(request.getHeader("X-Operator-Proof")==null,40302);
+        if("FINANCE_ENROLLMENT".equals(permission))require(canEnroll(),40302);
+        if(Set.of("LOGIN","SELF","LOGOUT","CHANGE_PASSWORD","FINANCE_ENROLLMENT").contains(permission))return;
         require(self.grants().contains(permission),40302);
         if("A10.draft".equals(permission))require(independent && self.actor()==Long.MAX_VALUE,40302);
     }
@@ -162,7 +165,22 @@ class PlatformSession {
     String person(){ require(hasGovernanceIdentity(),40302); return self.person(); }
     String key(){ require(key!=null,40002); return key; }
     String tokenDigest(){return token;}
-    Map<String,Object> summary(){return self.summary();}
+    private boolean canEnroll() {
+        return self.independent() && !self.mustRotate() && !Collections.disjoint(self.roles(),
+            Set.of("SUPER_ADMIN","FINANCE_MAKER","FINANCE_CHECKER","BILLING_MAKER","BILLING_CHECKER",
+                "PARTNER_MAKER","PARTNER_CHECKER"));
+    }
+    private boolean accredited(long actor,long revision) {
+        return db.find("""
+            SELECT 1 FROM plat_web_custody_activation WHERE actor=? AND active_revision=? FOR SHARE
+            """,actor,revision)!=null;
+    }
+    Map<String,Object> summary(){
+        var info=new LinkedHashMap<>(self.summary());
+        info.put("financeEnrollmentAllowed",canEnroll());
+        info.put("financiallyAccredited",canEnroll() && accredited(actor(),revision()));
+        return info;
+    }
 
     // Lab-only dedicated operator signatures cannot be replaced by a platform session or an App token.
     String proof(String intent) {
@@ -205,7 +223,7 @@ class PlatformSession {
             FROM plat_web_admin WHERE actor=?
             """,token,loginKey,actor);
         verify(true);
-        var result=new LinkedHashMap<>(self.summary());
+        var result=new LinkedHashMap<>(summary());
         result.put("accessToken",raw);
         audit(actor,"session","OK",null);
         return ok(result);
@@ -222,10 +240,13 @@ class PlatformSession {
     private void begin(String target,boolean writing) {
         require(write==writing && target!=null && target.matches("[A-Za-z0-9_.:/-]{1,128}"),40000);
         resource=target;
+        // Lock the principal before its session index. Otherwise two simultaneous credential rotations
+        // can each hold a different session while waiting for the same actor and its revocations.
+        require(db.find("SELECT 1 FROM plat_web_admin WHERE actor=?"+(writing?" FOR UPDATE":" FOR SHARE"),actor())!=null,40100);
         verify(true);
     }
     private void finish() {
-        if(!Set.of("LOGOUT","CHANGE_PASSWORD").contains(permission)) verify(true);
+        if(!Set.of("LOGOUT","CHANGE_PASSWORD","FINANCE_ENROLLMENT").contains(permission)) verify(true);
     }
 
     @Transactional(isolation=Isolation.SERIALIZABLE)
@@ -269,7 +290,9 @@ class PlatformSession {
             WHERE actor=? AND key_digest=UNHEX(?) FOR UPDATE
             """,actor(),sha(key()));
         if(prior!=null) {
-            require(intent.equals(prior.get("intent")),40900);
+            // The credential is deliberately excluded from the intent. A repeat cannot truthfully
+            // assert which password took effect, even if all non-secret input matches.
+            require(!credentialMutation && intent.equals(prior.get("intent")),40900);
             finish();
             audit(actor(),target,"REPLAY",intent);
             try {return ok(json.readTree(prior.get("result_json").toString()));}
@@ -303,20 +326,35 @@ class PlatformSession {
         finally {confirmingPassword=null; confirmed=false;}
     }
 
+    @Transactional(isolation=Isolation.SERIALIZABLE)
+    public Api<?> credentialWrite(String target,Object safeIntent,String currentPassword,
+                                  Runnable reauthorize,Supplier<Object> work) {
+        credentialMutation=true;
+        try {return confirmedWrite(target,safeIntent,currentPassword,reauthorize,work);}
+        finally {credentialMutation=false;}
+    }
     private String passwordHash(long actor) {
         var row=db.find("SELECT password_hash FROM plat_web_admin WHERE actor=? FOR SHARE",actor);
         require(row!=null,40302);
         return row.get("password_hash").toString();
     }
+    void requireFinancialCustody() {
+        require(confirmed && canEnroll() && accredited(actor(),revision()),40302);
+    }
     void requireIndependentReview(long maker,long makerRevision,String makerPermission) {
+        requireFinancialCustody();
         require(confirmed && self.independent() && maker>0 && maker!=actor() && makerRevision>0
             && permission.endsWith(".approve") && permission.replace(".approve",".write").equals(makerPermission),40302);
         var author=active(maker);
         require(author!=null && num(author,"revision")==makerRevision && !flag(author,"must_rotate")
             && "INDEPENDENT".equals(author.get("identity_source"))
             && PlatformRole.grants(roles(author.get("roles_json"))).contains(makerPermission),40302);
-        // Siblings may form a pair after individual password changes. Controllers never review
-        // their own delegates (or vice versa), even after enable / password / role changes.
+        require(accredited(maker,makerRevision) && db.find("""
+            SELECT 1 FROM plat_web_custody_subject m JOIN plat_web_custody_subject c ON m.subject_digest<>c.subject_digest
+            WHERE m.actor=? AND c.actor=? FOR SHARE
+            """,maker,actor())!=null,40302);
+        // An independent custodian has verified distinct subjects for both account revisions.
+        // Controllers never review their own delegates (or vice versa), even after enable / password / role changes.
         require(db.find("""
             SELECT 1 FROM plat_web_delegation WHERE action_code IN ('CREATE','RESET')
               AND ((subject=? AND controller=?) OR (subject=? AND controller=?)) LIMIT 1 FOR SHARE

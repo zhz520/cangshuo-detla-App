@@ -62,7 +62,7 @@ class PlatformIdentity {
     @PostMapping("/auth/change-password")
     @PlatformAccess("CHANGE_PASSWORD")
     public Api<?> changePassword(@RequestBody PasswordChange input) {
-        return web.confirmedWrite("self-password",List.of("rotate",web.revision()),input.currentPassword(),()->{
+        return web.credentialWrite("self-password",List.of("rotate",web.revision()),input.currentPassword(),()->{},()->{
             String hash=PlatformPasswords.encode(input.newPassword(),input.currentPassword(),null);
             require(db.update("""
                 UPDATE plat_web_admin SET password_hash=?,must_rotate=0,temporary_until=NULL
@@ -71,6 +71,39 @@ class PlatformIdentity {
             PlatformAdministration.revoke(db,web.actor());
             return Map.of("revoked",true);
         });
+    }
+
+    record FinancialEnrollment(String currentPassword,String newPassword,String enrollmentCode) {
+        @Override public String toString(){return "[REDACTED]";}
+    }
+
+    @PostMapping("/auth/finance-enrollment")
+    @PlatformAccess("FINANCE_ENROLLMENT")
+    public Api<?> enroll(@RequestBody FinancialEnrollment input) {
+        return web.credentialWrite("finance-enrollment",List.of("enroll",web.revision()),
+            input.currentPassword(),()->{},()->{
+                String code=input.enrollmentCode();
+                require(code!=null && code.matches("[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
+                    && !code.equals(input.currentPassword()) && !code.equals(input.newPassword()),40302);
+                String digest=GovernanceKeys.sha("CUSTODY_CODE:v1:"+code);
+                require(db.find("""
+                    SELECT 1 FROM plat_web_custody_challenge c WHERE c.actor=? AND c.issued_revision=?
+                     AND c.issued_at<=UTC_TIMESTAMP(3) AND c.expires_at>UTC_TIMESTAMP(3)
+                     AND c.commitment=UNHEX(SHA2(UNHEX(?),256)) FOR UPDATE
+                    """,web.actor(),web.revision(),digest)!=null,40302);
+                String hash=PlatformPasswords.encode(input.newPassword(),input.currentPassword(),null);
+                require(db.update("""
+                    UPDATE plat_web_admin SET password_hash=?
+                    WHERE actor=? AND revision=? AND enabled=1 AND retired_at IS NULL
+                      AND identity_source='INDEPENDENT' AND must_rotate=0
+                    """,hash,web.actor(),web.revision())==1,40907);
+                require(db.update("""
+                    INSERT INTO plat_web_custody_activation(actor,issued_revision,active_revision,response_digest)
+                    VALUES(?,?,?,UNHEX(?))
+                    """,web.actor(),web.revision(),web.revision()+1,digest)==1,40907);
+                PlatformAdministration.revoke(db,web.actor());
+                return Map.of("revoked",true);
+            });
     }
 
     @GetMapping("/roles")

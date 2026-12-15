@@ -45,6 +45,15 @@ CREATE TRIGGER web_identity_no_delete BEFORE DELETE ON plat_web_admin FOR EACH R
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='retire platform identities instead';
 
 DELIMITER $$
+-- SESSION_USER(), not CURRENT_USER(): triggers run with their DEFINER's privileges.
+CREATE TRIGGER web_offline_provenance BEFORE INSERT ON plat_web_audit FOR EACH ROW
+BEGIN
+    IF NEW.permission_code IN ('OFFLINE-PROMOTE','OFFLINE-FINANCE')
+       AND BINARY SESSION_USER() NOT IN ('root@localhost','root@127.0.0.1') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 offline local maintenance required';
+    END IF;
+END$$
+
 CREATE TRIGGER web_super_not_seeded BEFORE INSERT ON plat_web_admin FOR EACH ROW
 BEGIN
     IF JSON_CONTAINS(NEW.roles_json,JSON_QUOTE('SUPER_ADMIN'))
@@ -62,9 +71,87 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='protected platform identity';
     END IF;
     IF NEW.roles_json=JSON_ARRAY('SUPER_ADMIN') AND OLD.roles_json<>NEW.roles_json AND
-       NOT EXISTS(SELECT 1 FROM plat_web_audit q WHERE q.actor=OLD.actor AND q.permission_code='OFFLINE-PROMOTE'
-           AND q.operation='authorize-first-admin' AND q.resource_id='platform-first-admin' AND q.outcome='OK') THEN
+       (BINARY SESSION_USER() NOT IN ('root@localhost','root@127.0.0.1') OR
+        NOT EXISTS(SELECT 1 FROM plat_web_audit q WHERE q.actor=OLD.actor AND q.permission_code='OFFLINE-PROMOTE'
+           AND q.operation='authorize-first-admin' AND q.resource_id='platform-first-admin' AND q.outcome='OK')) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='offline first administrator authorization required';
     END IF;
+END$$
+DELIMITER ;
+
+-- A financial mandate is NOT an assignable role. A verified opaque subject binds exactly one independent actor.
+-- A new challenge is needed after any credential/access revision. No raw subject, code or password is retained.
+CREATE TABLE plat_web_custody_subject (
+    actor BIGINT UNSIGNED PRIMARY KEY,
+    subject_digest BINARY(32) NOT NULL UNIQUE,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    FOREIGN KEY(actor) REFERENCES plat_web_admin(actor)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+CREATE TABLE plat_web_custody_challenge (
+    actor BIGINT UNSIGNED NOT NULL,
+    issued_revision BIGINT UNSIGNED NOT NULL,
+    commitment BINARY(32) NOT NULL UNIQUE,
+    issued_at DATETIME(3) NOT NULL,
+    expires_at DATETIME(3) NOT NULL,
+    PRIMARY KEY(actor,issued_revision),
+    FOREIGN KEY(actor) REFERENCES plat_web_custody_subject(actor),
+    CHECK(issued_revision>0 AND expires_at>issued_at AND expires_at<=issued_at+INTERVAL 15 MINUTE)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+CREATE TABLE plat_web_custody_activation (
+    actor BIGINT UNSIGNED NOT NULL,
+    issued_revision BIGINT UNSIGNED NOT NULL,
+    active_revision BIGINT UNSIGNED NOT NULL,
+    response_digest BINARY(32) NOT NULL UNIQUE,
+    activated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY(actor,active_revision),
+    FOREIGN KEY(actor,issued_revision) REFERENCES plat_web_custody_challenge(actor,issued_revision),
+    CHECK(active_revision=issued_revision+1)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+CREATE TRIGGER web_custody_subject_no_update BEFORE UPDATE ON plat_web_custody_subject FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable custody evidence';
+CREATE TRIGGER web_custody_subject_no_delete BEFORE DELETE ON plat_web_custody_subject FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable custody evidence';
+CREATE TRIGGER web_custody_challenge_no_update BEFORE UPDATE ON plat_web_custody_challenge FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable custody evidence';
+CREATE TRIGGER web_custody_challenge_no_delete BEFORE DELETE ON plat_web_custody_challenge FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable custody evidence';
+CREATE TRIGGER web_custody_activation_no_update BEFORE UPDATE ON plat_web_custody_activation FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable custody evidence';
+CREATE TRIGGER web_custody_activation_no_delete BEFORE DELETE ON plat_web_custody_activation FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable custody evidence';
+
+DELIMITER $$
+CREATE TRIGGER web_custody_subject_local BEFORE INSERT ON plat_web_custody_subject FOR EACH ROW
+BEGIN
+    IF BINARY SESSION_USER() NOT IN ('root@localhost','root@127.0.0.1') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 independent local custody required';
+    END IF;
+END$$
+CREATE TRIGGER web_custody_challenge_local BEFORE INSERT ON plat_web_custody_challenge FOR EACH ROW
+BEGIN
+    IF BINARY SESSION_USER() NOT IN ('root@localhost','root@127.0.0.1') OR NOT EXISTS(
+        SELECT 1 FROM plat_web_admin a
+        WHERE a.actor=NEW.actor AND a.revision=NEW.issued_revision AND a.enabled=1 AND a.retired_at IS NULL
+          AND a.must_rotate=0 AND a.identity_source='INDEPENDENT'
+          AND JSON_OVERLAPS(a.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_MAKER','FINANCE_CHECKER',
+            'PARTNER_MAKER','PARTNER_CHECKER','BILLING_MAKER','BILLING_CHECKER'))
+    ) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 independent local custody required';
+    END IF;
+    SET NEW.issued_at=UTC_TIMESTAMP(3), NEW.expires_at=UTC_TIMESTAMP(3)+INTERVAL 15 MINUTE;
+END$$
+CREATE TRIGGER web_custody_activation_check BEFORE INSERT ON plat_web_custody_activation FOR EACH ROW
+BEGIN
+    IF NOT EXISTS(
+        SELECT 1 FROM plat_web_custody_challenge c
+        JOIN plat_web_admin a ON a.actor=c.actor AND a.revision=NEW.active_revision
+        WHERE c.actor=NEW.actor AND c.issued_revision=NEW.issued_revision
+          AND c.expires_at>UTC_TIMESTAMP(3) AND c.issued_at<=UTC_TIMESTAMP(3)
+          AND c.commitment=UNHEX(SHA2(NEW.response_digest,256))
+          AND a.identity_source='INDEPENDENT' AND a.enabled=1 AND a.retired_at IS NULL AND a.must_rotate=0
+    ) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 independent receipt required';
+    END IF;
+    SET NEW.activated_at=UTC_TIMESTAMP(3);
 END$$
 DELIMITER ;

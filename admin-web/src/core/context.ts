@@ -9,6 +9,8 @@ export interface AdminSessionView {
   readonly epoch:number
   readonly independent?:boolean
   readonly passwordChangeRequired?:boolean
+  readonly financeEnrollmentAllowed?:boolean
+  readonly financiallyAccredited?:boolean
 }
 export interface AdminContext {
   readonly api:AdminApi

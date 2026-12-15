@@ -5,7 +5,7 @@ export interface ReadOptions<T>{ decode:Decode<T>; query?:Query; signal?:AbortSi
 export interface WriteOptions<T>{ decode:Decode<T>; body?:unknown; query?:Query; releaseCopy?:true }
 export interface Mutation<T>{
   readonly key:string
-  run(signal?:AbortSignal,currentPassword?:string,newPassword?:string):Promise<T>
+  run(signal?:AbortSignal,currentPassword?:string,newPassword?:string,enrollmentCode?:string):Promise<T>
   runLegacyProof(signal:AbortSignal|undefined,proof:string):Promise<T>
 }
 export interface AdminApi{
@@ -49,7 +49,7 @@ function allowed(method:'GET'|'POST',path:string):boolean {
       (path.startsWith('/ops/') && reads.has(path.slice(5))) ||
       inPath('/ops/clubs/'+id+'/payments',path)
   }
-  return path==='/auth/logout' || path==='/auth/change-password' || path==='/admins' ||
+  return path==='/auth/logout' || path==='/auth/change-password' || path==='/auth/finance-enrollment' || path==='/admins' ||
     inPath('/admins/'+id+'/(?:access|reset|retire)',path) ||
     (path.startsWith('/ops/') && posts.has(path.slice(5))) ||
     /^\/ops\/(?:A1|A3-B|A7|A8|A9|A10|A11)\/review$/.test(path) ||
@@ -131,7 +131,7 @@ async function envelope<T>(response:Response,decode:Decode<T>):Promise<T>{
 function bodyOf(value:unknown,identity=false):string|undefined {
   if(value===undefined)return
   try {return JSON.stringify(value,(k,v:unknown)=>{
-    if(!identity&&/password|bearer|token|proof|authorization|cookie|credential|private.?key/i.test(k))throw new Error()
+    if(!identity&&/password|enrollmentCode|bearer|token|proof|authorization|cookie|credential|private.?key/i.test(k))throw new Error()
     if(typeof v==='number'&&!Number.isSafeInteger(v))throw new Error()
     return v
   })}catch{throw new AdminApiError('protocol')}
@@ -185,7 +185,8 @@ export function createAdminApi(deps:ApiDeps):AdminApi {
       if(path==='/auth/logout'||(o.releaseCopy&&(path!=='/ops/versions'||!o.body)))throw new AdminApiError('protocol')
       const scope=deps.capture(),url=pathFor(method,path,o.query),body=bodyOf(o.body),key=crypto.randomUUID(),decode=o.decode
       const releaseCopy=o.releaseCopy
-      const rotates=path==='/admins'||path==='/auth/change-password'||inPath('/admins/'+id+'/reset',path)
+      const enrolling=path==='/auth/finance-enrollment'
+      const rotates=enrolling||path==='/admins'||path==='/auth/change-password'||inPath('/admins/'+id+'/reset',path)
       const protectedRoute=rotates||inPath('/admins/'+id+'/(?:access|retire)',path)
       return {
         key,
@@ -195,7 +196,8 @@ export function createAdminApi(deps:ApiDeps):AdminApi {
             throw new AdminApiError('protocol')
           return request(scope,method,url,decode,{key,body,signal,proof})
         },
-        run:(signal,currentPassword,newPassword)=>{
+        run:(signal,currentPassword,newPassword,enrollmentCode)=>{
+          if(enrolling!==(enrollmentCode!==undefined))throw new AdminApiError('protocol')
           if(rotates!==(newPassword!==undefined)||((protectedRoute||newPassword!==undefined)&&!currentPassword))
             throw new AdminApiError('protocol')
           let wire=body
@@ -204,7 +206,7 @@ export function createAdminApi(deps:ApiDeps):AdminApi {
               throw new AdminApiError('protocol')
             const snapshot:unknown=body===undefined?{}:JSON.parse(body)
             if(!snapshot||typeof snapshot!=='object'||Array.isArray(snapshot))throw new AdminApiError('protocol')
-            wire=bodyOf({...snapshot,currentPassword,newPassword},true)
+            wire=bodyOf({...snapshot,currentPassword,newPassword,enrollmentCode},true)
           }
           return request(scope,method,url,decode,{key,body:wire,signal,releaseCopy})
         },

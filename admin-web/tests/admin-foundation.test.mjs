@@ -145,3 +145,19 @@ test('a provisional account never exposes business grants before changing passwo
   assert.equal(app.session.value.passwordChangeRequired,true)
   assert.equal(app.can('A12.read'),false)
 })
+
+test('financial onboarding never snapshots a receipt code in a prepared action',async()=>{
+  const scope={token,epoch:3,signal:new AbortController().signal}
+  const code=crypto.randomUUID(),current=crypto.randomUUID(),fresh=crypto.randomUUID()
+  const api=createAdminApi({capture:()=>scope,current:()=>true,reject(){},fetcher:async(url,init)=>{
+    assert.equal(url,'/platform-api/v1/auth/finance-enrollment')
+    assert.deepEqual(JSON.parse(init.body),{currentPassword:current,newPassword:fresh,enrollmentCode:code})
+    assert.ok(!JSON.stringify([...init.headers]).includes(code))
+    return response({revoked:true})
+  }})
+  const action=api.prepareWrite('POST','/auth/finance-enrollment',{body:{},decode:v=>v})
+  assert.throws(()=>action.run(undefined,current,fresh),AdminApiError)
+  assert.throws(()=>api.prepareWrite('POST','/auth/finance-enrollment',{body:{enrollmentCode:code},decode:v=>v}),AdminApiError)
+  await action.run(undefined,current,fresh,code)
+  assert.ok(!JSON.stringify(action).includes(code))
+})

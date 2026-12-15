@@ -9,8 +9,8 @@ import { registry } from './registry.ts'
 const state=createAdminSession(),{session}=state
 const route=shallowRef<AdminLocation|null>(null)
 const error=shallowRef(''),busy=shallowRef(false)
-const changing=shallowRef(false),notice=shallowRef('')
-watch(()=>session.value?.epoch,()=>{changing.value=false;error.value=''})
+const changing=shallowRef(false),enrolling=shallowRef(false),notice=shallowRef('')
+watch(()=>session.value?.epoch,()=>{changing.value=false;enrolling.value=false;error.value=''})
 const possible=computed(()=>registry.filter(r=>allowed(r.access,session.value?.permissions??[])))
 const nav=computed(()=>groups.map(group=>({...group,links:possible.value.filter(r=>group.pages.some(page=>r.id.startsWith(page+'.')))})).filter(g=>g.links.length))
 const pages=new Map(registry.map(r=>[r.id,defineAsyncComponent(r.load)]))
@@ -72,24 +72,25 @@ async function change(event:SubmitEvent){
   if(busy.value||!session.value?.independent)return
   const epoch=session.value.epoch,form=event.currentTarget as HTMLFormElement,values=new FormData(form)
   const current=String(values.get('currentPassword')??''),next=String(values.get('newPassword')??'')
+  const code=enrolling.value?String(values.get('enrollmentCode')??''):undefined
   const equal=values.get('repeat')===next
   form.reset()
-  for(const key of ['currentPassword','newPassword','repeat'])values.delete(key)
+  for(const key of ['currentPassword','newPassword','repeat','enrollmentCode'])values.delete(key)
   if(!equal){error.value='两次输入的新密码不一致。';return}
   if(new Set(next).size<8||next===current||new TextEncoder().encode(next).length>72){
     error.value='请设置不同于原密码、包含至少 8 种字符且不超过 72 字节的新密码。';return
   }
   error.value='';busy.value=true
   try{
-    const action=state.api.prepareWrite('POST','/auth/change-password',{body:{},decode:value=>{
+    const action=state.api.prepareWrite('POST',enrolling.value?'/auth/finance-enrollment':'/auth/change-password',{body:{},decode:value=>{
       if((value as {revoked?:unknown})?.revoked!==true)throw new Error()
       return true
     }})
-    await action.run(undefined,current,next)
+    await action.run(undefined,current,next,code)
     if(session.value?.epoch!==epoch)return
     history.replaceState(null,'',location.pathname)
     state.clear()
-    notice.value='密码已更新，所有旧会话均已退出。请用新密码登录。'
+    notice.value=code?'资金资格已绑定，请用新密码重新登录。':'密码已更新，所有旧会话均已退出。请用新密码登录。'
   }catch(e){if(session.value?.epoch===epoch)error.value=readableError(e)}
   finally{busy.value=false}
 }
@@ -133,11 +134,17 @@ async function leave(){
       </form>
     </section>
   </main>
-  <main v-else-if="session.passwordChangeRequired||changing" :key="session.epoch" class="auth-wrap">
+  <main v-else-if="session.passwordChangeRequired||changing||enrolling" :key="session.epoch" class="auth-wrap">
     <section class="ui-panel auth-panel">
-      <h1>{{session.passwordChangeRequired?'设置正式密码':'修改我的密码'}}</h1>
+      <h1>{{session.passwordChangeRequired?'设置正式密码':enrolling?'资金资格验证':'修改我的密码'}}</h1>
       <p class="auth-sub">{{session.passwordChangeRequired?'临时密码仅用于本次换密。':'提交后所有设备都需要重新登录。'}}</p>
-      <form class="auth-fields" @submit.prevent="change">
+      <p v-if="enrolling" class="auth-sub">请使用独立保管人单独交给本人的接收码，15 分钟内完成验证并设置新密码。未收到时无法办理资金双审，不影响普通操作。</p>
+      <p v-else-if="session.financiallyAccredited" class="ui-error">修改密码会撤销当前资金资格，需要重新验证。</p>
+      <form class="auth-fields" @submit.prevent="change" autocomplete="off">
+        <template v-if="enrolling">
+          <label for="code">本人接收码</label>
+          <input id="code" name="enrollmentCode" type="password" class="ui-input" required minlength="43" maxlength="43" autocomplete="off">
+        </template>
         <label for="current">{{session.passwordChangeRequired?'临时密码':'当前密码'}}</label>
         <input id="current" name="currentPassword" type="password" class="ui-input" autocomplete="current-password" required maxlength="72">
         <label for="next">新密码 · 至少 16 位，包含 8 种不同字符</label>
@@ -147,7 +154,7 @@ async function leave(){
         <p v-if="error" class="ui-error" role="alert">{{error}}</p>
         <button class="ui-btn ui-btn--primary" type="submit" :disabled="busy">{{busy?'保存中…':'保存并退出登录'}}</button>
         <button v-if="session.passwordChangeRequired" class="ui-btn" type="button" :disabled="busy" @click="leave">退出登录</button>
-        <button v-else class="ui-btn" type="button" :disabled="busy" @click="changing=false;error=''">取消</button>
+        <button v-else class="ui-btn" type="button" :disabled="busy" @click="changing=false;enrolling=false;error=''">取消</button>
       </form>
     </section>
   </main>
@@ -162,6 +169,8 @@ async function leave(){
       </div>
       <div class="admin-top-right">
         <span class="admin-actor">ID {{ session.actorId }}</span>
+        <span v-if="session.financiallyAccredited" class="admin-actor">资金资格已验证</span>
+        <button v-else-if="session.financeEnrollmentAllowed" type="button" class="ui-btn ui-btn--quiet" @click="enrolling=true;error=''">资金资格</button>
         <button v-if="session.independent" type="button" class="ui-btn ui-btn--quiet" @click="changing=true;error=''">修改密码</button>
         <button type="button" class="ui-btn ui-btn--quiet" @click="leave">退出登录</button>
       </div>

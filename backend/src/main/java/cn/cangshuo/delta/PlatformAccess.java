@@ -47,6 +47,7 @@ enum PlatformRole {
                 grants.add(page+".approve");
             } else grants.add(page+"."+mode);
         }
+        if("all".equals(mode))grants.add("A10.draft");
         permissions=Collections.unmodifiableSet(grants);
     }
 

@@ -15,6 +15,7 @@ final class PlatformAdminFixture {
     private final HttpSuite suite;
     private static final SecureRandom RANDOM=new SecureRandom();
     private static final Map<String,String> FIRST=new ConcurrentHashMap<>();
+    private static final Map<String,String> SUBJECTS=new ConcurrentHashMap<>();
     private static final String NAME="first_fixture";
     PlatformAdminFixture(HttpSuite suite){this.suite=suite;}
 
@@ -66,6 +67,38 @@ final class PlatformAdminFixture {
         api(created.token(),"/auth/change-password",Map.of("currentPassword",temporary,"newPassword",password),
             HttpSuite.key(),200);
         return login(name,password);
+    }
+    String subject(Account account) {
+        return SUBJECTS.computeIfAbsent(database()+":"+account.actor(),ignored->secret());
+    }
+    void issue(Account account,String subject,String code,OfflinePlatformAdmin.Outcome expected) throws Exception {
+        String db=database();
+        String port=Integer.toString(URI.create(LocalMysql.URL.substring(5)).getPort());
+        String[] args={OfflinePlatformAdmin.CUSTODY,"test",db,port,
+            "AUTHORIZE-FINANCE-OPERATOR:test:"+db+":127.0.0.1:"+port};
+        byte[] body=suite.json.writeValueAsBytes(Map.of("dbUser","root","dbPassword",LocalMysql.PASSWORD,
+            "actor",Long.toString(account.actor()),"revision",Long.toString(account.revision()),
+            "subject",subject,"username",account.username(),"enrollmentCode",code));
+        try(var buffer=new ByteArrayOutputStream(); var out=new PrintStream(buffer,false,StandardCharsets.UTF_8)) {
+            int result=OfflinePlatformAdmin.run(args,new ByteArrayInputStream(body),out);
+            assertEquals(expected.code,result);
+            assertEquals("PLATFORM_BOOTSTRAP "+expected+System.lineSeparator(),buffer.toString(StandardCharsets.UTF_8));
+        } finally {Arrays.fill(body,(byte)0);}
+    }
+    Account accredit(Account account) throws Exception {
+        String code=secret();
+        issue(account,subject(account),code,OfflinePlatformAdmin.Outcome.ISSUED);
+        return activate(account,code);
+    }
+    Account activate(Account account,String code) throws Exception {
+        String fresh=secret();
+        api(account.token(),"/auth/finance-enrollment",Map.of("currentPassword",account.password(),
+            "newPassword",fresh,"enrollmentCode",code),HttpSuite.key(),200);
+        if(account.actor()==Long.MAX_VALUE)FIRST.put(database(),fresh);
+        Account updated=login(account.username(),fresh);
+        assertEquals(account.revision()+1,updated.revision());
+        assertTrue(api(updated.token(),"/auth/me",null,null,200).required("financiallyAccredited").booleanValue());
+        return updated;
     }
     Account login(String username,String password) throws Exception {
         var reply=api(null,"/auth/login",Map.of("username",username,"password",password),HttpSuite.key(),200);

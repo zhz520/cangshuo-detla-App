@@ -56,7 +56,7 @@ class PlatformAdministration {
     public Api<?> create(@RequestBody Create input) {
         require(input.username()!=null && input.username().matches("[a-z][a-z0-9_.-]{2,63}"),40000);
         var roles=assignment(input.roles());
-        return web.confirmedWrite("admin:create",List.of(input.username(),roles),input.currentPassword(),
+        return web.credentialWrite("admin:create",List.of(input.username(),roles),input.currentPassword(),
             web::requireSuperAdmin,()->{
                 long actor=id();
                 require(db.find("SELECT 1 FROM usr_account WHERE user_id=? FOR SHARE",actor)==null
@@ -92,7 +92,7 @@ class PlatformAdministration {
     @PlatformAccess("A12.write")
     public Api<?> reset(@PathVariable long actor,@RequestBody Reset input) {
         long revision=version(input.revision());
-        return web.confirmedWrite("admin:"+actor,List.of("reset",revision),input.currentPassword(),
+        return web.credentialWrite("admin:"+actor,List.of("reset",revision),input.currentPassword(),
             web::requireSuperAdmin,()->{
                 var subject=lock(actor,revision);
                 String hash=PlatformPasswords.encode(input.newPassword(),input.currentPassword(),

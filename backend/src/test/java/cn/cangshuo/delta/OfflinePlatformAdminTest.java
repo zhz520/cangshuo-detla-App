@@ -154,6 +154,29 @@ class OfflinePlatformAdminTest {
               AND identity_source='INDEPENDENT' AND legacy_governance_actor IS NULL AND JSON_LENGTH(roles_json)=4
               AND JSON_CONTAINS(roles_json,JSON_ARRAY('OPERATIONS_READER','FINANCE_READER','AUDITOR','BASIC_ADMIN_DRAFT'))
             """));
+        // A runtime-like account may append ordinary audit events but cannot issue authority
+        // even though its grants would otherwise permit INSERT and role UPDATE.
+        var runtime=fixture.account("localhost");
+        fixture.sql("GRANT INSERT ON "+fixture.name+".plat_web_audit TO "+runtime.sqlUser());
+        fixture.sql("GRANT SELECT, UPDATE(roles_json) ON "+fixture.name+".plat_web_admin TO "+runtime.sqlUser());
+        fixture.sql("GRANT INSERT ON "+fixture.name+".plat_web_custody_subject TO "+runtime.sqlUser());
+        try(var c=DriverManager.getConnection(fixture.url,runtime.name,runtime.password); var st=c.createStatement()) {
+            assertEquals(1,st.executeUpdate("""
+                INSERT INTO plat_web_audit(actor,permission_code,operation,resource_id,outcome)
+                VALUES(9223372036854775807,'A12.read','view','admins','OK')
+                """));
+            assertEquals("45000",assertThrows(SQLException.class,()->st.executeUpdate("""
+                INSERT INTO plat_web_audit(actor,permission_code,operation,resource_id,outcome)
+                VALUES(9223372036854775807,'OFFLINE-PROMOTE','authorize-first-admin','platform-first-admin','OK')
+                """)).getSQLState());
+            assertEquals("45000",assertThrows(SQLException.class,()->st.executeUpdate("""
+                UPDATE plat_web_admin SET roles_json=JSON_ARRAY('SUPER_ADMIN') WHERE actor=9223372036854775807
+                """)).getSQLState());
+            assertEquals("45000",assertThrows(SQLException.class,()->st.executeUpdate("""
+                INSERT INTO plat_web_custody_subject(actor,subject_digest)
+                VALUES(9223372036854775807,UNHEX(SHA2(UUID(),256)))
+                """)).getSQLState());
+        }
         assertResult(DENIED,promotion,body("root",LocalMysql.PASSWORD,"other_admin",password));
         assertResult(DENIED,promotion,body("root",LocalMysql.PASSWORD,"first_admin",secret()));
         assertThrows(SQLException.class,()->fixture.sql("UPDATE plat_web_admin SET roles_json=JSON_ARRAY('SUPER_ADMIN')"));

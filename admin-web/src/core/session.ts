@@ -21,14 +21,17 @@ function identity(input:unknown):Summary{
     !/^[0-9T:.Z-]+Z$/.test(p.expiresAt)||!(Date.parse(p.expiresAt)>Date.now()))throw new TypeError()
   const permissions=array(p.permissions,grantFormat),roles=array(p.roles,roleFormat)
   const drafts=p.draftPermissions===undefined?[]:array(p.draftPermissions,/^A10[.]draft$/)
-  if(drafts.length&&(!roles.includes('BASIC_ADMIN_DRAFT')||!permissions.includes('A10.read')||
-      permissions.some(x=>!x.endsWith('.read'))))throw new TypeError()
+  if(drafts.length&&(!permissions.includes('A10.read')||(!roles.includes('SUPER_ADMIN')&&
+    (!roles.includes('BASIC_ADMIN_DRAFT')||permissions.some(x=>!x.endsWith('.read'))))))throw new TypeError()
   const independent=p.independent===true,passwordChangeRequired=p.passwordChangeRequired===true
   if((p.independent!==undefined&&typeof p.independent!=='boolean')||
      (p.passwordChangeRequired!==undefined&&typeof p.passwordChangeRequired!=='boolean')||
      (passwordChangeRequired&&(!independent||permissions.length||drafts.length))||
      (roles.includes('SUPER_ADMIN')&&(!independent||roles.length!==1||p.actorId!=='9223372036854775807')))throw new TypeError()
-  return {independent,passwordChangeRequired,actorId:adminId(p.actorId),permissions:[...permissions,...drafts],roles,expiresAt:p.expiresAt}
+  const financeEnrollmentAllowed=p.financeEnrollmentAllowed===true,financiallyAccredited=p.financiallyAccredited===true
+  if((financeEnrollmentAllowed&&(!independent||passwordChangeRequired))||(financiallyAccredited&&!financeEnrollmentAllowed))
+    throw new TypeError()
+  return {independent,passwordChangeRequired,financeEnrollmentAllowed,financiallyAccredited,actorId:adminId(p.actorId),permissions:[...permissions,...drafts],roles,expiresAt:p.expiresAt}
 }
 function signed(input:unknown){
   const p=object(input)
@@ -73,7 +76,8 @@ export function createAdminSession(fetcher?:typeof fetch){
         if(!current(scope))return
         const previous=state.value
         if(!previous||fresh.actorId!==previous.actorId){clear();throw new AdminApiError('scope')}
-        if(fresh.passwordChangeRequired!==previous.passwordChangeRequired||fresh.independent!==previous.independent||
+        if(fresh.financeEnrollmentAllowed!==previous.financeEnrollmentAllowed||fresh.financiallyAccredited!==previous.financiallyAccredited||
+           fresh.passwordChangeRequired!==previous.passwordChangeRequired||fresh.independent!==previous.independent||
            fresh.expiresAt!==previous.expiresAt||fresh.permissions.join()!==previous.permissions.join()||fresh.roles.join()!==previous.roles.join())set(fresh)
       }catch(e){
         // Every refresh must re-prove session authority before displaying protected content.

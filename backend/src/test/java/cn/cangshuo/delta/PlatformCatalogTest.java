@@ -95,6 +95,7 @@ class PlatformCatalogTest extends HttpSuite {
         assertEquals(0,db.number("SELECT COUNT(*) FROM plat_web_receipt WHERE LOCATE(?,result_json)>0",root.password()));
     }
     @Test void privateTargetsAndUnpublishedPersonalOrEvidenceMediaAreNotInterchangeable() throws Exception {
+        long demoPayIsOn=db.number("SELECT wechat_pay_enabled FROM club_tenant WHERE club_id=1");
         var op=fixture.delegate(root,"OPS_MAKER");
         fixture.api(op.token(),"/ops/catalog/2/products",null,null,40302);
         fixture.api(op.token(),"/ops/catalog/1/categories",Map.of("remove",false,"value",category("非超管"),
@@ -119,7 +120,19 @@ class PlatformCatalogTest extends HttpSuite {
             api("2/assets/"+id,null,null,40400);
             create("2/products",product("21",Long.toString(id)),40400);
         }
-        assertEquals(0,db.number("SELECT COUNT(*) FROM club_tenant WHERE club_id=1 AND wechat_pay_enabled=1"));
+        assertEquals(demoPayIsOn,db.number("SELECT wechat_pay_enabled FROM club_tenant WHERE club_id=1"));
+    }
+    @Test void privateTenantQuotesStayFailClosedWithoutTheRealChannel() {
+        var buyer=login("4893512").at(2);
+        var item=Map.of("skuId",2101,"quantity",1);
+        long enabled=db.number("SELECT wechat_pay_enabled FROM club_tenant WHERE club_id=2 AND is_official_demo=0");
+        db.update("UPDATE club_tenant SET wechat_pay_enabled=0 WHERE club_id=2 AND is_official_demo=0");
+        try {
+            call(buyer,"POST","/api/v1/orders/quote",item,key(),40203);
+            call(buyer,"POST",DemoController.ORDERS+"/quote",item,key(),40203);
+        } finally {
+            db.update("UPDATE club_tenant SET wechat_pay_enabled=? WHERE club_id=2 AND is_official_demo=0",enabled);
+        }
     }
     @Test void homeAndPublicDisclosureUseRealReferencesAndNoOriginalDocument() throws Exception {
         String media=upload(1);

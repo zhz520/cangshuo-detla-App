@@ -14,7 +14,9 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 /** Explicit offline entrypoint. Does not create an application context, migrate or listen. */
 final class OfflinePlatformAdmin {
     static final String COMMAND="offline-first-platform-admin";
-    private static final int VERSION=43, MAX_INPUT_BYTES=4096;
+    static final String PROMOTE="offline-promote-platform-super-admin";
+    static final int CANDIDATE_VERSION=44;
+    private static final int BOOTSTRAP_VERSION=43, MAX_INPUT_BYTES=4096;
     private static final long FIRST_ACTOR=Long.MAX_VALUE;
     private static final String ROLES="""
         ["OPERATIONS_READER","FINANCE_READER","AUDITOR","BASIC_ADMIN_DRAFT"]
@@ -30,7 +32,7 @@ final class OfflinePlatformAdmin {
     private OfflinePlatformAdmin() {}
 
     enum Outcome {
-        CREATED(0), INVALID(2), SCHEMA(3), EXISTS(4), DENIED(5), ABORTED(6), VERIFY_STATE(7);
+        CREATED(0), PROMOTED(0), INVALID(2), SCHEMA(3), EXISTS(4), DENIED(5), ABORTED(6), VERIFY_STATE(7);
         final int code;
         Outcome(int code){this.code=code;}
     }
@@ -51,9 +53,9 @@ final class OfflinePlatformAdmin {
         return result.code;
     }
 
-    private record Target(String database,int port) {
+    private record Target(String database,int port,boolean promote) {
         static Target parse(String[] args) {
-            demand(args.length==5 && COMMAND.equals(args[0]) && args[3].matches("[1-9][0-9]{0,4}"));
+            demand(args.length==5 && Set.of(COMMAND,PROMOTE).contains(args[0]) && args[3].matches("[1-9][0-9]{0,4}"));
             var mode=args[1];
             var db=args[2];
             int port=Integer.parseInt(args[3]);
@@ -62,8 +64,9 @@ final class OfflinePlatformAdmin {
                 case "test" -> DATABASE_TEST.matcher(db).matches() && port!=3306;
                 default -> false;
             });
-            demand(("INIT-FIRST-PLATFORM-ADMIN:"+mode+":"+db+":127.0.0.1:"+port).equals(args[4]));
-            return new Target(db,port);
+            boolean promote=PROMOTE.equals(args[0]);
+            demand(((promote?"PROMOTE":"INIT")+"-FIRST-PLATFORM-ADMIN:"+mode+":"+db+":127.0.0.1:"+port).equals(args[4]));
+            return new Target(db,port,promote);
         }
         String url() {
             // Never accept a full driver URL, hostname, arbitrary URL parameters or failover hosts.
@@ -131,11 +134,11 @@ final class OfflinePlatformAdmin {
     }
 
     private static Outcome initialize(Target target,Secrets secrets) {
-        String hash=new BCryptPasswordEncoder(12,new SecureRandom()).encode(java.nio.CharBuffer.wrap(secrets.password));
+        String hash=target.promote?null:new BCryptPasswordEncoder(12,new SecureRandom()).encode(java.nio.CharBuffer.wrap(secrets.password));
         boolean commitAttempted=false;
         try(Connection c=DriverManager.getConnection(target.url(),secrets.dbUser,new String(secrets.dbPassword))) {
             if(!localMaintainer(c,target,secrets.dbUser)) return Outcome.DENIED;
-            if(!schemaReady(c)) return Outcome.SCHEMA;
+            if(!schemaReady(c,target.promote)) return Outcome.SCHEMA;
             c.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
             c.setAutoCommit(false);
             try {
@@ -143,7 +146,16 @@ final class OfflinePlatformAdmin {
                     SELECT consumed_at FROM plat_web_bootstrap_guard WHERE guard_id=1 FOR UPDATE
                     """)) {
                     if(!lock.next()) return Outcome.SCHEMA;
-                    if(lock.getTimestamp(1)!=null) return Outcome.EXISTS;
+                    if(target.promote) {
+                        if(lock.getTimestamp(1)==null)return Outcome.DENIED;
+                    } else if(lock.getTimestamp(1)!=null) return Outcome.EXISTS;
+                }
+                if(target.promote) {
+                    Outcome result=promote(c,secrets);
+                    if(result!=Outcome.PROMOTED)return result;
+                    commitAttempted=true;
+                    c.commit();
+                    return result;
                 }
                 try(var st=c.createStatement(); var admins=st.executeQuery("""
                     SELECT actor FROM plat_web_admin ORDER BY actor LIMIT 1 FOR SHARE
@@ -191,6 +203,55 @@ final class OfflinePlatformAdmin {
         }
     }
 
+    // Under the same locked bootstrap guard and transaction, with no App or merchant table writes.
+    private static Outcome promote(Connection c,Secrets secrets) throws SQLException {
+        try(var st=c.createStatement(); var r=st.executeQuery("""
+            SELECT actor,username,password_hash,identity_source,revision,enabled,
+                JSON_LENGTH(roles_json)=4 AND JSON_CONTAINS(roles_json,
+                  JSON_ARRAY('OPERATIONS_READER','FINANCE_READER','AUDITOR','BASIC_ADMIN_DRAFT')) bootstrap_roles,
+                roles_json=JSON_ARRAY('SUPER_ADMIN') promoted
+            FROM plat_web_admin ORDER BY actor LIMIT 2 FOR UPDATE
+            """)) {
+            if(!r.next() || r.getLong(1)!=FIRST_ACTOR || !secrets.username.equals(r.getString(2))
+                    || !"INDEPENDENT".equals(r.getString(4)) || !r.getBoolean(6))return Outcome.DENIED;
+            if(r.getBoolean(8))return Outcome.EXISTS;
+            if(r.getLong(5)!=1 || !r.getBoolean(7)
+                    || !new BCryptPasswordEncoder(12).matches(java.nio.CharBuffer.wrap(secrets.password),r.getString(3))
+                    || r.next())return Outcome.DENIED;
+        }
+        try(var st=c.prepareStatement("""
+            SELECT permission_code,operation,resource_id,outcome FROM plat_web_audit
+            WHERE actor=? AND permission_code IN ('OFFLINE-BOOTSTRAP','OFFLINE-PROMOTE') FOR SHARE
+            """)) {
+            st.setLong(1,FIRST_ACTOR);
+            try(var r=st.executeQuery()) {
+                if(!r.next() || !"OFFLINE-BOOTSTRAP".equals(r.getString(1))
+                    || !"first-platform-admin".equals(r.getString(2)) || !"platform-first-admin".equals(r.getString(3))
+                    || !"OK".equals(r.getString(4)) || r.next())return Outcome.DENIED;
+            }
+        }
+        try(var st=c.prepareStatement("""
+            INSERT INTO plat_web_audit(actor,permission_code,operation,resource_id,outcome)
+            VALUES(?,'OFFLINE-PROMOTE','authorize-first-admin','platform-first-admin','OK')
+            """)) {
+            st.setLong(1,FIRST_ACTOR);
+            one(st.executeUpdate());
+        }
+        try(var st=c.prepareStatement("""
+            UPDATE plat_web_admin SET roles_json=JSON_ARRAY('SUPER_ADMIN')
+            WHERE actor=? AND revision=1 AND identity_source='INDEPENDENT' AND enabled=1
+            """)) {
+            st.setLong(1,FIRST_ACTOR);
+            one(st.executeUpdate());
+        }
+        try(var st=c.prepareStatement("""
+            UPDATE plat_web_session SET revoked_at=UTC_TIMESTAMP(3) WHERE actor=? AND revoked_at IS NULL
+            """)) {
+            st.setLong(1,FIRST_ACTOR);
+            st.executeUpdate();
+        }
+        return Outcome.PROMOTED;
+    }
     private static boolean localMaintainer(Connection c,Target target,String dbUser) throws SQLException {
         try(var st=c.createStatement(); var result=st.executeQuery("SELECT DATABASE(), CURRENT_USER()")) {
             return result.next() && target.database.equals(result.getString(1))
@@ -198,8 +259,8 @@ final class OfflinePlatformAdmin {
         }
     }
 
-    private static boolean schemaReady(Connection c) throws SQLException {
-        var seen=new BitSet(VERSION+1);
+    private static boolean schemaReady(Connection c,boolean promote) throws SQLException {
+        var seen=new BitSet(CANDIDATE_VERSION+1);
         try(var st=c.createStatement(); var history=st.executeQuery("SELECT version,type,success FROM flyway_schema_history")) {
             while(history.next()) {
                 if(!history.getBoolean(3)) return false;
@@ -208,11 +269,12 @@ final class OfflinePlatformAdmin {
                 if("SCHEMA".equals(type) && version==null) continue;
                 if(!"SQL".equals(type) || version==null || !version.matches("[0-9]{1,3}")) return false;
                 int n=Integer.parseInt(version);
-                if(n<1 || n>VERSION || seen.get(n)) return false;
+                if(n<1 || n>CANDIDATE_VERSION || seen.get(n)) return false;
                 seen.set(n);
             }
         }
-        return seen.cardinality()==VERSION;
+        return seen.cardinality()==CANDIDATE_VERSION
+            || (!promote && seen.cardinality()==BOOTSTRAP_VERSION && seen.nextClearBit(1)==BOOTSTRAP_VERSION+1);
     }
 
     private static void one(int affected) throws SQLException {

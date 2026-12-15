@@ -65,7 +65,7 @@ test('same idempotency key and snapshotted body are reused; proof is sent only b
   const payload={id:'9223372036854775807',accept:true}
   const write=api.prepareWrite('POST','/ops/A9/review',{body:payload,decode:v=>v})
   payload.accept=false
-  await write.run(undefined,'aaa.bbb.ccc')
+  await write.runLegacyProof(undefined,'aaa.bbb.ccc')
   await write.run()
   assert.deepEqual(calls.map(c=>c.key),[write.key,write.key])
   assert.deepEqual(calls.map(c=>c.proof),['aaa.bbb.ccc',null])
@@ -103,4 +103,45 @@ test('development proxy rejects direct-only paths and duplicate receipt query ev
   assert.equal(bridgeAllowed('POST','/platform-api/v1/ops/payment-change-requests/5/receipt?clubId=9&clubId=9'),false)
   assert.equal(bridgeAllowed('POST','/platform-api/v1/ops/clubs/5/payment-config-versions/2/activate'),false)
   assert.equal(bridgeAllowed('GET','/platform-api/v1/ops/media?clubId=2'),true)
+})
+
+test('current password lives only on one HTTPS body and never becomes a header, reusable intent or query',async()=>{
+  const calls=[],controller=new AbortController(),scope={token,epoch:1,signal:controller.signal}
+  const api=createAdminApi({capture:()=>scope,current:()=>true,reject(){},fetcher:async(url,request)=>{
+    calls.push({url,request})
+    return response({ok:true})
+  }})
+  const current=crypto.randomUUID()+'.'+crypto.randomUUID().slice(0,6)+'.'+crypto.randomUUID().slice(0,6)
+  const next=crypto.randomUUID()
+  const rotate=api.prepareWrite('POST','/auth/change-password',{body:{},decode:v=>v})
+  await rotate.run(undefined,current,next)
+  assert.equal(calls.length,1)
+  assert.deepEqual(JSON.parse(calls[0].request.body),{currentPassword:current,newPassword:next})
+  assert.equal(calls[0].request.headers.has('X-Operator-Proof'),false)
+  for(const secret of [current,next]){
+    assert.ok(!calls[0].url.includes(secret))
+    assert.ok(!JSON.stringify([...calls[0].request.headers]).includes(secret))
+    assert.ok(!JSON.stringify(rotate).includes(secret))
+  }
+  assert.throws(()=>rotate.run(),AdminApiError)
+  assert.throws(()=>api.prepareWrite('POST','/admins',{body:{currentPassword:current},decode:v=>v}),AdminApiError)
+  assert.throws(()=>pathFor('GET','/admins',{currentPassword:current}),AdminApiError)
+  assert.throws(()=>pathFor('GET','/admins/123/reset'),AdminApiError)
+  assert.throws(()=>pathFor('POST','/admins/123/promote'),AdminApiError)
+  for(const suffix of ['access','reset','retire'])
+    assert.equal(pathFor('POST','/admins/123/'+suffix),'/platform-api/v1/admins/123/'+suffix)
+})
+
+test('a provisional account never exposes business grants before changing password',async t=>{
+  const metadata={actorId:'301',tokenType:'PLATFORM_ADMIN_TOKEN',accessToken:token,roles:['AUDITOR'],
+    expiresAt:new Date(Date.now()+180000).toISOString(),passwordChangeRequired:true,independent:true}
+  let invalid=true
+  const app=createAdminSession(async()=>response({...metadata,permissions:invalid?['A12.read']:[]}))
+  t.after(()=>app.clear())
+  await assert.rejects(app.login('auditor',crypto.randomUUID()),AdminApiError)
+  assert.equal(app.session.value,null)
+  invalid=false
+  await app.login('auditor',crypto.randomUUID())
+  assert.equal(app.session.value.passwordChangeRequired,true)
+  assert.equal(app.can('A12.read'),false)
 })

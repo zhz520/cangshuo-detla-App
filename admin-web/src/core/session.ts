@@ -23,7 +23,12 @@ function identity(input:unknown):Summary{
   const drafts=p.draftPermissions===undefined?[]:array(p.draftPermissions,/^A10[.]draft$/)
   if(drafts.length&&(!roles.includes('BASIC_ADMIN_DRAFT')||!permissions.includes('A10.read')||
       permissions.some(x=>!x.endsWith('.read'))))throw new TypeError()
-  return {actorId:adminId(p.actorId),permissions:[...permissions,...drafts],roles,expiresAt:p.expiresAt}
+  const independent=p.independent===true,passwordChangeRequired=p.passwordChangeRequired===true
+  if((p.independent!==undefined&&typeof p.independent!=='boolean')||
+     (p.passwordChangeRequired!==undefined&&typeof p.passwordChangeRequired!=='boolean')||
+     (passwordChangeRequired&&(!independent||permissions.length||drafts.length))||
+     (roles.includes('SUPER_ADMIN')&&(!independent||roles.length!==1||p.actorId!=='9223372036854775807')))throw new TypeError()
+  return {independent,passwordChangeRequired,actorId:adminId(p.actorId),permissions:[...permissions,...drafts],roles,expiresAt:p.expiresAt}
 }
 function signed(input:unknown){
   const p=object(input)
@@ -68,7 +73,8 @@ export function createAdminSession(fetcher?:typeof fetch){
         if(!current(scope))return
         const previous=state.value
         if(!previous||fresh.actorId!==previous.actorId){clear();throw new AdminApiError('scope')}
-        if(fresh.expiresAt!==previous.expiresAt||fresh.permissions.join()!==previous.permissions.join()||fresh.roles.join()!==previous.roles.join())set(fresh)
+        if(fresh.passwordChangeRequired!==previous.passwordChangeRequired||fresh.independent!==previous.independent||
+           fresh.expiresAt!==previous.expiresAt||fresh.permissions.join()!==previous.permissions.join()||fresh.roles.join()!==previous.roles.join())set(fresh)
       }catch(e){
         // Every refresh must re-prove session authority before displaying protected content.
         if(current(scope))clear()

@@ -122,7 +122,7 @@ async function submitProof(proof:string){
     try{
         // ProofSubmit immediately clears its input. Never copy the proof into
         // reactive state, a URL, a message payload, or storage.
-        const out=await op.run.run(ctl.signal,proof)
+        const out=await op.run.runLegacyProof(ctl.signal,proof)
         if(!alive())return
         notice.value=out.state==='PENDING'?'提案 '+out.id+' 已进入异人复核，当前设置未改变。':
             out.state==='ACTIVE'?'独立签名已核验，服务端确认已应用。':'服务端确认已驳回，当前设置未改变。'

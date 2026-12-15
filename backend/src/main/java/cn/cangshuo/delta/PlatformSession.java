@@ -29,6 +29,8 @@ class PlatformSession {
     private boolean write;
     private Principal self;
     private Long loginActor;
+    private String confirmingPassword; // Lives only for this confirmed mutation, never in a receipt / grant.
+    private boolean confirmed;
 
     PlatformSession(Db db,ObjectMapper json,ObjectProvider<GovernanceKeys> signatures) {
         this.db=db;
@@ -36,12 +38,12 @@ class PlatformSession {
         this.signatures=signatures;
     }
     record Principal(long actor,long revision,boolean independent,String person,Set<String> roles,Set<String> grants,
-                     Instant expires) {
+                     Instant expires,boolean mustRotate) {
         Map<String,Object> summary() {
             var regular=grants.stream().filter(code->!code.endsWith(".draft")).sorted().toList();
             var drafts=independent && grants.contains("A10.draft")?List.of("A10.draft"):List.of();
             return Map.of("tokenType","PLATFORM_ADMIN_TOKEN","actorId",Long.toString(actor),
-                "roles",roles,"permissions",regular,"draftPermissions",drafts,"expiresAt",expires.toString());
+                "roles",roles,"independent",independent,"passwordChangeRequired",mustRotate,"permissions",regular,"draftPermissions",drafts,"expiresAt",expires.toString());
         }
     }
 
@@ -66,7 +68,7 @@ class PlatformSession {
             key=GovernanceKeys.one(r,"Idempotency-Key",40002);
             require(key.matches("[A-Za-z0-9_.:-]{1,128}"),40002);
         }
-        if(Set.of("LOGIN","SELF","LOGOUT").contains(permission)) {
+        if(Set.of("LOGIN","SELF","LOGOUT","CHANGE_PASSWORD").contains(permission)) {
             require(PlatformIdentity.class.isAssignableFrom(method.getBeanType())
                 && write!=permission.equals("SELF"),40302);
             if(permission.equals("LOGIN")) {
@@ -90,10 +92,18 @@ class PlatformSession {
         LEFT JOIN usr_account u ON u.user_id=g.actor
         """;
     static final String IDENTITY_LIVE="""
-        ((a.identity_source='INDEPENDENT'
+        a.retired_at IS NULL AND (a.must_rotate=0 OR a.temporary_until>UTC_TIMESTAMP(3))
+        AND ((a.identity_source='INDEPENDENT'
           AND EXISTS(SELECT 1 FROM plat_web_bootstrap_guard i WHERE i.guard_id=1 AND i.consumed_at IS NOT NULL)
-          AND EXISTS(SELECT 1 FROM plat_web_audit q WHERE q.actor=a.actor AND q.permission_code='OFFLINE-BOOTSTRAP'
-            AND q.operation='first-platform-admin' AND q.resource_id='platform-first-admin' AND q.outcome='OK'))
+          AND ((a.actor=9223372036854775807
+             AND EXISTS(SELECT 1 FROM plat_web_audit q WHERE q.actor=a.actor AND q.permission_code='OFFLINE-BOOTSTRAP'
+                AND q.operation='first-platform-admin' AND q.resource_id='platform-first-admin' AND q.outcome='OK')
+             AND (a.roles_json<>JSON_ARRAY('SUPER_ADMIN') OR EXISTS(
+                 SELECT 1 FROM plat_web_audit q WHERE q.actor=a.actor AND q.permission_code='OFFLINE-PROMOTE'
+                 AND q.operation='authorize-first-admin' AND q.resource_id='platform-first-admin' AND q.outcome='OK')))
+            OR (a.actor<>9223372036854775807 AND EXISTS(
+                 SELECT 1 FROM plat_web_delegation d WHERE d.subject=a.actor AND d.controller=9223372036854775807
+                 AND d.subject_revision=1 AND d.action_code='CREATE'))))
          OR (g.actor IS NOT NULL AND g.revoked_at IS NULL
           AND u.account_status='ACTIVE' AND u.age_status='ADULT_VERIFIED' AND g.person_digest=UNHEX(u.id_card_hash)
           AND NOT EXISTS(SELECT 1 FROM usr_delete_request d WHERE d.pending_user_id=g.actor)))
@@ -108,7 +118,7 @@ class PlatformSession {
     }
     private void verify(boolean locked) {
         var row=db.find("""
-            SELECT a.actor,a.revision,a.roles_json,a.identity_source,LOWER(HEX(g.person_digest)) person,
+            SELECT a.actor,a.revision,a.roles_json,a.must_rotate,a.identity_source,LOWER(HEX(g.person_digest)) person,
                    UNIX_TIMESTAMP(s.expires_at) expires
             FROM plat_web_session s JOIN plat_web_admin a ON a.actor=s.actor AND a.revision=s.revision
             """+LIVE+"""
@@ -117,21 +127,25 @@ class PlatformSession {
         require(row!=null,40100);
         var roles=roles(row.get("roles_json"));
         boolean independent="INDEPENDENT".equals(row.get("identity_source"));
-        require(independent?PlatformRole.independent(roles):row.get("person")!=null,40302);
+        if(independent) {
+            if(num(row,"actor")==Long.MAX_VALUE)
+                require(PlatformRole.independent(roles) || roles.equals(Set.of("SUPER_ADMIN")),40302);
+            else require(roles.stream().allMatch(PlatformRole::webAssignable),40302);
+        } else require(row.get("person")!=null && !roles.contains("SUPER_ADMIN"),40302);
+        boolean rotate=flag(row,"must_rotate");
         var principal=new Principal(num(row,"actor"),num(row,"revision"),independent,
-            independent?null:row.get("person").toString(),roles,PlatformRole.grants(roles),
-            Instant.ofEpochSecond(num(row,"expires")));
+            independent?null:row.get("person").toString(),roles,rotate?Set.of():PlatformRole.grants(roles),
+            Instant.ofEpochSecond(num(row,"expires")),rotate);
         if(self!=null)require(self.equals(principal),40100);
         self=principal;
-        if(Set.of("LOGIN","SELF","LOGOUT").contains(permission))return;
+        if(Set.of("LOGIN","SELF","LOGOUT","CHANGE_PASSWORD").contains(permission))return;
         require(self.grants().contains(permission),40302);
-        if(independent) require(!write || "A10.draft".equals(permission),40302);
-        else require(!"A10.draft".equals(permission),40302);
+        if("A10.draft".equals(permission))require(independent && self.actor()==Long.MAX_VALUE,40302);
     }
     Map<String,Object> active(long actor) {
         require(TransactionSynchronizationManager.isActualTransactionActive(),50300);
         return db.find("""
-            SELECT a.actor,a.revision,a.roles_json,a.identity_source,LOWER(HEX(g.person_digest)) person
+            SELECT a.actor,a.revision,a.roles_json,a.must_rotate,a.identity_source,LOWER(HEX(g.person_digest)) person
             FROM plat_web_admin a
             """+LIVE+" AND a.actor=? FOR SHARE",actor);
     }
@@ -211,7 +225,7 @@ class PlatformSession {
         verify(true);
     }
     private void finish() {
-        if(!"LOGOUT".equals(permission)) verify(true);
+        if(!Set.of("LOGOUT","CHANGE_PASSWORD").contains(permission)) verify(true);
     }
 
     @Transactional(isolation=Isolation.SERIALIZABLE)
@@ -229,8 +243,25 @@ class PlatformSession {
     @Transactional(isolation=Isolation.SERIALIZABLE)
     public Api<?> write(String target,Object input,Runnable reauthorize,Supplier<Object> work) {
         begin(target,true);
+        // Independent users must never enter the historical signed path with an inferred gov identity.
+        if(self.independent() && !Set.of("LOGOUT","A10.draft").contains(permission))
+            require(confirmingPassword!=null,40302);
         require(input!=null,40000);
         String intent=sha(encode(List.of(permission,operation,request.getMethod(),request.getRequestURI(),target,input)));
+        if(confirmingPassword!=null) {
+            // A fresh password check for every effect, *including* retries. A grant is never issued.
+            require(self.independent() && !confirmed,40302);
+            require(request.getHeader("X-Operator-Proof")==null,40302);
+            resource="step-up";
+            require(db.number("""
+                SELECT COUNT(*) FROM plat_web_audit WHERE actor=? AND resource_id='step-up'
+                   AND outcome='DENIED' AND occurred_at>=UTC_TIMESTAMP(3)-INTERVAL 5 MINUTE
+                """,actor())<8,42900);
+            PlatformPasswords.confirm(confirmingPassword,passwordHash(actor()));
+            confirmed=true;
+            resource=target;
+            intent=sha(encode(List.of(actor(),revision(),tokenDigest(),sha(key()),intent)));
+        }
         // Even a replay is subject to the current permission and any operation-specific authority.
         reauthorize.run();
         var prior=db.find("""
@@ -252,6 +283,45 @@ class PlatformSession {
             """,actor(),sha(key()),intent,encode(data));
         audit(actor(),target,"OK",intent);
         return ok(data);
+    }
+    boolean isSuperAdmin() {
+        return self!=null && self.independent() && self.actor()==Long.MAX_VALUE && !self.mustRotate()
+            && self.roles().equals(Set.of("SUPER_ADMIN"));
+    }
+    void requireSuperAdmin(){require(isSuperAdmin(),40302);}
+
+    @Transactional(isolation=Isolation.SERIALIZABLE)
+    public Api<?> confirmedWrite(String target,Object safeIntent,String currentPassword,Supplier<Object> work) {
+        return confirmedWrite(target,safeIntent,currentPassword,()->{},work);
+    }
+    @Transactional(isolation=Isolation.SERIALIZABLE)
+    public Api<?> confirmedWrite(String target,Object safeIntent,String currentPassword,Runnable reauthorize,Supplier<Object> work) {
+        require(write && currentPassword!=null && confirmingPassword==null,40302);
+        require(TransactionSynchronizationManager.isActualTransactionActive(),50300);
+        confirmingPassword=currentPassword;
+        try {return write(target,safeIntent,reauthorize,work);}
+        finally {confirmingPassword=null; confirmed=false;}
+    }
+
+    private String passwordHash(long actor) {
+        var row=db.find("SELECT password_hash FROM plat_web_admin WHERE actor=? FOR SHARE",actor);
+        require(row!=null,40302);
+        return row.get("password_hash").toString();
+    }
+    void requireIndependentReview(long maker,long makerRevision,String makerPermission) {
+        require(confirmed && self.independent() && maker>0 && maker!=actor() && makerRevision>0
+            && permission.endsWith(".approve") && permission.replace(".approve",".write").equals(makerPermission),40302);
+        var author=active(maker);
+        require(author!=null && num(author,"revision")==makerRevision && !flag(author,"must_rotate")
+            && "INDEPENDENT".equals(author.get("identity_source"))
+            && PlatformRole.grants(roles(author.get("roles_json"))).contains(makerPermission),40302);
+        // Siblings may form a pair after individual password changes. Controllers never review
+        // their own delegates (or vice versa), even after enable / password / role changes.
+        require(db.find("""
+            SELECT 1 FROM plat_web_delegation WHERE action_code IN ('CREATE','RESET')
+              AND ((subject=? AND controller=?) OR (subject=? AND controller=?)) LIMIT 1 FOR SHARE
+            """,actor(),maker,maker,actor())==null,40302);
+        PlatformPasswords.distinct(confirmingPassword,passwordHash(maker));
     }
     String encode(Object input) {
         try {return json.writeValueAsString(input);}

@@ -1,188 +1,297 @@
 <script setup lang="ts">
-import { computed,onBeforeUnmount,ref,shallowRef } from 'vue'
+import { computed,nextTick,onBeforeUnmount,onMounted,ref } from 'vue'
 import { useAdmin } from '../../core/context.ts'
-import { type Mutation,readableError } from '../../core/api.ts'
+import { readableError,type AdminPath } from '../../core/api.ts'
 import { adminId,cursor } from '../../core/decimal.ts'
-import ProofSubmit from '../../ui/ProofSubmit.vue'
-import { digest,flag,list,numeric,object,optionalText,string } from './data.ts'
-const {api,session,can}=useAdmin()
-const reading=computed(()=>can('A12.read')), writing=computed(()=>can('A12.write')), approving=computed(()=>can('A12.approve'))
-const life=new AbortController(),error=ref(''),notice=ref(''),busy=ref(false),saving=ref(false)
-const tab=ref<'actors'|'requests'|'audit'>('actors')
-function roles(v:unknown){return list(v,p=>{const x=object(p);return {code:string(x.code),permissions:list(x.permissions,string),assignable:flag(x.assignable)}})}
-function actors(v:unknown){return list(v,p=>{const x=object(p);return {actorId:adminId(x.actorId),revision:numeric(x.revision),roles:list(x.roles,string),enabled:flag(x.enabled),live:flag(x.identityLive),independent:x.independent===undefined?false:flag(x.independent)}})}
-function requests(v:unknown){return list(v,p=>{const x=object(p);return {requestId:adminId(x.requestId),makerId:adminId(x.makerId),actorId:adminId(x.actorId),revision:numeric(x.revision),roles:list(x.roles,string),enabled:flag(x.enabled),intent:digest(x.intent),createdAt:string(x.createdAt)}})}
-function audit(v:unknown){return list(v,p=>{const x=object(p);return {id:adminId(x.auditId),actorId:x.actorId==null?null:adminId(x.actorId),
-  permission:string(x.permission),operation:string(x.operation),resource:string(x.resourceId),outcome:string(x.outcome),
-  evidenceDigest:optionalText(x.evidenceDigest),occurredAt:string(x.occurredAt)}})}
-function staged(v:unknown){const x=object(v);return {id:adminId(x.requestId),intent:digest(x.intent)}}
-function accepted(v:unknown){const x=object(v);adminId(x.actorId);numeric(x.revision);return flag(x.enabled)}
-const roleRows=ref<ReturnType<typeof roles>>([]),actorRows=ref<ReturnType<typeof actors>>([]),
-  requestRows=ref<ReturnType<typeof requests>>([]),auditRows=ref<ReturnType<typeof audit>>([])
-const actorAfter=ref('0'),requestAfter=ref('0'),auditBefore=ref('0')
-const actorFilter=ref(''),permissionFilter=ref('')
-const selection=ref<ReturnType<typeof actors>[number]|null>(null)
-const selectedRoles=ref<string[]>([])
-const enabled=ref(false)
-const confirmation=shallowRef<{intent:string;permission:string;label:string;action:Mutation<unknown>;outcome:string}|null>(null)
-let active:AbortController|undefined
-const matches=(epoch:number)=>!life.signal.aborted&&session.value?.epoch===epoch
+import { flag,list,numeric,object,optionalText,string } from './data.ts'
 
-async function load(){
-  if(!reading.value)return
-  const epoch=session.value?.epoch
-  if(!epoch)return
+const {api,session,can}=useAdmin()
+const manage=computed(()=>can('A12.write')&&session.value?.roles.includes('SUPER_ADMIN'))
+const life=new AbortController(),epoch=session.value?.epoch
+const alive=()=>!life.signal.aborted&&session.value?.epoch===epoch
+const tab=ref<'actors'|'audit'>('actors')
+const error=ref(''),notice=ref(''),busy=ref(false),saving=ref(false),exporting=ref(false)
+const roleNames:Record<string,string>={
+  SUPER_ADMIN:'超级管理员',AUDITOR:'审计员',OPERATIONS_READER:'运营只读',FINANCE_READER:'财务只读',
+  FINANCE_MAKER:'财务经办',FINANCE_CHECKER:'财务复核',OPS_MAKER:'运营经办',OPS_CHECKER:'运营复核',
+  MODERATION_MAKER:'内容经办',MODERATION_CHECKER:'内容复核',BILLING_MAKER:'账务经办',BILLING_CHECKER:'账务复核',
+  PARTNER_MAKER:'招商经办',PARTNER_CHECKER:'招商复核',BASIC_ADMIN_DRAFT:'发版草稿',
+  ACCESS_MAKER:'历史权限经办',ACCESS_CHECKER:'历史权限复核',
+}
+function roles(v:unknown){return list(v,p=>{
+  const x=object(p)
+  return {code:string(x.code),permissions:list(x.permissions,string),assignable:flag(x.assignable)}
+})}
+function actors(v:unknown){return list(v,p=>{
+  const x=object(p)
+  return {actorId:adminId(x.actorId),revision:numeric(x.revision),roles:list(x.roles,string),
+    username:optionalText(x.username),enabled:flag(x.enabled),live:flag(x.identityLive),
+    independent:flag(x.independent),retired:flag(x.retired),rotate:flag(x.mustRotate)}
+})}
+function audit(v:unknown){return list(v,p=>{
+  const x=object(p)
+  return {id:adminId(x.auditId),actorId:x.actorId==null?null:adminId(x.actorId),
+    permission:string(x.permission),operation:string(x.operation),resource:string(x.resourceId),outcome:string(x.outcome),
+    evidenceDigest:optionalText(x.evidenceDigest),occurredAt:string(x.occurredAt)}
+})}
+type Actor=ReturnType<typeof actors>[number]
+type Audit=ReturnType<typeof audit>[number]
+type Action='create'|'access'|'reset'|'retire'
+const labels={create:'新建平台管理员',access:'分配角色与启停',reset:'重置临时密码',retire:'注销管理员'}
+const roleRows=ref<ReturnType<typeof roles>>([]),actorRows=ref<Actor[]>([]),auditRows=ref<Audit[]>([])
+const actorAfter=ref('0'),auditBefore=ref('0'),actorFilter=ref(''),moduleFilter=ref(''),permissionFilter=ref('')
+const from=ref(''),until=ref('')
+const modules=['A1','A2','A3','A3-B','A4','A5','A6','A7','A8','A9','A10','A11','A12','A13','A14','A15']
+const available=computed(()=>actorRows.value.filter(a=>a.independent&&a.live&&a.enabled&&!a.retired&&!a.rotate))
+const reviewerHint=computed(()=>{
+  const has=(role:string)=>available.value.some(a=>a.roles.includes(role))
+  if(!has('FINANCE_MAKER')||!has('FINANCE_CHECKER'))
+    return '本页未见配齐的财务经办与复核，请分别委派两位人员并由本人换密后再办理双审。'
+  return '本页已有财务经办与复核角色。实际审批还需核验账号关系、申请版本与利益冲突。'
+})
+const dialog=ref<HTMLDialogElement>(),action=ref<Action>('create'),selection=ref<Actor>()
+const selectedRoles=ref<string[]>([]),enabled=ref(false),username=ref(''),formError=ref('')
+const editing=computed(()=>action.value==='create'||action.value==='access')
+const temporary=computed(()=>action.value==='create'||action.value==='reset')
+const conflict=computed(()=>{
+  const grants=roleRows.value.filter(r=>selectedRoles.value.includes(r.code)).flatMap(r=>r.permissions)
+  return grants.some(g=>g.endsWith('.write')&&grants.includes(g.replace('.write','.approve')))
+})
+function query(){
+  const start=from.value?Math.floor(Date.parse(from.value)/1000):0
+  const end=until.value?Math.floor(Date.parse(until.value)/1000):0
+  if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<0||(end&&start>=end))throw new TypeError()
+  return {actor:cursor(actorFilter.value.trim()||'0'),permission:permissionFilter.value.trim(),
+    module:moduleFilter.value,from:start,until:end}
+}
+let active:AbortController|undefined
+async function load(reset=false){
+  if(!can('A12.read'))return
+  if(reset){actorAfter.value='0';auditBefore.value='0'}
   active?.abort()
-  const request=new AbortController(),selected=tab.value
+  const request=new AbortController(),signal=AbortSignal.any([life.signal,request.signal])
   active=request
-  const signal=AbortSignal.any([life.signal,request.signal])
-  const same=()=>matches(epoch)&&active===request&&!signal.aborted
+  const same=()=>alive()&&active===request
   busy.value=true;error.value=''
-  selection.value=null;confirmation.value=null
   try{
-    if(selected==='actors'){
+    if(tab.value==='actors'){
       actorRows.value=[]
-      const [a,b]=await Promise.all([api.get('/roles',{decode:roles,signal}),
+      const [defs,rows]=await Promise.all([api.get('/roles',{decode:roles,signal}),
         api.get('/admins',{decode:actors,query:{after:actorAfter.value},signal})])
-      if(same()){roleRows.value=a;actorRows.value=b}
-    }else if(selected==='requests'){
-      requestRows.value=[]
-      const dto=await api.get('/admin-role-requests',{decode:requests,query:{after:requestAfter.value},signal})
-      if(same())requestRows.value=dto
+      if(same()){roleRows.value=defs;actorRows.value=rows}
     }else{
       auditRows.value=[]
-      const actor=cursor(actorFilter.value.trim()||'0'),permission=permissionFilter.value.trim()
-      if(!/^[A-Za-z0-9.-]{0,32}$/.test(permission))throw new TypeError()
-      const dto=await api.get('/audit-logs',{decode:audit,query:{actor,permission,before:auditBefore.value},signal})
-      if(same())auditRows.value=dto
+      const rows=await api.get('/audit-logs',{decode:audit,query:{...query(),before:auditBefore.value},signal})
+      if(same())auditRows.value=rows
     }
-  }catch(e){if(same())error.value=e instanceof TypeError?'请核对筛选条件。':readableError(e)}
+  }catch(e){if(same())error.value=readableError(e)}
   finally{if(same())busy.value=false}
 }
-function move(next:'actors'|'requests'|'audit'){
-  tab.value=next;actorAfter.value=requestAfter.value=auditBefore.value='0';notice.value='';void load()
-}
-function advance(){
+function switchTo(section:'actors'|'audit'){tab.value=section;notice.value='';void load(true)}
+function next(){
   if(tab.value==='actors')actorAfter.value=actorRows.value.at(-1)?.actorId??'0'
-  else if(tab.value==='requests')requestAfter.value=requestRows.value.at(-1)?.requestId??'0'
   else auditBefore.value=auditRows.value.at(-1)?.id??'0'
   void load()
 }
-function edit(row:ReturnType<typeof actors>[number]){
-  if(!writing.value||!row.live||row.independent||row.actorId===session.value?.actorId||row.roles.some(r=>r.startsWith('ACCESS_'))||saving.value)return
-  confirmation.value=null;selection.value=row;enabled.value=row.enabled;selectedRoles.value=[...row.roles]
+function editable(row:Actor){return manage.value&&row.actorId!==session.value?.actorId&&row.independent&&!row.retired}
+async function open(kind:Action,row?:Actor){
+  if(!manage.value||saving.value||(row&&!editable(row)))return
+  action.value=kind;selection.value=row;formError.value='';notice.value='';error.value=''
+  selectedRoles.value=[...(row?.roles??[])];enabled.value=row?.enabled??true;username.value=row?.username??''
+  await nextTick()
+  dialog.value?.showModal()
 }
-async function hash(input:string){
-  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(input))
-  return [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('')
+function close(){
+  dialog.value?.querySelector('form')?.reset()
+  dialog.value?.close()
 }
-async function prepareChange(){
-  const row=selection.value,epoch=session.value?.epoch
-  if(!row||!epoch||!writing.value||saving.value||confirmation.value)return
-  const set=[...new Set(selectedRoles.value)].sort()
-  if(set.length===0||!set.every(c=>roleRows.value.some(r=>r.code===c&&r.assignable))){error.value='请选择可分配的角色。';return}
-  const grants=set.flatMap(code=>roleRows.value.find(r=>r.code===code)?.permissions??[])
-  if(grants.some(g=>g.endsWith('.write')&&grants.includes(g.replace(/\.write$/,'.approve')))){
-    error.value='同一权限范围不能同时经办和复核。';return
+function accepted(value:unknown){
+  const x=object(value)
+  return {actor:adminId(x.actorId),revision:numeric(x.revision),action:string(x.action)}
+}
+async function save(event:SubmitEvent){
+  if(saving.value||!manage.value)return
+  const row=selection.value,kind=action.value
+  if(kind!=='create'&&(!row||!editable(row)))return
+  const form=event.currentTarget as HTMLFormElement,values=new FormData(form)
+  const current=String(values.get('currentPassword')??''),initial=String(values.get('newPassword')??'')
+  const same=initial===String(values.get('repeat')??'')
+  for(const input of form.querySelectorAll<HTMLInputElement>('input[type=password]')){input.value='';values.delete(input.name)}
+  if(temporary.value&&(!same||initial===current||new Set(initial).size<8||new TextEncoder().encode(initial).length>72)){
+    formError.value='请确认临时密码两次输入一致，包含 8 种不同字符、不超过 72 字节，且与本人密码不同。';return
   }
-  error.value='';saving.value=true
+  if(editing.value&&(conflict.value||!selectedRoles.value.length)){formError.value='请选择无冲突的角色。';return}
+  const path:AdminPath=kind==='create'?'/admins':`/admins/${row?.actorId}/${kind}`
+  const body=kind==='create'?{roles:selectedRoles.value,username:username.value.trim()}:
+    kind==='access'?{revision:row?.revision,roles:selectedRoles.value,enabled:enabled.value}:{revision:row?.revision}
+  saving.value=true;formError.value=''
   try{
-    const target=enabled.value
-    const intent=await hash('WEB_ROLE_PROPOSE:'+row.actorId+':'+row.revision+':'+target+':'+set.join(','))
-    if(!matches(epoch))return
-    confirmation.value={intent,permission:'A12.write',label:'经办角色与启用状态变更',outcome:'变更已交给独立复核。',
-      action:api.prepareWrite('POST',`/admins/${row.actorId}/role-requests`,{body:{revision:row.revision,roles:set,enabled:target},decode:staged})}
-  }catch(e){if(matches(epoch))error.value=readableError(e)}
-  finally{if(matches(epoch))saving.value=false}
+    const receipt=await api.prepareWrite('POST',path,{body,decode:accepted}).run(life.signal,current,temporary.value?initial:undefined)
+    if(!alive())return
+    if(receipt.action!==kind.toUpperCase()||(row&&row.actorId!==receipt.actor))throw new TypeError()
+    close()
+    notice.value=labels[kind]+'已完成 · ID '+receipt.actor+' · 修订 '+receipt.revision
+    await load(true)
+  }catch(e){if(alive())formError.value=readableError(e)}
+  finally{saving.value=false}
 }
-async function prepareApproval(row:ReturnType<typeof requests>[number]){
-  const epoch=session.value?.epoch
-  if(!epoch||!approving.value||saving.value||confirmation.value||
-    row.makerId===session.value?.actorId||row.actorId===session.value?.actorId)return
-  error.value='';saving.value=true
+function csvLine(row:string[]){
+  return row.map(raw=>{
+    const safe=/^[\s]*[=+@-]|^\d{15,}$/.test(raw)?"'"+raw:raw
+    return '"'+safe.replaceAll('"','""')+'"'
+  }).join(',')
+}
+async function download(){
+  if(exporting.value||!can('A12.read'))return
+  exporting.value=true;error.value=''
   try{
-    const signed=await hash('WEB_ROLE_APPROVE:'+row.requestId+':'+row.intent)
-    if(!matches(epoch))return
-    confirmation.value={intent:signed,permission:'A12.approve',label:'独立核准管理员变更',outcome:'已核准，目标原会话失效。',
-      action:api.prepareWrite('POST',`/admin-role-requests/${row.requestId}/approve`,{body:{intent:row.intent},decode:accepted})}
-  }catch(e){if(matches(epoch))error.value=readableError(e)}
-  finally{if(matches(epoch))saving.value=false}
+    const rows:Audit[]=[],filter=query()
+    let before='0'
+    for(;;){
+      const page=await api.get('/audit-logs',{decode:audit,query:{...filter,before,limit:100},signal:life.signal})
+      if(!alive())return
+      rows.push(...page)
+      if(rows.length>10000){error.value='导出超过 10,000 条，请缩小时间范围。';return}
+      if(page.length<100)break
+      before=page[page.length-1]!.id
+    }
+    const lines=[['审计编号','时间 UTC','操作人','权限','操作','对象','结果','证据摘要'],
+      ...rows.map(r=>[r.id,r.occurredAt,r.actorId??'',r.permission,r.operation,r.resource,r.outcome,r.evidenceDigest??''])]
+    const url=URL.createObjectURL(new Blob([lines.map(csvLine).join('\r\n')],{type:'text/csv;charset=utf-8'}))
+    const a=document.createElement('a')
+    a.href=url;a.download='platform-audit-'+new Date().toISOString().slice(0,10)+'.csv';a.click()
+    setTimeout(()=>URL.revokeObjectURL(url),1000)
+    notice.value='已导出 '+rows.length+' 条审计记录。'
+  }catch(e){if(alive())error.value=readableError(e)}
+  finally{exporting.value=false}
 }
-async function submit(proof:string){
-  const requested=confirmation.value,epoch=session.value?.epoch
-  if(!requested||!epoch||saving.value||!can(requested.permission))return
-  error.value='';saving.value=true
-  try{
-    await requested.action.run(life.signal,proof)
-    if(matches(epoch)){notice.value=requested.outcome;confirmation.value=null;await load()}
-  }catch(e){if(matches(epoch))error.value=readableError(e)}
-  finally{if(matches(epoch))saving.value=false}
-}
-void load()
-onBeforeUnmount(()=>{life.abort();active?.abort();confirmation.value=null;selection.value=null})
+onMounted(()=>{void load()})
+onBeforeUnmount(()=>{life.abort();active?.abort();close()})
 </script>
 
 <template>
-<section v-if="reading" class="ui-page">
- <header class="ui-page-head"><h1>管理员与审计</h1><button class="ui-btn" type="button" :disabled="busy||saving" @click="move(tab)">刷新</button></header>
- <nav class="ui-toolbar" aria-label="系统管理视图">
-  <button class="ui-btn" type="button" :aria-pressed="tab==='actors'" :disabled="saving" @click="move('actors')">管理员</button>
-  <button class="ui-btn" type="button" :aria-pressed="tab==='requests'" :disabled="saving" @click="move('requests')">待复核</button>
-  <button class="ui-btn" type="button" :aria-pressed="tab==='audit'" :disabled="saving" @click="move('audit')">操作日志</button>
- </nav>
- <p v-if="error" class="ui-error" role="alert">{{error}}</p>
- <p v-if="notice" class="ui-status" role="status">{{notice}}</p>
- <p v-if="busy" class="ui-skeleton" role="status">正在读取…</p>
- <template v-if="tab==='actors'&&!busy">
-  <section class="ui-panel">
-   <h2>已有平台人员</h2><p class="ui-status">不能自改权限，不能创建管理员或调整访问托管岗。</p>
-   <p v-if="!actorRows.length" class="ui-empty">没有可显示的人员记录。</p>
-   <div v-else class="ui-table-wrap"><table class="ui-table"><thead><tr><th>操作者编号</th><th>状态</th><th>角色</th><th v-if="writing">变更</th></tr></thead><tbody>
-    <tr v-for="a in actorRows" :key="a.actorId"><td>{{a.actorId}}</td><td>{{!a.live?'身份不可用':a.enabled?'启用':'停用'}}</td><td>{{a.roles.join('、')}}</td><td v-if="writing">
-      <button v-if="a.live&&!a.independent&&a.actorId!==session?.actorId&&!a.roles.some(r=>r.startsWith('ACCESS_'))" class="ui-btn" type="button" :disabled="saving||!!confirmation" @click="edit(a)">编辑</button>
-    </td></tr>
-   </tbody></table></div>
-   <button v-if="actorRows.length===50" type="button" class="ui-btn" :disabled="saving" @click="advance">下一页</button>
+  <section class="ui-page">
+    <header class="ui-page-head">
+      <div><h1>管理员与审计</h1><p>独立平台账号 · 变更权限后即刻撤销旧会话</p></div>
+      <button v-if="manage&&tab==='actors'" class="ui-btn ui-btn--primary" :disabled="busy" @click="open('create')">
+        <svg class="ui-icon" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        新建管理员
+      </button>
+    </header>
+    <nav class="ui-toolbar" aria-label="权限和记录">
+      <button class="ui-btn" :aria-pressed="tab==='actors'" :disabled="exporting" @click="switchTo('actors')">平台账号</button>
+      <button class="ui-btn" :aria-pressed="tab==='audit'" :disabled="exporting" @click="switchTo('audit')">操作审计</button>
+    </nav>
+    <p v-if="notice" class="ui-status" role="status">{{notice}}</p>
+    <p v-if="error" class="ui-error" role="alert">{{error}}</p>
+    <section v-if="tab==='actors'" class="ui-panel grid">
+      <p v-if="manage&&!busy&&!error" class="callout">{{reviewerHint}} 创建或重置账号的管理员不能与该账号互审。</p>
+      <div v-if="actorRows.length" class="ui-table-wrap">
+        <table class="ui-table">
+          <thead><tr><th>管理员</th><th>角色</th><th>状态</th><th>修订</th><th v-if="manage">操作</th></tr></thead>
+          <tbody>
+            <tr v-for="row in actorRows" :key="row.actorId">
+              <td><strong v-if="row.username">{{row.username}}</strong><small>{{row.actorId}}</small></td>
+              <td><span v-for="role in row.roles" :key="role" class="role">{{roleNames[role]??role}}</span></td>
+              <td>{{row.retired?'已注销':!row.enabled?'已停用':!row.live?'身份已失效':row.rotate?'待本人换密':'已启用'}}</td>
+              <td>{{row.revision}}</td>
+              <td v-if="manage">
+                <div v-if="editable(row)" class="ui-toolbar">
+                  <button class="ui-btn ui-btn--quiet" @click="open('access',row)">角色与启停</button>
+                  <button class="ui-btn ui-btn--quiet" @click="open('reset',row)">重置密码</button>
+                  <button v-if="!row.enabled" class="ui-btn ui-btn--danger" @click="open('retire',row)">注销</button>
+                </div>
+                <span v-else>{{row.actorId===session?.actorId?'当前账号':row.retired?'已归档':'受保护账号'}}</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else-if="!busy&&!error" class="ui-empty">当前页暂无管理员。</p>
+    </section>
+    <section v-else class="ui-panel grid">
+      <form class="ui-toolbar" @submit.prevent="load(true)">
+        <label>操作人 ID<input v-model="actorFilter" class="ui-input" inputmode="numeric" pattern="[0-9]{1,19}" placeholder="全部"></label>
+        <label>模块<select v-model="moduleFilter" class="ui-input"><option value="">全部模块</option><option v-for="m in modules" :key="m">{{m}}</option></select></label>
+        <label>权限代码<input v-model="permissionFilter" class="ui-input" maxlength="32" placeholder="如 A12.write"></label>
+        <label>开始时间<input v-model="from" type="datetime-local" class="ui-input"></label>
+        <label>结束时间（不含）<input v-model="until" type="datetime-local" class="ui-input"></label>
+        <button class="ui-btn ui-btn--primary" :disabled="busy||exporting">筛选</button>
+        <button type="button" class="ui-btn" :disabled="busy||exporting" @click="download">{{exporting?'导出中…':'按筛选导出 CSV'}}</button>
+      </form>
+      <div v-if="auditRows.length" class="ui-table-wrap">
+        <table class="ui-table">
+          <thead><tr><th>本地时间</th><th>操作人 ID</th><th>权限</th><th>动作 / 对象</th><th>结果</th></tr></thead>
+          <tbody>
+            <tr v-for="row in auditRows" :key="row.id">
+              <td>{{new Date(row.occurredAt).toLocaleString('zh-CN')}}</td><td>{{row.actorId??'未识别'}}</td>
+              <td>{{row.permission}}</td><td>{{row.operation}}<small>{{row.resource}}</small></td>
+              <td>{{row.outcome}}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else-if="!busy&&!error" class="ui-empty">暂无匹配的操作记录。</p>
+    </section>
+    <footer class="ui-toolbar">
+      <button class="ui-btn" :disabled="busy||exporting" @click="load(true)">刷新至首页</button>
+      <button class="ui-btn" :disabled="busy||exporting||(tab==='actors'?actorRows.length:auditRows.length)<50" @click="next">下一页</button>
+      <span v-if="busy" role="status">正在加载…</span>
+    </footer>
+    <dialog ref="dialog" class="ui-panel editor" aria-labelledby="edit-title" @cancel.prevent="!saving&&close()">
+      <form :key="action+(selection?.actorId??'new')" class="grid" autocomplete="off" @submit.prevent="save">
+        <h2 id="edit-title">{{labels[action]}}</h2>
+        <label v-if="action==='create'">登录账号
+          <input v-model.trim="username" name="username" class="ui-input" required maxlength="64" pattern="[a-z][a-z0-9_.\-]{2,63}" placeholder="小写字母开头，3 至 64 位" autocomplete="off">
+        </label>
+        <p v-else>{{selection?.username}} · {{selection?.actorId}} · 修订 {{selection?.revision}}</p>
+        <fieldset v-if="editing">
+          <legend>角色分配</legend>
+          <div class="choices">
+            <label v-for="role in roleRows.filter(r=>r.assignable)" :key="role.code" class="choice">
+              <input v-model="selectedRoles" type="checkbox" :value="role.code">
+              <span>{{roleNames[role.code]??role.code}}<small>{{role.code}}</small></span>
+            </label>
+          </div>
+          <p v-if="conflict" class="ui-error">同一业务范围不能兼任经办与复核。</p>
+        </fieldset>
+        <label v-if="action==='access'" class="choice"><input v-model="enabled" type="checkbox">允许登录，取消勾选即停用</label>
+        <template v-if="temporary">
+          <p class="callout">临时密码 24 小时有效，请通过私密渠道交给本人。登录后必须先换密，不会在后台显示密码。</p>
+          <label>临时密码 · 至少 16 位，包含 8 种不同字符
+            <input type="password" name="newPassword" class="ui-input" required minlength="16" maxlength="72" autocomplete="off">
+          </label>
+          <label>确认临时密码<input type="password" name="repeat" class="ui-input" required minlength="16" maxlength="72" autocomplete="off"></label>
+        </template>
+        <p v-if="action==='retire'" class="ui-error">注销无法恢复，账号不可复用。历史审批与审计记录将保留。</p>
+        <label>输入我的当前密码确认
+          <input type="password" name="currentPassword" class="ui-input" required maxlength="72" autocomplete="off">
+        </label>
+        <p v-if="formError" class="ui-error" role="alert">{{formError}}</p>
+        <div class="ui-toolbar">
+          <button class="ui-btn" :class="action==='retire'?'ui-btn--danger':'ui-btn--primary'" :disabled="saving||(editing&&(!selectedRoles.length||conflict))">
+            {{saving?'提交中…':action==='retire'?'确认永久注销':'确认保存'}}
+          </button>
+          <button class="ui-btn" type="button" :disabled="saving" @click="close">取消</button>
+        </div>
+      </form>
+    </dialog>
   </section>
-  <form v-if="selection&&writing&&!confirmation" class="ui-panel access-fields" @submit.prevent="prepareChange">
-   <h2>编辑 {{selection.actorId}}</h2><p>当前版本 v{{selection.revision}}</p>
-   <label><input v-model="enabled" type="checkbox"> 启用</label>
-   <fieldset><legend>授权角色</legend><label v-for="r in roleRows.filter(x=>x.assignable)" :key="r.code">
-    <input v-model="selectedRoles" type="checkbox" :value="r.code"> {{r.code}} <small>{{r.permissions.join('、')}}</small>
-   </label></fieldset>
-   <button class="ui-btn" type="submit" :disabled="saving||!!confirmation">准备变更</button>
-  </form>
- </template>
-
- <section v-if="tab==='requests'&&!busy" class="ui-panel">
-  <h2>待异人复核</h2><p v-if="!requestRows.length" class="ui-empty">暂无待复核记录。</p>
-  <div v-else class="ui-table-wrap"><table class="ui-table"><thead><tr><th>请求／经办人</th><th>人员／版本</th><th>结果</th><th>提交时间</th><th v-if="approving">复核</th></tr></thead><tbody>
-   <tr v-for="r in requestRows" :key="r.requestId"><td>{{r.requestId}}／{{r.makerId}}</td><td>{{r.actorId}}／v{{r.revision}}</td><td>{{r.enabled?'启用':'停用'}} · {{r.roles.join('、')}}</td><td>{{r.createdAt}}</td><td v-if="approving">
-    <button v-if="r.makerId!==session?.actorId&&r.actorId!==session?.actorId" class="ui-btn" type="button" :disabled="saving||!!confirmation" @click="prepareApproval(r)">准备核准</button>
-   </td></tr>
-  </tbody></table></div>
-  <button v-if="requestRows.length===50" type="button" class="ui-btn" :disabled="saving" @click="advance">下一页</button>
- </section>
-
- <section v-if="tab==='audit'" class="ui-panel">
-  <h2>操作日志</h2>
-  <form class="ui-toolbar" @submit.prevent="move('audit')">
-   <label>操作者编号 <input v-model.trim="actorFilter" class="ui-input" inputmode="numeric" maxlength="19"></label>
-   <label>权限 <input v-model.trim="permissionFilter" class="ui-input" maxlength="32"></label>
-   <button class="ui-btn" type="submit" :disabled="busy">查询</button>
-  </form>
-  <p v-if="!busy&&!auditRows.length" class="ui-empty">未查到记录。</p>
-  <div v-if="auditRows.length" class="ui-table-wrap"><table class="ui-table"><thead><tr><th>时间</th><th>操作者</th><th>权限</th><th>操作与资源</th><th>结果</th></tr></thead><tbody>
-   <tr v-for="row in auditRows" :key="row.id"><td>{{row.occurredAt}}</td><td>{{row.actorId??'未认证'}}</td><td>{{row.permission}}</td><td>{{row.operation}} · {{row.resource}}</td><td>{{row.outcome}}</td></tr>
-  </tbody></table></div>
-  <button v-if="auditRows.length===50" type="button" class="ui-btn" :disabled="busy" @click="advance">更早日志</button>
- </section>
- <ProofSubmit v-if="confirmation" :label="confirmation.label" :permission="confirmation.permission" :intent="confirmation.intent"
-  :request-key="confirmation.action.key" :busy="saving" :submit="submit" @cancel="confirmation=null" />
-</section>
 </template>
+
 <style scoped>
-.access-fields{display:grid;gap:12px}
-.access-fields fieldset{display:grid;gap:7px;border:1px solid var(--ui-line)}
-.access-fields small{color:var(--ui-muted)}
+.grid,label { display:grid;gap:14px }
+label { gap:6px;font-size:13px;color:var(--ui-text-secondary) }
+form.ui-toolbar { align-items:end }
+small { display:block;color:var(--ui-muted);font-size:12px;overflow-wrap:anywhere }
+.editor { margin:auto;width:min(calc(100vw - 32px),570px);max-height:88vh;overflow:auto;color:var(--ui-text) }
+.editor::backdrop { background:rgba(15,23,42,.32) }
+fieldset { border:none;min-width:0;padding:0 }
+legend { margin-bottom:10px;font-weight:600 }
+.choices { display:grid;grid-template-columns:repeat(auto-fit,minmax(143px,1fr));gap:12px }
+.choice { display:flex;align-items:center;cursor:pointer }
+.choice input { accent-color:var(--ui-accent) }
+.role { display:inline-block;margin:2px 6px 2px 0;padding:4px 8px;border-radius:6px }
+.role,.callout,[aria-pressed=true] { background:var(--ui-accent-soft);color:var(--ui-accent) }
+.callout { padding:12px 16px;border-radius:10px;line-height:1.7;font-size:13px }
 </style>

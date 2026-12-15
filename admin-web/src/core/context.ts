@@ -7,6 +7,8 @@ export interface AdminSessionView {
   readonly roles:readonly string[]
   readonly expiresAt:string
   readonly epoch:number
+  readonly independent?:boolean
+  readonly passwordChangeRequired?:boolean
 }
 export interface AdminContext {
   readonly api:AdminApi

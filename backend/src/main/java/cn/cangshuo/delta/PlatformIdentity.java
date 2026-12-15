@@ -56,6 +56,23 @@ class PlatformIdentity {
         });
     }
 
+    record PasswordChange(String currentPassword,String newPassword) {
+        @Override public String toString(){return "[REDACTED]";}
+    }
+    @PostMapping("/auth/change-password")
+    @PlatformAccess("CHANGE_PASSWORD")
+    public Api<?> changePassword(@RequestBody PasswordChange input) {
+        return web.confirmedWrite("self-password",List.of("rotate",web.revision()),input.currentPassword(),()->{
+            String hash=PlatformPasswords.encode(input.newPassword(),input.currentPassword(),null);
+            require(db.update("""
+                UPDATE plat_web_admin SET password_hash=?,must_rotate=0,temporary_until=NULL
+                WHERE actor=? AND revision=? AND enabled=1 AND retired_at IS NULL AND identity_source='INDEPENDENT'
+                """,hash,web.actor(),web.revision())==1,40907);
+            PlatformAdministration.revoke(db,web.actor());
+            return Map.of("revoked",true);
+        });
+    }
+
     @GetMapping("/roles")
     @PlatformAccess("A12.read")
     public Api<?> roles() {
@@ -69,27 +86,45 @@ class PlatformIdentity {
         require(after>=0 && limit>0 && limit<=100,40000);
         return web.read("admins",()->db.list("""
             SELECT a.actor,a.enabled,a.revision,a.roles_json,a.identity_source,
+                   IF(?,a.username,NULL) login_name, a.must_rotate,a.retired_at IS NOT NULL retired,
             """+PlatformSession.IDENTITY_LIVE+"""
               identity_live FROM plat_web_admin a
             """+PlatformSession.GOVERNANCE_JOINS+"""
             WHERE a.actor>? ORDER BY a.actor LIMIT ?
-            """,after,limit).stream().map(a->Map.of("actorId",a.get("actor").toString(),
-                "enabled",flag(a,"enabled"),"identityLive",flag(a,"identity_live"),
-                "independent","INDEPENDENT".equals(a.get("identity_source")),
-                "revision",a.get("revision").toString(),"roles",web.roles(a.get("roles_json")))).toList());
+            """,web.isSuperAdmin(),after,limit).stream().map(a->{
+                var item=new LinkedHashMap<String,Object>();
+                item.put("actorId",a.get("actor").toString());
+                item.put("revision",a.get("revision").toString());
+                item.put("enabled",flag(a,"enabled"));
+                item.put("identityLive",flag(a,"identity_live"));
+                item.put("independent","INDEPENDENT".equals(a.get("identity_source")));
+                item.put("roles",web.roles(a.get("roles_json")));
+                item.put("mustRotate",flag(a,"must_rotate"));
+                item.put("retired",flag(a,"retired"));
+                if(web.isSuperAdmin())item.put("username",a.get("login_name"));
+                return item;
+            }).toList());
     }
     @GetMapping("/audit-logs")
     @PlatformAccess("A12.read")
     public Api<?> logs(@RequestParam(defaultValue="0") long before,@RequestParam(defaultValue="0") long actor,
-            @RequestParam(defaultValue="") String permission,@RequestParam(defaultValue="50") int limit) {
-        require(before>=0 && actor>=0 && limit>0 && limit<=100 && permission.matches("[A-Za-z0-9.-]{0,32}"),40000);
+            @RequestParam(defaultValue="") String permission,@RequestParam(defaultValue="50") int limit,
+            @RequestParam(defaultValue="") String module,@RequestParam(defaultValue="0") long from,
+            @RequestParam(defaultValue="0") long until) {
+        require(before>=0 && actor>=0 && limit>0 && limit<=100 && permission.matches("[A-Za-z0-9_.-]{0,32}")
+            && (module.isEmpty() || module.matches("A([1-9]|1[0-5]|3-B)"))
+            && from>=0 && until>=0 && (until==0 || until>from)
+            && from<=253402300799L && until<=253402300799L,40000);
         return web.read("audit",()->db.list("""
             SELECT CAST(audit_id AS CHAR) auditId,CAST(actor AS CHAR) actorId,permission_code permission,
                    operation,resource_id resourceId,outcome,LOWER(HEX(evidence_digest)) evidenceDigest,
                    DATE_FORMAT(occurred_at,'%Y-%m-%dT%H:%i:%s.%fZ') occurredAt
             FROM plat_web_audit
             WHERE (?=0 OR audit_id<?) AND (?=0 OR actor=?) AND (?='' OR permission_code=?)
+            AND (?='' OR SUBSTRING_INDEX(permission_code,'.',1)=?)
+            AND (?=0 OR occurred_at>=TIMESTAMPADD(SECOND,?,'1970-01-01 00:00:00'))
+            AND (?=0 OR occurred_at<TIMESTAMPADD(SECOND,?,'1970-01-01 00:00:00'))
             ORDER BY audit_id DESC LIMIT ?
-            """,before,before,actor,actor,permission,permission,limit));
+            """,before,before,actor,actor,permission,permission,module,module,from,from,until,until,limit));
     }
 }

@@ -12,6 +12,7 @@ import static cn.cangshuo.delta.Api.*;
 }
 
 enum PlatformRole {
+    SUPER_ADMIN("all","A1 A2 A3 A3-B A4 A5 A6 A7 A8 A9 A10 A11 A12 A13 A14 A15"),
     OPS_MAKER("write","A1 A3-B A7 A8 A9 A10 A11"),
     OPS_CHECKER("approve","A1 A3-B A7 A8 A9 A10 A11"),
     FINANCE_MAKER("write","A2 A3 A4 A5 A6 A13 A14 A15"),
@@ -33,7 +34,7 @@ enum PlatformRole {
         "OPERATIONS_READER","FINANCE_READER","AUDITOR","BASIC_ADMIN_DRAFT");
     static boolean independent(Collection<String> roles) {return INDEPENDENT_ROLES.containsAll(roles);}
     static boolean webAssignable(String name) {
-        return !name.startsWith("ACCESS_") && !name.equals("BASIC_ADMIN_DRAFT");
+        return !name.equals("SUPER_ADMIN") && !name.startsWith("ACCESS_") && !name.equals("BASIC_ADMIN_DRAFT");
     }
 
     final Set<String> permissions;
@@ -41,7 +42,10 @@ enum PlatformRole {
         var grants=new TreeSet<String>();
         for(String page:pages.split(" ")) {
             grants.add(page+".read");
-            grants.add(page+"."+mode);
+            if("all".equals(mode)) {
+                grants.add(page+".write");
+                grants.add(page+".approve");
+            } else grants.add(page+"."+mode);
         }
         permissions=Collections.unmodifiableSet(grants);
     }
@@ -53,6 +57,11 @@ enum PlatformRole {
             require(role!=null,40302);
             try { grants.addAll(valueOf(role).permissions); }
             catch(IllegalArgumentException invalid){throw fail(40302);}
+        }
+        // Only a separately promoted independent principal may exercise these permissions.
+        if(roles.contains("SUPER_ADMIN")) {
+            require(roles.size()==1,40302);
+            return grants;
         }
         // Access custodians are provisioned out of band. No one can combine both sides of an approval.
         require(roles.size()==1 || Collections.disjoint(roles,List.of("ACCESS_MAKER","ACCESS_CHECKER")),40302);

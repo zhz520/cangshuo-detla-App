@@ -149,7 +149,7 @@ async function submit(proof:string){
   if(!pending||!epoch||!can(pending.permission)||saving.value)return
   saving.value=true;error.value=''
   try{
-    const reply=await pending.action.run(life.signal,proof)
+    const reply=await pending.action.runLegacyProof(life.signal,proof)
     if(!same(epoch))return
     notice.value=({PENDING:'已进入独立复核队列。',ACTIVE:'已生效。',TRIAGED:'已记录分诊，不代表原件已审批。',
       SEPARATE_SIGNED_REVIEW_REQUIRED:'已转交独立签审；未执行注销。',REJECTED:'提案已拒绝。'} as Record<string,string>)[reply.state]??'请刷新查看状态。'

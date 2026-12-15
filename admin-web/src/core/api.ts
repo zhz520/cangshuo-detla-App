@@ -3,15 +3,19 @@ export type Query = Readonly<Record<string,string|number|boolean|null|undefined>
 export type Decode<T> = (value: unknown) => T
 export interface ReadOptions<T>{ decode:Decode<T>; query?:Query; signal?:AbortSignal }
 export interface WriteOptions<T>{ decode:Decode<T>; body?:unknown; query?:Query; releaseCopy?:true }
-export interface Mutation<T>{ readonly key:string; run(signal?:AbortSignal,proof?:string):Promise<T> }
+export interface Mutation<T>{
+  readonly key:string
+  run(signal?:AbortSignal,currentPassword?:string,newPassword?:string):Promise<T>
+  runLegacyProof(signal:AbortSignal|undefined,proof:string):Promise<T>
+}
 export interface AdminApi{
   get<T>(path:AdminPath,options:ReadOptions<T>):Promise<T>
   prepareWrite<T>(method:'POST',path:AdminPath,options:WriteOptions<T>):Mutation<T>
 }
 type Kind = 'business' | 'scope' | 'protocol' | 'transport'
 const hints: Record<number,string> = {
-  40000:'输入不符合要求。',40002:'缺少请求标识。',40100:'平台会话或独立证明无效。',
-  40302:'权限不足、身份回避或独立证明不匹配。',40400:'记录不可用。',40900:'请求重放冲突，请查阅当前结果。',
+  40000:'输入不符合要求。',40002:'缺少请求标识。',40100:'平台登录凭据无效或会话已过期。',
+  40302:'当前密码错误、权限不足或需回避此操作。',40400:'记录不可用。',40900:'请求重放冲突，请查阅当前结果。',
   40906:'仍有未清事项，不能推进。',40907:'状态或版本已变，请刷新后重新核对。',
   42900:'请求过于频繁，请稍后再试。',50300:'当前能力不可用或缺少可信验证。',
 }
@@ -36,13 +40,17 @@ const posts=new Set(['maintenance','demo','media','compliance','words','restrict
 const reads=new Set(['dashboard','demo','media','compliance','safety','delivery','agreements','account-closures',
   'intakes','clubs','closures','fees','checks','ledger','exceptions','levels','promoters','settlements','invoices','payment-change-requests',
   'fees/proposals','levels/proposals','promoters/proposals','invoices/proposals'])
+// Integration: import each module's specific allowlist here; the Vite bridge shares pathFor.
+type RouteMatch = (method:'GET'|'POST',path:string)=>readonly string[]|undefined
+const modules:readonly RouteMatch[]=[]
 function allowed(method:'GET'|'POST',path:string):boolean {
   if(method==='GET') {
     return ['/auth/me','/roles','/admins','/admin-role-requests','/audit-logs'].includes(path) ||
       (path.startsWith('/ops/') && reads.has(path.slice(5))) ||
       inPath('/ops/clubs/'+id+'/payments',path)
   }
-  return path==='/auth/logout' ||
+  return path==='/auth/logout' || path==='/auth/change-password' || path==='/admins' ||
+    inPath('/admins/'+id+'/(?:access|reset|retire)',path) ||
     (path.startsWith('/ops/') && posts.has(path.slice(5))) ||
     /^\/ops\/(?:A1|A3-B|A7|A8|A9|A10|A11)\/review$/.test(path) ||
     inPath('/admins/'+id+'/role-requests',path) ||
@@ -52,7 +60,7 @@ function allowed(method:'GET'|'POST',path:string):boolean {
     inPath('/ops/payment-change-requests/'+id+'/receipt',path)
 }
 const queryParameters: Readonly<Record<string,readonly string[]>>={
-  '/admins':['after','limit'],'/admin-role-requests':['after','limit'],'/audit-logs':['before','actor','permission','limit'],
+  '/admins':['after','limit'],'/admin-role-requests':['after','limit'],'/audit-logs':['before','actor','permission','module','from','until','limit'],
   '/ops/media':['clubId'],'/ops/compliance':['clubId','date'],'/ops/account-closures':['after'],
   '/ops/checks':['clubId','date'],'/ops/ledger':['clubId','date','page'],'/ops/exceptions':['clubId','page'],
   '/ops/payment-change-requests':['clubId','pending','page','size'],
@@ -60,13 +68,16 @@ const queryParameters: Readonly<Record<string,readonly string[]>>={
 const paged=new Set(['intakes','clubs','closures','fees','levels','promoters','settlements','invoices',
   'fees/proposals','levels/proposals','promoters/proposals','invoices/proposals'])
 export function pathFor(method:'GET'|'POST',path:AdminPath,query?:Query):string {
-  if (typeof path!=='string' || !allowed(method,path) ||
+  if (typeof path!=='string'||!/^\/[a-zA-Z0-9-]+(?:\/[a-zA-Z0-9-]+)*$/.test(path)
+      ||(method!=='GET'&&method!=='POST'))throw new AdminApiError('protocol')
+  const byModule=modules.map(test=>test(method,path)).find(keys=>keys!==undefined)
+  if ((!byModule&&!allowed(method,path)) ||
     path.split('/').some(segment=>/^\d{19}$/.test(segment)&&segment>'9223372036854775807'))
     throw new AdminApiError('protocol')
   const q=new URLSearchParams()
   const receipt=method==='POST'&&inPath('/ops/payment-change-requests/'+id+'/receipt',path)
-  const fields=receipt?['clubId']:queryParameters[path] || ((path.startsWith('/ops/')&&paged.has(path.slice(5)))||
-    inPath('/ops/clubs/'+id+'/payments',path)?['page']:[])
+  const fields=byModule??(receipt?['clubId']:queryParameters[path] || ((path.startsWith('/ops/')&&paged.has(path.slice(5)))||
+    inPath('/ops/clubs/'+id+'/payments',path)?['page']:[]))
   for(const [k,v] of Object.entries(query||{})) {
     if(v==null)continue
     if((method!=='GET'&&!receipt)||!fields.includes(k)||!['string','number','boolean'].includes(typeof v)||
@@ -174,10 +185,30 @@ export function createAdminApi(deps:ApiDeps):AdminApi {
       if(path==='/auth/logout'||(o.releaseCopy&&(path!=='/ops/versions'||!o.body)))throw new AdminApiError('protocol')
       const scope=deps.capture(),url=pathFor(method,path,o.query),body=bodyOf(o.body),key=crypto.randomUUID(),decode=o.decode
       const releaseCopy=o.releaseCopy
-      return {key,run:(signal,proof)=>{
-        if(releaseCopy&&proof!==undefined)throw new AdminApiError('protocol')
-        return request(scope,method,url,decode,{key,body,signal,proof,releaseCopy})
-      }}
+      const rotates=path==='/admins'||path==='/auth/change-password'||inPath('/admins/'+id+'/reset',path)
+      const protectedRoute=rotates||inPath('/admins/'+id+'/(?:access|retire)',path)
+      return {
+        key,
+        // Old isolated signatures must never be inferred from the format of a current password.
+        runLegacyProof:(signal,proof)=>{
+          if(releaseCopy||!/^\/ops\/(?:(?:A1|A3-B|A7|A8|A9|A10|A11)\/review|maintenance|demo|media|compliance|words|restrictions|versions|domains|agreements|account-closures)$/.test(path))
+            throw new AdminApiError('protocol')
+          return request(scope,method,url,decode,{key,body,signal,proof})
+        },
+        run:(signal,currentPassword,newPassword)=>{
+          if(rotates!==(newPassword!==undefined)||((protectedRoute||newPassword!==undefined)&&!currentPassword))
+            throw new AdminApiError('protocol')
+          let wire=body
+          if(currentPassword!==undefined){
+            if(releaseCopy||!currentPassword||typeof currentPassword!=='string'||new TextEncoder().encode(currentPassword).length>72)
+              throw new AdminApiError('protocol')
+            const snapshot:unknown=body===undefined?{}:JSON.parse(body)
+            if(!snapshot||typeof snapshot!=='object'||Array.isArray(snapshot))throw new AdminApiError('protocol')
+            wire=bodyOf({...snapshot,currentPassword,newPassword},true)
+          }
+          return request(scope,method,url,decode,{key,body:wire,signal,releaseCopy})
+        },
+      }
     },
   }
 }

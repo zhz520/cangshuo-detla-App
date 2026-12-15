@@ -3,15 +3,14 @@ package cn.cangshuo.delta;
 import java.util.*;
 import java.sql.DriverManager;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
+import org.springframework.boot.test.context.TestComponent;
 import org.springframework.context.annotation.Import;
 import org.springframework.web.bind.annotation.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static cn.cangshuo.delta.PlatformAdminFixture.Account;
 
 /** Real loopback HTTP and MySQL: verify the reusable review guard, not any domain accounting action. */
-@Import(PlatformIndependentReviewTest.ProbeConfiguration.class)
+@Import(PlatformIndependentReviewTest.ReviewProbe.class)
 class PlatformIndependentReviewTest extends HttpSuite {
     private static final String PROBE="/test-support/independent-review";
     private final PlatformAdminFixture fx=new PlatformAdminFixture(this);
@@ -19,26 +18,22 @@ class PlatformIndependentReviewTest extends HttpSuite {
     record Probe(String currentPassword,long maker,long revision,String permission,String reference) {
         @Override public String toString(){return "[REDACTED]";}
     }
-    @TestConfiguration(proxyBeanMethods=false)
-    static class ProbeConfiguration {
-        @Bean ReviewProbe reviewProbe(Db db,PlatformSession web){return new ReviewProbe(db,web);}
+    // Imported once by this suite only; in test sources and excluded by Boot's test component filter.
+    @TestComponent
+    @RestController
+    static class ReviewProbe {
+        private final Db db;
+        private final PlatformSession web;
+        ReviewProbe(Db db,PlatformSession web){this.db=db;this.web=web;}
 
-        // Non-static inner class: not component-scanned by other suites. Test source sets only.
-        @RestController
-        class ReviewProbe {
-            private final Db db;
-            private final PlatformSession web;
-            ReviewProbe(Db db,PlatformSession web){this.db=db;this.web=web;}
-
-            @PostMapping("/platform-api/v1"+PROBE)
-            @PlatformAccess("A5.approve")
-            public Api<?> check(@RequestBody Probe input) {
-                Api.require(db.isolated(false),50300);
-                var safe=List.of(input.maker(),input.revision(),input.permission(),input.reference());
-                return web.confirmedWrite("eligibility-check",safe,input.currentPassword(),
-                    ()->web.requireIndependentReview(input.maker(),input.revision(),input.permission()),
-                    ()->Map.of("eligible",true));
-            }
+        @PostMapping("/platform-api/v1"+PROBE)
+        @PlatformAccess("A5.approve")
+        public Api<?> check(@RequestBody Probe input) {
+            Api.require(db.isolated(false),50300);
+            var safe=List.of(input.maker(),input.revision(),input.permission(),input.reference());
+            return web.confirmedWrite("eligibility-check",safe,input.currentPassword(),
+                ()->web.requireIndependentReview(input.maker(),input.revision(),input.permission()),
+                ()->Map.of("eligible",true));
         }
     }
     private void check(Account reviewer,String currentPassword,Account maker,String permission,

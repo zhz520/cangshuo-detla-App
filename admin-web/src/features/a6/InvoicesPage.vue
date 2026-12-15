@@ -6,13 +6,13 @@ import {decodeInvoices,money,stateLabel} from '../a4/contracts.ts'
 import {useFinanceRead} from '../a4/useFinance.ts'
 import PageControls from '../a4/PageControls.vue'
 import FinanceAction from '../../modules/finance/FinanceAction.vue'
-import EvidenceInput from '../../modules/finance/EvidenceInput.vue'
+import InvoiceEvidenceInput from '../../modules/finance/InvoiceEvidenceInput.vue'
 import FileCopy from '../../modules/finance/FileCopy.vue'
-import type {ReceiptImage} from '../../modules/finance/privateFile.ts'
+import type {InvoiceAttachment} from '../../modules/finance/privateFile.ts'
 
 const {api,can}=useAdmin(),page=ref(1),checked=ref(false),reference=ref(''),reason=ref('')
 type Invoice=ReturnType<typeof decodeInvoices>['items'][number]
-const item=shallowRef<Invoice>(),image=shallowRef<ReceiptImage|null>(null)
+const item=shallowRef<Invoice>(),image=shallowRef<InvoiceAttachment|null>(null)
 const queue=useFinanceRead((page:number,signal)=>api.get('/ops/invoices',{query:{page},signal,decode:decodeInvoices}))
 function edit(invoice?:Invoice){
   checked.value=false;reference.value='';reason.value='';image.value=null;item.value=invoice
@@ -24,7 +24,7 @@ onMounted(refresh)
 </script>
 <template>
   <article class="ui-page">
-    <header class="ui-page-head"><div><h1>发票审核与登记</h1><p>按已核实的账期与净额审批。登记留存回单影像，不替代税务平台验真。</p></div>
+    <header class="ui-page-head"><div><h1>发票审核与登记</h1><p>按已核实的账期与净额审批。可登记 PDF 原件或影像，登记不代表税务验真或已签发。PDF 只下载，不在线预览。</p></div>
       <button type="button" class="ui-btn" @click="refresh">刷新</button>
     </header>
     <section v-if="item" :key="item.requestId" class="ui-panel">
@@ -40,12 +40,12 @@ onMounted(refresh)
       </div>
       <div v-else-if="item.state==='AWAITING_TAX_PROVIDER'" class="ui-toolbar">
         <label>发票号码 <input v-model.trim="reference" class="ui-input" maxlength="48" autocomplete="off"></label>
-        <EvidenceInput @change="image=$event"/>
+        <InvoiceEvidenceInput @change="image=$event"/>
         <label><input v-model="checked" type="checkbox"> 已人工核实发票抬头、税号、号码与净额</label>
         <FinanceAction permission="A6.write" :path="`/ops/finance/invoices/${item.requestId}/register`"
           :body="{terms:{...image,reference,checked,amountCents:item.amountCents}}" title="登记电子发票"
           :disabled="!checked||!image||!/^[A-Z0-9]{8,48}$/.test(reference)"
-          :detail="label(item)+'。留存脱除元数据后的影像，不会发起开票或变更渠道账本。'" @done="refresh"/>
+          :detail="label(item)+'。PDF保留原字节，图片留存为清理元数据后的副本。不会发起开票、变更渠道账本或替代税务验真。'" @done="refresh"/>
       </div>
     </section>
     <section class="ui-panel">
@@ -61,7 +61,7 @@ onMounted(refresh)
           <td>{{money(row.amountCents)}}</td><td>{{stateLabel(row.state)}}</td>
           <td><button v-if="row.state==='PENDING'&&can('A6.approve')" class="ui-btn" type="button" @click="edit(row)">审核申请</button>
             <button v-if="row.state==='AWAITING_TAX_PROVIDER'&&can('A6.write')" class="ui-btn" type="button" @click="edit(row)">登记发票</button>
-            <FileCopy v-if="row.state==='OFFLINE_DOCUMENT_REGISTERED'" :path="`/ops/finance/files/${row.requestId}`" label="查看发票"/>
+            <FileCopy v-if="row.state==='OFFLINE_DOCUMENT_REGISTERED'" :path="`/ops/finance/files/${row.requestId}`" label="获取发票附件" pdf-attachment/>
           </td>
         </tr></tbody></table></div>
         <PageControls :page="page" :has-more="queue.result.value.hasMore" :loading="queue.loading.value" @change="load"/>

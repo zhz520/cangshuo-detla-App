@@ -4,26 +4,40 @@ import {useAdmin} from '../../core/context.ts'
 import {type AdminPath} from '../../core/api.ts'
 import {privateCopy} from './privateFile.ts'
 const {api,session}=useAdmin()
-const props=defineProps<{path:AdminPath;label:string}>()
+const props=defineProps<{path:AdminPath;label:string;pdfAttachment?:boolean}>()
 const url=ref(''),failure=ref(false),loading=ref(false)
-let request:AbortController|undefined
+let request:AbortController|undefined,attachment='',expiry:ReturnType<typeof setTimeout>|undefined
 function clear(){
+  if(expiry!==undefined)clearTimeout(expiry)
+  if(attachment)URL.revokeObjectURL(attachment)
+  attachment='';expiry=undefined
   request?.abort();request=undefined;failure.value=false;loading.value=false
   if(url.value)URL.revokeObjectURL(url.value)
   url.value=''
 }
 async function load(){
   clear()
-  const epoch=session.value?.epoch,task=new AbortController()
+  const epoch=session.value?.epoch
+  if(epoch===undefined)return
+  const task=new AbortController()
   request=task;loading.value=true
   try{
     const file=await api.get(props.path,{signal:task.signal,decode:x=>x})
-    const blob=await privateCopy(file)
-    if(request===task&&session.value?.epoch===epoch)url.value=URL.createObjectURL(blob)
+    const blob=await privateCopy(file,props.pdfAttachment===true)
+    if(request!==task||task.signal.aborted||session.value?.epoch!==epoch)return
+    if(blob.type==='application/octet-stream'){
+      attachment=URL.createObjectURL(blob)
+      const download=document.createElement('a')
+      download.href=attachment;download.download='发票原件.pdf'
+      download.hidden=true
+      expiry=setTimeout(()=>{if(attachment)URL.revokeObjectURL(attachment);attachment='';expiry=undefined},10000)
+      document.body.append(download)
+      try{download.click()}finally{download.remove()}
+    }else url.value=URL.createObjectURL(blob)
   }catch{if(request===task)failure.value=true}
   finally{if(request===task)loading.value=false}
 }
-watch([()=>session.value?.epoch,()=>props.path],clear,{flush:'sync'})
+watch([()=>session.value?.epoch,()=>props.path,()=>props.pdfAttachment],clear,{flush:'sync'})
 onScopeDispose(clear)
 </script>
 <template>

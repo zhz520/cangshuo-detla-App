@@ -40,7 +40,7 @@ class WebSignals {
                 "sampled",scan==null?0:Math.toIntExact(num(scan,"sampled")),"alerts",db.list("""
                     SELECT CAST(s.signal_id AS CHAR) signalId,s.category,
                       COALESCE(h.disposition,'OPEN') disposition,
-                      DATE_FORMAT(m.sent_at+INTERVAL 8 HOUR,'%H:%i') localTime
+                      DATE_FORMAT(m.sent_at+INTERVAL 8 HOUR,'%H:%i') AS `localTime`
                     FROM plat_chat_signal s JOIN chat_message m USING(club_id,conversation_id,message_id)
                     LEFT JOIN plat_chat_handling h USING(club_id,business_day,signal_id)
                     WHERE s.club_id=? AND s.business_day=? ORDER BY m.sent_at DESC,s.signal_id
@@ -81,7 +81,7 @@ class WebSignals {
                 var order=before?"DESC":"ASC";
                 var rows=db.list("""
                     SELECT IF(m.sender_id=?,'SAME','OTHER') speaker,%s category,
-                      DATE_FORMAT(m.sent_at+INTERVAL 8 HOUR,'%%H:%%i') localTime
+                      DATE_FORMAT(m.sent_at+INTERVAL 8 HOUR,'%%H:%%i') AS `localTime`
                     FROM chat_message m JOIN usr_account u ON u.user_id=m.sender_id
                     WHERE m.club_id=? AND m.conversation_id=? AND (m.sent_at,m.message_id) %s (?,?)
                       AND m.sent_at>=? AND m.sent_at<? AND %s

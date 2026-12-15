@@ -2,18 +2,30 @@ package cn.cangshuo.delta;
 
 import java.net.URI;
 import java.net.http.*;
+import java.security.SecureRandom;
 import java.util.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import static org.junit.jupiter.api.Assertions.*;
 import static cn.cangshuo.delta.GovernanceKeys.sha;
 
 @org.springframework.test.annotation.DirtiesContext(
     classMode=org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class WebModerationTest extends HttpSuite {
+    // Use only a generated per-process test key. The real feature must remain closed
+    // without a configured HMAC key; no legacy signing provider is enabled here.
+    private static final String TEST_ACCOUNT_KEY=HexFormat.of().formatHex(new SecureRandom().generateSeed(32));
+    @DynamicPropertySource static void accountKey(DynamicPropertyRegistry r) {
+        r.add("delta.account-key",()->TEST_ACCOUNT_KEY);
+    }
+    @Autowired AccountSecrets secrets;
     private PlatformAdminFixture.Account admin;
     @BeforeEach void loginTestAdmin() throws Exception {
         assertTrue(db.isolated(false));
+        assertTrue(secrets.configured());
         admin=new PlatformAdminFixture(this).first();
     }
 
@@ -187,12 +199,15 @@ class WebModerationTest extends HttpSuite {
         api("scan",args,key(),200);
         var events=api("signals?"+date,null,null,200);
         String id="";
-        for(var event:events.required("alerts"))if("OFF_PLATFORM".equals(event.path("category").asText()))
+        for(var event:events.required("alerts"))if("OFF_PLATFORM".equals(event.path("category").asText())) {
+            assertEquals("12:12",event.required("localTime").asText());
             id=event.path("signalId").asText();
+        }
         assertFalse(id.isEmpty());
         String url="context?"+date+"&signalId="+id;
         api(url.replace("clubId="+club,"clubId=998877"),null,null,40400);
         var context=api(url,null,null,200);
+        assertTrue(context.required("context").get(0).has("localTime"));
         for(var item:List.of(events,context)){
             assertFalse(item.toString().contains("未遮蔽标记"));
             assertFalse(item.toString().contains("13900000000"));

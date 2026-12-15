@@ -3,7 +3,13 @@ import type {Component} from 'vue'
 import {merchantId} from './decimal.ts'
 export type ModuleKey = 'm1'|'m2'|'m3'|'m4'|'m5'
 export type MerchantRouteId = `${ModuleKey}.${string}`
-export interface RouteAccess {allOf?:readonly string[];anyOf?:readonly string[];ownerOnly?:boolean}
+export interface RouteActor {owner:boolean;official?:boolean;permissions:readonly string[]}
+export interface RouteAccess {
+  allOf?:readonly string[]
+  anyOf?:readonly string[]
+  ownerOnly?:boolean
+  when?:(actor:RouteActor)=>boolean
+}
 export interface MerchantRoute {
   id:MerchantRouteId
   path:string
@@ -25,10 +31,11 @@ export interface RouteOptions {
 const literal=/^[a-z0-9-]+$/
 const name=/^[A-Za-z][A-Za-z0-9_-]{0,39}$/
 const secret=/password|authorization|bearer|token|ticket|secret|credential/i
-export function allowed(access:RouteAccess, actor:{owner:boolean;permissions:readonly string[]} | null):boolean {
+export function allowed(access:RouteAccess, actor:RouteActor | null):boolean {
   if(!actor || (access.ownerOnly&&!actor.owner)) return false
   return (access.allOf?.every(p=>actor.permissions.includes(p))??true) &&
-    (access.anyOf===undefined || access.anyOf.some(p=>actor.permissions.includes(p)))
+    (access.anyOf===undefined || access.anyOf.some(p=>actor.permissions.includes(p))) &&
+    (access.when===undefined || access.when(actor))
 }
 export function validateRoutes(routes:readonly MerchantRoute[]):void {
   const seen=new Set<string>(), paths=new Set<string>()

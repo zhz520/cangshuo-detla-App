@@ -48,6 +48,12 @@ class MerchantWebTest extends HttpSuite {
         send(owner.merchant(0),"GET","web/me",null,null,40000);
         send(owner.merchant(3),"GET","web/me",null,null,40301);
         send(peer,"GET","finance",null,null,40302);
+        call(app,"GET",M+"web/invoices",null,null,40302);
+        send(owner.merchant(3),"GET","web/invoices",null,null,40301);
+        send(peer,"GET","web/invoices",null,null,40302);
+        send(owner,"GET","web/invoices?page=0",null,null,40000);
+        send(owner,"POST","web/invoices",Map.of("period","2024-01","amountCents","1"),key(),40000);
+        send(owner,"POST","web/invoices",Map.of("period","2024-01"),key(),40906);
         var profile=send(owner,"GET","web/me",null,null,200);
         assertEquals("201",profile.get("staffId").textValue());
         assertTrue(profile.get("permissions").toString().contains("finance.read"));
@@ -64,6 +70,8 @@ class MerchantWebTest extends HttpSuite {
             var multi=send(peer,"GET","web/me",null,null,200).get("permissions").toString();
             assertTrue(multi.contains("finance.read") && multi.contains("cs.lock"));
             send(peer,"GET","finance",null,null,200);
+            assertTrue(send(peer,"GET","web/invoices",null,null,200).get("items").isEmpty());
+            send(peer,"POST","web/invoices",Map.of("period","2024-01"),key(),40302);
             send(owner,"PUT","staff/202/roles",Map.of("roleIds",List.of(Long.toString(rid))),key(),200);
             assertEquals("[\"finance.read\"]",send(peer,"GET","web/me",null,null,200).get("permissions").toString());
             send(peer,"GET","me",null,null,40302);
@@ -71,6 +79,7 @@ class MerchantWebTest extends HttpSuite {
             send(owner,"PUT","staff/202/roles",Map.of("roleIds",List.of("302")),key(),200);
         }
         send(peer,"GET","finance",null,null,40302);
+        send(peer,"GET","web/invoices",null,null,40302);
         send(owner,"POST","auth/logout",Map.of(),key(),200);
         send(owner,"GET","web/me",null,null,40100);
         get(app,M+"orders");

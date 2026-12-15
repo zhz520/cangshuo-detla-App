@@ -41,7 +41,7 @@ export const finance = decode({
 export const recovery = page(decode({ postingId: id, orderId: id, playerId: id, name: str, chargedCents: money,
   recoveredCents: money, currentDueCents: money, postedAt: str }))
 export const invoices = page(decode({ requestId: id, period: str, grossCents: money, discountCents: money, amountCents: money,
-  submittedAt: str, state: oneOf('PENDING','PENDING_FINAL','REJECTED','AWAITING_TAX_PROVIDER') }))
+  submittedAt: str, state: oneOf('PENDING','PENDING_FINAL','REJECTED','AWAITING_TAX_PROVIDER','OFFLINE_DOCUMENT_REGISTERED') }))
 export const health = (source: unknown): { status: 'UNKNOWN' } | { status: 'LOCAL_OBSERVED'; maxSharingBps: number; observedAt: string } => {
   const {status} = decode({status:oneOf('UNKNOWN','LOCAL_OBSERVED')})(source)
   return status === 'UNKNOWN' ? { status } :
@@ -114,7 +114,7 @@ const labels: Record<string,string> = {
   REFERRED:'已转交平台',DECLINED:'未受理',SUBJECT:'主体变更',SETTLEMENT:'结算资料变更',
   AUTHORIZATION:'分账授权',REGISTRATION_CHANGED:'登记资料变更',BANK_CHANGED:'结算银行变更',GRANT_EXPIRING:'授权将到期',
   PLANNED:'待执行',STARTED:'执行中',PENDING:'待经办',PENDING_FINAL:'待复核',REJECTED:'未通过',
-  AWAITING_TAX_PROVIDER:'待外部开票',PENDING_AUDIT:'待审核',AUTO:'渠道自动',MANUAL:'人工凭证',
+  AWAITING_TAX_PROVIDER:'待外部开票',OFFLINE_DOCUMENT_REGISTERED:'已登记开票文件（未核验税务渠道）',PENDING_AUDIT:'待审核',AUTO:'渠道自动',MANUAL:'人工凭证',
   MANUAL_CLAIMED:'已锁定处理人',AUTO_PENDING:'渠道待受理',AUTO_UNKNOWN:'渠道结果待确认',MANUAL_PAID:'凭证已复核',
   PENDING_TAX:'待平台审核',PENDING_INVOICE:'待凭证审核',REVIEWED:'已审核',CONVERTED:'已转抵扣金',
   REBATE:'转商业折扣抵扣金',BANK_INVOICE:'企业凭票申请',WITHHOLD:'个税代扣申请',SETTLING:'清退核验中',

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useMerchant } from '../../core/context'
+import { canInspectStore } from '../../core/storeSignals.ts'
 import { ack, finance, changes, health, invoices, recovery, label, positive } from './contracts'
 import { centsText, timeText, useAction, usePanel } from './useM5'
 import PanelFeedback from './PanelFeedback.vue'
@@ -8,11 +9,11 @@ import ActionFeedback from './ActionFeedback.vue'
 
 const {api,can,session}=useMerchant()
 const canOwner=computed(()=>!!session.value?.owner && !session.value.official && can('finance.read'))
-const canObserve=computed(()=>canOwner.value && can('rbac.manage'))
+const canObserve=computed(()=>can('finance.read') && canInspectStore(session.value))
 const f=usePanel(signal=>api.get('/finance',{decode:finance,signal}))
 const cPage=ref(1),iPage=ref(1),rPage=ref(1)
 const c=usePanel(signal=>api.get('/payment-change-requests',{decode:changes,query:{page:cPage.value},signal}))
-const i=usePanel(signal=>api.get('/invoices',{decode:invoices,query:{page:iPage.value},signal}))
+const i=usePanel(signal=>api.get('/web/invoices',{decode:invoices,query:{page:iPage.value},signal}))
 const player=ref(''),filter=ref<string|undefined>()
 const r=usePanel(signal=>api.get('/finance/recovery',{decode:recovery,query:{page:rPage.value,playerId:filter.value},signal}))
 const h=usePanel(signal=>api.get('/web/payment-health',{decode:health,signal}))
@@ -40,7 +41,7 @@ function applyInvoice(){
   const current=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit'}).format(new Date())
   if(!/^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(period.value)||period.value>=current)
     return action.reject('请选择已结束的上海自然月。')
-  action.submit('POST','/invoices',{decode:ack,body:{period:period.value}},
+  action.submit('POST','/web/invoices',{decode:ack,body:{period:period.value}},
     ()=>{iPage.value=1;void i.load()},'已提交，等待平台审核；尚未开票。')
 }
 function search(){
@@ -55,7 +56,7 @@ function search(){
       <button class="ui-btn" type="button" :aria-pressed="tab==='ledger'" @click="tab='ledger';refresh()">抵扣金与分账</button>
       <button v-if="canOwner" class="ui-btn" type="button" :aria-pressed="tab==='changes'" @click="tab='changes';refresh()">支付变更工单</button>
       <button class="ui-btn" type="button" :aria-pressed="tab==='recovery'" @click="tab='recovery';refresh()">达人追偿</button>
-      <button class="ui-btn" type="button" :aria-pressed="tab==='invoices'" @click="tab='invoices';refresh()">月度开票</button>
+      <button v-if="session?.official===false" class="ui-btn" type="button" :aria-pressed="tab==='invoices'" @click="tab='invoices';refresh()">月度开票</button>
     </nav>
     <ActionFeedback v-bind="{error:action.error.value,note:action.note.value,canRetry:action.canRetry.value}" @retry="action.retry" @clear="action.clear"/>
     <template v-if="tab==='ledger'">
@@ -132,7 +133,7 @@ function search(){
           <span>第 {{rPage}} 页</span><button class="ui-btn" :disabled="!r.data.value.hasMore" @click="rPage++;r.load()">下一页</button></div>
       </article>
     </template>
-    <template v-if="tab==='invoices'">
+    <template v-if="tab==='invoices'&&session?.official===false">
       <form v-if="canOwner&&i.state.value==='ready'" class="ui-panel ui-toolbar" @submit.prevent="applyInvoice">
         <label>开票月份（北京时间） <input v-model="period" type="month" class="ui-input" required></label>
         <button class="ui-btn" :disabled="!action.beforeSubmit(canOwner)">申请开票</button>

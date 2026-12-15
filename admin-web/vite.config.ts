@@ -1,12 +1,20 @@
 import {defineConfig,type ProxyOptions} from 'vite'
 import vue from '@vitejs/plugin-vue'
-import { bridgeAllowed } from './src/core/bridge.ts'
+import { bridgeRequestAllowed } from './src/core/bridge.ts'
 const port=process.env.PLATFORM_LOCAL_API_PORT??'31867'
 if(!/^[1-9][0-9]{0,4}$/.test(port)||Number(port)<1024||Number(port)>65535)throw new Error('PLATFORM_LOCAL_API_PORT must be a local non-reserved TCP port')
 const proxy:Record<string,ProxyOptions>={
-  '^/platform-api/v1/(?:auth/(?:login|me|logout)|roles|admins(?:/[0-9]+/role-requests)?|admin-role-requests(?:/[0-9]+/approve)?|audit-logs|ops/[A-Za-z0-9._/-]+)(?:[?].*)?$':{
-    target:'http://127.0.0.1:'+port,changeOrigin:false,ws:false,
-    bypass(req){if(!bridgeAllowed(req.method,req.url))return false},
+  // Intercept reserved namespaces before SPA fallback. Only a canonical platform
+  // request approved by the same pathFor manifest as the client can leave Vite.
+  '^/(?:platform-api|merchant-api|api|media)(?:[/?]|$)':{
+    target:'http://127.0.0.1:'+port,changeOrigin:false,ws:false,followRedirects:false,
+    bypass(req){
+      if(Object.values(req.headersDistinct).some(values=>values&&values.length>1)||
+        !bridgeRequestAllowed(req.method,req.url,req.headers,req.socket.localPort))return false
+    },
+    configure(proxy){
+      proxy.on('proxyRes',res=>{delete res.headers['set-cookie']})
+    },
   },
 }
 export default defineConfig({

@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useMerchant } from '../../core/context.ts'
+import { canInspectStore } from '../../core/storeSignals.ts'
+import { allowed } from '../../core/routes.ts'
+import { m1Routes } from './routes.ts'
 import { formatCents } from '../../core/decimal.ts'
 import { dashboard, endpoints, formatBps, paymentHealth, rebateBalance, receipt } from './contracts.ts'
 import { useAction, useRead } from './useM1.ts'
@@ -8,7 +11,8 @@ import { useAction, useRead } from './useM1.ts'
 const { api, session, can, navigate, refreshIdentity } = useMerchant()
 const overview = useRead(signal => api.get(endpoints.dashboard, { decode: dashboard, signal }), () => can('orders.read') && !session.value?.official)
 const rebate = useRead(signal => api.get(endpoints.finance, { decode: rebateBalance, signal }), () => can('finance.read') && !session.value?.official)
-const mayReadPayment = computed(() => Boolean(session.value?.owner && !session.value.official) && can('finance.read') && can('rbac.manage'))
+const mayReadPayment = computed(() => can('finance.read') && canInspectStore(session.value))
+const shortcuts = computed(() => m1Routes.filter(route => !route.navLabel && allowed(route.access, session.value)))
 const payment = useRead(signal => api.get(endpoints.payment, { decode: paymentHealth, signal }), () => mayReadPayment.value)
 const action = useAction()
 const today = computed(() => overview.value.value?.days.at(-1))
@@ -79,13 +83,10 @@ function toggleDuty() {
         </div>
       </div>
     </article>
-    <div v-if="can('finance.read') || can('catalog.read') || can('dispatch.write')" class="ui-panel">
+    <div v-if="shortcuts.length" class="ui-panel">
       <h2>快捷入口</h2>
       <div class="ui-toolbar">
-        <button v-if="can('finance.read')" class="ui-btn" @click="navigate('m1.reports')">经营分析</button>
-        <button v-if="can('catalog.read')" class="ui-btn" @click="navigate('m1.invites')">邀请码</button>
-        <button v-if="can('catalog.read')" class="ui-btn" @click="navigate('m1.store')">门店装修</button>
-        <button v-if="can('dispatch.write')" class="ui-btn" @click="navigate('m1.dispatch')">语音与派单</button>
+        <button v-for="route in shortcuts" :key="route.id" type="button" class="ui-btn" @click="navigate(route.id)">{{ route.title }}</button>
       </div>
     </div>
   </section>

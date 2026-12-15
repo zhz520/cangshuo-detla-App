@@ -13,10 +13,12 @@ test('M1 routes disclose only approved route intents and capabilities', () => {
   validateRoutes(m1Routes)
   assert.equal(new Set(m1Routes.map(r => r.path)).size, m1Routes.length)
   assert.equal(m1Routes.every(r => !allowed(r.access, null)), true)
-  const cashier = {owner: false, permissions: ['finance.read']}
+  const cashier = {owner: false, official: false, permissions: ['finance.read']}
   assert.deepEqual(m1Routes.filter(r => allowed(r.access, cashier)).map(r => r.id), ['m1.home', 'm1.reports'])
-  const editor = {owner: false, permissions: ['catalog.read']}
+  const editor = {owner: false, official: false, permissions: ['catalog.read']}
   assert.deepEqual(m1Routes.filter(r => allowed(r.access, editor)).map(r => r.id), ['m1.home', 'm1.invites', 'm1.store'])
+  const demo = {owner: true, official: true, permissions: ['finance.read', 'catalog.read', 'dispatch.write']}
+  assert.deepEqual(m1Routes.filter(r => allowed(r.access, demo)).map(r => r.id), ['m1.home', 'm1.dispatch', 'm1.store'])
 })
 
 test('business dates use Shanghai midnight and never query the current open day', () => {

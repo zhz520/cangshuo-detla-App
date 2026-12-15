@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useMerchant } from '../../core/context'
+import { settingsSections } from '../../core/storeSignals.ts'
 import { ack, closure, label, preferences } from './contracts'
 import { useAction, usePanel } from './useM5'
 import ActionFeedback from './ActionFeedback.vue'
 import PanelFeedback from './PanelFeedback.vue'
 
 const merchant=useMerchant()
-const canPush=computed(()=>merchant.can('staff.duty'))
-const canPreview=computed(()=>merchant.can('rbac.manage')&&!!merchant.session.value?.owner&&!merchant.session.value.official)
+const sections=computed(()=>settingsSections(merchant.session.value))
+const canPush=computed(()=>sections.value.push)
+const canPreview=computed(()=>sections.value.preview)
 const pref=usePanel(signal=>merchant.api.get('/push-preferences',{decode:preferences,signal}))
 const closing=usePanel(signal=>merchant.api.get('/web/closure-preview',{decode:closure,signal}))
 const action=useAction()
@@ -51,7 +53,7 @@ onMounted(()=>{
 </script>
 <template>
   <section class="ui-page">
-    <header class="ui-page-head"><h1>推送与清退预检</h1></header>
+    <header class="ui-page-head"><h1>门店设置</h1></header>
     <ActionFeedback v-bind="{error:action.error.value,note:action.note.value,canRetry:action.canRetry.value}" @retry="action.retry" @clear="action.clear"/>
     <article v-if="canPush" class="ui-panel">
       <div class="ui-toolbar"><h2>本人推送偏好</h2><button type="button" class="ui-btn" @click="refreshPref">刷新</button></div>

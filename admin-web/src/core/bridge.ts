@@ -1,3 +1,4 @@
+import type {IncomingHttpHeaders} from 'node:http'
 import {pathFor,type AdminPath} from './api.ts'
 const prefix='/platform-api/v1/'
 export function bridgeAllowed(method:string|undefined,url:string|undefined):boolean {
@@ -8,10 +9,42 @@ export function bridgeAllowed(method:string|undefined,url:string|undefined):bool
     if(path===prefix+'auth/login')return method==='POST'&&query===undefined
     const q:Record<string,string>=Object.create(null)
     for(const [name,value] of new URLSearchParams(query??'')) {
-      if(Object.hasOwn(q,name))return false
+      if(Object.hasOwn(q,name)||/password|token|ticket|secret|credential|phone|mobile|nickname|email|keyword|search/i.test(name))return false
       q[name]=value
     }
-    pathFor(method,path.slice(prefix.length-1) as AdminPath,q)
-    return true
+    // The browser and bridge must agree byte-for-byte, including key spelling, ordering and encoding.
+    return pathFor(method,path.slice(prefix.length-1) as AdminPath,q)===url
   }catch{return false}
+}
+
+// All limits are for the *encoded JSON envelope*, not the original file. A larger
+// allowance does not authorize the endpoint: bridgeAllowed must succeed first.
+export function bodyLimit(url:string):number {
+  if(url===prefix+'auth/login')return 4096
+  if(url===prefix+'auth/logout')return 0
+  if(/^\/platform-api\/v1\/ops\/catalog\/[1-9][0-9]{0,18}\/(?:assets|disclosure)$/.test(url))return 900000
+  if(/^\/platform-api\/v1\/ops\/finance\/(?:invoices\/[1-9][0-9]{0,18}\/register|claims\/[1-9][0-9]{0,18}\/proof)$/.test(url))return 1536*1024
+  return 128*1024
+}
+
+// Vite is a loopback-only mirror. Never synthesize browser identity or forward
+// application cookies, override headers or an independent operator signature.
+export function bridgeRequestAllowed(method:string|undefined,url:string|undefined,h:IncomingHttpHeaders,port:number|undefined):boolean {
+  if(!url||!bridgeAllowed(method,url)||!port)return false
+  if(h.host!=='127.0.0.1:'+port&&h.host!=='localhost:'+port)return false
+  if(h['x-client-type']!=='PLATFORM_WEB'||(h['sec-fetch-site']!==undefined&&h['sec-fetch-site']!=='same-origin'))return false
+  if((method==='POST'||h.origin!==undefined)&&h.origin!=='http://'+h.host)return false
+  if(Object.keys(h).some(k=>/^(cookie|upgrade|x-operator-proof|x-club-id|x-workspace-mode|x-real-ip|via|forwarded|x-forwarded-.*|x-http-method-override|transfer-encoding|content-encoding)$/i.test(k)))return false
+  if(url===prefix+'auth/login') {
+    if(h.authorization!==undefined)return false
+  }else if(h.authorization!==undefined&&!/^Bearer paw_[A-Za-z0-9_-]{43}$/.test(h.authorization))return false
+  const length=h['content-length']??'0'
+  if(!/^(?:0|[1-9][0-9]{0,6})$/.test(length))return false
+  if(method==='GET')return length==='0'&&h['idempotency-key']===undefined
+  const key=h['idempotency-key']
+  if(typeof key!=='string'||!/^[A-Za-z0-9_.:-]{1,128}$/.test(key)||Number(length)>bodyLimit(url))return false
+  if(url!==prefix+'auth/login'&&!h.authorization)return false
+  if(length==='0')return url!==prefix+'auth/login'&&h['content-type']===undefined
+  return /^application\/json(?:;\s*charset=utf-8)?$/i.test(h['content-type']??'') ||
+    (url===prefix+'ops/versions'&&h['content-type']==='application/vnd.delta.release-draft+json')
 }

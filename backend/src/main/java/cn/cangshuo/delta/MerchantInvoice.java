@@ -16,23 +16,38 @@ import static cn.cangshuo.delta.GovernanceKeys.sha;
 @RequestMapping("/merchant-api/v1/invoices")
 class MerchantInvoice {
     private final Db db;
-    private final Session s;
-    private final Writes writes;
-    private final InvoiceBasis invoices;
-    MerchantInvoice(Db db,Session s,Writes writes,InvoiceBasis invoices) {
-        this.db=db;this.s=s;this.writes=writes;this.invoices=invoices;
+    private final InvoiceApplications applications;
+    MerchantInvoice(Db db,InvoiceApplications applications) {
+        this.db=db;this.applications=applications;
     }
     @GetMapping @Access(value=MERCHANT,permission="finance.read")
     @Transactional(isolation=Isolation.SERIALIZABLE)
     public Api<?> list(@RequestParam(defaultValue="1") int page) {
         require(db.isolated(true),50300);
-        return ok(PlatformFinanceDesk.page(db,page,InvoiceBasis.QUEUE+
-            " WHERE i.club_id=? ORDER BY i.submitted_at DESC,i.request_id",s.club()));
+        return applications.list(page);
     }
     @PostMapping @Access(value=MERCHANT,permission="finance.read",write=true)
     @Transactional(isolation=Isolation.SERIALIZABLE)
     public Api<?> apply(@RequestBody JsonNode body) {
         require(db.isolated(true),50300);
+        return applications.apply(body);
+    }
+}
+
+@Service
+class InvoiceApplications {
+    private final Db db;
+    private final Session s;
+    private final Writes writes;
+    private final InvoiceBasis invoices;
+    InvoiceApplications(Db db,Session s,Writes writes,InvoiceBasis invoices) {
+        this.db=db;this.s=s;this.writes=writes;this.invoices=invoices;
+    }
+    Api<?> list(int page) {
+        return ok(PlatformFinanceDesk.page(db,page,InvoiceBasis.QUEUE+
+            " WHERE i.club_id=? ORDER BY i.submitted_at DESC,i.request_id",s.club()));
+    }
+    Api<?> apply(JsonNode body) {
         require(body.isObject() && body.size()==1 && body.path("period").isTextual(),40000);
         var period=body.get("period").textValue();
         return writes.run(()->{
@@ -47,6 +62,9 @@ class MerchantInvoice {
         },body,()->{
             var basis=invoices.quote(s.club(),s.user(),period);
             invoices.unaccepted(s.club(),period);
+            // A changed digest cannot open another request while the original is still pending.
+            var existing=db.list(InvoiceBasis.QUEUE+" WHERE i.club_id=? AND i.period=? FOR UPDATE",s.club(),period);
+            require(existing.stream().allMatch(row->"REJECTED".equals(row.get("state"))),40907);
             require(db.find("""
                 SELECT 1 FROM ops_invoice_request WHERE club_id=? AND period=? AND basis_digest=UNHEX(?) FOR UPDATE
                 """,s.club(),period,basis.digest())==null,40907);

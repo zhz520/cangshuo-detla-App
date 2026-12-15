@@ -7,11 +7,11 @@ export const m1Routes: readonly MerchantRoute[] = [
   },
   {
     id: 'm1.reports', path: '/m1/reports', title: '经营分析',
-    access: { allOf: ['finance.read'] }, load: () => import('./ReportsPage.vue'),
+    access: { allOf: ['finance.read'], when: actor => actor.official === false }, load: () => import('./ReportsPage.vue'),
   },
   {
     id: 'm1.invites', path: '/m1/invites', title: '邀请码',
-    access: { allOf: ['catalog.read'] }, load: () => import('./InvitesPage.vue'),
+    access: { allOf: ['catalog.read'], when: actor => actor.official === false }, load: () => import('./InvitesPage.vue'),
   },
   {
     id: 'm1.dispatch', path: '/m1/dispatch', title: '语音与派单',

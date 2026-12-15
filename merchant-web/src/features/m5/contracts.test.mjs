@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { money,id,health,withdrawActions,editableStaff,shift,changes,invoices } from './contracts.ts'
+import { money,id,health,withdrawActions,editableStaff,shift,changes,invoices,label } from './contracts.ts'
 test('exact cents and ids',()=>{assert.equal(id('9007199254740993'),'9007199254740993');assert.equal(money('-9223372036854775808'),'-9223372036854775808');for(const v of [1,'1e3','0.1','001','9223372036854775808'])assert.throws(()=>money(v))})
 test('uncertain or complete withdrawals never show payout actions',()=>{
   for(const status of ['AUTO_PENDING','AUTO_UNKNOWN','MANUAL_PAID','REJECTED','UNRECOGNIZED'])assert.deepEqual(Object.values(withdrawActions({status,method:'AUTO',evidenceId:null,canUpload:true,canVerify:true})),Array(6).fill(false))
@@ -31,5 +31,7 @@ test('referral receipt is never represented as config activation',()=>{
 test('approved invoice remains awaiting external provider',()=>{
   const invoice={requestId:'42',period:'2026-11',grossCents:'9007199254740993',discountCents:'5',amountCents:'9007199254740988',submittedAt:'time',state:'AWAITING_TAX_PROVIDER'}
   assert.equal(invoices({page:1,hasMore:false,items:[invoice]}).items[0].state,'AWAITING_TAX_PROVIDER')
+  const registered=invoices({page:1,hasMore:false,items:[{...invoice,state:'OFFLINE_DOCUMENT_REGISTERED'}]})
+  assert.match(label(registered.items[0].state),/未核验税务渠道/)
   assert.throws(()=>invoices({page:1,hasMore:false,items:[{...invoice,state:'ISSUED'}]}))
 })

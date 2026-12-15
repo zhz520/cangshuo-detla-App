@@ -1,12 +1,23 @@
 
 import {defineConfig,type ProxyOptions} from 'vite'
 import vue from '@vitejs/plugin-vue'
+import {merchantRequestAllowed} from './src/core/bridge.ts'
 const port=process.env.MERCHANT_LOCAL_API_PORT??'31867'
 if(!/^[1-9][0-9]{0,4}$/.test(port)||Number(port)>65535||Number(port)<1024) throw new Error('MERCHANT_LOCAL_API_PORT must be a local non-reserved TCP port')
 const loopback='http://127.0.0.1:'+port
+const http:ProxyOptions={
+  target:loopback,changeOrigin:false,ws:false,followRedirects:false,
+  bypass(req){
+    if(Object.values(req.headersDistinct).some(values=>values&&values.length>1)||
+      !merchantRequestAllowed(req.method,req.url,req.headers,req.socket.localPort))return false
+    // Same-origin WebSocket handshakes may carry unrelated browser cookies.
+    delete req.headers.cookie
+  },
+  configure(proxy){proxy.on('proxyRes',res=>{delete res.headers['set-cookie']})},
+}
 const proxy:Record<string,ProxyOptions>={
-  '^/merchant-api/v1(?:/|$)':{target:loopback,changeOrigin:false,ws:true,rewriteWsOrigin:false},
-  '^/media/public/[0-9a-f]{64}\\.(?:jpg|png|wav|m4a)$':{target:loopback,changeOrigin:false},
+  '^/merchant-api/v1/ws/chat$':{...http,ws:true,rewriteWsOrigin:false},
+  '^/(?:merchant-api|platform-api|api|media)(?:[/?]|$)':http,
 }
 export default defineConfig({
   base:'./',

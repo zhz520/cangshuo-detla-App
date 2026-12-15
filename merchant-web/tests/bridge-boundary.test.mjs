@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {merchantRequestAllowed} from '../src/core/bridge.ts'
+
+const host='127.0.0.1:4177'
+const origin='http://'+host
+const read={host,'x-client-type':'MERCHANT_WEB','x-workspace-mode':'MERCHANT_MODE','sec-fetch-site':'same-origin'}
+const login={...read,origin,'idempotency-key':'test','content-length':'150','content-type':'application/json; charset=UTF-8'}
+const auth={authorization:'Bearer x.y.z','x-club-id':'2'}
+const permit=(method,path,headers)=>merchantRequestAllowed(method,'/merchant-api/v1'+path,headers,4177)
+
+test('merchant HTTP keeps login, same-club requests and public media separate from platform and App paths',()=>{
+  assert.equal(permit('POST','/auth/password-login',login),true)
+  assert.equal(permit('POST','/auth/password-login',{...login,...auth}),false)
+  assert.equal(permit('GET','/web/me',{...read,...auth}),true)
+  assert.equal(permit('GET','/web/me',{...read,authorization:'Bearer paw_'+'x'.repeat(43)}),false)
+  assert.equal(permit('POST','/web/invoices',{...login,...auth}),true)
+  assert.equal(permit('GET','/web/invoices?page=1',{...read,...auth}),true)
+  assert.equal(permit('GET','/web/invoices?page=1&page=2',{...read,...auth}),false)
+  assert.equal(permit('GET','/web/invoices?phone=1',{...read,...auth}),false)
+  assert.equal(permit('POST','/media?scope=CHAT',{...login,...auth,'content-type':'multipart/form-data; boundary=local'}),true)
+  const asset='/media/public/'+'f'.repeat(64)+'.jpg'
+  assert.equal(merchantRequestAllowed('GET',asset,read,4177),true)
+  assert.equal(merchantRequestAllowed('GET',asset,{...read,...auth},4177),false)
+  for(const path of ['/api/v1/bootstrap','/platform-api/v1/auth/me','/media/private/x',asset+'?secret=x'])
+    assert.equal(merchantRequestAllowed('GET',path,read,4177),false)
+})
+
+test('merchant WebSocket only upgrades the exact chat path with a same-origin ticket protocol',()=>{
+  const ws={host,origin,upgrade:'websocket','sec-websocket-protocol':'delta.chat.v1, ticket.'+'a'.repeat(43)}
+  assert.equal(permit('POST','/ws/ticket',{...login,...auth}),true)
+  assert.equal(permit('GET','/ws/chat',ws),true)
+  for(const path of ['/ws/chat?ticket=a','/ws/chat/','/ws/ticket','/web/me','/orders'])
+    assert.equal(permit('GET',path,ws),false)
+  for(const bad of [{upgrade:undefined},{origin:'null'},{origin:'http://127.0.0.1:4178'},{'sec-websocket-protocol':'delta.chat.v1'},auth])
+    assert.equal(permit('GET','/ws/chat',{...ws,...bad}),false)
+})

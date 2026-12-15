@@ -18,3 +18,10 @@ App 使用原有匿名 `APP_ANDROID` / `PLAYER_MODE` 版本头、构建号和 `I
 4. `SEND` 发送 `action,flowId,verifier,phone,challengeId,answer`（沿用图形挑战与统一限频）。`BIND` 必须明确 `confirm=true`，发送 `action,flowId,verifier,phone,code,deviceName,confirm`。首绑 5 分钟，只认同一流程独立短信；若手机号已注册，绑定至明确验证的原 App 账号，否则按短信注册规则开户。限制每人每渠道单绑定、同渠道主体单账号；禁止覆盖或自动合并。绑定成功才签发正常 App 会话，不分配俱乐部、员工或平台权限。
 
 `40101 OAUTH_INVALID` 不区分失效授权、重放、撤权或已注销主体；`40908 OAUTH_LINK_CONFLICT` 不暴露另一账号；`42600` 沿用强制更新策略。平台维护时禁止绑定；冻结、待注销、已注销用户不能凭第三方授权建立会话。注销清除 OAuth 绑定与关联流程的主体索引，仅保留无账号关联、无时间戳、以密钥 HMAC 为基础的域隔离不可逆拒绝摘要，防止换手机号重建。现有财务/订单留存规则不变。
+
+## 渠道注册与外部验收清单
+
+- **微信**：按[微信开放平台网站应用](https://developers.weixin.qq.com/doc/oplatform/Website_App/WeChat_Login/Wechat_Login.html)登记网站应用的授权回调域。本实现固定 `qrconnect` + `snsapi_login`，仅用服务端换码返回的 OpenID，不接受公众号静默授权或移动 SDK 的凭据。应用类型区分见[腾讯云开发微信登录文档](https://docs.cloudbase.net/authentication-v3/method/wechat-login)。微信开放平台原始协议页在本轮未能在线复核，启用前须用已获准的网站应用对照当期回调规则及扫码体验再验，不能仅凭合成响应放行。
+- **QQ**：逐项核对[网站服务端授权码](https://wiki.connect.qq.com/使用authorization_code获取access_token)的登记域名、state、两次 redirect_uri 一致性，以及[OpenID](https://wiki.connect.qq.com/获取用户openid_oauth2-0) 的客户端 ID。使用 `fmt=json`，不是 Android SDK 的 token 回传。
+- **Apple**：在[网站登录配置](https://developer.apple.com/help/account/capabilities/configure-sign-in-with-apple-for-the-web/)中把 Services ID 关联开启此能力的主 App ID，登记域名和完整返回 URL。使用[授权请求](https://developer.apple.com/documentation/signinwithapplerestapi/request-an-authorization-to-the-sign-in-with-apple-server.)的 code 模式与 form_post，不索取用户档案。后端[换码](https://developer.apple.com/documentation/signinwithapplerestapi/generate-and-validate-tokens)并[核验签名和身份声明](https://developer.apple.com/documentation/signinwithapple/verifying-a-user)，audience 与该 Services ID 一致。
+- **本地覆盖**：自有 HTTP 与隔离 MySQL 验证默认拒绝、QQ 回执与绑手机、重复授权和并发兑换、账号冻结与待注销、注销清理；测试传输层用合成响应核对微信与 QQ，使用本地临时签名和合成 JWKS 核对 Apple 正反例。Android 单测覆盖 URL 白名单与设备 S256；不等同于三家真实往返、真实短信或真机验收。若上游审批要求使用移动应用 SDK，另行按包名和正式签名申请移动应用资质，不能把网站路径当作已完成移动 SDK 接入。

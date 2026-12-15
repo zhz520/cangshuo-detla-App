@@ -248,7 +248,13 @@ class StoreController {
     }
     @GetMapping("/home")
     Api<?> home() {
-        return ok(Map.of("club",mapper.shop(),"categories",categories().data(),"banners",banners().data(),
+        var shop=mapper.shop();
+        // Resolve through the same tenant-scoped provenance and live moderation policy as the editor.
+        Object logo=shop.remove("logoMediaId");
+        if(logo!=null && db.find("SELECT 1 "+PlatformCatalogMedia.ELIGIBLE+
+            " AND f.media_id=? AND f.mime_type IN ('image/jpeg','image/png')",s.club(),logo)!=null)
+            shop.put("logoUrl","/api/v1/club/media/"+s.club()+"/"+logo);
+        return ok(Map.of("club",shop,"categories",categories().data(),"banners",banners().data(),
             "announcements",news(null,null,5,0),"products",catalog(null,null,null,null,"",Sort.RECOMMEND,20,0,0,Long.MAX_VALUE)));
     }
     enum Period { DAY,WEEK,MONTH,ALL }

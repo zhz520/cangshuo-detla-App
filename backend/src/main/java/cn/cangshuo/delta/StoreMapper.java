@@ -6,7 +6,7 @@ import org.apache.ibatis.annotations.*;
 // club_id 由 TenantLineInnerInterceptor 注入；全局身份和忙碌行只返回可展示字段。
 @Mapper
 interface StoreMapper {
-    @Select("SELECT club_id clubId,club_name clubName,company_name company,license_type licenseType,unified_credit_code creditCode,notice_text notice,rating_score rating,is_official_demo official FROM club_tenant WHERE club_status='ACTIVE'")
+    @Select("SELECT club_id clubId,club_name clubName,company_name company,license_type licenseType,unified_credit_code creditCode,notice_text notice,profile_text profileText,logo_media_id logoMediaId,rating_score rating,is_official_demo official FROM club_tenant WHERE club_status='ACTIVE'")
     Map<String,Object> shop();
 
     // A left or blocked binding is never equivalent to no binding, including in the public demo.

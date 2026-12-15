@@ -59,6 +59,9 @@ class PlatformCatalogMedia {
             """+StoreMapper.PUBLIC_PROFILE_JOINS+" WHERE "+StoreMapper.PUBLIC_PROFILE+"""
               AND p.club_id=? AND p.club_id<>1 AND (? IN (p.avatar_media_id,p.voice_media_id)
                 OR JSON_CONTAINS(p.catalog_album,JSON_QUOTE(CONCAT('/api/v1/club/media/',p.club_id,'/',?))))
+            UNION ALL SELECT 1 FROM club_tenant t JOIN media_file f ON f.club_id=t.club_id AND f.media_id=t.logo_media_id
+              WHERE t.club_id=? AND t.club_status='ACTIVE' AND t.logo_media_id=? AND f.scope='STORE'
+                AND f.mime_type IN ('image/jpeg','image/png') AND f.platform_actor IS NOT NULL
             UNION ALL SELECT 1 FROM merchant_storefront WHERE club_id=? AND price_list_media_id=?
             UNION ALL SELECT 1 FROM club_announcement WHERE club_id=? AND cover_id=?
               AND published_at<=UTC_TIMESTAMP(3) AND (withdrawn_at IS NULL OR withdrawn_at>UTC_TIMESTAMP(3))
@@ -66,7 +69,7 @@ class PlatformCatalogMedia {
               AND (b.ends_at IS NULL OR b.ends_at>UTC_TIMESTAMP(3)) AND (b.product_id IS NULL OR EXISTS(SELECT 1
             """+StoreController.ADMITTED+" AND p.product_id=b.product_id)) UNION ALL SELECT 1 "+
             StoreController.ADMITTED+" AND p.cover_media_id=? LIMIT 1",
-                club,id,id,club,id,id,club,id,club,id,club,id,club,client,club,client,id)!=null;
+                club,id,id,club,id,id,club,id,club,id,club,id,club,id,club,client,club,client,id)!=null;
     }
 
     private static String digest(byte[] bytes) {

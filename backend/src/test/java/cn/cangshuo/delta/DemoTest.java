@@ -3,6 +3,7 @@ package cn.cangshuo.delta;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessException;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DemoTest extends HttpSuite {
@@ -116,10 +117,8 @@ class DemoTest extends HttpSuite {
         call(b,"GET",DemoController.REVIEWS,null,null,40302);
         call(b,"POST",last,yes,key(),40302);
         db.update("UPDATE club_staff SET staff_status='INACTIVE' WHERE club_id=2 AND staff_id=805");
-        db.update("UPDATE club_tenant SET owner_user_id=97503 WHERE club_id=2");
-        call(b,"GET",DemoController.REVIEWS,null,null,40302);
-        call(b,"POST",last,yes,key(),40302);
-        db.update("UPDATE club_tenant SET owner_user_id=102 WHERE club_id=2");
+        assertThrows(DataAccessException.class,()->db.update("UPDATE club_tenant SET owner_user_id=97503 WHERE club_id=2"));
+        assertEquals(1,db.number("SELECT COUNT(*) FROM club_tenant WHERE club_id=2 AND owner_user_id=102"));
         db.update("""
             INSERT INTO club_player_profile(player_profile_id,club_id,user_id,stage_nickname,avatar_media_id,game,price_cents,audit_status)
             VALUES(97503,2,97503,'私域达人',21,'峡谷',990,'APPROVED')

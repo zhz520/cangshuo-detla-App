@@ -73,6 +73,8 @@ CREATE TABLE plat_lc_review (
     request_mac BINARY(32) NOT NULL,
     purpose ENUM('OPEN','TRANSFER','REJECT') NOT NULL,
     club_id BIGINT UNSIGNED,
+    previous_owner_id BIGINT UNSIGNED,
+    previous_club_revision BIGINT UNSIGNED,
     actor BIGINT UNSIGNED NOT NULL,
     actor_revision BIGINT UNSIGNED NOT NULL,
     screening_id BIGINT UNSIGNED,
@@ -89,6 +91,9 @@ CREATE TABLE plat_lc_review (
     FOREIGN KEY(actor) REFERENCES plat_web_admin(actor),
     FOREIGN KEY(screening_id) REFERENCES plat_lc_screening(screening_id),
     CHECK(actor_revision>0 AND (purpose='REJECT')=(screening_id IS NULL)),
+    CHECK((purpose='TRANSFER')=(previous_owner_id IS NOT NULL) AND
+          (previous_owner_id IS NULL)=(previous_club_revision IS NULL) AND
+          (previous_owner_id IS NULL OR previous_owner_id<>user_id)),
     CHECK((purpose='REJECT' AND reason_cipher IS NOT NULL AND club_id IS NULL AND evidence_digest IS NULL)
         OR (purpose IN ('OPEN','TRANSFER') AND club_id>1 AND club_id IS NOT NULL AND reason_cipher IS NULL
            AND evidence_digest IS NOT NULL AND license_digest IS NOT NULL AND service_digest IS NOT NULL
@@ -172,7 +177,8 @@ BEGIN
         JOIN plat_web_custody_subject f ON f.actor=NEW.actor
         JOIN plat_lc_person_subject outgoing ON outgoing.person_ref=
             UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(u.id_card_hash)),256))
-        WHERE t.club_id=NEW.club_id AND t.owner_user_id<>NEW.user_id AND t.club_status='ACTIVE'
+        WHERE t.club_id=NEW.club_id AND t.owner_user_id=NEW.previous_owner_id AND t.owner_user_id<>NEW.user_id
+          AND t.lifecycle_revision=NEW.previous_club_revision AND t.club_status='ACTIVE'
           AND t.is_official_demo=0 AND t.wechat_pay_enabled=0
           AND b.application_id=NEW.application_id AND b.request_mac=NEW.request_mac AND b.purpose='TRANSFER'
           AND b.snapshot_digest=NEW.snapshot_digest AND b.evidence_digest=NEW.evidence_digest
@@ -274,6 +280,69 @@ BEGIN
         IF NEW.withdraw_key IS NOT NULL THEN
             SET NEW.withdraw_key=CONCAT(0x00,UNHEX(SHA2(NEW.withdraw_key,256)));
         END IF;
+    END IF;
+END$$
+
+CREATE TRIGGER lc_owner_transfer_guard BEFORE UPDATE ON club_tenant FOR EACH ROW
+BEGIN
+    IF NEW.owner_user_id<>OLD.owner_user_id AND (
+        OLD.club_id=1 OR OLD.is_official_demo=1 OR NEW.is_official_demo<>OLD.is_official_demo
+        OR NEW.club_id<>OLD.club_id OR OLD.club_status<>'ACTIVE' OR NEW.club_status<>OLD.club_status
+        OR OLD.wechat_pay_enabled<>0 OR NEW.wechat_pay_enabled<>0 OR NEW.lifecycle_revision<>OLD.lifecycle_revision+1
+        OR NOT EXISTS(
+            SELECT 1 FROM plat_lc_review w JOIN plat_lc_screening b ON b.screening_id=w.screening_id
+            JOIN usr_merchant_intake i ON i.application_id=w.application_id AND i.user_id=w.user_id
+            JOIN usr_account u ON u.user_id=w.user_id
+            JOIN usr_account oldowner ON oldowner.user_id=w.previous_owner_id
+            JOIN gov_proof k ON k.application_id=i.application_id AND k.user_id=i.user_id AND k.stage='LICENSE'
+            JOIN gov_proof svc ON svc.application_id=i.application_id AND svc.user_id=i.user_id AND svc.stage='SERVICE'
+            LEFT JOIN gov_proof poa ON poa.application_id=i.application_id AND poa.user_id=i.user_id AND poa.stage='MANDATE'
+            JOIN plat_web_admin x ON x.actor=b.actor AND x.revision=b.actor_revision
+            JOIN plat_web_admin y ON y.actor=w.actor AND y.revision=w.actor_revision
+            JOIN plat_web_custody_activation a ON a.actor=x.actor AND a.active_revision=x.revision
+            JOIN plat_web_custody_activation c ON c.actor=y.actor AND c.active_revision=y.revision
+            JOIN plat_web_custody_subject mx ON mx.actor=x.actor
+            JOIN plat_web_custody_subject cy ON cy.actor=y.actor AND cy.subject_digest<>mx.subject_digest
+            JOIN plat_lc_person_subject purchaser ON purchaser.person_ref=
+                UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(HEX(k.person_digest))),256))
+            JOIN plat_lc_person_subject principal ON principal.person_ref=
+                UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(HEX(k.principal_digest))),256))
+            JOIN plat_lc_person_subject outgoing ON outgoing.person_ref=
+                UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(oldowner.id_card_hash)),256))
+            WHERE w.purpose='TRANSFER' AND w.club_id=OLD.club_id AND w.previous_owner_id=OLD.owner_user_id
+              AND w.user_id=NEW.owner_user_id AND w.previous_club_revision=OLD.lifecycle_revision
+              AND b.application_id=w.application_id AND b.purpose=w.purpose AND b.target_club=w.club_id
+              AND b.request_mac=w.request_mac AND b.snapshot_digest=w.snapshot_digest AND b.evidence_digest=w.evidence_digest
+              AND i.request_mac=w.request_mac AND i.state='PENDING_IDENTITY' AND i.expires_at>UTC_TIMESTAMP(3)
+              AND i.promoter_id IS NULL
+              AND w.decided_at BETWEEN UTC_TIMESTAMP(3)-INTERVAL 1 MINUTE AND UTC_TIMESTAMP(3)
+              AND b.screened_at BETWEEN w.decided_at-INTERVAL 15 MINUTE AND w.decided_at
+              AND b.expires_at=w.expires_at AND w.expires_at>UTC_TIMESTAMP(3)
+              AND u.account_status='ACTIVE' AND u.age_status='ADULT_VERIFIED'
+              AND oldowner.account_status='ACTIVE' AND oldowner.age_status='ADULT_VERIFIED'
+              AND k.person_digest=UNHEX(u.id_card_hash) AND svc.person_digest=k.person_digest
+              AND svc.principal_digest=k.principal_digest AND k.evidence_digest=w.license_digest
+              AND svc.evidence_digest=w.service_digest AND (poa.evidence_digest<=>w.mandate_digest)
+              AND i.declared_delegate=(poa.user_id IS NOT NULL)
+              AND i.declared_delegate=(k.person_digest<>k.principal_digest)
+              AND (poa.user_id IS NULL OR (poa.person_digest=k.person_digest AND poa.principal_digest=k.principal_digest))
+              AND BINARY NEW.esign_service_contract_id=BINARY LOWER(HEX(svc.evidence_digest))
+              AND BINARY NEW.esign_poa_contract_id=BINARY COALESCE(LOWER(HEX(poa.evidence_digest)),'')
+              AND purchaser.revoked_at IS NULL AND principal.revoked_at IS NULL AND outgoing.revoked_at IS NULL
+              AND purchaser.subject_digest NOT IN (mx.subject_digest,cy.subject_digest)
+              AND principal.subject_digest NOT IN (mx.subject_digest,cy.subject_digest)
+              AND outgoing.subject_digest NOT IN (mx.subject_digest,cy.subject_digest)
+              AND x.actor<>y.actor AND x.identity_source='INDEPENDENT' AND y.identity_source='INDEPENDENT'
+              AND x.enabled=1 AND y.enabled=1 AND x.must_rotate=0 AND y.must_rotate=0
+              AND x.retired_at IS NULL AND y.retired_at IS NULL
+              AND (x.roles_json=JSON_ARRAY('SUPER_ADMIN') OR JSON_CONTAINS(x.roles_json,JSON_QUOTE('FINANCE_MAKER')))
+              AND y.roles_json=JSON_ARRAY('SUPER_ADMIN')
+              AND NOT EXISTS(SELECT 1 FROM plat_web_delegation z WHERE z.action_code IN ('CREATE','RESET')
+                  AND ((z.subject=x.actor AND z.controller=y.actor) OR (z.subject=y.actor AND z.controller=x.actor)))
+              AND NOT EXISTS(SELECT 1 FROM gov_close_request r WHERE r.club_id=OLD.club_id)
+              AND NOT EXISTS(SELECT 1 FROM usr_delete_request r WHERE r.pending_user_id=u.user_id)
+        )) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 exact independent transfer required';
     END IF;
 END$$
 

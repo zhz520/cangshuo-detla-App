@@ -249,11 +249,16 @@ class PlatformLifecycleIntake {
     }
     private void receipt(long application,PlatformLifecycleController.Decision c,Review r,Long club,Verified evidence,String reason) {
         var row=r.row();
+        var previous="TRANSFER".equals(c.action())?db.one("""
+            SELECT owner_user_id,lifecycle_revision FROM club_tenant WHERE club_id=? FOR SHARE
+            """,club):Map.<String,Object>of();
         require(db.update("""
             INSERT INTO plat_lc_review(application_id,user_id,request_mac,purpose,club_id,actor,actor_revision,
-                screening_id,snapshot_digest,evidence_digest,license_digest,service_digest,mandate_digest,expires_at,reason_cipher,decided_at)
-            VALUES(?,?,?,?,?,?,?,?,UNHEX(?),UNHEX(?),UNHEX(?),UNHEX(?),UNHEX(?),?,?,UTC_TIMESTAMP(3))
+                previous_owner_id,previous_club_revision,screening_id,snapshot_digest,evidence_digest,license_digest,
+                service_digest,mandate_digest,expires_at,reason_cipher,decided_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,UNHEX(?),UNHEX(?),UNHEX(?),UNHEX(?),UNHEX(?),?,?,UTC_TIMESTAMP(3))
             """,application,num(row,"user_id"),row.get("request_mac"),c.action(),club,web.actor(),web.revision(),
+            previous.get("owner_user_id"),previous.get("lifecycle_revision"),
             c.screeningId(),r.revision(),evidence==null?null:evidence.digest(),row.get("licenseProof"),row.get("serviceProof"),
             row.get("mandateProof"),evidence==null?null:evidence.deadline(),reason)==1,40907);
     }

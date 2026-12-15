@@ -116,6 +116,47 @@ class ReferralProjectionTest {
         }
     }
 
+    @Test fun suspendedCodesAndReviewedWebEvidenceRemainSeparateFromSignedPayments() {
+        val local = Local()
+        fun JsonObject.fields(vararg updates: Pair<String, Any>) = JsonObject(this + body(*updates))
+        fun sealed(net: Any = "9") = body("state" to "WEB_VERIFIED_SEAL", "sealedAt" to "2026-12-01T02:00:00Z",
+            "earnedCents" to "12", "refundCents" to "3", "penaltyCents" to "2", "releaseCents" to "2", "netCents" to net)
+        fun bill(proof: JsonObject = sealed()) = statement(check = "NOT_VERIFIABLE").fields("webVerification" to proof)
+        val reviewed = body("state" to "WEB_REVIEWED", "taxCents" to "1", "paidNetCents" to JsonNull, "verifiedAt" to JsonNull)
+        val paid = body("state" to "WEB_OFFLINE_SETTLED", "taxCents" to "1", "paidNetCents" to "8",
+            "verifiedAt" to "2026-12-02T13:00:00Z")
+        fun claim(proof: JsonObject, state: String = "PAID") = request("NOT_VERIFIABLE")
+            .fields("state" to state, "webVerification" to proof)
+        local.reply = { ok(home()) }
+        local.check { api ->
+            assertTrue(api.referralSummary().codeEnabled)
+            local.reply = { ok(home().fields("codeEnabled" to false)) }
+            assertFalse(api.referralSummary().codeEnabled)
+            local.reply = { ok(home().fields("codeEnabled" to "false")) }
+            reject(40907) { api.referralSummary() }
+            local.reply = { history(bill(), claim(reviewed, "REVIEWED")) }
+            val approved = api.referralHistory(1, 1)
+            assertNull(approved.statements.single().verified)
+            assertEquals(9L, approved.statements.single().web?.amounts?.net)
+            assertNull(approved.requests.single().web?.paidNet)
+            assertEquals(1L, approved.requests.single().web?.tax)
+            local.reply = { history(bill(), claim(paid)) }
+            val settled = api.referralHistory(1, 1).requests.single()
+            assertEquals(ReferralCheck.NOT_VERIFIABLE, settled.check)
+            assertNull(settled.paidNet)
+            assertEquals(8L, settled.web?.paidNet)
+            assertNotNull(settled.web?.verifiedAt)
+            for (bad in listOf(history(bill(sealed("8")), claim(paid)), history(bill(sealed(9)), claim(paid)),
+                history(bill(), claim(reviewed)), history(bill(), claim(paid, "REVIEWED")),
+                history(bill(), claim(paid.fields("paidNetCents" to "9"))),
+                history(bill(), claim(reviewed.fields("paidNetCents" to "8"), "REVIEWED")),
+                history(statement().fields("webVerification" to sealed()), claim(paid)))) {
+                local.reply = { bad }
+                reject(40907) { api.referralHistory(1, 1) }
+            }
+        }
+    }
+
     @Test fun sealConfirmationAndPaymentHaveSeparateEvidenceAndNetMustBalance() {
         val local = Local()
         local.reply = { history(statement(), request("PAY_VERIFIED")) }

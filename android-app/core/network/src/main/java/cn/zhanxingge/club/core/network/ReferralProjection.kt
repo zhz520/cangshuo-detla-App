@@ -10,16 +10,23 @@ import kotlinx.serialization.json.*
 /** APP-only projections. The merchant rebate ledger and private invoice objects are not payment evidence. */
 data class ReferralSummary(
     val code: String, val levelName: String, val lifetime: Boolean, val shareBps: Long, val personal: Boolean,
-    val month: String, val activeClubs: Long, val estimateCents: Long?, val verifiedNetCents: Long?, val noPayouts: Boolean
+    val month: String, val activeClubs: Long, val estimateCents: Long?, val verifiedNetCents: Long?, val noPayouts: Boolean,
+    val codeEnabled: Boolean = true
 )
 data class ReferralSource(val id: Long, val name: String, val opened: Instant?, val expires: Instant?)
 data class ReferralPage(val sources: List<ReferralSource>, val next: Long?)
 data class ReferralAmounts(val earned: Long, val refunded: Long, val withheld: Long, val released: Long, val net: Long)
-data class ReferralMonth(val id: Long, val name: String?, val month: String, val sealedAt: Instant?, val verified: ReferralAmounts?)
+data class ReviewedSeal(val sealedAt: Instant, val amounts: ReferralAmounts)
+data class OfflineReview(val tax: Long, val paidNet: Long?, val verifiedAt: Instant?)
+data class ReferralMonth(
+    val id: Long, val name: String?, val month: String, val sealedAt: Instant?, val verified: ReferralAmounts?,
+    val web: ReviewedSeal? = null
+)
 enum class ReferralCheck { PENDING, REVIEW_VERIFIED, REBATE_POSTED, PAY_VERIFIED, REJECTED, NOT_VERIFIABLE }
 data class ReferralReceipt(
     val id: Long, val name: String?, val month: String?, val kind: String, val gross: Long,
-    val check: ReferralCheck, val tax: Long?, val paidNet: Long?, val paidAt: Instant?
+    val check: ReferralCheck, val tax: Long?, val paidNet: Long?, val paidAt: Instant?,
+    val web: OfflineReview? = null
 )
 data class ReferralHistory(
     val statements: List<ReferralMonth>, val moreStatements: Boolean,
@@ -86,7 +93,11 @@ suspend fun ClubApi.referralSummary(): ReferralSummary = personalProjection("wor
     ReferralSummary(j.text("code").takeIf { it.length <= 32 && it.none(Char::isISOControl) } ?: invalid(),
         j.text("levelName"), j.toggle("lifetime"), j.number("shareBps").takeIf { it in 0L..10000L } ?: invalid(),
         personal, j.month("month"), j.number("activeSourceClubs").takeIf { it >= 0 } ?: invalid(),
-        estimated, verified, state == "NO_PAYOUTS")
+        estimated, verified, state == "NO_PAYOUTS", when (j["codeEnabled"]) {
+            null, JsonPrimitive(true) -> true
+            JsonPrimitive(false) -> false
+            else -> invalid()
+        })
 }
 
 suspend fun ClubApi.referralSources(after: Long): ReferralPage {
@@ -114,21 +125,41 @@ private fun JsonObject.currentName(): String? {
     return text("name")
 }
 
+// Keep a platform-reviewed document separate from independently signed payment evidence.
+private fun JsonObject.webReview(): JsonObject? {
+    val raw = this["webVerification"] ?: return null
+    if (raw == JsonNull) return null
+    if (text("verificationState") != "NOT_VERIFIABLE") invalid()
+    return raw as? JsonObject ?: invalid()
+}
+
+private fun JsonObject.webMoney(key: String): Long {
+    val raw = text(key)
+    return raw.toLongOrNull()?.takeIf { it.toString() == raw } ?: invalid()
+}
+
+private fun JsonObject.amounts(web: Boolean): ReferralAmounts {
+    fun cents(key: String) = if (web) webMoney(key) else number(key)
+    val value = ReferralAmounts(cents("earnedCents"), cents("refundCents"), cents("penaltyCents"),
+        cents("releaseCents"), cents("netCents"))
+    if (minOf(value.earned, value.refunded, value.withheld, value.released) < 0 ||
+        value.earned.toBigInteger() - value.refunded.toBigInteger() - value.withheld.toBigInteger() +
+            value.released.toBigInteger() != value.net.toBigInteger()) invalid()
+    return value
+}
+
 private fun JsonObject.statement(): ReferralMonth {
-    val amounts = when (text("verificationState")) {
+    val signed = when (text("verificationState")) {
         "NOT_VERIFIABLE" -> null
-        "SIGNED_SEAL" -> {
-            val value = ReferralAmounts(number("earnedCents"), number("refundCents"), number("penaltyCents"),
-                number("releaseCents"), number("netCents"))
-            if (minOf(value.earned, value.refunded, value.withheld, value.released) < 0 ||
-                value.earned.toBigInteger() - value.refunded.toBigInteger() - value.withheld.toBigInteger() +
-                    value.released.toBigInteger() != value.net.toBigInteger()) invalid()
-            value
-        }
+        "SIGNED_SEAL" -> amounts(web = false)
         else -> invalid()
     }
+    val web = webReview()?.let {
+        if (it.text("state") != "WEB_VERIFIED_SEAL") invalid()
+        ReviewedSeal(it.time("sealedAt") ?: invalid(), it.amounts(web = true))
+    }
     return ReferralMonth(positive("statementId"), currentName(), month("settleMonth"),
-        if (amounts == null) null else time("sealedAt") ?: invalid(), amounts)
+        if (signed == null) null else time("sealedAt") ?: invalid(), signed, web)
 }
 
 private fun JsonObject.receipt(): ReferralReceipt {
@@ -152,8 +183,24 @@ private fun JsonObject.receipt(): ReferralReceipt {
         ReferralCheck.NOT_VERIFIABLE -> true
     }
     if (!valid) invalid()
+    val web = webReview()?.let { proof ->
+        if (month == null || kind == "REBATE") invalid()
+        val withheld = proof.webMoney("taxCents").takeIf { it in 0L until gross && (it == 0L || kind == "WITHHOLD") } ?: invalid()
+        when (proof.text("state")) {
+            "WEB_REVIEWED" -> {
+                if (state != "REVIEWED" || listOf("paidNetCents", "verifiedAt").any { proof[it] != null && proof[it] != JsonNull }) invalid()
+                OfflineReview(withheld, null, null)
+            }
+            "WEB_OFFLINE_SETTLED" -> {
+                val amount = proof.webMoney("paidNetCents")
+                if (state != "PAID" || amount != gross - withheld) invalid()
+                OfflineReview(withheld, amount, proof.time("verifiedAt") ?: invalid())
+            }
+            else -> invalid()
+        }
+    }
     return ReferralReceipt(id, currentName(), month, kind, gross, check, tax, net,
-        if (paid) time("verifiedAt") ?: invalid() else null)
+        if (paid) time("verifiedAt") ?: invalid() else null, web)
 }
 
 suspend fun ClubApi.referralHistory(statementPage: Int, requestPage: Int): ReferralHistory {

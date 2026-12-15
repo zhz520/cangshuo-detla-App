@@ -33,6 +33,7 @@ import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 private val shanghai = ZoneId.of("Asia/Shanghai")
 private val day = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(shanghai)
@@ -119,7 +120,11 @@ fun PromoterDashboardScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate:
                             if (failure.isBlank()) InlineRegionSkeleton()
                             else SurfaceCard { SettingRowItem(failure, trailingText = "重试", onClick = { reload() }) }
                         }
-                        is ReferralPanel.Summary -> item { ReferralOverview(view.value) }
+                        is ReferralPanel.Summary -> item {
+                            ReferralOverview(view.value, state.client) {
+                                store.accountRole == AccountRole.PROMOTER && store.allows(AccountRole.PROMOTER)
+                            }
+                        }
                         is ReferralPanel.Sources -> {
                             item { Caption("只显示当前有效的引荐关系。日期按北京时间显示。") }
                             if (view.value.sources.isEmpty()) item { Caption("本页暂无有效俱乐部") }
@@ -251,10 +256,13 @@ private fun Pages(page: Int, more: Boolean, previous: () -> Unit, next: () -> Un
 }
 
 @Composable
-private fun ReferralOverview(data: ReferralSummary) {
+private fun ReferralOverview(data: ReferralSummary, api: ClubApi, stillVisible: () -> Boolean) {
     val context = LocalContext.current
-    val payload = remember(data.code) { recruitmentQrPayload(data.code) }
-    var show by remember(data.code) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val payload = remember(data.code, data.codeEnabled) { if (data.codeEnabled) recruitmentQrPayload(data.code) else null }
+    var show by remember(api, data) { mutableStateOf(false) }
+    var checking by remember(api, data) { mutableStateOf(false) }
+    var unavailable by remember(api, data) { mutableStateOf("") }
     SurfaceCard {
         Heading(data.levelName + if (data.lifetime) " · 终身抽佣" else " · 按绑定有效期")
         Caption("平台实收净服务费分润比例 ${data.shareBps.toInt().bpsText()} · 当前有效俱乐部 ${data.activeClubs} 家")
@@ -266,13 +274,36 @@ private fun ReferralOverview(data: ReferralSummary) {
             else -> "暂无法核验"
         })
         Caption("仅计入审核与付款证据均完整的记录，不含抵扣金。")
+        if (!data.codeEnabled || unavailable.isNotEmpty()) {
+            Caption(unavailable.ifEmpty { "招商码已停用，历史账期仍可查看。" })
+            return@SurfaceCard
+        }
         Heading("招商码  " + data.code)
         val options = listOfNotNull("复制招商码", payload?.let { if (show) "收起海报" else "生成招商海报二维码" })
-        Options(options) {
-            if (it == "复制招商码") context.getSystemService(ClipboardManager::class.java)
-                ?.setPrimaryClip(ClipData.newPlainText("招商码", data.code))
-            else show = !show
+        Options(options) { action ->
+            if (action == "收起海报") { show = false; return@Options }
+            if (checking || !api.policyActive || !stillVisible()) return@Options
+            checking = true
+            scope.launch {
+                try {
+                    val latest = api.referralSummary()
+                    ensureActive()
+                    if (!api.policyActive || !stillVisible()) return@launch
+                    if (!latest.codeEnabled || latest.code != data.code) {
+                        show = false
+                        unavailable = "招商码已更改或停用，请刷新。"
+                    } else if (action == "复制招商码") {
+                        context.getSystemService(ClipboardManager::class.java)
+                            ?.setPrimaryClip(ClipData.newPlainText("招商码", latest.code))
+                    } else show = true
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) {
+                    show = false
+                    unavailable = "暂时无法核对招商码，请刷新后重试。"
+                } finally { checking = false }
+            }
         }
+        if (checking) Caption("正在核对招商码…")
         if (show && payload != null) {
             val qr = remember(payload) {
                 QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, 1, 1, mapOf(EncodeHintType.CHARACTER_SET to "UTF-8"))
@@ -297,13 +328,14 @@ private fun ReferralOverview(data: ReferralSummary) {
 private fun MonthlyBill(item: ReferralMonth) {
     SurfaceCard {
         Heading("${item.month} · " + (item.name ?: "历史归属"))
-        val amount = item.verified
+        val amount = item.verified ?: item.web?.amounts
         if (amount == null) Caption("缺少可核对的封账记录，不展示金额。")
         else {
             Heading("净分润 ¥" + amount.net.toYuan())
             Caption("计提 ¥${amount.earned.toYuan()} · 线上退款扣减 ¥${amount.refunded.toYuan()}")
             Caption("扣回 ¥${amount.withheld.toYuan()} · 重叠释放 ¥${amount.released.toYuan()}")
             item.sealedAt?.let { Caption("已核验封账 · ${dateTime.format(it)}") }
+            item.web?.let { Caption("平台复核封账 · ${dateTime.format(it.sealedAt)}") }
         }
     }
 }
@@ -324,9 +356,14 @@ private fun Receipt(item: ReferralReceipt) {
             ReferralCheck.REBATE_POSTED -> "抵扣金已入账，不是现金给付"
             ReferralCheck.PAY_VERIFIED -> "平台净给付已核验 · ¥" + requireNotNull(item.paidNet).toYuan()
             ReferralCheck.REJECTED -> "申请已驳回"
-            ReferralCheck.NOT_VERIFIABLE -> "缺少完整证据，暂无法核验"
+            ReferralCheck.NOT_VERIFIABLE -> when {
+                item.web == null -> "缺少完整证据，暂无法核验"
+                item.web?.paidNet == null -> "平台已审核，尚未登记给付"
+                else -> "平台已核对线下凭证 · ¥" + requireNotNull(item.web?.paidNet).toYuan()
+            }
         })
-        item.tax?.takeIf { item.kind == "WITHHOLD" }?.let { Caption("审核代扣税额 ¥${it.toYuan()}") }
+        (item.tax ?: item.web?.tax)?.takeIf { item.kind == "WITHHOLD" }?.let { Caption("审核代扣税额 ¥${it.toYuan()}") }
+        item.web?.verifiedAt?.let { Caption("线下凭证复核 · " + dateTime.format(it)) }
         item.paidAt?.let { Caption("给付记录时间 · " + dateTime.format(it)) }
         Caption("申请编号 ${item.id}")
     }

@@ -16,6 +16,7 @@ const labels:Record<string,string>={
   AWAITING_CONTRACT:'资格已审核，等待电子签约核验',ACTIVE:'签约核验通过，已入驻',PERIOD_CLOSED:'已按账证封账',
   REVIEWED:'已核对，尚未确认付款',DOCUMENT_ATTACHED:'凭证已登记，尚未确认结清',OFFLINE_SETTLED:'已复核线下结清',
   AWAITING_TAX_PROVIDER:'已批准，等待开票',OFFLINE_DOCUMENT_REGISTERED:'已登记线下凭证，不代表税务平台核验',
+  REVIEWED_INACTIVE:'已核准，未激活',SANDBOX_ACTIVE:'仅在隔离沙箱激活',
   APPLIED:'已生效',PENDING:'已提交，等待另一位管理员复核',INVESTIGATE:'已登记待核查，未执行冲正',
   REJECTED:'已驳回',PAYMENT_OFF:'实收未开启，无分账授权',NOT_VERIFIABLE:'缺少可信渠道证据，无法核验',
   STORE_UNAVAILABLE:'门店非营业状态',HEALTHY:'隔离环境签名核验通过',PASS:'九项均通过',FAIL:'巡检有异常',

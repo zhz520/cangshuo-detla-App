@@ -5,6 +5,11 @@ import {asYuan,summaryLine,summaryCsv} from './summary.ts'
 
 test('financial browser routes are typed, anchored, and do not proxy legacy lab actions',()=>{
   assert.deepEqual(allowed('POST','/ops/finance/fees/0'),[])
+  assert.deepEqual(allowed('GET','/ops/finance/payments/2'),['page'])
+  assert.deepEqual(allowed('POST','/ops/finance/payments/2/3/review'),[])
+  assert.equal(allowed('GET','/ops/finance/payments/2/3/review'),undefined)
+  assert.equal(allowed('POST','/ops/finance/payments/2/3/activate'),undefined)
+  assert.equal(allowed('POST','/ops/finance/payments/2/3/review?enable=1'),undefined)
   assert.deepEqual(allowed('GET','/ops/finance/tickets/2'),['page'])
   assert.deepEqual(allowed('POST','/ops/finance/tickets/2/100/review'),[])
   assert.deepEqual(allowed('GET','/ops/finance/summary/2'),['date'])

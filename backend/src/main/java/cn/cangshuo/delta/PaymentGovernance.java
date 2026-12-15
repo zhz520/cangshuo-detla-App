@@ -95,10 +95,33 @@ class PaymentGovernance {
                     INSERT INTO pay_config_version(club_id,channel,config_version,receiver_ref,app_ref,
                       credential_ref,evidence_ref,operator_id) VALUES(?,'WECHAT_ISV_PS',?,?,?,?,?,?)
                     """,club,version,terms.receiver(),terms.app(),terms.credential(),terms.evidence(),actor.id());
-            } else activate(scope,version,terms,actor,decision,binding);
+            } else activate(scope,version,terms,actor.id(),decision,binding,null);
         });
     }
-    private void activate(SharingAuthorization.Scope scope,long version,Terms terms,Actor actor,long decision,String binding) {
+    boolean webSandbox() {return simulated && db.isolated(true);}
+
+    // Same immutable receiver history and signed observation as the native lab route.
+    // Separate Web evidence is recorded only after the sandbox grant verifies. There
+    // is no adapter, fallback or switch to activate a production payment profile.
+    void activateSandbox(long club,long version,Terms terms,String snapshot,long reviewer,long decision,
+                         java.util.function.LongConsumer authorize) {
+        require(webSandbox() && authorize!=null,40203);
+        var scope=health.scope(club);
+        String binding=terms.binding(club,version,scope.subject());
+        require(snapshot.equals(sha("CONFIG:"+binding+":"+scope.version()+":"+scope.rate()+":"+scope.enabled())),40907);
+        require(!scope.closing() && scope.rate()>=0 && (scope.version()==0 || scope.enabled()),40907);
+        require(db.find("SELECT 1 FROM wx_app_attempt WHERE club_id=? LIMIT 1 FOR SHARE",club)==null
+            && db.find("SELECT 1 FROM wx_day_bill WHERE club_id=? LIMIT 1 FOR SHARE",club)==null,40907);
+        require(db.find("""
+            SELECT 1 FROM pay_config_version WHERE club_id=? AND config_version=? AND channel='WECHAT_ISV_PS'
+              AND state='DRAFT' AND reviewer_id IS NULL AND is_verified=0 AND receiver_ref=? AND app_ref=?
+              AND credential_ref=? AND evidence_ref=? FOR UPDATE
+            """,club,version,terms.receiver(),terms.app(),terms.credential(),terms.evidence())!=null,40907);
+        activate(scope,version,terms,reviewer,decision,binding,authorize);
+    }
+
+    private void activate(SharingAuthorization.Scope scope,long version,Terms terms,long reviewer,long decision,
+                          String binding,java.util.function.LongConsumer webAuthority) {
         long club=scope.club();
         var report=health.report(scope,version,binding,0,null);
         require(db.find("SELECT 1 FROM trd_order WHERE club_id=? AND order_status='WAIT_PAY' LIMIT 1 FOR SHARE",club)==null
@@ -108,8 +131,9 @@ class PaymentGovernance {
                   AND state NOT IN ('FAILED','CLOSED','SUCCESS') LIMIT 1 FOR SHARE
                 """,club)==null,40907);
         require(report.good(),40203);
-        db.update("INSERT INTO ps_activation(receiver_ref,club_id,config_version,decision_id) VALUES(?,?,?,?)",
-            terms.receiver(),club,version,decision);
+        if(webAuthority!=null)webAuthority.accept(report.serial());
+        db.update("INSERT INTO ps_activation(receiver_ref,club_id,config_version,decision_id,pcf_web) VALUES(?,?,?,?,?)",
+            terms.receiver(),club,version,decision,webAuthority==null?0:1);
         if(scope.version()!=0) require(db.update("""
             UPDATE pay_config_version SET state='RETIRED'
             WHERE club_id=? AND config_version=? AND state='ACTIVE' AND is_verified=1
@@ -117,7 +141,7 @@ class PaymentGovernance {
         require(db.update("""
             UPDATE pay_config_version SET state='ACTIVE',is_verified=1,reviewer_id=?
             WHERE club_id=? AND config_version=? AND state='DRAFT' AND operator_id<>?
-            """,actor.id(),club,version,actor.id())==1,40907);
+            """,reviewer,club,version,reviewer)==1,40907);
         // Never transfer payout authorization or the old bank label to a new receiver.
         db.update("""
             INSERT INTO club_payment_sub_merchant(club_id,sub_mchid,settlement_account_name,applyment_status)

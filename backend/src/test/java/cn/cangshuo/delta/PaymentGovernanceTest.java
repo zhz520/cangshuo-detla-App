@@ -152,6 +152,60 @@ class PaymentGovernanceTest extends HttpSuite {
         assertEquals(0,db.number("SELECT COUNT(*) FROM gov_close_request WHERE club_id=2"));
     }
 
+    @Test void webActivationRequiresTwoMandatesAndTheExactSignedSandboxObservation() throws Exception {
+        var fx=new PlatformAdminFixture(this);
+        var root=fx.first();
+        var maker=fx.accredit(fx.delegate(root,"FINANCE_MAKER"));
+        var checker=fx.accredit(fx.delegate(root,"FINANCE_CHECKER"));
+        var unbound=fx.delegate(root,"FINANCE_CHECKER");
+        var api=new FinanceWeb(this);
+        String queue="/finance/payments/2",path=queue+"/2/review";
+        String draft="/lifecycle/clubs/2/payments";
+        var candidate=PlatformPaymentNoAuthorityTest.proposal(maker,1);
+        String submitKey=key();
+        var created=api.post(maker.token(),draft,candidate,submitKey,200);
+        assertEquals(created,api.post(maker.token(),draft,candidate,submitKey,200));
+        assertEquals("DRAFT",created.path("status").asText());
+        var inbox=api.get(checker.token(),queue+"?page=1",200);
+        assertTrue(inbox.path("sandbox").asBoolean());
+        assertFalse(inbox.toString().contains("kms://"));
+        assertFalse(inbox.toString().contains(TERMS.get("receiver")));
+        assertFalse(inbox.toString().contains(TERMS.get("app")));
+        assertFalse(inbox.toString().contains(TERMS.get("evidence")));
+        String snapshot=inbox.at("/items/0/scopeDigest").asText();
+        String action="SANDBOX_ACTIVE";
+        api.post(maker.token(),path,PlatformPaymentNoAuthorityTest.vote(maker,snapshot,action),key(),40302);
+        api.post(unbound.token(),path,PlatformPaymentNoAuthorityTest.vote(unbound,snapshot,action),key(),40302);
+        api.post(checker.token(),path,PlatformPaymentNoAuthorityTest.vote(checker,sha(key()),action),key(),40907);
+        var body=PlatformPaymentNoAuthorityTest.vote(checker,snapshot,action);
+        api.post(checker.token(),path,body,key(),40203); // no observation
+        signed(2,1,1,900,0,900,true);
+        api.post(checker.token(),path,body,key(),40203); // unrelated tenant
+        signed(2,2,1,599,0,900,false);
+        api.post(checker.token(),path,body,key(),40203); // below effective rate
+        signed(2,3,1,900,1200,900,false);
+        api.post(checker.token(),path,body,key(),40203); // expired
+        assertEquals(0,db.number("SELECT COUNT(*) FROM pcf_activation_review"));
+        assertEquals(1,db.number("SELECT config_version FROM pay_config_version WHERE club_id=2 AND state='ACTIVE'"));
+        signed(2,4,1,900,0,900,false);
+        String idem=key();
+        var accepted=api.post(checker.token(),path,body,idem,200);
+        assertEquals(action,accepted.path("state").asText());
+        assertEquals(accepted,api.post(checker.token(),path,body,idem,200));
+        api.post(checker.token(),path,body,key(),40907);
+        assertEquals(1,db.number("""
+            SELECT COUNT(*) FROM pay_config_version v JOIN ps_activation a USING(club_id,config_version,channel)
+            JOIN pcf_activation_review r ON r.decision_id=a.pcf_web_id
+            WHERE v.club_id=2 AND v.config_version=2 AND v.state='ACTIVE' AND v.is_verified=1
+              AND r.outcome='SANDBOX_ACTIVE' AND r.observation_serial=4 AND r.checker=v.reviewer_id
+              AND r.maker=v.operator_id AND r.maker<>r.checker AND a.pcf_direct_id IS NULL
+            """));
+        assertEquals(0,db.number("SELECT COUNT(*) FROM gov_decision WHERE operation='ACTIVATE'"));
+        assertEquals(0,db.number("SELECT COUNT(*) FROM fin_action WHERE club_id=2 AND config_version=2"));
+        assertEquals(1,db.update("UPDATE plat_web_admin SET enabled=0 WHERE actor=?",maker.actor()));
+        api.post(checker.token(),path,body,idem,40302);
+    }
+
     @Test void independentActivationCannotRerouteAnOldQueryOrRefund() throws Exception {
         var buyer=login("4893512").at(2);
         var owner=login("3902785").merchant(2);
@@ -323,5 +377,78 @@ class PaymentPinnedProfileTest extends WeChatPaySuite {
         admin.call(new Grant("/platform-api/v1/clubs/2/payment-config-versions",token,null),40907);
         assertEquals(version,db.number("SELECT config_version FROM pay_config_version WHERE club_id=2 AND state='ACTIVE'"));
         assertEquals("PASS",audit.inspect(2,day.day()).result());
+    }
+}
+
+// Deliberately no GovernanceLab provider: a documentary review alone must never
+// switch the receiver, add an observation or enable live sales.
+class PlatformPaymentNoAuthorityTest extends HttpSuite {
+    @DynamicPropertySource static void noLab(DynamicPropertyRegistry r) {
+        r.add("delta.governance.enabled",()->"false");
+    }
+    static Object proposal(PlatformAdminFixture.Account maker,long previous) {
+        var t=PaymentGovernanceTest.TERMS;
+        return Map.of("previousVersion",Long.toString(previous),"receiver",t.get("receiver"),"app",t.get("app"),
+            "evidence",t.get("evidence"),"currentPassword",maker.password());
+    }
+    static Object vote(PlatformAdminFixture.Account actor,String scope,String action) {
+        return Map.of("terms",Map.of("action",action,"scopeDigest",scope,"reason","已核对收款版本与申请"),
+            "currentPassword",actor.password());
+    }
+
+    @Test void documentaryApprovalIsTerminalAndNeverAuthorizesAReceiver() throws Exception {
+        var fx=new PlatformAdminFixture(this);
+        var root=fx.first();
+        var maker=fx.accredit(fx.delegate(root,"FINANCE_MAKER"));
+        var checker=fx.accredit(fx.delegate(root,"FINANCE_CHECKER"));
+        var api=new FinanceWeb(this);
+        String queue="/finance/payments/2",draft="/lifecycle/clubs/2/payments";
+        db.update("UPDATE club_tenant SET wechat_pay_enabled=0 WHERE club_id=2");
+        api.post(maker.token(),draft,proposal(maker,1),key(),200);
+        var inbox=api.get(checker.token(),queue,200);
+        assertFalse(inbox.required("sandbox").booleanValue());
+        String digest=inbox.at("/items/0/scopeDigest").asText(),path=queue+"/2/review";
+        api.post(checker.token(),path,vote(checker,digest,"SANDBOX_ACTIVE"),key(),40203);
+        var review=vote(checker,digest,"REVIEWED_INACTIVE");
+        assertEquals("REVIEWED_INACTIVE",api.post(checker.token(),path,review,key(),200).path("state").asText());
+        assertEquals("REVIEWED_INACTIVE",api.get(checker.token(),queue,200).at("/items/0/state").asText());
+        api.post(checker.token(),path,vote(checker,digest,"SANDBOX_ACTIVE"),key(),40907);
+        assertThrows(DataAccessException.class,()->db.update("""
+            UPDATE pay_config_version SET reviewer_id=?,is_verified=1,state='ACTIVE' WHERE club_id=2 AND config_version=2
+            """,checker.actor()));
+        assertThrows(DataAccessException.class,()->db.update("""
+            INSERT INTO ps_activation(receiver_ref,club_id,config_version,decision_id,pcf_web)
+            SELECT ?,club_id,config_version,decision_id,1 FROM pcf_activation_review WHERE club_id=2 AND config_version=2
+            """,PaymentGovernanceTest.TERMS.get("receiver")));
+        api.post(maker.token(),draft,proposal(maker,2),key(),200);
+        var newer=api.get(checker.token(),queue,200);
+        String next=newer.at("/items/0/scopeDigest").asText();
+        assertNotEquals(digest,next);
+        db.update("UPDATE club_tenant SET custom_fee_rate_bps=599 WHERE club_id=2");
+        api.post(checker.token(),queue+"/3/review",vote(checker,next,"REVIEWED_INACTIVE"),key(),40907);
+        api.post(checker.token(),queue+"/3/review",vote(checker,next,"REJECTED"),key(),200);
+        assertEquals(1,db.number("SELECT COUNT(*) FROM pay_config_version WHERE club_id=2 AND config_version=3 AND state='REJECTED'"));
+        assertEquals(1,db.number("SELECT config_version FROM pay_config_version WHERE club_id=2 AND state='ACTIVE'"));
+        assertEquals(0,db.number("SELECT wechat_pay_enabled FROM club_tenant WHERE club_id=2"));
+        assertEquals(0,db.number("SELECT COUNT(*) FROM ps_activation WHERE club_id=2"));
+        assertEquals(0,db.number("SELECT COUNT(*) FROM lab_ps_observation WHERE club_id=2"));
+        assertThrows(DataAccessException.class,()->db.update("DELETE FROM pcf_activation_review WHERE club_id=2"));
+
+        // Historical fixture: the immutable review window cannot be extended by a new request key.
+        assertTrue(db.isolated(false));
+        String old=sha(key());
+        db.update("""
+            INSERT INTO pay_config_version(club_id,channel,config_version,receiver_ref,app_ref,
+                credential_ref,evidence_ref,operator_id)
+            SELECT club_id,channel,4,receiver_ref,app_ref,'kms://wechat/club-2-v4',evidence_ref,operator_id
+            FROM pay_config_version WHERE club_id=2 AND config_version=3
+            """);
+        db.update("""
+            INSERT INTO plat_lc_payment_draft(club_id,config_version,maker,maker_revision,scope_digest,created_at)
+            VALUES(2,4,?,?,UNHEX(?),UTC_TIMESTAMP(3)-INTERVAL 25 HOUR)
+            """,maker.actor(),maker.revision(),old);
+        assertEquals("EXPIRED",api.get(checker.token(),queue,200).at("/items/0/state").asText());
+        api.post(checker.token(),queue+"/4/review",vote(checker,old,"REJECTED"),key(),40907);
+        assertEquals(0,db.number("SELECT COUNT(*) FROM pcf_activation_review WHERE club_id=2 AND config_version=4"));
     }
 }

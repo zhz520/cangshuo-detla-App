@@ -1,3 +1,7 @@
+import {allowed as catalogAllowed} from '../modules/catalog/allowlist.ts'
+import {allowed as financeAllowed} from '../modules/finance/allowlist.ts'
+import {allowed as safetyAllowed} from '../modules/safety/allowlist.ts'
+
 export type AdminPath = `/${string}`
 export type Query = Readonly<Record<string,string|number|boolean|null|undefined>>
 export type Decode<T> = (value: unknown) => T
@@ -40,9 +44,13 @@ const posts=new Set(['maintenance','demo','media','compliance','words','restrict
 const reads=new Set(['dashboard','demo','media','compliance','safety','delivery','agreements','account-closures',
   'intakes','clubs','closures','fees','checks','ledger','exceptions','levels','promoters','settlements','invoices','payment-change-requests',
   'fees/proposals','levels/proposals','promoters/proposals','invoices/proposals'])
-// Integration: import each module's specific allowlist here; the Vite bridge shares pathFor.
+// List each reviewed module explicitly. The Vite bridge reuses pathFor without a second route grammar.
 type RouteMatch = (method:'GET'|'POST',path:string)=>readonly string[]|undefined
-const modules:readonly RouteMatch[]=[]
+const modules:readonly RouteMatch[]=[
+  catalogAllowed,
+  financeAllowed,
+  safetyAllowed,
+]
 function allowed(method:'GET'|'POST',path:string):boolean {
   if(method==='GET') {
     return ['/auth/me','/roles','/admins','/admin-role-requests','/audit-logs'].includes(path) ||
@@ -67,6 +75,45 @@ const queryParameters: Readonly<Record<string,readonly string[]>>={
 }
 const paged=new Set(['intakes','clubs','closures','fees','levels','promoters','settlements','invoices',
   'fees/proposals','levels/proposals','promoters/proposals','invoices/proposals'])
+function boundedInteger(value:string,min:bigint,max:bigint):boolean {
+  if(!/^(?:0|[1-9][0-9]{0,18})$/.test(value))return false
+  const n=BigInt(value)
+  return n>=min&&n<=max
+}
+function validQuery(key:string,value:string):boolean {
+  switch(key){
+    case 'clubId':case 'revision':case 'itemId':case 'signalId':case 'requestId':
+      return boundedInteger(value,1n,9223372036854775807n)
+    case 'after':case 'before':case 'actor':
+      return boundedInteger(value,0n,9223372036854775807n)
+    case 'from':case 'until':
+      return boundedInteger(value,0n,253402300799n)
+    case 'page':
+      return boundedInteger(value,1n,1000000n)
+    case 'limit':case 'size':
+      return boundedInteger(value,1n,100n)
+    case 'chunk':
+      return /^[0-4]$/.test(value)
+    case 'permission':
+      return value===''||/^A(?:[1-9]|1[0-5]|3-B)\.(?:read|write|approve|draft)$/.test(value)
+    case 'module':
+      return value===''||/^A(?:[1-9]|1[0-5]|3-B)$/.test(value)
+    case 'ref':
+      return /^[0-9A-Za-z_-]{1,32}$/.test(value)
+    case 'date': {
+      if(!/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(value))return false
+      const stamp=Date.parse(value+'T00:00:00Z')
+      return Number.isFinite(stamp)&&new Date(stamp).toISOString().slice(0,10)===value
+    }
+    case 'pending':
+      return value==='true'||value==='false'
+    case 'kind':
+      return value==='CARD'||value==='STORE'
+    case 'purpose':
+      return value==='MODERATION'
+    default:return false
+  }
+}
 export function pathFor(method:'GET'|'POST',path:AdminPath,query?:Query):string {
   if (typeof path!=='string'||!/^\/[a-zA-Z0-9-]+(?:\/[a-zA-Z0-9-]+)*$/.test(path)
       ||(method!=='GET'&&method!=='POST'))throw new AdminApiError('protocol')
@@ -81,7 +128,7 @@ export function pathFor(method:'GET'|'POST',path:AdminPath,query?:Query):string 
   for(const [k,v] of Object.entries(query||{})) {
     if(v==null)continue
     if((method!=='GET'&&!receipt)||!fields.includes(k)||!['string','number','boolean'].includes(typeof v)||
-      (typeof v==='number'&&!Number.isSafeInteger(v))||!/^[-.:A-Za-z0-9_]{0,64}$/.test(String(v)))throw new AdminApiError('protocol')
+      (typeof v==='number'&&!Number.isSafeInteger(v))||!validQuery(k,String(v)))throw new AdminApiError('protocol')
     q.append(k,String(v))
   }
   if(receipt&&(q.size!==1||!inPath(id,q.get('clubId')??'')||typeof query?.clubId!=='string'||

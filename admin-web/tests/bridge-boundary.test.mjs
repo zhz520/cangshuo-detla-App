@@ -39,6 +39,53 @@ test('loopback bridge pins host and browser origin, denies forged workspace, cre
   assert.equal(permit('POST','auth/logout',{...read,origin,'idempotency-key':'local-2'}),false)
 })
 
+test('registered console routes obey the same method, tenant, object, query and upload constraints end to end',()=>{
+  const write={...login,authorization:bearer}
+  for(const path of ['admins','admins/1/access','admins/1/reset','admins/1/retire','auth/change-password','auth/finance-enrollment'])
+    assert.equal(permit('POST',path,write),true,path)
+  for(const path of ['admins/0/access','admins/01/reset','admins/1/retire?force=true','auth/register'])
+    assert.equal(permit('POST',path,write),false,path)
+  assert.equal(permit('GET','ops/catalog/clubs?page=1',read),true)
+  for(const item of ['products','categories','banners','news','assets','invites']){
+    const resource='ops/catalog/2/'+item
+    assert.equal(permit('GET',resource+'?page=3',read),true,item)
+    assert.equal(permit('GET',resource+'/8',read),true,item)
+    assert.equal(permit('POST',resource,write),true,item)
+    assert.equal(permit('POST',resource+'/8',write),false,item)
+    assert.equal(permit('POST',resource+'?page=3',write),false,item)
+  }
+  for(const path of ['storefront','disclosure','assets']){
+    const url='ops/catalog/2/'+path
+    const cap=path==='storefront'?131072:900000
+    assert.equal(permit('POST',url,{...write,'content-length':String(cap)}),true)
+    assert.equal(permit('POST',url,{...write,'content-length':String(cap+1)}),false)
+  }
+  for(const bad of ['0/news','01/invites','1/../admin','1/assets/9223372036854775808','1/disclosure','1/news?mobile=1'])
+    assert.equal(permit('GET','ops/catalog/'+bad,read),false,bad)
+})
+
+test('proxied finance and moderation endpoints are narrow and independent of query key order',()=>{
+  const write={...login,authorization:bearer}
+  for(const query of ['limit=50&after=9223372036854775807','after=9223372036854775807&limit=50'])
+    assert.equal(permit('GET','admins?'+query,read),true,query)
+  assert.equal(permit('GET','audit-logs?actor=0&permission=&module=&from=0&until=0&before=0&limit=100',read),true)
+  for(const query of ['limit=101','after=9223372036854775808','after=1&after=2','after=%30','limit=01','limit='+('9'.repeat(40))])
+    assert.equal(permit('GET','admins?'+query,read),false,query)
+  assert.equal(permit('GET','ops/catalog/orders?ref=O_9&page=1',read),true)
+  assert.equal(permit('POST','ops/catalog/users/search',write),true)
+  assert.equal(permit('GET','ops/catalog/users/search?phone=123',read),false)
+  assert.equal(permit('GET','ops/catalog/orders?ref=ABC.DEF',read),false)
+  assert.equal(permit('GET','ops/finance/summary/2?date=2024-02-29',read),true)
+  assert.equal(permit('GET','ops/finance/summary/2?date=2025-02-29',read),false)
+  assert.equal(permit('POST','ops/finance/invoices/2/register',write),true)
+  assert.equal(permit('POST','ops/finance/periods',write),false)
+  assert.equal(permit('GET','ops/publishing/preview?chunk=4&kind=STORE&purpose=MODERATION&clubId=1&itemId=1&revision=1',read),true)
+  for(const bad of ['chunk=5','chunk=0&chunk=0','kind=CHAT','purpose=download','clubId=0','revision=0'])
+    assert.equal(permit('GET','ops/publishing/preview?'+bad,read),false,bad)
+  assert.equal(permit('POST','ops/publishing/preview',write),false)
+  assert.equal(permit('GET','ops/publishing/future-feature',read),false)
+})
+
 test('the larger encoded request limits apply only to media and evidence registration',()=>{
   for(const endpoint of ['catalog/10/assets','catalog/10/disclosure'])
     assert.equal(bodyLimit(prefix+'ops/'+endpoint),900000)

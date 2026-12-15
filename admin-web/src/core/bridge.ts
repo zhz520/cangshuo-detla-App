@@ -8,12 +8,15 @@ export function bridgeAllowed(method:string|undefined,url:string|undefined):bool
     if(!path||extra.length)return false
     if(path===prefix+'auth/login')return method==='POST'&&query===undefined
     const q:Record<string,string>=Object.create(null)
-    for(const [name,value] of new URLSearchParams(query??'')) {
-      if(Object.hasOwn(q,name)||/password|token|ticket|secret|credential|phone|mobile|nickname|email|keyword|search/i.test(name))return false
-      q[name]=value
+    if(query!==undefined)for(const field of query.split('&')){
+      // Manifest values are unreserved ASCII. Reject encoded spellings, empty
+      // segments and repeated keys without requiring a particular key order.
+      const match=/^([A-Za-z][A-Za-z0-9_-]{0,39})=([A-Za-z0-9_.-]{0,64})$/.exec(field)
+      if(!match?.[1]||match[2]===undefined||Object.hasOwn(q,match[1]))return false
+      q[match[1]]=match[2]
     }
-    // The browser and bridge must agree byte-for-byte, including key spelling, ordering and encoding.
-    return pathFor(method,path.slice(prefix.length-1) as AdminPath,q)===url
+    pathFor(method,path.slice(prefix.length-1) as AdminPath,q)
+    return true
   }catch{return false}
 }
 

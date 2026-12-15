@@ -1,6 +1,20 @@
 import {adminId,cents,cursor} from '../../core/decimal.ts'
 import type {AdminPath} from '../../core/api.ts'
 export interface Action {title:string;description:string;path:AdminPath;body:unknown;expect:string;club?:string}
+interface MaintenanceDraft {enabled:boolean;message:string;recoveryAt:string}
+export function maintenanceDraft(draft:MaintenanceDraft,now=Date.now()):MaintenanceDraft {
+  const message=draft.message.replace(/\r\n/g,'\n').trim()
+  if(!message||message.length>160||/[<>\u0000-\u0009\u000b-\u001f\u007f-\u009f\p{Cf}]/u.test(message))
+    throw new Error('请输入符合长度要求的公开说明，不得含 HTML 或控制字符。')
+  const recoveryAt=draft.recoveryAt.trim()
+  if(recoveryAt){
+    const instant=Date.parse(recoveryAt)
+    if(!draft.enabled||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/.test(recoveryAt)||
+       !Number.isFinite(instant)||instant<=now||new Date(instant).toISOString().replace('.000Z','Z')!==recoveryAt)
+      throw new Error('启用维护时可填写未来的 UTC 时间，关闭维护时必须留空。')
+  }
+  return {enabled:draft.enabled,message,recoveryAt}
+}
 function invalid():never{throw new Error('平台返回内容不符合约定。')}
 const object=(x:unknown)=>x&&typeof x==='object'&&!Array.isArray(x)?x as Record<string,unknown>:invalid()
 const str=(x:unknown)=>typeof x==='string'?x:invalid()

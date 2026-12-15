@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {allowed} from '../../modules/lifecycle/allowlist.ts'
-import {overview,result,profile,image,settlement} from './lifecycle.ts'
+import {overview,result,profile,image,settlement,maintenanceDraft} from './lifecycle.ts'
 test('lifecycle route allowlist separates scope, verbs and exact IDs',()=>{
   assert.deepEqual(allowed('GET','/ops/lifecycle/closures'),['page'])
   assert.deepEqual(allowed('POST','/ops/lifecycle/clubs/23/payments'),[])
@@ -12,6 +12,18 @@ test('lifecycle route allowlist separates scope, verbs and exact IDs',()=>{
     'intakes/1/evidence','clubs/2/payments/1','maintenance/','../ops/dashboard','clubs/2/referrals/1?other=3'])
     assert.equal(allowed('POST','/ops/lifecycle/'+path),undefined)
   assert.equal(allowed('GET','/ops/lifecycle/clubs/4/close'),undefined)
+})
+test('maintenance form validates announcement text and accepts only a real future UTC recovery time',()=>{
+  const now=Date.parse('2026-01-01T01:00:00Z')
+  const on={enabled:true,message:' 版本维护\r\n稍后恢复 ',recoveryAt:'2026-01-01T02:00:00Z'}
+  assert.deepEqual(maintenanceDraft(on,now),{enabled:true,message:'版本维护\n稍后恢复',recoveryAt:on.recoveryAt})
+  assert.deepEqual(maintenanceDraft({enabled:false,message:'服务已恢复。',recoveryAt:''},now),
+    {enabled:false,message:'服务已恢复。',recoveryAt:''})
+  for(const recoveryAt of ['2026-01-01T01:00:00Z','2026-02-30T02:00:00Z','2026-01-01T02:00:00','2026-01-01T02:00:00+00:00'])
+    assert.throws(()=>maintenanceDraft({...on,recoveryAt},now))
+  for(const message of ['','<script>','维\u200B护','长'.repeat(161)])
+    assert.throws(()=>maintenanceDraft({...on,message},now))
+  assert.throws(()=>maintenanceDraft({...on,enabled:false},now))
 })
 test('money and cross-shop receipts keep exact IDs; no evidence data URI or stale response',()=>{
   assert.throws(()=>result('CLOSED','2')({clubId:'3',status:'CLOSED'}))

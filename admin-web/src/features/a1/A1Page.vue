@@ -2,8 +2,7 @@
 import {computed,onBeforeUnmount,reactive,ref,shallowRef,watch} from 'vue'
 import {useAdmin} from '../../core/context'
 import {formatCents} from '../../core/decimal'
-import {maintenanceDraft} from './contracts'
-import {hint,overview,type Action} from './lifecycle'
+import {hint,maintenanceDraft,overview,type Action} from './lifecycle'
 import ConfirmAction from './ConfirmAction.vue'
 const {session,can,navigate,api}=useAdmin()
 const board=shallowRef<ReturnType<typeof overview>>(),action=shallowRef<Action>()

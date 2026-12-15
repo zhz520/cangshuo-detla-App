@@ -43,11 +43,20 @@ final class FinanceRecusalFixture {
             INSERT INTO pcf_store_clearance(receipt_digest,club_id,promoter_id,actor,actor_revision,scope_digest,
                 principal_ref,license_digest,expires_at)
             SELECT RANDOM_BYTES(32),s.club_id,s.promoter_id,?,?,s.scope_digest,
-                UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(u.id_card_hash)),256)),RANDOM_BYTES(32),
+                UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(u.id_card_hash)),256)),UNHEX(?),
                 UTC_TIMESTAMP(3)+INTERVAL 1 HOUR
             FROM pcf_store_snapshot s JOIN usr_account u ON u.user_id=s.owner_user_id
             WHERE s.club_id=? AND s.promoter_id=?
-            """,actor.actor(),actor.revision(),club,promoter));
+            """,actor.actor(),actor.revision(),sha("isolated-store-license:"+club),club,promoter));
+    }
+
+    static void renewStore(Db db,long club,long promoter,PlatformAdminFixture.Account actor) {
+        assertTrue(db.isolated(false));
+        db.update("""
+            UPDATE pcf_store_clearance SET revoked_at=UTC_TIMESTAMP(3)
+            WHERE club_id=? AND promoter_id=? AND actor=? AND actor_revision=? AND revoked_at IS NULL
+            """,club,promoter,actor.actor(),actor.revision());
+        verifyStore(db,club,promoter,actor);
     }
 
     static void revoke(Db db,long participant) {

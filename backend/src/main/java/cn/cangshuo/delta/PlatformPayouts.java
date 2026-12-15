@@ -71,7 +71,7 @@ class PlatformPayouts {
         var period=input.terms();
         return web.confirmedWrite("seal:"+club+":"+pid,period,input.currentPassword(),()->{
             web.requireFinancialCustody();
-            FinanceRecusal.promoter(db,club,pid,web.actor(),web.revision());
+            FinanceRecusal.promoter(db,club,pid,period.period(),web.actor(),web.revision());
         },()->{
             var owner=PlatformPromotion.webPartner(db,pid);
             PlatformPromotion.noSelf(db,club,pid,owner);

@@ -1,3 +1,7 @@
+-- Preserve historical decisions and stamp only new Web effects. An old Web
+-- review without a frozen scope is intentionally not eligible for settlement.
+ALTER TABLE pcf_promotion ADD COLUMN source_scope_digest BINARY(32);
+
 -- The V050 custodian map consumes, but does not certify, an existing identity
 -- reference. Recusal compares only its independent opaque subject with V044's
 -- custodian subject. Unknown, suspended, deleted or revoked identities never match.
@@ -45,6 +49,37 @@ WHERE w.purpose IN ('OPEN','TRANSFER') AND i.state='OPENED'
   AND w.decided_at<w.expires_at
   AND NOT EXISTS(SELECT 1 FROM plat_lc_review z WHERE z.club_id=w.club_id AND z.purpose IN ('OPEN','TRANSFER')
     AND (z.decided_at>w.decided_at OR z.decided_at=w.decided_at AND z.application_id>w.application_id));
+
+-- If any legacy opening is recorded, require the complete current proof chain
+-- for the latest one. Missing documents are not equivalent to no opening.
+CREATE ALGORITHM=MERGE SQL SECURITY INVOKER VIEW pcf_store_legacy_legal AS
+SELECT d.club_id,i.user_id,i.application_id,k.evidence_digest license_digest,
+    UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(HEX(k.person_digest))),256)) applicant_ref,
+    UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(HEX(k.principal_digest))),256)) principal_ref
+FROM gov_decision d
+JOIN gov_grant g ON g.token_digest=d.token_digest AND g.club_id IS NULL AND g.operation='OPEN'
+  AND g.target_id=d.target_id AND g.actor=d.actor AND g.expires_at>d.decided_at AND g.revoked_at IS NULL
+JOIN gov_operator issuer ON issuer.actor=d.actor AND issuer.revoked_at IS NULL
+JOIN gov_decision v ON v.target_id=d.target_id AND v.operation='REVIEW' AND v.club_id IS NULL
+  AND v.decided_at<=d.decided_at AND v.evidence_digest=d.evidence_digest AND v.actor<>d.actor
+JOIN gov_grant gv ON gv.token_digest=v.token_digest AND gv.club_id IS NULL AND gv.operation='REVIEW'
+  AND gv.target_id=v.target_id AND gv.actor=v.actor AND gv.expires_at>v.decided_at AND gv.revoked_at IS NULL
+JOIN gov_operator reviewer ON reviewer.actor=v.actor AND reviewer.revoked_at IS NULL
+  AND reviewer.person_digest<>issuer.person_digest
+JOIN usr_merchant_intake i ON i.application_id=d.target_id AND i.state='OPENED'
+JOIN club_tenant t ON t.club_id=d.club_id AND t.owner_user_id=i.user_id
+JOIN gov_proof k ON k.application_id=i.application_id AND k.user_id=i.user_id AND k.stage='LICENSE'
+  AND k.result='LICENSE_LIVE' AND k.received_at<=d.decided_at
+JOIN gov_proof s ON s.application_id=i.application_id AND s.user_id=i.user_id AND s.stage='SERVICE'
+  AND s.person_digest=k.person_digest AND s.principal_digest=k.principal_digest AND s.received_at<=d.decided_at
+LEFT JOIN gov_proof m ON m.application_id=i.application_id AND m.user_id=i.user_id AND m.stage='MANDATE'
+  AND m.person_digest=k.person_digest AND m.principal_digest=k.principal_digest AND m.received_at<=d.decided_at
+WHERE d.operation='OPEN' AND i.declared_delegate=(m.user_id IS NOT NULL)
+  AND i.declared_delegate=(k.person_digest<>k.principal_digest)
+  AND BINARY t.esign_service_contract_id=BINARY LOWER(HEX(s.evidence_digest))
+  AND BINARY t.esign_poa_contract_id=BINARY COALESCE(LOWER(HEX(m.evidence_digest)),'')
+  AND NOT EXISTS(SELECT 1 FROM gov_decision n WHERE n.club_id=d.club_id AND n.operation='OPEN'
+    AND (n.decided_at>d.decided_at OR n.decided_at=d.decided_at AND n.decision_id>d.decision_id));
 
 CREATE ALGORITHM=MERGE SQL SECURITY INVOKER VIEW pcf_store_snapshot AS
 SELECT t.club_id,t.promoter_id,t.owner_user_id,t.lifecycle_revision,
@@ -108,7 +143,8 @@ SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40907 immutable source club clearance'
 -- An individual's verified tax identity can identify the payee. A company
 -- representative alone cannot verify the firm's complete beneficiary roster.
 CREATE ALGORITHM=MERGE SQL SECURITY INVOKER VIEW pcf_promo_recusal AS
-SELECT p.promoter_id,p.user_id,r.actor,r.revision,snap.club_id
+SELECT p.promoter_id,p.user_id,r.actor,r.revision,snap.club_id,
+  UNHEX(SHA2(CONCAT('A15_REVIEW_V1:',HEX(snap.scope_digest),':',HEX(c.principal_ref),':',HEX(c.license_digest)),256)) scope_digest
 FROM plat_promoter p JOIN usr_account u USING(user_id)
 JOIN pcf_subject_recusal r USING(user_id)
 JOIN plat_web_custody_subject actor_subject ON actor_subject.actor=r.actor
@@ -121,6 +157,8 @@ JOIN plat_lc_person_subject principal ON principal.person_ref=c.principal_ref AN
 JOIN usr_account own ON own.user_id=snap.owner_user_id
 LEFT JOIN pcf_store_legal legal ON legal.club_id=snap.club_id AND legal.user_id=snap.owner_user_id
 LEFT JOIN plat_lc_person_subject applicant ON applicant.person_ref=legal.applicant_ref
+LEFT JOIN pcf_store_legacy_legal old_legal ON old_legal.club_id=snap.club_id AND old_legal.user_id=snap.owner_user_id
+LEFT JOIN plat_lc_person_subject old_applicant ON old_applicant.person_ref=old_legal.applicant_ref
 WHERE p.promoter_status='ACTIVE' AND p.entity_type='NATURAL_PERSON'
   AND p.linked_club_id=0 AND p.settlement_channel='PERSONAL_TAX_WITHHOLD'
   AND BINARY LOWER(u.id_card_hash)=BINARY LOWER(p.tax_id_or_idcard_hash)
@@ -137,28 +175,29 @@ WHERE p.promoter_status='ACTIVE' AND p.entity_type='NATURAL_PERSON'
   AND own.account_status='ACTIVE' AND own.age_status='ADULT_VERIFIED'
   AND principal.subject_digest NOT IN (actor_subject.subject_digest,payee.subject_digest)
   AND (
-    -- An independent off-system legal clearance is permitted only when there
-    -- is no native approval record. A missing or invalid latest transfer can
-    -- never validate by falling back to the former owner.
-    NOT EXISTS(SELECT 1 FROM plat_lc_review w WHERE w.club_id=snap.club_id AND w.purpose IN ('OPEN','TRANSFER'))
-    OR (legal.license_digest=c.license_digest AND legal.principal_ref=c.principal_ref
+    -- Native decisions outrank legacy. If the latest applicable adjudication
+    -- does not corroborate current rights, do not fall back to offline evidence.
+    (EXISTS(SELECT 1 FROM plat_lc_review w WHERE w.club_id=snap.club_id AND w.purpose IN ('OPEN','TRANSFER'))
+      AND legal.license_digest=c.license_digest AND legal.principal_ref=c.principal_ref
       AND legal.applicant_ref=UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(own.id_card_hash)),256))
-      AND applicant.revoked_at IS NULL AND applicant.subject_digest NOT IN (actor_subject.subject_digest,payee.subject_digest)))
+      AND applicant.revoked_at IS NULL AND applicant.subject_digest NOT IN (actor_subject.subject_digest,payee.subject_digest))
+    OR (NOT EXISTS(SELECT 1 FROM plat_lc_review w WHERE w.club_id=snap.club_id AND w.purpose IN ('OPEN','TRANSFER'))
+      AND (NOT EXISTS(SELECT 1 FROM gov_decision old WHERE old.club_id=snap.club_id AND old.operation='OPEN')
+        OR (old_legal.license_digest=c.license_digest AND old_legal.principal_ref=c.principal_ref
+          AND old_legal.applicant_ref=UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(own.id_card_hash)),256))
+          AND old_applicant.revoked_at IS NULL
+          AND old_applicant.subject_digest NOT IN (actor_subject.subject_digest,payee.subject_digest))))
+  )
+  AND NOT EXISTS(
+    SELECT 1 FROM pcf_store_clearance later
+    WHERE later.club_id=c.club_id AND later.promoter_id=c.promoter_id AND later.scope_digest=c.scope_digest
+      AND later.issued_at>=c.issued_at AND (later.license_digest<>c.license_digest OR later.principal_ref<>c.principal_ref)
+  )
   AND NOT EXISTS(
     SELECT 1 FROM pcf_store_participant r0 LEFT JOIN usr_account u0 ON u0.user_id=r0.user_id
     LEFT JOIN plat_lc_person_subject m0 ON m0.person_ref=UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(u0.id_card_hash)),256))
     WHERE r0.club_id=snap.club_id AND (
-      m0.person_ref IS NULL OR m0.revoked_at IS NOT NULL OR m0.subject_digest IN (actor_subject.subject_digest,payee.subject_digest)))
-  AND NOT EXISTS(
-    SELECT 1 FROM gov_decision old JOIN gov_proof k ON k.application_id=old.target_id AND k.stage='LICENSE'
-    LEFT JOIN plat_lc_person_subject m ON m.person_ref=UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(HEX(k.person_digest))),256))
-    LEFT JOIN plat_lc_person_subject q ON q.person_ref=UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(HEX(k.principal_digest))),256))
-    WHERE old.club_id=snap.club_id AND old.operation='OPEN'
-      AND NOT EXISTS(SELECT 1 FROM plat_lc_review w WHERE w.club_id=snap.club_id AND w.purpose IN ('OPEN','TRANSFER'))
-      AND (m.person_ref IS NULL OR q.person_ref IS NULL OR m.revoked_at IS NOT NULL OR q.revoked_at IS NOT NULL
-        OR m.subject_digest IN (actor_subject.subject_digest,payee.subject_digest)
-        OR q.subject_digest IN (actor_subject.subject_digest,payee.subject_digest)
-        OR q.person_ref<>c.principal_ref OR k.evidence_digest<>c.license_digest));
+      m0.person_ref IS NULL OR m0.revoked_at IS NOT NULL OR m0.subject_digest IN (actor_subject.subject_digest,payee.subject_digest)));
 
 CREATE ALGORITHM=MERGE SQL SECURITY INVOKER VIEW pcf_correction_pair AS
 SELECT t.ticket_id,t.club_id,t.original_id,t.evidence_digest
@@ -170,13 +209,13 @@ JOIN pcf_correction_recusal c ON c.club_id=t.club_id AND c.action_id=t.original_
 WHERE t.finding='WRONG_CONTROL_AMOUNT' AND v.outcome='APPROVED';
 
 CREATE ALGORITHM=MERGE SQL SECURITY INVOKER VIEW pcf_live_claim_review AS
-SELECT q.request_id,q.club_id,q.promoter_id,d.decision_id,d.actor,d.actor_revision
+SELECT q.request_id,q.club_id,q.promoter_id,d.decision_id,d.actor,d.actor_revision,d.source_scope_digest
 FROM merchant_promo_request q JOIN pcf_promotion d
   ON d.operation='REVIEW' AND d.club_id=q.club_id AND d.promoter_id=q.promoter_id AND d.target_id=q.request_id
   AND d.settle_month=q.settle_month AND d.amount_cents=q.amount_cents AND d.tax_cents=q.tax_cents
   AND d.actor=q.reviewed_by AND d.evidence_digest=UNHEX(q.review_ref)
 JOIN pcf_promo_recusal r ON r.promoter_id=q.promoter_id AND r.user_id=q.applicant_user_id AND r.club_id=q.club_id
-  AND r.actor=d.actor AND r.revision=d.actor_revision
+  AND r.actor=d.actor AND r.revision=d.actor_revision AND r.scope_digest=d.source_scope_digest
 JOIN club_tenant t ON t.club_id=q.club_id AND t.promoter_id=q.promoter_id
 WHERE q.kind='WITHHOLD' AND t.is_official_demo=0 AND t.club_status<>'CLOSED';
 
@@ -233,29 +272,39 @@ END$$
 CREATE TRIGGER pcf_recheck_promotion BEFORE INSERT ON pcf_promotion FOR EACH ROW
 FOLLOWS pcf_promotion_guard
 BEGIN
-    IF NEW.operation='SEAL' AND NOT EXISTS (
-        SELECT 1 FROM pcf_promo_recusal r JOIN club_tenant t ON t.club_id=r.club_id AND t.promoter_id=r.promoter_id
-        WHERE t.club_id=NEW.club_id AND t.is_official_demo=0 AND t.club_status<>'CLOSED'
-          AND r.promoter_id=NEW.promoter_id AND r.actor=NEW.actor AND r.revision=NEW.actor_revision FOR SHARE
-    ) THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 independent beneficiary recusal required';
+    -- The writer never chooses this scope. Store precisely the independent
+    -- evidence used at the moment of each positive immutable decision.
+    SET NEW.source_scope_digest=NULL;
+    IF NEW.operation='SEAL' THEN
+        SET NEW.source_scope_digest=(
+            SELECT r.scope_digest FROM pcf_promo_recusal r
+            WHERE r.club_id=NEW.club_id AND r.promoter_id=NEW.promoter_id
+              AND r.actor=NEW.actor AND r.revision=NEW.actor_revision LIMIT 1
+        );
+    ELSEIF NEW.operation IN ('REVIEW','PAY') THEN
+        SET NEW.source_scope_digest=(
+            SELECT r.scope_digest FROM merchant_promo_request q JOIN pcf_promo_recusal r
+              ON r.promoter_id=q.promoter_id AND r.user_id=q.applicant_user_id AND r.club_id=q.club_id
+            JOIN promo_month m ON m.club_id=q.club_id AND m.promoter_id=q.promoter_id AND m.settle_month=q.settle_month
+            WHERE q.request_id=NEW.target_id AND q.club_id=NEW.club_id AND q.promoter_id=NEW.promoter_id
+              AND q.kind='WITHHOLD' AND q.settle_month=NEW.settle_month AND q.amount_cents=NEW.amount_cents
+              AND r.actor=NEW.actor AND r.revision=NEW.actor_revision
+              AND (m.pcf_web=0 OR EXISTS(SELECT 1 FROM pcf_promotion seal
+                WHERE seal.decision_id=m.pcf_web_id AND seal.operation='SEAL'
+                  AND seal.club_id=m.club_id AND seal.promoter_id=m.promoter_id AND seal.settle_month=m.settle_month
+                  AND seal.source_scope_digest=r.scope_digest))
+            LIMIT 1
+        );
     END IF;
-    IF NEW.operation IN ('REVIEW','PAY') AND NOT EXISTS (
-        SELECT 1 FROM merchant_promo_request q JOIN pcf_promo_recusal r
-          ON r.promoter_id=q.promoter_id AND r.user_id=q.applicant_user_id AND r.club_id=q.club_id
-        JOIN club_tenant t ON t.club_id=q.club_id AND t.promoter_id=q.promoter_id
-        WHERE q.request_id=NEW.target_id AND q.club_id=NEW.club_id AND q.promoter_id=NEW.promoter_id
-          AND q.kind='WITHHOLD' AND q.settle_month=NEW.settle_month AND q.amount_cents=NEW.amount_cents
-          AND t.is_official_demo=0 AND t.club_status<>'CLOSED'
-          AND r.actor=NEW.actor AND r.revision=NEW.actor_revision
-    ) THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 independent beneficiary recusal required';
+    IF NEW.operation<>'DENY' AND NEW.source_scope_digest IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 independent beneficiary recusal and current accounting scope required';
     END IF;
     IF NEW.operation='PAY' AND NOT EXISTS (
         SELECT 1 FROM pcf_live_claim_review p WHERE p.request_id=NEW.target_id AND p.club_id=NEW.club_id
           AND p.promoter_id=NEW.promoter_id AND p.decision_id=NEW.prior_decision
+          AND p.source_scope_digest=NEW.source_scope_digest
     ) THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 current independent reviewer required';
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 current independently reviewed accounting scope required';
     END IF;
 END$$
 
@@ -267,7 +316,7 @@ BEGIN
           AND r.actor=d.actor AND r.revision=d.actor_revision
         JOIN club_tenant t ON t.club_id=d.club_id AND t.promoter_id=d.promoter_id
         WHERE d.decision_id=NEW.decision_id AND d.club_id=NEW.club_id AND d.promoter_id=NEW.promoter_id
-          AND d.operation='SEAL' AND d.settle_month=NEW.settle_month
+          AND d.operation='SEAL' AND d.settle_month=NEW.settle_month AND d.source_scope_digest=r.scope_digest
           AND t.is_official_demo=0 AND t.club_status<>'CLOSED' FOR SHARE
     ) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 independent beneficiary recusal required';
@@ -299,14 +348,15 @@ BEGIN
             SELECT 1 FROM pcf_promo_recusal r JOIN club_tenant t ON t.club_id=r.club_id AND t.promoter_id=r.promoter_id
             WHERE t.club_id=NEW.club_id AND t.is_official_demo=0 AND t.club_status<>'CLOSED'
               AND r.promoter_id=NEW.promoter_id AND r.user_id=NEW.applicant_user_id
-              AND r.actor=d.actor AND r.revision=d.actor_revision
+              AND r.actor=d.actor AND r.revision=d.actor_revision AND r.scope_digest=d.source_scope_digest
           ) OR (NEW.state='PAID' AND NOT EXISTS (
             SELECT 1 FROM pcf_promotion z JOIN pcf_promo_recusal r ON r.promoter_id=z.promoter_id AND r.club_id=z.club_id
               AND r.actor=z.actor AND r.revision=z.actor_revision
             WHERE z.operation='PAY' AND z.prior_decision=d.decision_id AND z.basis_digest=d.basis_digest
               AND z.club_id=NEW.club_id AND z.promoter_id=NEW.promoter_id AND z.target_id=NEW.request_id
               AND z.settle_month=NEW.settle_month AND z.amount_cents=NEW.amount_cents AND z.tax_cents=NEW.tax_cents
-              AND r.user_id=NEW.applicant_user_id
+              AND r.user_id=NEW.applicant_user_id AND d.source_scope_digest=z.source_scope_digest
+              AND r.scope_digest=z.source_scope_digest
           ))) FOR SHARE
     ) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 current independent beneficiary recusal required';

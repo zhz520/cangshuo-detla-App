@@ -6,6 +6,8 @@ import java.net.http.*;
 import java.time.*;
 import java.util.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.*;
@@ -166,7 +168,9 @@ class PromotionPeriodTest extends WeChatPaySuite {
         assertEquals("FAIL",audit.inspect(2,partnerDay.day()).checks().getLast().result());
     }
 
-    @Test void independentWebPeriodAndOfflineReceiptsNeverManufactureAnAutomaticPayment() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans={false,true})
+    void independentWebPeriodAndOfflineReceiptsNeverManufactureAnAutomaticPayment(boolean changeSourceAuthorization) throws Exception {
         external();
         var users=new PlatformAdminFixture(this);
         var root=users.first();
@@ -214,7 +218,9 @@ class PromotionPeriodTest extends WeChatPaySuite {
         var request=call(promoter,"POST",PR+"settlements",amount,key(),200).path("requestId").asLong();
         String route="/finance/claims/"+request;
         var check=Map.of("approve",true,"amountCents","9","taxCents","1","reason","已核实个人代扣申请","checked",true);
-        api.post(applicant.token(),route+"/review",Map.of("terms",check,"currentPassword",applicant.password()),key(),200);
+        var reviewBody=Map.of("terms",check,"currentPassword",applicant.password());
+        String reviewKey=key();
+        var originalReview=api.post(applicant.token(),route+"/review",reviewBody,reviewKey,200);
         var settlementTerms=new HashMap<String,Object>();
         settlementTerms.put("transferRef","RCPT102468");
         settlementTerms.put("taxRef","TAX765432");
@@ -244,6 +250,31 @@ class PromotionPeriodTest extends WeChatPaySuite {
         }
         api.post(unbound.token(),route+"/settle",Map.of("terms",settlementTerms,"currentPassword",unbound.password()),key(),40302);
         api.post(applicant.token(),route+"/settle",Map.of("terms",settlementTerms,"currentPassword",applicant.password()),key(),40302);
+        if(changeSourceAuthorization) {
+            // Both renewed principals are genuinely eligible under the new
+            // source authorization. The old review and documents are not.
+            assertEquals(1,db.update("UPDATE club_tenant SET promoter_invite_code='SCOPE-V2' WHERE club_id=2"));
+            FinanceRecusalFixture.renewStore(db,2,pid,applicant);
+            FinanceRecusalFixture.renewStore(db,2,pid,reviewer);
+            assertEquals(1,db.number(eligibility,pid,applicant.actor(),applicant.revision()));
+            assertEquals(1,db.number(eligibility,pid,reviewer.actor(),reviewer.revision()));
+            assertEquals(0,db.number("SELECT COUNT(*) FROM pcf_live_claim_review WHERE request_id=?",request));
+            api.post(applicant.token(),route+"/review",reviewBody,reviewKey,40302);
+            var evidence=Map.of("mime","image/png","file",PlatformWebInvoiceTest.testCopy(0xc091ab),
+                "amountCents","8","reference","RCPT102468","checked",true);
+            api.post(applicant.token(),route+"/proof",Map.of("terms",Map.of("image",evidence,"purpose","TRANSFER"),
+                "currentPassword",applicant.password()),key(),40302);
+            api.post(reviewer.token(),route+"/settle",settleBody,key(),40302);
+            assertEquals(0,db.number("SELECT COUNT(*) FROM pcf_promotion WHERE target_id=? AND operation='PAY'",request));
+            assertEquals(2,db.number("SELECT COUNT(*) FROM pcf_document WHERE claim_id=?",request));
+            assertEquals("REVIEWED",db.one("SELECT state FROM merchant_promo_request WHERE request_id=?",request).get("state"));
+            return;
+        }
+        // A fresh receipt for exactly the same source and legal evidence
+        // does not change the frozen decision scope.
+        FinanceRecusalFixture.renewStore(db,2,pid,applicant);
+        FinanceRecusalFixture.renewStore(db,2,pid,reviewer);
+        assertEquals(originalReview,api.post(applicant.token(),route+"/review",reviewBody,reviewKey,200));
         settlementTerms.put("taxRef","TAX765433");
         api.post(reviewer.token(),route+"/settle",settleBody,key(),40400);
         settlementTerms.put("taxRef","TAX765432");

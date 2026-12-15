@@ -20,12 +20,107 @@ FROM fin_action f JOIN trd_order o USING(club_id,order_id)
 JOIN pcf_subject_recusal r ON r.user_id=o.customer_user_id
 WHERE f.channel='WECHAT_ISV_PS' AND f.adjusts_action_id IS NULL;
 
+-- Source-club interests include historical assignments and sales. A missing
+-- mapping for a known participant is unresolved, never evidence of separation.
+CREATE SQL SECURITY INVOKER VIEW pcf_store_participant AS
+SELECT club_id,owner_user_id user_id FROM club_tenant
+UNION SELECT club_id,user_id FROM club_staff
+UNION SELECT club_id,user_id FROM club_member_binding
+UNION SELECT club_id,user_id FROM club_player_profile
+UNION SELECT club_id,customer_user_id FROM trd_order
+UNION SELECT club_id,created_by FROM club_invite_code;
+
+CREATE ALGORITHM=MERGE SQL SECURITY INVOKER VIEW pcf_store_legal AS
+SELECT w.club_id,w.user_id,w.application_id,w.license_digest,
+    UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(HEX(k.person_digest))),256)) applicant_ref,
+    UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(HEX(k.principal_digest))),256)) principal_ref
+FROM plat_lc_review w JOIN usr_merchant_intake i USING(application_id,user_id,request_mac)
+JOIN club_tenant t ON t.club_id=w.club_id AND t.owner_user_id=w.user_id
+  AND BINARY t.esign_service_contract_id=BINARY LOWER(HEX(w.service_digest))
+  AND BINARY t.esign_poa_contract_id=BINARY COALESCE(LOWER(HEX(w.mandate_digest)),'')
+  AND (w.purpose<>'TRANSFER' OR w.previous_club_revision<t.lifecycle_revision)
+JOIN gov_proof k ON k.application_id=w.application_id AND k.user_id=w.user_id
+  AND k.stage='LICENSE' AND k.result='LICENSE_LIVE' AND k.evidence_digest=w.license_digest
+WHERE w.purpose IN ('OPEN','TRANSFER') AND i.state='OPENED'
+  AND w.decided_at<w.expires_at
+  AND NOT EXISTS(SELECT 1 FROM plat_lc_review z WHERE z.club_id=w.club_id AND z.purpose IN ('OPEN','TRANSFER')
+    AND (z.decided_at>w.decided_at OR z.decided_at=w.decided_at AND z.application_id>w.application_id));
+
+CREATE ALGORITHM=MERGE SQL SECURITY INVOKER VIEW pcf_store_snapshot AS
+SELECT t.club_id,t.promoter_id,t.owner_user_id,t.lifecycle_revision,
+    UNHEX(SHA2(CONCAT('A15_STORE_V1:',t.club_id,':',t.owner_user_id,':',t.lifecycle_revision,':',t.promoter_id,':',
+      SHA2(t.company_name,256),':',SHA2(t.unified_credit_code,256),':',SHA2(t.legal_person_name,256),':',
+      SHA2(t.license_image_private_key,256),':',SHA2(t.promoter_invite_code,256),':',SHA2(p.promo_code_norm,256),':',
+      SHA2(t.esign_service_contract_id,256),':',SHA2(t.esign_poa_contract_id,256),':',p.pcf_revision),256)) scope_digest
+FROM club_tenant t JOIN plat_promoter p ON p.promoter_id=t.promoter_id
+WHERE t.is_official_demo=0 AND t.club_status<>'CLOSED';
+
+-- One independently vetted relationship receipt covers only the current
+-- operator revision, source store, current ownership/legal snapshot and
+-- its recorded recruitment authorization. No application-facing issuance.
+CREATE TABLE pcf_store_clearance (
+    receipt_digest BINARY(32) PRIMARY KEY,
+    club_id BIGINT UNSIGNED NOT NULL,
+    promoter_id BIGINT UNSIGNED NOT NULL,
+    actor BIGINT UNSIGNED NOT NULL,
+    actor_revision BIGINT UNSIGNED NOT NULL,
+    scope_digest BINARY(32) NOT NULL,
+    principal_ref BINARY(32) NOT NULL,
+    license_digest BINARY(32) NOT NULL,
+    issued_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    expires_at DATETIME(3) NOT NULL,
+    revoked_at DATETIME(3),
+    INDEX ix_pcf_store_review(club_id,promoter_id,actor,actor_revision,expires_at),
+    FOREIGN KEY(club_id) REFERENCES club_tenant(club_id),
+    FOREIGN KEY(promoter_id) REFERENCES plat_promoter(promoter_id),
+    FOREIGN KEY(actor,actor_revision) REFERENCES plat_web_custody_activation(actor,active_revision),
+    FOREIGN KEY(principal_ref) REFERENCES plat_lc_person_subject(person_ref),
+    CHECK(expires_at>issued_at AND expires_at<=issued_at+INTERVAL 1 HOUR)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+DELIMITER $$
+CREATE TRIGGER pcf_store_clearance_issue BEFORE INSERT ON pcf_store_clearance FOR EACH ROW
+BEGIN
+    IF BINARY SESSION_USER() NOT IN ('root@localhost','root@127.0.0.1')
+        OR NEW.revoked_at IS NOT NULL OR NEW.receipt_digest=REPEAT(X'00',32) OR NEW.license_digest=REPEAT(X'00',32)
+        OR NOT EXISTS(SELECT 1 FROM pcf_store_snapshot t WHERE t.club_id=NEW.club_id AND t.promoter_id=NEW.promoter_id
+          AND t.scope_digest=NEW.scope_digest FOR SHARE) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 independent source club clearance required';
+    END IF;
+    SET NEW.issued_at=UTC_TIMESTAMP(3),NEW.expires_at=UTC_TIMESTAMP(3)+INTERVAL 1 HOUR;
+END$$
+CREATE TRIGGER pcf_store_clearance_revoke BEFORE UPDATE ON pcf_store_clearance FOR EACH ROW
+BEGIN
+    IF BINARY SESSION_USER() NOT IN ('root@localhost','root@127.0.0.1')
+        OR OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NULL
+        OR NEW.receipt_digest<>OLD.receipt_digest OR NEW.club_id<>OLD.club_id OR NEW.promoter_id<>OLD.promoter_id
+        OR NEW.actor<>OLD.actor OR NEW.actor_revision<>OLD.actor_revision OR NEW.scope_digest<>OLD.scope_digest
+        OR NEW.license_digest<>OLD.license_digest OR NEW.principal_ref<>OLD.principal_ref
+        OR NEW.issued_at<>OLD.issued_at OR NEW.expires_at<>OLD.expires_at THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 independent source club clearance revocation required';
+    END IF;
+    SET NEW.revoked_at=UTC_TIMESTAMP(3);
+END$$
+DELIMITER ;
+CREATE TRIGGER pcf_store_clearance_keep BEFORE DELETE ON pcf_store_clearance FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40907 immutable source club clearance';
+
 -- An individual's verified tax identity can identify the payee. A company
 -- representative alone cannot verify the firm's complete beneficiary roster.
 CREATE ALGORITHM=MERGE SQL SECURITY INVOKER VIEW pcf_promo_recusal AS
-SELECT p.promoter_id,p.user_id,r.actor,r.revision
+SELECT p.promoter_id,p.user_id,r.actor,r.revision,snap.club_id
 FROM plat_promoter p JOIN usr_account u USING(user_id)
 JOIN pcf_subject_recusal r USING(user_id)
+JOIN plat_web_custody_subject actor_subject ON actor_subject.actor=r.actor
+JOIN plat_lc_person_subject payee ON payee.person_ref=UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(u.id_card_hash)),256))
+JOIN pcf_store_snapshot snap ON snap.promoter_id=p.promoter_id
+JOIN pcf_store_clearance c ON c.club_id=snap.club_id AND c.promoter_id=p.promoter_id
+  AND c.actor=r.actor AND c.actor_revision=r.revision AND c.scope_digest=snap.scope_digest
+  AND c.issued_at<=UTC_TIMESTAMP(3) AND c.expires_at>UTC_TIMESTAMP(3) AND c.revoked_at IS NULL
+JOIN plat_lc_person_subject principal ON principal.person_ref=c.principal_ref AND principal.revoked_at IS NULL
+JOIN usr_account own ON own.user_id=snap.owner_user_id
+LEFT JOIN pcf_store_legal legal ON legal.club_id=snap.club_id AND legal.user_id=snap.owner_user_id
+LEFT JOIN plat_lc_person_subject applicant ON applicant.person_ref=legal.applicant_ref
 WHERE p.promoter_status='ACTIVE' AND p.entity_type='NATURAL_PERSON'
   AND p.linked_club_id=0 AND p.settlement_channel='PERSONAL_TAX_WITHHOLD'
   AND BINARY LOWER(u.id_card_hash)=BINARY LOWER(p.tax_id_or_idcard_hash)
@@ -38,7 +133,32 @@ WHERE p.promoter_status='ACTIVE' AND p.entity_type='NATURAL_PERSON'
             AND LOWER(HEX(d.evidence_digest))=p.esign_promoter_contract_id)
        OR EXISTS(SELECT 1 FROM pcf_contract k JOIN pcf_admission m USING(promoter_id,subject_digest)
           WHERE k.promoter_id=p.promoter_id AND m.outcome='AWAITING_CONTRACT'
-            AND LOWER(HEX(k.receipt_digest))=p.esign_promoter_contract_id));
+            AND LOWER(HEX(k.receipt_digest))=p.esign_promoter_contract_id))
+  AND own.account_status='ACTIVE' AND own.age_status='ADULT_VERIFIED'
+  AND principal.subject_digest NOT IN (actor_subject.subject_digest,payee.subject_digest)
+  AND (
+    -- An independent off-system legal clearance is permitted only when there
+    -- is no native approval record. A missing or invalid latest transfer can
+    -- never validate by falling back to the former owner.
+    NOT EXISTS(SELECT 1 FROM plat_lc_review w WHERE w.club_id=snap.club_id AND w.purpose IN ('OPEN','TRANSFER'))
+    OR (legal.license_digest=c.license_digest AND legal.principal_ref=c.principal_ref
+      AND legal.applicant_ref=UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(own.id_card_hash)),256))
+      AND applicant.revoked_at IS NULL AND applicant.subject_digest NOT IN (actor_subject.subject_digest,payee.subject_digest)))
+  AND NOT EXISTS(
+    SELECT 1 FROM pcf_store_participant r0 LEFT JOIN usr_account u0 ON u0.user_id=r0.user_id
+    LEFT JOIN plat_lc_person_subject m0 ON m0.person_ref=UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(u0.id_card_hash)),256))
+    WHERE r0.club_id=snap.club_id AND (
+      m0.person_ref IS NULL OR m0.revoked_at IS NOT NULL OR m0.subject_digest IN (actor_subject.subject_digest,payee.subject_digest)))
+  AND NOT EXISTS(
+    SELECT 1 FROM gov_decision old JOIN gov_proof k ON k.application_id=old.target_id AND k.stage='LICENSE'
+    LEFT JOIN plat_lc_person_subject m ON m.person_ref=UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(HEX(k.person_digest))),256))
+    LEFT JOIN plat_lc_person_subject q ON q.person_ref=UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(HEX(k.principal_digest))),256))
+    WHERE old.club_id=snap.club_id AND old.operation='OPEN'
+      AND NOT EXISTS(SELECT 1 FROM plat_lc_review w WHERE w.club_id=snap.club_id AND w.purpose IN ('OPEN','TRANSFER'))
+      AND (m.person_ref IS NULL OR q.person_ref IS NULL OR m.revoked_at IS NOT NULL OR q.revoked_at IS NOT NULL
+        OR m.subject_digest IN (actor_subject.subject_digest,payee.subject_digest)
+        OR q.subject_digest IN (actor_subject.subject_digest,payee.subject_digest)
+        OR q.person_ref<>c.principal_ref OR k.evidence_digest<>c.license_digest));
 
 CREATE ALGORITHM=MERGE SQL SECURITY INVOKER VIEW pcf_correction_pair AS
 SELECT t.ticket_id,t.club_id,t.original_id,t.evidence_digest
@@ -55,7 +175,7 @@ FROM merchant_promo_request q JOIN pcf_promotion d
   ON d.operation='REVIEW' AND d.club_id=q.club_id AND d.promoter_id=q.promoter_id AND d.target_id=q.request_id
   AND d.settle_month=q.settle_month AND d.amount_cents=q.amount_cents AND d.tax_cents=q.tax_cents
   AND d.actor=q.reviewed_by AND d.evidence_digest=UNHEX(q.review_ref)
-JOIN pcf_promo_recusal r ON r.promoter_id=q.promoter_id AND r.user_id=q.applicant_user_id
+JOIN pcf_promo_recusal r ON r.promoter_id=q.promoter_id AND r.user_id=q.applicant_user_id AND r.club_id=q.club_id
   AND r.actor=d.actor AND r.revision=d.actor_revision
 JOIN club_tenant t ON t.club_id=q.club_id AND t.promoter_id=q.promoter_id
 WHERE q.kind='WITHHOLD' AND t.is_official_demo=0 AND t.club_status<>'CLOSED';
@@ -114,7 +234,7 @@ CREATE TRIGGER pcf_recheck_promotion BEFORE INSERT ON pcf_promotion FOR EACH ROW
 FOLLOWS pcf_promotion_guard
 BEGIN
     IF NEW.operation='SEAL' AND NOT EXISTS (
-        SELECT 1 FROM pcf_promo_recusal r JOIN club_tenant t ON t.promoter_id=r.promoter_id
+        SELECT 1 FROM pcf_promo_recusal r JOIN club_tenant t ON t.club_id=r.club_id AND t.promoter_id=r.promoter_id
         WHERE t.club_id=NEW.club_id AND t.is_official_demo=0 AND t.club_status<>'CLOSED'
           AND r.promoter_id=NEW.promoter_id AND r.actor=NEW.actor AND r.revision=NEW.actor_revision FOR SHARE
     ) THEN
@@ -122,7 +242,7 @@ BEGIN
     END IF;
     IF NEW.operation IN ('REVIEW','PAY') AND NOT EXISTS (
         SELECT 1 FROM merchant_promo_request q JOIN pcf_promo_recusal r
-          ON r.promoter_id=q.promoter_id AND r.user_id=q.applicant_user_id
+          ON r.promoter_id=q.promoter_id AND r.user_id=q.applicant_user_id AND r.club_id=q.club_id
         JOIN club_tenant t ON t.club_id=q.club_id AND t.promoter_id=q.promoter_id
         WHERE q.request_id=NEW.target_id AND q.club_id=NEW.club_id AND q.promoter_id=NEW.promoter_id
           AND q.kind='WITHHOLD' AND q.settle_month=NEW.settle_month AND q.amount_cents=NEW.amount_cents
@@ -143,7 +263,7 @@ CREATE TRIGGER pcf_recheck_period BEFORE INSERT ON promo_month FOR EACH ROW
 FOLLOWS pcf_month_guard
 BEGIN
     IF NEW.pcf_web=1 AND NOT EXISTS (
-        SELECT 1 FROM pcf_promotion d JOIN pcf_promo_recusal r ON r.promoter_id=d.promoter_id
+        SELECT 1 FROM pcf_promotion d JOIN pcf_promo_recusal r ON r.promoter_id=d.promoter_id AND r.club_id=d.club_id
           AND r.actor=d.actor AND r.revision=d.actor_revision
         JOIN club_tenant t ON t.club_id=d.club_id AND t.promoter_id=d.promoter_id
         WHERE d.decision_id=NEW.decision_id AND d.club_id=NEW.club_id AND d.promoter_id=NEW.promoter_id
@@ -176,12 +296,12 @@ BEGIN
           AND d.operation='REVIEW' AND d.settle_month=NEW.settle_month AND d.tax_cents=NEW.tax_cents
           AND d.actor=NEW.reviewed_by AND d.evidence_digest=UNHEX(NEW.review_ref)
           AND (NEW.kind<>'WITHHOLD' OR NOT EXISTS (
-            SELECT 1 FROM pcf_promo_recusal r JOIN club_tenant t ON t.promoter_id=r.promoter_id
+            SELECT 1 FROM pcf_promo_recusal r JOIN club_tenant t ON t.club_id=r.club_id AND t.promoter_id=r.promoter_id
             WHERE t.club_id=NEW.club_id AND t.is_official_demo=0 AND t.club_status<>'CLOSED'
               AND r.promoter_id=NEW.promoter_id AND r.user_id=NEW.applicant_user_id
               AND r.actor=d.actor AND r.revision=d.actor_revision
           ) OR (NEW.state='PAID' AND NOT EXISTS (
-            SELECT 1 FROM pcf_promotion z JOIN pcf_promo_recusal r ON r.promoter_id=z.promoter_id
+            SELECT 1 FROM pcf_promotion z JOIN pcf_promo_recusal r ON r.promoter_id=z.promoter_id AND r.club_id=z.club_id
               AND r.actor=z.actor AND r.revision=z.actor_revision
             WHERE z.operation='PAY' AND z.prior_decision=d.decision_id AND z.basis_digest=d.basis_digest
               AND z.club_id=NEW.club_id AND z.promoter_id=NEW.promoter_id AND z.target_id=NEW.request_id

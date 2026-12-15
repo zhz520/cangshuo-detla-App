@@ -174,6 +174,7 @@ class PromotionPeriodTest extends WeChatPaySuite {
         var reviewer=users.accredit(users.delegate(root,"PARTNER_CHECKER"));
         var unbound=users.delegate(root,"FINANCE_CHECKER");
         var beneficiary=users.accredit(users.delegate(root,"PARTNER_CHECKER"));
+        var affiliated=users.accredit(users.delegate(root,"PARTNER_CHECKER"));
         long beneficiaryId=db.number("SELECT user_id FROM plat_promoter WHERE promoter_id=?",pid);
         var api=new FinanceWeb(this);
         // Seed independently attested admission and penalty through the existing
@@ -194,7 +195,14 @@ class PromotionPeriodTest extends WeChatPaySuite {
         var closeBody=Map.of("terms",closing,"currentPassword",applicant.password());
         api.post(applicant.token(),"/finance/periods/2/91",closeBody,key(),40302);
         FinanceRecusalFixture.approve(db,beneficiaryId,users,beneficiary);
-        String eligibility="SELECT COUNT(*) FROM pcf_promo_recusal WHERE promoter_id=? AND actor=? AND revision=?";
+        // Even an independently accredited identity with no known conflict cannot
+        // effect an unreviewed store's accounting.
+        api.post(applicant.token(),"/finance/periods/2/91",closeBody,key(),40302);
+        FinanceRecusalFixture.verifyRoster(db,2,104,users,affiliated);
+        for(var actor:List.of(applicant,reviewer,affiliated,beneficiary))
+            FinanceRecusalFixture.verifyStore(db,2,pid,actor);
+        String eligibility="SELECT COUNT(*) FROM pcf_promo_recusal WHERE club_id=2 AND promoter_id=? AND actor=? AND revision=?";
+        assertEquals(0,db.number(eligibility,pid,affiliated.actor(),affiliated.revision()));
         assertEquals(0,db.number(eligibility,pid,beneficiary.actor(),beneficiary.revision()));
         assertEquals(1,db.number(eligibility,pid,reviewer.actor(),reviewer.revision()));
         closing.put("netCents","8");
@@ -215,6 +223,7 @@ class PromotionPeriodTest extends WeChatPaySuite {
         settlementTerms.put("checked",true);
         var settleBody=Map.of("terms",settlementTerms,"currentPassword",reviewer.password());
         api.post(beneficiary.token(),route+"/settle",Map.of("terms",settlementTerms,"currentPassword",beneficiary.password()),key(),40302);
+        api.post(affiliated.token(),route+"/settle",Map.of("terms",settlementTerms,"currentPassword",affiliated.password()),key(),40302);
         api.post(reviewer.token(),route+"/settle",settleBody,key(),40400);
         for(var purpose:List.of("TRANSFER","TAX")) {
             var fields=new HashMap<String,Object>();

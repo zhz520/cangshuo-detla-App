@@ -20,6 +20,36 @@ final class FinanceRecusalFixture {
             """,sha("CUSTODY_SUBJECT:v1:"+fixture.subject(samePerson)),participant));
     }
 
+    // Fixtures model an old test store with separately checked legal ownership.
+    // No identity claims, credentials or synthetic receipts are valid in production.
+    static void verifyRoster(Db db,long club,long staffId,PlatformAdminFixture fixture,PlatformAdminFixture.Account sameStaff) {
+        assertTrue(db.isolated(false));
+        for(var row:db.list("SELECT user_id FROM pcf_store_participant WHERE club_id=?",club)) {
+            long id=Db.num(row,"user_id");
+            db.update("UPDATE usr_account SET id_card_hash=? WHERE user_id=? AND id_card_hash=''",
+                sha(PlatformAdminFixture.secret()),id);
+            if(id==staffId) approve(db,id,fixture,sameStaff);
+            else assertEquals(1,db.update("""
+                INSERT INTO plat_lc_person_subject(person_ref,subject_digest)
+                SELECT UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(id_card_hash)),256)),RANDOM_BYTES(32)
+                FROM usr_account WHERE user_id=?
+                """,id));
+        }
+    }
+
+    static void verifyStore(Db db,long club,long promoter,PlatformAdminFixture.Account actor) {
+        assertTrue(db.isolated(false));
+        assertEquals(1,db.update("""
+            INSERT INTO pcf_store_clearance(receipt_digest,club_id,promoter_id,actor,actor_revision,scope_digest,
+                principal_ref,license_digest,expires_at)
+            SELECT RANDOM_BYTES(32),s.club_id,s.promoter_id,?,?,s.scope_digest,
+                UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(u.id_card_hash)),256)),RANDOM_BYTES(32),
+                UTC_TIMESTAMP(3)+INTERVAL 1 HOUR
+            FROM pcf_store_snapshot s JOIN usr_account u ON u.user_id=s.owner_user_id
+            WHERE s.club_id=? AND s.promoter_id=?
+            """,actor.actor(),actor.revision(),club,promoter));
+    }
+
     static void revoke(Db db,long participant) {
         assertTrue(db.isolated(false));
         assertEquals(1,db.update("""

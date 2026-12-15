@@ -5,10 +5,11 @@ import { failureText } from './useM5'
 const merchant=useMerchant(),busy=ref(false),error=ref(''),notice=ref('')
 const password=ref(''),confirm=ref(false),choice=ref<'ACCEPT'|'DECLINE'|null>(null)
 let active:AbortController|undefined
-const statuses=['NONE','PENDING_OWNER','DECLINED','EXPIRED','NOT_VERIFIABLE','SETTLING'] as const
+const statuses=['NONE','PENDING_OWNER','PENDING_VERIFIED_OWNER','DECLINED','EXPIRED','NOT_VERIFIABLE','SETTLING'] as const
 type Status=typeof statuses[number]
 const statusText:Record<Status,string>={
   NONE:'暂无平台清偿工单。',PENDING_OWNER:'平台已登记，等待本人决定。门店仍可正常营业。',
+  PENDING_VERIFIED_OWNER:'已记录店主同意，待可信后端确认。门店仍正常接单，尚未进入清偿。',
   DECLINED:'您已拒绝本次工单。未停止下单。',EXPIRED:'工单已失效，未停止下单。',
   NOT_VERIFIABLE:'工单当前无法安全核验，未开放确认。',SETTLING:'已停止新增交易，正在清偿。历史订单和售后仍保留，尚未关店。',
 }
@@ -50,9 +51,10 @@ async function send(){
       body:{action,stopNewOrders:action==='ACCEPT',revision:current.revision,currentPassword:password.value},
       decode:(raw)=>{
         if(!raw||typeof raw!=='object'||!('status' in raw)||!('ticketId' in raw)
-          ||raw.status!==(action==='ACCEPT'?'SETTLING':'DECLINED')||raw.ticketId!==current.ticketId)
+          ||!(action==='ACCEPT'?raw.status==='PENDING_VERIFIED_OWNER'||raw.status==='SETTLING':raw.status==='DECLINED')
+          ||raw.ticketId!==current.ticketId)
           throw new Error('凭证不匹配')
-        return raw.status as 'SETTLING'|'DECLINED'
+        return raw.status as 'PENDING_VERIFIED_OWNER'|'SETTLING'|'DECLINED'
       },
     })
     reset()
@@ -80,14 +82,14 @@ async function send(){
       </div>
       <form v-else class="closure-confirm" @submit.prevent="send">
         <p>{{choice==='ACCEPT'
-          ?'确认后不能在此撤销停单。旧订单、退款和售后继续处理，终局关店另需平台异人复核。'
+          ?'确认会登记本人同意，只有可信后端核准后才会停止新增交易。旧订单、退款和售后仍可处理，关店另需平台异人复核。'
           :'拒绝只处理本次工单，不会停止下单或变更资金。'}}</p>
         <label>当前店主账号密码 <input class="ui-input" v-model="password" type="password" autocomplete="current-password"
           required maxlength="72"/></label>
         <label><input v-model="confirm" type="checkbox" required/> 我已核实工单并确认上述操作</label>
         <div class="ui-toolbar">
           <button class="ui-btn" type="button" @click="reset">取消</button>
-          <button class="ui-btn ui-btn--primary" :disabled="busy||!confirm||!password">确认{{choice==='ACCEPT'?'停单':'拒绝'}}</button>
+          <button class="ui-btn ui-btn--primary" :disabled="busy||!confirm||!password">确认{{choice==='ACCEPT'?'登记同意':'拒绝'}}</button>
         </div>
       </form>
     </template>

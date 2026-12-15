@@ -29,6 +29,7 @@ class PlatformLifecycleTest extends HttpSuite {
     @DynamicPropertySource static void testKeys(DynamicPropertyRegistry r) {
         String account=sha(key());
         r.add("delta.account-key",()->account);
+        r.add("delta.lifecycle.owner-runoff-isolated-writes",()->true);
         r.add("delta.lifecycle.review-vault",()->vault.toString());
         r.add("delta.lifecycle.review-public-key",()->Base64.getEncoder().encodeToString(provider.getPublic().getEncoded()));
     }

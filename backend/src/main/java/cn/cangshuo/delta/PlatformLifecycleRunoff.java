@@ -2,6 +2,7 @@ package cn.cangshuo.delta;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
+import org.springframework.beans.factory.annotation.Value;
 import java.util.*;
 import org.springframework.web.bind.annotation.*;
 import static cn.cangshuo.delta.Api.*;
@@ -15,9 +16,12 @@ class PlatformLifecycleRunoff {
     private final PlatformSession web;
     private final FinanceAudit audit;
     private final AccountSecrets secrets;
-    PlatformLifecycleRunoff(Db db,PlatformSession web,FinanceAudit audit,AccountSecrets secrets) {
-        this.db=db;this.web=web;this.audit=audit;this.secrets=secrets;
+    private final boolean isolatedWrites;
+    PlatformLifecycleRunoff(Db db,PlatformSession web,FinanceAudit audit,AccountSecrets secrets,
+                            @Value("${delta.lifecycle.owner-runoff-isolated-writes:false}") boolean isolatedWrites) {
+        this.db=db;this.web=web;this.audit=audit;this.secrets=secrets;this.isolatedWrites=isolatedWrites;
     }
+    private boolean effectiveWrites(){return isolatedWrites && db.isolated(true);}
 
     @GetMapping("/closures") @PlatformAccess("A3.read")
     Api<?> closures(@RequestParam(defaultValue="1") int page) {
@@ -26,7 +30,8 @@ class PlatformLifecycleRunoff {
                 COALESCE(c.requested_at,p.requested_at) requestedAt,
                 IF(c.club_id IS NULL,'PLATFORM','OWNER') source,p.requested_at platformRequestedAt,
                 CAST(p.actor AS CHAR) platformActor,
-                COALESCE(response.action,IF(p.ticket_id IS NULL,NULL,
+                COALESCE(IF(response.action='ACCEPT' AND c.club_id IS NULL,'PENDING_VERIFIED_OWNER',response.action),
+                    IF(p.ticket_id IS NULL,NULL,
                     IF(p.requested_at<UTC_TIMESTAMP(3)-INTERVAL 2 DAY,'EXPIRED','PENDING_OWNER'))) platformStatus,
                 COALESCE((SELECT MAX(w.issued_at) FROM plat_lc_runoff w WHERE w.club_id=c.club_id AND w.purpose='CHECK'),
                     (SELECT MAX(d.decided_at) FROM gov_decision d WHERE d.club_id=c.club_id AND d.operation='CHECK')) checkedAt,
@@ -72,7 +77,7 @@ class PlatformLifecycleRunoff {
     void requireIdle(long club) {
         require(((List<?>)inspect(club).get("blockers")).isEmpty(),40906);
     }
-    private record Snapshot(String digest,String request,Map<String,Object> state,Map<String,Object> check,boolean platformPending) {}
+    private record Snapshot(String digest,String request,Map<String,Object> state,Map<String,Object> check,boolean platformPending,boolean ownerRecorded) {}
     private Snapshot snapshot(long club) {
         var tenant=PlatformLifecycleController.shop(db,club);
         require(club>1 && !flag(tenant,"official"),40302);
@@ -97,7 +102,9 @@ class PlatformLifecycleRunoff {
               AND request_digest=UNHEX(?) AND snapshot_digest=UNHEX(?) AND issued_at>UTC_TIMESTAMP(3)-INTERVAL 1 DAY
             ORDER BY issued_at DESC,issue_id DESC LIMIT 1 FOR SHARE
             """,club,key,digest);
-        return new Snapshot(digest,key,state,check,"PENDING_OWNER".equals(ticketStatus) && request==null);
+        boolean pending=Set.of("PENDING_OWNER","ACCEPT").contains(ticketStatus) && request==null;
+        return new Snapshot(digest,key,state,check,pending,
+            pending && "ACCEPT".equals(ticketStatus) && MerchantOwnerRunoff.authenticPendingConsent(db,secrets,club,ticketRevision));
     }
     @GetMapping("/clubs/{club}/runoff") @PlatformAccess("A3.read")
     Api<?> preview(@PathVariable long club) {
@@ -107,6 +114,8 @@ class PlatformLifecycleRunoff {
             out.put("revision",s.digest());out.put("state",s.state().get("state"));
             out.put("blockers",s.state().get("blockers"));
             out.put("platformPending",s.platformPending());
+            out.put("ownerRecorded",s.ownerRecorded());
+            out.put("effectiveWrites",effectiveWrites());
             out.put("expiringRebateCents",s.state().get("expiringRebateCents"));
             if(s.check()!=null) {
                 out.put("checkId",s.check().get("issue_id"));
@@ -154,6 +163,7 @@ class PlatformLifecycleRunoff {
         return web.confirmedWrite("runoff:"+c.action()+":"+club,Arrays.asList(c.action(),c.revision(),c.checkId(),sha(reason)),
             c.currentPassword(),()->{
                 web.requireFinancialCustody();
+                if(!"START".equals(c.action()))require(effectiveWrites(),50300);
                 if("CLOSE".equals(c.action()))reauthorizeClose(club,c);
             },()->{
                 var s=snapshot(club);

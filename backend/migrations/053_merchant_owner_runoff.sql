@@ -68,6 +68,15 @@ END$$
 CREATE TRIGGER lc_web_owner_close_guard BEFORE INSERT ON gov_close_request FOR EACH ROW
 FOLLOWS gov_request_guard
 BEGIN
+    -- V030 consumers stop new commerce from the existence of a request alone.
+    -- The normal production JDBC account can register consent, not effective run-off.
+    -- A fixture schema on the same physical machine may exercise both actual flows.
+    IF NOT (DATABASE() REGEXP '^[A-Za-z0-9_]+_(test|dev)$'
+          AND SUBSTRING_INDEX(SESSION_USER(),'@',-1) IN ('localhost','127.0.0.1')) AND
+       (BINARY SESSION_USER() NOT IN ('root@localhost','root@127.0.0.1') OR NEW.request_source<>'OWNER_WEB') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 effective runoff requires an independent local writer';
+    END IF;
+
     IF NEW.request_source='OWNER_WEB' AND NOT EXISTS (
         SELECT 1 FROM plat_lc_owner_response a JOIN club_tenant t USING(club_id)
         JOIN usr_login_session l ON l.session_id=a.session_id AND l.user_id=a.owner_user_id
@@ -78,6 +87,37 @@ BEGIN
           AND l.client_type='MERCHANT_WEB' AND l.revoked_at IS NULL AND l.expires_at>UTC_TIMESTAMP(3)
     ) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 original web owner consent required';
+    END IF;
+END$$
+
+-- Ordinary production app JDBC cannot manufacture effective checks or final
+-- approval rows, or change a first close even if a historical request exists.
+CREATE TRIGGER lc_platform_runoff_writer_guard BEFORE INSERT ON plat_lc_runoff FOR EACH ROW
+BEGIN
+    IF NOT (DATABASE() REGEXP '^[A-Za-z0-9_]+_(test|dev)$'
+          AND SUBSTRING_INDEX(SESSION_USER(),'@',-1) IN ('localhost','127.0.0.1'))
+       AND BINARY SESSION_USER() NOT IN ('root@localhost','root@127.0.0.1') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 effective platform runoff requires an independent local writer';
+    END IF;
+END$$
+
+CREATE TRIGGER lc_legacy_runoff_writer_guard BEFORE INSERT ON gov_decision FOR EACH ROW
+FOLLOWS gov_distinct
+BEGIN
+    IF NEW.operation IN ('CHECK','CLOSE') AND NOT (DATABASE() REGEXP '^[A-Za-z0-9_]+_(test|dev)$'
+          AND SUBSTRING_INDEX(SESSION_USER(),'@',-1) IN ('localhost','127.0.0.1'))
+       AND BINARY SESSION_USER() NOT IN ('root@localhost','root@127.0.0.1') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 effective legacy runoff requires an independent local writer';
+    END IF;
+END$$
+
+CREATE TRIGGER lc_terminal_runoff_writer_guard BEFORE UPDATE ON club_tenant FOR EACH ROW
+FOLLOWS gov_terminal_guard
+BEGIN
+    IF OLD.club_status<>'CLOSED' AND NEW.club_status='CLOSED' AND NOT (DATABASE() REGEXP '^[A-Za-z0-9_]+_(test|dev)$'
+          AND SUBSTRING_INDEX(SESSION_USER(),'@',-1) IN ('localhost','127.0.0.1'))
+       AND BINARY SESSION_USER() NOT IN ('root@localhost','root@127.0.0.1') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 effective first-close requires an independent local writer';
     END IF;
 END$$
 DELIMITER ;

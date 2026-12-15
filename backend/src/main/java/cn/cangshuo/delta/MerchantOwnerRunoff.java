@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.transaction.annotation.*;
 import org.springframework.web.bind.annotation.*;
@@ -25,10 +26,13 @@ class MerchantOwnerRunoff {
     private final Tokens tokens;
     private final Writes writes;
     private final AccountSecrets secrets;
+    private final boolean isolatedWrites;
     private final BCryptPasswordEncoder passwords=new BCryptPasswordEncoder();
     private final Map<Long,Attempt> attempts=new HashMap<>();
-    MerchantOwnerRunoff(Db db,Session session,Tokens tokens,Writes writes,AccountSecrets secrets) {
+    MerchantOwnerRunoff(Db db,Session session,Tokens tokens,Writes writes,AccountSecrets secrets,
+                        @Value("${delta.lifecycle.owner-runoff-isolated-writes:false}") boolean isolatedWrites) {
         this.db=db;this.session=session;this.tokens=tokens;this.writes=writes;this.secrets=secrets;
+        this.isolatedWrites=isolatedWrites;
     }
 
     private record Attempt(long expiry,int count) {}
@@ -80,7 +84,8 @@ class MerchantOwnerRunoff {
     }
     private Map<String,Object> latest(long club) {
         return db.find("""
-            SELECT q.ticket_id,q.requested_at,q.reason_cipher,a.action,
+            SELECT q.ticket_id,q.requested_at,q.reason_cipher,a.action,a.receipt_mac,a.owner_user_id,a.staff_id,
+              a.session_id,a.lifecycle_revision,LOWER(HEX(a.revision_digest)) digest,LOWER(HEX(a.key_digest)) write_key,
               q.requested_at BETWEEN UTC_TIMESTAMP(3)-INTERVAL 2 DAY AND UTC_TIMESTAMP(3) live
             FROM plat_lc_runoff_ticket q LEFT JOIN plat_lc_owner_response a USING(club_id,ticket_id)
             WHERE q.club_id=? ORDER BY q.ticket_id DESC LIMIT 1 FOR SHARE
@@ -100,10 +105,15 @@ class MerchantOwnerRunoff {
             return ok(Map.of("status","SETTLING"));
         var t=latest(o.club());
         if(t==null)return ok(Map.of("status","NONE"));
-        if("DECLINE".equals(t.get("action")))return ok(Map.of("status","DECLINED"));
-        require(t.get("action")==null,40907);
-        if(!flag(t,"live"))return ok(Map.of("status","EXPIRED"));
         if(!secrets.configured())return ok(Map.of("status","NOT_VERIFIABLE"));
+        if(t.get("action")!=null) {
+            String action=t.get("action").toString();
+            if(!Set.of("ACCEPT","DECLINE").contains(action) || num(t,"owner_user_id")!=o.user()
+                || num(t,"lifecycle_revision")!=o.revision() || !matchingReceipt(secrets,o.club(),t))
+                return ok(Map.of("status","NOT_VERIFIABLE"));
+            return ok(Map.of("status","ACCEPT".equals(action)?"PENDING_VERIFIED_OWNER":"DECLINED"));
+        }
+        if(!flag(t,"live"))return ok(Map.of("status","EXPIRED"));
         try {
             String reason=secrets.decrypt("platform-runoff:"+o.club(),t.get("reason_cipher").toString());
             return ok(Map.of("status","PENDING_OWNER","ticketId",Long.toString(num(t,"ticket_id")),
@@ -122,6 +132,23 @@ class MerchantOwnerRunoff {
         return secrets.mac("merchant-runoff-receipt-v1",club+":"+ticket+":"+user+":"+staff+":"+session+
             ":"+revision+":"+action+":"+inspected+":"+keyDigest);
     }
+    private static boolean matchingReceipt(AccountSecrets secrets,long club,Map<String,Object> receipt) {
+        var expected=mac(secrets,club,num(receipt,"ticket_id"),num(receipt,"owner_user_id"),num(receipt,"staff_id"),
+            num(receipt,"session_id"),num(receipt,"lifecycle_revision"),receipt.get("action").toString(),
+            receipt.get("digest").toString(),receipt.get("write_key").toString());
+        return MessageDigest.isEqual(expected,(byte[])receipt.get("receipt_mac"));
+    }
+    static boolean authenticPendingConsent(Db db,AccountSecrets secrets,long club,long ticket) {
+        if(!secrets.configured())return false;
+        var row=db.find("""
+            SELECT a.receipt_mac,a.ticket_id,a.owner_user_id,a.staff_id,a.session_id,a.lifecycle_revision,a.action,
+              LOWER(HEX(a.revision_digest)) digest,LOWER(HEX(a.key_digest)) write_key
+            FROM plat_lc_owner_response a JOIN club_tenant t USING(club_id)
+            WHERE a.club_id=? AND a.ticket_id=? AND a.action='ACCEPT' AND a.owner_user_id=t.owner_user_id
+              AND a.lifecycle_revision=t.lifecycle_revision FOR SHARE
+            """,club,ticket);
+        return row!=null && matchingReceipt(secrets,club,row);
+    }
     static void verifyReceipt(Db db,AccountSecrets secrets,long club) {
         var receipt=db.find("""
             SELECT c.request_source,c.key_digest,r.receipt_mac,r.ticket_id,r.owner_user_id,r.staff_id,
@@ -133,11 +160,8 @@ class MerchantOwnerRunoff {
             """,club);
         if(receipt==null || "OWNER_DIRECT".equals(receipt.get("request_source")))return;
         require("OWNER_WEB".equals(receipt.get("request_source")) && "ACCEPT".equals(receipt.get("action")),40907);
-        var actual=mac(secrets,club,num(receipt,"ticket_id"),num(receipt,"owner_user_id"),num(receipt,"staff_id"),
-            num(receipt,"session_id"),num(receipt,"lifecycle_revision"),"ACCEPT",receipt.get("digest").toString(),
-            receipt.get("write_key").toString());
-        require(MessageDigest.isEqual(actual,(byte[])receipt.get("receipt_mac"))
-            && MessageDigest.isEqual(actual,(byte[])receipt.get("key_digest")),40907);
+        require(matchingReceipt(secrets,club,receipt)
+            && MessageDigest.isEqual((byte[])receipt.get("receipt_mac"),(byte[])receipt.get("key_digest")),40907);
     }
 
     @PostMapping("/decision") @Access(value=MERCHANT,permission="rbac.manage",write=true)
@@ -165,11 +189,14 @@ class MerchantOwnerRunoff {
                 VALUES(?,?,?,?,?,?,?,UNHEX(?),UNHEX(?),?)
                 """,o.club(),ticketId,o.user(),o.staff(),o.session(),o.revision(),c.action(),c.revision(),
                 sha(session.key()),receipt)==1,40907);
-            if(accept)require(db.update("""
+            // Enabled only for an explicitly opted-in loopback *_test/*_dev transaction.
+            // There is no production writer or switch in this service; a consent is not a stop order.
+            boolean simulatedEffective=accept && isolatedWrites && db.isolated(true);
+            if(simulatedEffective)require(db.update("""
                 INSERT INTO gov_close_request(club_id,owner_user_id,key_digest,requested_at,request_source,owner_ticket_id)
                 VALUES(?,?,?,UTC_TIMESTAMP(3),'OWNER_WEB',?)
                 """,o.club(),o.user(),receipt,ticketId)==1,40907);
-            return Map.of("status",accept?"SETTLING":"DECLINED","ticketId",Long.toString(ticketId));
+            return Map.of("status",simulatedEffective?"SETTLING":accept?"PENDING_VERIFIED_OWNER":"DECLINED","ticketId",Long.toString(ticketId));
         });
     }
 }

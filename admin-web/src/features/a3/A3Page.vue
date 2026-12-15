@@ -169,9 +169,11 @@ function saved(result:string){
         <label>平台工单原因 <input v-model="runoffReason" class="ui-input" maxlength="180" required/></label>
         <button class="ui-btn" :disabled="busy||!runoffReason.trim()" @click="advance('START')">登记平台清偿工单</button>
       </template>
-      <span v-if="runoff.platformPending">平台登记，待门店经营人确认。门店仍正常营业。</span>
-      <button v-if="runoff.state==='SETTLING'&&can('A3.write')" class="ui-btn" :disabled="!!runoff.blockers.length" @click="advance('CHECK')">提交核查</button>
-      <button v-if="runoff.checkId&&can('A3.approve')" class="ui-btn" :disabled="runoff.myCheck||!!runoff.blockers.length" @click="advance('CLOSE')">终审关店</button>
+      <span v-if="runoff.ownerRecorded">已记录店主同意，待可信后端确认。门店仍正常接单，不能发起正式清偿核查。</span>
+      <span v-else-if="runoff.platformPending">平台登记，待门店经营人确认。门店仍正常营业。</span>
+      <span v-if="runoff.state==='SETTLING'&&!runoff.effectiveWrites">可信清偿写入服务未配置，当前只读核对，不能确认闭店或核销抵扣金。</span>
+      <button v-if="runoff.effectiveWrites&&runoff.state==='SETTLING'&&can('A3.write')" class="ui-btn" :disabled="!!runoff.blockers.length" @click="advance('CHECK')">提交核查</button>
+      <button v-if="runoff.effectiveWrites&&runoff.checkId&&can('A3.approve')" class="ui-btn" :disabled="runoff.myCheck||!!runoff.blockers.length" @click="advance('CLOSE')">终审关店</button>
       <span v-if="runoff.myCheck">已核查，请另一人终审。</span>
     </div>
   </section>
@@ -209,7 +211,7 @@ function saved(result:string){
         <td>{{v.maskedReceiver??'未披露'}}</td><td>{{v.verified?'已核验':'未核验'}}</td></tr></tbody></table></div>
   </template>
   <div v-if="closing?.items.length" class="ui-table-wrap"><table class="ui-table"><thead><tr><th>俱乐部</th><th>申请</th><th>核查</th><th>终审</th></tr></thead>
-    <tbody><tr v-for="r in closing.items" :key="r.clubId"><td>{{r.name}} · {{r.clubId}}</td><td>{{r.source==='OWNER'?'店主确认':r.platformStatus==='DECLINE'?'店主不同意':r.platformStatus==='EXPIRED'?'工单超时':'平台登记（待店主确认）'}} · {{timestamp(r.requestedAt)}}
+    <tbody><tr v-for="r in closing.items" :key="r.clubId"><td>{{r.name}} · {{r.clubId}}</td><td>{{r.source==='OWNER'?'店主已授权停单':r.platformStatus==='PENDING_VERIFIED_OWNER'?'收到同意记录 · 待可信后端核验':r.platformStatus==='DECLINE'?'店主不同意':r.platformStatus==='EXPIRED'?'工单超时':'平台登记（待店主确认）'}} · {{timestamp(r.requestedAt)}}
       <small v-if="r.platformActor"><br/>平台经办 {{r.platformActor}} · {{timestamp(r.platformRequestedAt)}}</small></td>
       <td>{{timestamp(r.checkedAt)}}</td><td><button v-if="!r.closedAt" class="ui-btn" @click="inspect(r.clubId,true)">进度与清偿</button>
       <span v-else>{{timestamp(r.closedAt)}}</span></td></tr></tbody></table></div>

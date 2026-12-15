@@ -39,7 +39,8 @@ class PlatformLifecycleController {
                           SELECT MAX(q.ticket_id) FROM plat_lc_runoff_ticket q WHERE q.club_id=t.club_id)
                        LEFT JOIN plat_lc_owner_response a ON a.club_id=p.club_id AND a.ticket_id=p.ticket_id
                        WHERE t.club_status<>'CLOSED' AND (r.club_id IS NOT NULL OR (p.ticket_id IS NOT NULL
-                         AND p.requested_at>=UTC_TIMESTAMP(3)-INTERVAL 2 DAY AND a.ticket_id IS NULL))) runoffCount,
+                         AND (a.action='ACCEPT' OR (a.ticket_id IS NULL
+                           AND p.requested_at>=UTC_TIMESTAMP(3)-INTERVAL 2 DAY))))) runoffCount,
                   (SELECT COUNT(*) FROM merchant_payment_change c LEFT JOIN merchant_payment_change_receipt r
                        USING(club_id,request_id) WHERE r.request_id IS NULL) referralCount
                 """));

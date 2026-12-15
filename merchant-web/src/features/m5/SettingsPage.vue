@@ -5,12 +5,14 @@ import { settingsSections } from '../../core/storeSignals.ts'
 import { ack, closure, label, preferences } from './contracts'
 import { useAction, usePanel } from './useM5'
 import ActionFeedback from './ActionFeedback.vue'
+import MerchantClosureConsent from './MerchantClosureConsent.vue'
 import PanelFeedback from './PanelFeedback.vue'
 
 const merchant=useMerchant()
 const sections=computed(()=>settingsSections(merchant.session.value))
 const canPush=computed(()=>sections.value.push)
 const canPreview=computed(()=>sections.value.preview)
+const canConsent=computed(()=>sections.value.consent)
 const pref=usePanel(signal=>merchant.api.get('/push-preferences',{decode:preferences,signal}))
 const closing=usePanel(signal=>merchant.api.get('/web/closure-preview',{decode:closure,signal}))
 const action=useAction()
@@ -78,6 +80,7 @@ onMounted(()=>{
         <button class="ui-btn" :disabled="!action.beforeSubmit(ready())">保存偏好</button>
       </form>
     </article>
+    <MerchantClosureConsent v-if="canConsent"/>
     <article v-if="canPreview" class="ui-panel">
       <div class="ui-toolbar"><h2>闭店清退预检</h2><button class="ui-btn" type="button" @click="closing.load()">重新预检</button></div>
       <p v-if="closing.state.value==='loading'" role="status">正在核对</p>

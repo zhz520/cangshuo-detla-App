@@ -31,6 +31,10 @@ export function merchantRequestAllowed(method:string|undefined,url:string|undefi
     if(path==='/auth/password-login'?h.authorization!==undefined:path!=='/auth/logout')return false
   }
   if(path.startsWith('/ws/')&&(path!=='/ws/ticket'||method!=='POST'||query!==undefined))return false
+  const ownerDecision=path==='/web/closure-ticket/decision'
+  if(path.startsWith('/web/closure-ticket')){
+    if(query!==undefined||((method!=='GET'||path!=='/web/closure-ticket')&&(method!=='POST'||!ownerDecision)))return false
+  }
   if(path==='/web/invoices'){
     if(method!=='GET'&&method!=='POST')return false
     if(query!==undefined&&(method!=='GET'||!/^page=[1-9][0-9]{0,5}$/.test(query)))return false
@@ -41,6 +45,8 @@ export function merchantRequestAllowed(method:string|undefined,url:string|undefi
   if(method==='GET')return length==='0'&&h['idempotency-key']===undefined
   if(!['POST','PUT','PATCH','DELETE'].includes(method)||h.origin===undefined||!h['idempotency-key'])return false
   if(path!=='/auth/password-login'&&!h.authorization)return false
+  if(ownerDecision)return Number(length)>0&&Number(length)<=2048&&
+    /^application\/json(?:;\s*charset=utf-8)?$/i.test(h['content-type']??'')
   if(length==='0')return path!=='/auth/password-login'&&h['content-type']===undefined
   if(/^multipart\/form-data;\s*boundary=/i.test(h['content-type']??'')){
     if(method!=='POST')return false

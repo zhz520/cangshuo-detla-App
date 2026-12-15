@@ -26,6 +26,24 @@ test('merchant HTTP keeps login, same-club requests and public media separate fr
     assert.equal(merchantRequestAllowed('GET',path,read,4177),false)
 })
 
+test('real owner consent sends only its two exact paths and bounded same-origin JSON',()=>{
+  const write={...login,...auth}
+  assert.equal(permit('GET','/web/closure-ticket',{...read,...auth}),true)
+  assert.equal(permit('POST','/web/closure-ticket/decision',{...write,'content-length':'2048'}),true)
+  for(const [method,path,header] of [
+    ['GET','/web/closure-ticket?clubId=2',{...read,...auth}],
+    ['GET','/web/closure-ticket/decision',{...read,...auth}],
+    ['POST','/web/closure-ticket',write],
+    ['PUT','/web/closure-ticket/decision',write],
+    ['POST','/web/closure-ticket/decision?ticket=x',write],
+    ['POST','/web/closure-ticket/decision',{...write,'content-length':'2049'}],
+    ['POST','/web/closure-ticket/decision',{...write,'content-type':'multipart/form-data; boundary=x'}],
+    ['POST','/web/closure-ticket/decision',{...write,'content-length':'0','content-type':undefined}],
+    ['POST','/web/closure-ticket/decision',{...write,authorization:undefined}],
+    ['POST','/web/closure-ticket/decision',{...write,origin:'null'}],
+  ])assert.equal(permit(method,path,header),false,path)
+})
+
 test('merchant WebSocket only upgrades the exact chat path with a same-origin ticket protocol',()=>{
   const ws={host,origin,upgrade:'websocket','sec-websocket-protocol':'delta.chat.v1, ticket.'+'a'.repeat(43)}
   assert.equal(permit('POST','/ws/ticket',{...login,...auth}),true)

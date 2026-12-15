@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {allowed,matchRoute,routeHash} from '../src/core/routes.ts'
-import {settingsSections,canInspectStore} from '../src/core/storeSignals.ts'
+import {settingsSections,canInspectStore,canDecideOwnerConsent} from '../src/core/storeSignals.ts'
 import {m5Routes} from '../src/features/m5/routes.ts'
 import {createSession} from '../src/core/session.ts'
 import {merchantId} from '../src/core/decimal.ts'
@@ -25,10 +25,11 @@ test('M5 direct URL and menu select the same reachable sections, never a blank p
         for(const permissions of [[],['staff.duty'],['rbac.manage'],['staff.duty','rbac.manage']]){
           const actor={owner,official,permissions}
           const push=permissions.includes('staff.duty')
-          const preview=origin===local&&owner&&!official&&permissions.includes('rbac.manage')
-          assert.deepEqual(settingsSections(actor),{push,preview,available:push||preview})
-          assert.equal(allowed(settings.access,actor),push||preview)
-          assert.equal(menu(actor).includes('m5.settings'),push||preview)
+          const consent=owner&&!official&&permissions.includes('rbac.manage')
+          const preview=origin===local&&consent
+          assert.deepEqual(settingsSections(actor),{push,preview,consent,available:push||consent})
+          assert.equal(allowed(settings.access,actor),push||consent)
+          assert.equal(menu(actor).includes('m5.settings'),push||consent)
         }
       }
     }
@@ -37,6 +38,13 @@ test('M5 direct URL and menu select the same reachable sections, never a blank p
     else delete globalThis.location
   }
 })
+test('owner consent remains visible on HTTPS without enabling lab-only closure previews',()=>{
+  const prod='https://merchant.example.invalid'
+  assert.deepEqual(settingsSections(privateOwner,prod),{push:false,preview:false,consent:true,available:true})
+  for(const actor of [null,{...privateOwner,owner:false},{...privateOwner,official:true},{...privateOwner,official:undefined},
+    {...privateOwner,permissions:['staff.duty']}])assert.equal(canDecideOwnerConsent(actor),false)
+})
+
 test('lab-only closure and payment indicators require a positively identified private store and loopback HTTP',()=>{
   assert.equal(canInspectStore(privateOwner,'http://localhost:5177'),true)
   for(const origin of ['','https://merchant.example.invalid','http://localhost:65536','http://127.0.0.1.evil.invalid:4177','https://localhost:4177'])

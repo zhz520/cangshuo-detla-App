@@ -1,4 +1,4 @@
 <script setup lang="ts">
-import OpsPanel from '../a1/OpsPanel.vue'
+import PlatformCatalog from './PlatformCatalog.vue'
 </script>
-<template><OpsPanel area="A3-B" /></template>
+<template><PlatformCatalog /></template>

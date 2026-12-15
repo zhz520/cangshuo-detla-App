@@ -45,8 +45,8 @@ class LicenseDisclosure {
         catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
     }
 
-    private static final String SUBJECT="UNHEX(SHA2(JSON_ARRAY(t.company_name,t.unified_credit_code,t.license_type),256))";
-    private static final String VISIBLE="d.watermarked_jpeg IS NOT NULL AND d.changed_by=t.owner_user_id AND d.subject_hash="+SUBJECT;
+    static final String SUBJECT="UNHEX(SHA2(JSON_ARRAY(t.company_name,t.unified_credit_code,t.license_type),256))";
+    static final String VISIBLE="d.watermarked_jpeg IS NOT NULL AND COALESCE(d.changed_by,d.owner_at_publication)=t.owner_user_id AND d.subject_hash="+SUBJECT;
     private static final String SOURCE=" FROM club_tenant t LEFT JOIN club_license_disclosure d USING(club_id) WHERE t.club_id=? AND t.club_status='ACTIVE'";
 
     @GetMapping("/api/v1/club/license") @Access(STORE)
@@ -98,7 +98,7 @@ class LicenseDisclosure {
         require(image!=null || previous!=null && flag(previous,"hasImage"),40907);
         db.update("""
             INSERT INTO club_license_disclosure(club_id,revision,changed_by,subject_hash,watermarked_jpeg) VALUES(?,?,?,?,?) AS new_row
-            ON DUPLICATE KEY UPDATE revision=new_row.revision,changed_by=new_row.changed_by,subject_hash=new_row.subject_hash,
+            ON DUPLICATE KEY UPDATE revision=new_row.revision,changed_by=new_row.changed_by,platform_actor=NULL,owner_at_publication=NULL,subject_hash=new_row.subject_hash,
                 changed_at=UTC_TIMESTAMP(3),watermarked_jpeg=new_row.watermarked_jpeg
             """,s.club(),expected+1,s.user(),owner.get("fingerprint"),image);
         return Map.of("revision",expected+1,"published",image!=null);

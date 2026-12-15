@@ -50,12 +50,12 @@ class CatalogAdmin {
                 """,target,s.club()),
             "banners",db.list("""
                 SELECT banner_id bannerId,title,media_id mediaId,product_id productId,sort_order sortOrder,ends_at IS NULL active
-                FROM club_banner WHERE club_id=?
+                FROM club_banner WHERE club_id=? AND archived_at IS NULL
                 """,s.club()),
             "announcements",db.list("""
                 SELECT announcement_id announcementId,title,summary,body,pinned,
                  (published_at IS NOT NULL AND withdrawn_at IS NULL) published
-                FROM club_announcement WHERE club_id=?
+                FROM club_announcement WHERE club_id=? AND archived_at IS NULL
                 """,s.club())));
     }
     private void image(long id) {
@@ -161,7 +161,7 @@ class CatalogAdmin {
                 INSERT INTO club_banner(club_id,banner_id,title,media_id,product_id,sort_order,ends_at) VALUES(?,?,?,?,?,?,?)
                 """,s.club(),bid,v.title(),v.mediaId(),v.productId(),v.sortOrder(),end);
             else require(db.update("""
-                UPDATE club_banner SET title=?,media_id=?,product_id=?,sort_order=?,ends_at=? WHERE club_id=? AND banner_id=?
+                UPDATE club_banner SET title=?,media_id=?,product_id=?,sort_order=?,ends_at=? WHERE club_id=? AND banner_id=? AND archived_at IS NULL
                 """,v.title(),v.mediaId(),v.productId(),v.sortOrder(),end,s.club(),bid)==1,40400);
             return Map.of("bannerId",bid);
         });
@@ -176,7 +176,7 @@ class CatalogAdmin {
                 """,s.club(),nid,v.title(),v.summary(),v.body(),v.pinned(),published);
             else require(db.update("""
                 UPDATE club_announcement SET title=?,summary=?,body=?,pinned=?,published_at=?,withdrawn_at=?
-                WHERE club_id=? AND announcement_id=?
+                WHERE club_id=? AND announcement_id=? AND archived_at IS NULL
                 """,v.title(),v.summary(),v.body(),v.pinned(),published,v.published()?null:db.jdbcTime(),s.club(),nid)==1,40400);
             return Map.of("announcementId",nid);
         });
@@ -197,9 +197,10 @@ class CatalogAdmin {
                 INSERT INTO product_category(club_id,category_id,name,order_fields) VALUES(?,?,?,?)
                 """,s.club(),cid,body.name(),fields);
             else {
-                db.one("SELECT 1 FROM product_category WHERE club_id=? AND category_id=? FOR UPDATE",s.club(),cid);
+                db.one("SELECT 1 FROM product_category WHERE club_id=? AND category_id=? AND archived_at IS NULL FOR UPDATE",s.club(),cid);
                 db.update("UPDATE product_category SET name=?,order_fields=? WHERE club_id=? AND category_id=?",
                     body.name(),fields,s.club(),cid);
+                PlatformCatalogService.revokeCategory(db,s.club(),cid);
             }
             return Map.of("categoryId",cid);
         });

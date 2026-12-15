@@ -41,8 +41,12 @@ class MediaController {
     }
     static Asset validate(MultipartFile file) {
         require(!file.isEmpty(),40000);
-        try (var in=new BufferedInputStream(file.getInputStream());var out=new ByteArrayOutputStream()) {
-            if ("audio/wav".equals(file.getContentType())) {
+        try { return validate(file.getInputStream(),file.getContentType()); }
+        catch(IOException e){ throw fail(40000); }
+    }
+    static Asset validate(InputStream source,String contentType) {
+        try (var in=new BufferedInputStream(source);var out=new ByteArrayOutputStream()) {
+            if ("audio/wav".equals(contentType)) {
                 try(var audio=AudioSystem.getAudioInputStream(in)) {
                     var f=audio.getFormat();
                     require(f.getEncoding().equals(AudioFormat.Encoding.PCM_SIGNED) && f.getChannels()==1
@@ -59,7 +63,7 @@ class MediaController {
                 var reader=readers.next();
                 try {
                     String fmt=reader.getFormatName().toLowerCase(Locale.ROOT);
-                    require(Set.of("png","jpeg").contains(fmt) && ("image/"+fmt).equals(file.getContentType()),40000);
+                    require(Set.of("png","jpeg").contains(fmt) && ("image/"+fmt).equals(contentType),40000);
                     reader.setInput(input);
                     require((long)reader.getWidth(0)*reader.getHeight(0)<=8_000_000,41300);
                     try(var encoded=new javax.imageio.stream.MemoryCacheImageOutputStream(out)) {
@@ -177,6 +181,8 @@ class MediaController {
         require(s.club()==club,40400);
         var asset=mapper.media(club,id);
         require(asset!=null && !"WITHDRAW_EVIDENCE".equals(asset.get("scope")),40400);
+        if(asset.get("platformActor")!=null)
+            require(PlatformCatalogMedia.released(db,club,id,s.client()),40400);
         boolean allowed="STORE".equals(asset.get("scope")) || Db.num(asset,"owner")==s.viewer();
         if("CHAT".equals(asset.get("scope")) && (!allowed || db.find(
             "SELECT 1 FROM chat_message WHERE club_id=? AND media_id=? LIMIT 1",club,id)!=null)) {

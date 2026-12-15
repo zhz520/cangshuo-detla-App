@@ -39,8 +39,14 @@ class StoreController {
     }
     @GetMapping("/categories")
     Api<?> categories() {
-        return ok(db.list("SELECT DISTINCT c.category_id categoryId,c.parent_id parentId,c.name,c.sort_order sortOrder "+ADMITTED+
-            " ORDER BY sortOrder,categoryId",s.club(),s.client()));
+        return ok(db.list("""
+            SELECT DISTINCT g.category_id categoryId,g.parent_id parentId,g.name,g.sort_order sortOrder
+            FROM product_category g JOIN (
+                SELECT DISTINCT c.club_id,c.category_id,c.parent_id
+            """+ADMITTED+"""
+            ) admitted ON admitted.club_id=g.club_id AND g.category_id IN (admitted.category_id,admitted.parent_id)
+            WHERE g.active=1 ORDER BY sortOrder,categoryId
+            """,s.club(),s.client()));
     }
     @GetMapping("/banners")
     Api<?> banners() {
@@ -66,7 +72,8 @@ class StoreController {
         require(min>=0 && min<=max && keyword.length()<=100,40000);
         return db.list("""
             SELECT p.product_id productId,p.category_id categoryId,p.title,p.is_hot hot,p.description,p.game,p.platform,
-              MAX(f.media_url) imageUrl,MIN(sk.price_cents) priceCents,MIN(sk.sku_id) skuId,
+              MAX(f.media_url) imageUrl,MIN(sk.price_cents) priceCents,
+              CAST(RIGHT(MIN(CONCAT(LPAD(sk.price_cents,20,'0'),LPAD(sk.sku_id,20,'0'))),20) AS UNSIGNED) skuId,
               p.display_sales+COALESCE(MAX(s.sales),0) salesCount
             """+SOURCE+"""
             JOIN media_file f ON f.club_id=p.club_id AND f.media_id=p.cover_media_id AND f.scope='STORE'
@@ -119,7 +126,7 @@ class StoreController {
             FROM club_announcement a LEFT JOIN media_file f ON f.club_id=a.club_id AND f.media_id=a.cover_id AND f.scope='STORE'
             WHERE a.club_id=? AND a.published_at<=UTC_TIMESTAMP(3) AND (a.withdrawn_at IS NULL OR a.withdrawn_at>UTC_TIMESTAMP(3))
             AND (? IS NULL OR announcement_id=?) AND (? IS NULL OR category=?)
-            ORDER BY pinned DESC,published_at DESC,announcement_id DESC LIMIT ? OFFSET ?
+            ORDER BY pinned DESC,a.sort_order,published_at DESC,announcement_id DESC LIMIT ? OFFSET ?
             """,id,s.club(),id,id,category,category,size,start);
         for(var row:rows) row.put("highlights",strings(row.get("highlights")));
         return rows;

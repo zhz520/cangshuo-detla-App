@@ -46,6 +46,6 @@ interface StoreMapper {
         """)
     List<Map<String,Object>> reviews(long id);
 
-    @Select("SELECT mime_type mime,COALESCE(sha256,SHA2(content,256)) digest,public_path path,scope,owner_user_id owner FROM media_file WHERE club_id=#{club} AND media_id=#{id}")
+    @Select("SELECT mime_type mime,COALESCE(sha256,SHA2(content,256)) digest,public_path path,scope,owner_user_id owner,platform_actor platformActor FROM media_file WHERE club_id=#{club} AND media_id=#{id}")
     Map<String,Object> media(long club,long id);
 }

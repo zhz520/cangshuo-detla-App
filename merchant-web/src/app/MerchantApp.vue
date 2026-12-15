@@ -111,13 +111,30 @@ onUnmounted(()=>{
 <template>
   <div v-if="!loggedIn" class="auth-wrap">
     <section class="auth-panel ui-panel">
-      <h1>商家工作台</h1>
+      <div class="auth-head">
+        <div>
+          <h1>欢迎回来</h1>
+          <p class="auth-sub">俱乐部商家工作台</p>
+        </div>
+        <svg class="auth-hero-icon" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="merchantPadGrad" x1="6" y1="8" x2="42" y2="40" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#818cf8" />
+              <stop offset="100%" stop-color="#2563eb" />
+            </linearGradient>
+          </defs>
+          <path d="M12.5 16h23c3.9 0 6.8 3.2 7.3 7.1l1.1 8.4c.4 3.2-2.1 5.9-5.2 5.9-1.8 0-3.5-.9-4.5-2.4l-2.4-3.5H16.2l-2.4 3.5c-1 1.5-2.7 2.4-4.5 2.4-3.1 0-5.6-2.7-5.2-5.9l1.1-8.4C5.7 19.2 8.6 16 12.5 16Z" fill="url(#merchantPadGrad)" fill-opacity=".14" stroke="url(#merchantPadGrad)" stroke-width="2.2" stroke-linejoin="round" />
+          <path d="M15 21v6M12 24h6" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round" />
+          <circle cx="32.5" cy="22.5" r="1.5" fill="#2563eb" />
+          <circle cx="35.5" cy="25.5" r="1.5" fill="#6366f1" />
+        </svg>
+      </div>
       <form class="auth-fields" @submit.prevent="signIn">
         <label for="staff-id">员工短 ID</label>
-        <input id="staff-id" v-model.trim="inputId" class="ui-input" inputmode="numeric" autocomplete="username"
+        <input id="staff-id" v-model.trim="inputId" class="ui-input" placeholder="请输入 7~8 位员工短 ID" inputmode="numeric" autocomplete="username"
           pattern="[0-9]{7,8}" maxlength="8" required>
         <label for="staff-password">密码</label>
-        <input id="staff-password" v-model="password" class="ui-input" type="password" autocomplete="current-password" required maxlength="256">
+        <input id="staff-password" v-model="password" class="ui-input" placeholder="请输入登录密码" type="password" autocomplete="current-password" required maxlength="256">
         <p v-if="error || message" class="ui-error" role="alert">{{ error || message }}</p>
         <button class="ui-btn ui-btn--primary" type="submit" :disabled="busy">{{ busy ? '正在登录…' : '登录' }}</button>
       </form>

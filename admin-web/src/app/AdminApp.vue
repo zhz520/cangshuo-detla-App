@@ -77,12 +77,29 @@ async function leave(){
 <template>
   <main v-if="!session" class="auth-wrap">
     <section class="ui-panel auth-panel" aria-labelledby="admin-login-title">
-      <h1 id="admin-login-title">平台管理</h1>
+      <div class="auth-head">
+        <div>
+          <h1 id="admin-login-title">欢迎回来</h1>
+          <p class="auth-sub">平台总控管理后台</p>
+        </div>
+        <svg class="auth-hero-icon" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="adminPadGrad" x1="6" y1="8" x2="42" y2="40" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#818cf8" />
+              <stop offset="100%" stop-color="#2563eb" />
+            </linearGradient>
+          </defs>
+          <path d="M12.5 16h23c3.9 0 6.8 3.2 7.3 7.1l1.1 8.4c.4 3.2-2.1 5.9-5.2 5.9-1.8 0-3.5-.9-4.5-2.4l-2.4-3.5H16.2l-2.4 3.5c-1 1.5-2.7 2.4-4.5 2.4-3.1 0-5.6-2.7-5.2-5.9l1.1-8.4C5.7 19.2 8.6 16 12.5 16Z" fill="url(#adminPadGrad)" fill-opacity=".14" stroke="url(#adminPadGrad)" stroke-width="2.2" stroke-linejoin="round" />
+          <path d="M15 21v6M12 24h6" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round" />
+          <circle cx="32.5" cy="22.5" r="1.5" fill="#2563eb" />
+          <circle cx="35.5" cy="25.5" r="1.5" fill="#6366f1" />
+        </svg>
+      </div>
       <form class="auth-fields" @submit.prevent="enter">
         <label for="admin-name">平台账号</label>
-        <input id="admin-name" name="username" class="ui-input" autocomplete="username" required maxlength="64">
+        <input id="admin-name" name="username" class="ui-input" placeholder="请输入平台管理员账号" autocomplete="username" required maxlength="64">
         <label for="admin-password">密码</label>
-        <input id="admin-password" name="password" type="password" class="ui-input" autocomplete="current-password" required maxlength="72">
+        <input id="admin-password" name="password" type="password" class="ui-input" placeholder="请输入登录密码" autocomplete="current-password" required maxlength="72">
         <p v-if="error" class="ui-error" role="alert">{{ error }}</p>
         <button class="ui-btn ui-btn--primary" type="submit" :disabled="busy">{{ busy?'验证中…':'登录' }}</button>
       </form>
@@ -90,12 +107,24 @@ async function leave(){
   </main>
   <div v-else class="admin-shell">
     <header class="admin-top">
-      <strong>平台管理</strong>
-      <button type="button" class="ui-btn ui-btn--quiet" @click="leave">退出</button>
+      <div class="admin-brand">
+        <svg class="ui-icon admin-brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3l8 4v5c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V7l8-4z" />
+          <path d="M9.5 12l1.8 1.8 3.6-3.8" />
+        </svg>
+        <strong>平台总控后台</strong>
+      </div>
+      <div class="admin-top-right">
+        <span class="admin-actor">ID {{ session.actorId }}</span>
+        <button type="button" class="ui-btn ui-btn--quiet" @click="leave">退出登录</button>
+      </div>
     </header>
     <nav class="admin-nav" aria-label="平台模块">
       <section v-for="group in nav" :key="group.title" class="admin-group">
-        <p><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="strokes[group.icon-1]" /></svg>{{ group.title }}</p>
+        <p>
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="strokes[group.icon-1]" /></svg>
+          <span>{{ group.title }}</span>
+        </p>
         <button v-for="link in group.links.filter(r=>!r.path.includes(':'))" :key="link.id" class="admin-link" type="button"
           :aria-current="route?.id===link.id?'page':undefined" @click="navigate(link.id)">{{ link.navLabel||link.title }}</button>
       </section>
@@ -108,12 +137,19 @@ async function leave(){
 </template>
 
 <style scoped>
-.admin-shell{min-height:100vh;display:grid;grid-template-columns:195px minmax(0,1fr);grid-template-rows:auto 1fr}
-.admin-top{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;min-height:60px;padding:10px 24px;border-bottom:1px solid var(--ui-line)}
-.admin-nav{display:grid;align-content:start;gap:18px;padding:16px;border-right:1px solid var(--ui-line)}
-.admin-group>p{color:var(--ui-muted);display:flex;align-items:center;gap:8px;font-weight:600;margin-bottom:6px}
-.admin-link{display:block;width:100%;min-height:36px;color:var(--ui-text);border:0;border-inline-start:2px solid transparent;background:transparent;text-align:left;padding:6px 8px 6px 24px}
-.admin-link[aria-current]{border-inline-start-color:var(--ui-accent);color:var(--ui-accent);font-weight:600}
-.admin-main{padding:clamp(14px,2.4vw,30px);min-width:0}
-@media(max-width:780px){.admin-shell{display:flex;flex-direction:column}.admin-nav{display:flex;overflow:auto;border-inline-end:0;border-bottom:1px solid var(--ui-line)}.admin-group{min-width:120px}}
+.admin-shell{min-height:100vh;display:grid;grid-template-columns:232px minmax(0,1fr);grid-template-rows:58px 1fr;background:var(--ui-canvas)}
+.admin-top{grid-column:1/-1;position:sticky;top:0;z-index:20;display:flex;justify-content:space-between;align-items:center;min-height:58px;padding:0 24px;background:rgba(255,255,255,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--ui-line)}
+.admin-brand{display:flex;align-items:center;gap:9px;font-size:16px;font-weight:700;color:var(--ui-text);letter-spacing:-.015em}
+.admin-brand-icon{width:21px;height:21px;color:var(--ui-accent);background:transparent}
+.admin-top-right{display:flex;align-items:center;gap:12px}
+.admin-actor{font-size:12.5px;color:var(--ui-muted);font-variant-numeric:tabular-nums;padding:4px 10px;border-radius:999px;background:var(--ui-surface-subtle);border:1px solid var(--ui-line)}
+.admin-nav{display:grid;align-content:start;gap:16px;padding:18px 12px;background:var(--ui-bg);border-right:1px solid var(--ui-line);overflow-y:auto}
+.admin-group{display:grid;gap:3px}
+.admin-group>p{color:var(--ui-muted);display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;padding:4px 10px 4px;letter-spacing:.02em}
+.admin-group>p .ui-icon{width:15px;height:15px;color:#64748b;background:transparent}
+.admin-link{display:block;width:100%;min-height:36px;color:var(--ui-text-secondary);border:0;border-radius:8px;background:transparent;text-align:left;padding:7px 12px 7px 33px;font-size:13.5px;font-weight:500}
+.admin-link:hover{background:var(--ui-surface-subtle);color:var(--ui-text)}
+.admin-link[aria-current]{background:var(--ui-accent-soft);color:var(--ui-accent);font-weight:600}
+.admin-main{padding:clamp(18px,2.4vw,30px);min-width:0}
+@media(max-width:780px){.admin-shell{display:flex;flex-direction:column}.admin-nav{display:flex;overflow:auto;border-inline-end:0;border-bottom:1px solid var(--ui-line);padding:10px}.admin-group{min-width:136px}.admin-link{padding-left:12px}}
 </style>

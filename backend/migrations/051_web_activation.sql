@@ -56,6 +56,8 @@ BEGIN
           AND a.enabled=1 AND b.enabled=1 AND a.must_rotate=0 AND b.must_rotate=0
           AND a.retired_at IS NULL AND b.retired_at IS NULL
           AND a.identity_source='INDEPENDENT' AND b.identity_source='INDEPENDENT'
+          AND JSON_OVERLAPS(a.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_MAKER'))
+          AND JSON_OVERLAPS(b.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_CHECKER'))
           AND NOT EXISTS(SELECT 1 FROM plat_web_delegation p WHERE p.action_code IN ('CREATE','RESET')
             AND ((p.subject=a.actor AND p.controller=b.actor) OR (p.subject=b.actor AND p.controller=a.actor)))
     ) THEN

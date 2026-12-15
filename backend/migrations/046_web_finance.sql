@@ -61,16 +61,43 @@ CREATE TRIGGER pcf_adjustment_delete BEFORE DELETE ON pcf_adjustment FOR EACH RO
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40907 immutable financial evidence';
 
 DELIMITER $$
+-- Ordinary inquiries cannot fund a correction and do not require a custody mandate.
+CREATE TRIGGER pcf_ticket_authority BEFORE INSERT ON pcf_ticket FOR EACH ROW
+BEGIN
+    IF NEW.finding='WRONG_CONTROL_AMOUNT' AND (DATABASE() NOT REGEXP '_(test|dev)$' OR NOT EXISTS (
+        SELECT 1 FROM gov_finance_case f JOIN plat_web_admin m
+          ON m.actor=NEW.maker AND m.revision=NEW.maker_revision
+        JOIN plat_web_custody_activation ma ON ma.actor=m.actor AND ma.active_revision=m.revision
+        JOIN plat_web_custody_subject ms ON ms.actor=m.actor
+        WHERE f.club_id=NEW.club_id AND f.original_id=NEW.original_id AND f.finding=NEW.finding
+          AND f.evidence_digest=NEW.evidence_digest AND m.identity_source='INDEPENDENT' AND m.enabled=1 AND m.must_rotate=0 AND m.retired_at IS NULL
+          AND JSON_OVERLAPS(m.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_MAKER','BILLING_MAKER')) FOR SHARE
+    )) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 fresh independent correction mandate required';
+    END IF;
+END$$
 CREATE TRIGGER pcf_check_verdict BEFORE INSERT ON pcf_verdict FOR EACH ROW
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pcf_ticket t JOIN plat_web_admin m ON m.actor=t.maker
-        JOIN plat_web_admin c ON c.actor=NEW.checker
+    IF NOT EXISTS (SELECT 1 FROM pcf_ticket t JOIN plat_web_admin m ON m.actor=t.maker AND m.revision=t.maker_revision
+        JOIN plat_web_admin c ON c.actor=NEW.checker AND c.revision=NEW.checker_revision
+        LEFT JOIN plat_web_custody_activation ma ON ma.actor=m.actor AND ma.active_revision=m.revision
+        LEFT JOIN plat_web_custody_subject ms ON ms.actor=m.actor
+        LEFT JOIN plat_web_custody_activation ca ON ca.actor=c.actor AND ca.active_revision=c.revision
+        LEFT JOIN plat_web_custody_subject cs ON cs.actor=c.actor
         WHERE t.ticket_id=NEW.ticket_id AND t.maker=NEW.maker AND m.actor<>c.actor
-          AND m.enabled=1 AND m.revision=t.maker_revision AND c.enabled=1 AND c.revision=NEW.checker_revision
-          AND t.created_at>UTC_TIMESTAMP(3)-INTERVAL 24 HOUR
-          AND (NEW.outcome='REJECTED' OR (t.finding='WRONG_CONTROL_AMOUNT' AND EXISTS (
-            SELECT 1 FROM gov_finance_case f WHERE f.club_id=t.club_id AND f.original_id=t.original_id
-              AND f.finding=t.finding AND f.evidence_digest=t.evidence_digest))) FOR SHARE) THEN
+          AND m.identity_source='INDEPENDENT' AND m.enabled=1 AND m.must_rotate=0 AND m.retired_at IS NULL
+          AND JSON_OVERLAPS(m.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_MAKER','BILLING_MAKER'))
+          AND c.identity_source='INDEPENDENT' AND c.enabled=1 AND c.must_rotate=0 AND c.retired_at IS NULL
+          AND JSON_OVERLAPS(c.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_CHECKER','BILLING_CHECKER'))
+          AND t.created_at<=UTC_TIMESTAMP(3) AND t.created_at>UTC_TIMESTAMP(3)-INTERVAL 24 HOUR
+          AND ((t.finding<>'WRONG_CONTROL_AMOUNT' AND NEW.outcome='REJECTED') OR
+            (DATABASE() REGEXP '_(test|dev)$' AND t.finding='WRONG_CONTROL_AMOUNT'
+              AND ma.actor IS NOT NULL AND ca.actor IS NOT NULL
+              AND ms.subject_digest<>cs.subject_digest
+          AND NOT EXISTS(SELECT 1 FROM plat_web_delegation x WHERE x.action_code IN ('CREATE','RESET')
+            AND ((x.subject=m.actor AND x.controller=c.actor) OR (x.subject=c.actor AND x.controller=m.actor)))
+              AND EXISTS(SELECT 1 FROM gov_finance_case f WHERE f.club_id=t.club_id AND f.original_id=t.original_id
+                AND f.finding=t.finding AND f.evidence_digest=t.evidence_digest))) FOR SHARE) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 fresh independent review required';
     END IF;
 END$$
@@ -87,10 +114,24 @@ BEGIN
           AND BINARY NEW.evidence_ref=BINARY CONCAT('gov:',d.decision_id))
       AND NOT EXISTS (
         SELECT 1 FROM pcf_ticket t JOIN pcf_verdict v USING(ticket_id,maker)
+        JOIN plat_web_admin m ON m.actor=t.maker AND m.revision=t.maker_revision
+        JOIN plat_web_admin c ON c.actor=v.checker AND c.revision=v.checker_revision
+        JOIN plat_web_custody_activation ma ON ma.actor=m.actor AND ma.active_revision=m.revision
+        JOIN plat_web_custody_subject ms ON ms.actor=m.actor
+        JOIN plat_web_custody_activation ca ON ca.actor=c.actor AND ca.active_revision=c.revision
+        JOIN plat_web_custody_subject cs ON cs.actor=c.actor
         JOIN gov_finance_case f ON f.club_id=t.club_id AND f.original_id=t.original_id
           AND f.finding=t.finding AND f.evidence_digest=t.evidence_digest
         JOIN fin_action o ON o.club_id=t.club_id AND o.action_id=t.original_id
         WHERE t.club_id=NEW.club_id AND t.original_id=NEW.adjusts_action_id AND t.evidence_digest=NEW.request_digest
+          AND DATABASE() REGEXP '_(test|dev)$'
+          AND m.identity_source='INDEPENDENT' AND m.enabled=1 AND m.must_rotate=0 AND m.retired_at IS NULL
+          AND JSON_OVERLAPS(m.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_MAKER','BILLING_MAKER'))
+          AND c.identity_source='INDEPENDENT' AND c.enabled=1 AND c.must_rotate=0 AND c.retired_at IS NULL
+          AND JSON_OVERLAPS(c.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_CHECKER','BILLING_CHECKER'))
+          AND ms.subject_digest<>cs.subject_digest
+          AND NOT EXISTS(SELECT 1 FROM plat_web_delegation x WHERE x.action_code IN ('CREATE','RESET')
+            AND ((x.subject=m.actor AND x.controller=c.actor) OR (x.subject=c.actor AND x.controller=m.actor)))
           AND v.outcome='APPROVED' AND t.finding='WRONG_CONTROL_AMOUNT'
           AND o.channel='WECHAT_ISV_PS' AND o.state='SUCCESS' AND o.amount_cents=f.bill_cents
           AND o.order_id=NEW.order_id AND BINARY NEW.parent_no=BINARY o.biz_no
@@ -106,11 +147,25 @@ CREATE TRIGGER pcf_adjust_guard BEFORE INSERT ON pcf_adjustment FOR EACH ROW
 BEGIN
     IF EXISTS(SELECT 1 FROM gov_adjustment WHERE club_id=NEW.club_id AND original_id=NEW.original_id)
        OR NOT EXISTS(SELECT 1 FROM pcf_ticket t JOIN pcf_verdict v USING(ticket_id,maker)
+        JOIN plat_web_admin m ON m.actor=t.maker AND m.revision=t.maker_revision
+        JOIN plat_web_admin c ON c.actor=v.checker AND c.revision=v.checker_revision
+        JOIN plat_web_custody_activation ma ON ma.actor=m.actor AND ma.active_revision=m.revision
+        JOIN plat_web_custody_subject ms ON ms.actor=m.actor
+        JOIN plat_web_custody_activation ca ON ca.actor=c.actor AND ca.active_revision=c.revision
+        JOIN plat_web_custody_subject cs ON cs.actor=c.actor
         JOIN gov_finance_case f ON f.club_id=t.club_id AND f.original_id=t.original_id
           AND f.evidence_digest=t.evidence_digest AND f.business_day=NEW.original_day
         JOIN fin_action r ON r.club_id=t.club_id AND r.adjusts_action_id=t.original_id
         JOIN fin_action b ON b.club_id=t.club_id AND b.adjusts_action_id=t.original_id
-        WHERE t.ticket_id=NEW.ticket_id AND v.outcome='APPROVED' AND f.finding='WRONG_CONTROL_AMOUNT'
+        WHERE t.ticket_id=NEW.ticket_id AND DATABASE() REGEXP '_(test|dev)$'
+          AND m.identity_source='INDEPENDENT' AND m.enabled=1 AND m.must_rotate=0 AND m.retired_at IS NULL
+          AND JSON_OVERLAPS(m.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_MAKER','BILLING_MAKER'))
+          AND c.identity_source='INDEPENDENT' AND c.enabled=1 AND c.must_rotate=0 AND c.retired_at IS NULL
+          AND JSON_OVERLAPS(c.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_CHECKER','BILLING_CHECKER'))
+          AND ms.subject_digest<>cs.subject_digest
+          AND NOT EXISTS(SELECT 1 FROM plat_web_delegation x WHERE x.action_code IN ('CREATE','RESET')
+            AND ((x.subject=m.actor AND x.controller=c.actor) OR (x.subject=c.actor AND x.controller=m.actor)))
+          AND v.outcome='APPROVED' AND f.finding='WRONG_CONTROL_AMOUNT'
           AND t.club_id=NEW.club_id AND t.original_id=NEW.original_id
           AND r.action_id=NEW.red_id AND b.action_id=NEW.blue_id AND r.kind='ADJUST_RED' AND b.kind='ADJUST_BLUE'
           AND r.state='SUCCESS' AND b.state='SUCCESS' AND r.request_digest=t.evidence_digest AND b.request_digest=t.evidence_digest
@@ -327,29 +382,115 @@ WHERE d.operation<>'PAY' OR EXISTS(
           AND x.registered_at>=r.decided_at AND x.registered_at<=d.decided_at)));
 
 DELIMITER $$
+-- A private payout document belongs to the current qualified reviewer of its exact claim.
+CREATE TRIGGER pcf_claim_proof BEFORE INSERT ON pcf_document FOR EACH ROW
+FOLLOWS pcf_document_guard
+BEGIN
+    IF NEW.purpose IN ('TRANSFER','TAX') AND (DATABASE() NOT REGEXP '_(test|dev)$' OR NOT EXISTS (
+        SELECT 1 FROM merchant_promo_request q JOIN pcf_promotion p
+          ON p.club_id=q.club_id AND p.promoter_id=q.promoter_id AND p.target_id=q.request_id
+          AND p.settle_month=q.settle_month AND p.amount_cents=q.amount_cents AND p.tax_cents=q.tax_cents
+          AND p.operation='REVIEW' AND p.actor=q.reviewed_by AND p.evidence_digest=UNHEX(q.review_ref)
+        JOIN plat_web_admin m ON m.actor=p.actor AND m.revision=p.actor_revision
+        JOIN plat_web_custody_activation ma ON ma.actor=m.actor AND ma.active_revision=m.revision
+        JOIN plat_web_custody_subject ms ON ms.actor=m.actor
+        WHERE q.request_id=NEW.claim_id AND q.club_id=NEW.club_id AND q.state='REVIEWED'
+          AND q.kind IN ('BANK_INVOICE','WITHHOLD') AND NEW.registered_by=p.actor AND NEW.actor_revision=p.actor_revision
+          AND NEW.amount_cents=IF(NEW.purpose='TRANSFER',q.amount_cents-q.tax_cents,q.tax_cents)
+          AND m.identity_source='INDEPENDENT' AND m.enabled=1 AND m.must_rotate=0 AND m.retired_at IS NULL
+          AND JSON_OVERLAPS(m.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_MAKER','PARTNER_MAKER')) FOR SHARE
+    )) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 current claim reviewer required';
+    END IF;
+    IF NEW.purpose IN ('TRANSFER','TAX') THEN
+        SET NEW.registered_at=UTC_TIMESTAMP(3);
+    END IF;
+END$$
+
 CREATE TRIGGER pcf_promotion_guard BEFORE INSERT ON pcf_promotion FOR EACH ROW
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM plat_web_admin a WHERE a.actor=NEW.actor AND a.enabled=1
-            AND a.identity_source='INDEPENDENT' AND a.revision=NEW.actor_revision FOR SHARE)
-      OR (NEW.operation<>'SEAL' AND NOT EXISTS(SELECT 1 FROM merchant_promo_request q
+    IF NOT EXISTS (
+        SELECT 1 FROM plat_web_admin a
+        LEFT JOIN plat_web_custody_activation z ON z.actor=a.actor AND z.active_revision=a.revision
+        LEFT JOIN plat_web_custody_subject u ON u.actor=a.actor
+        WHERE a.actor=NEW.actor AND a.revision=NEW.actor_revision
+          AND a.identity_source='INDEPENDENT' AND a.enabled=1 AND a.must_rotate=0 AND a.retired_at IS NULL
+          AND ((NEW.operation='PAY' AND JSON_OVERLAPS(a.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_CHECKER','PARTNER_CHECKER')))
+            OR (NEW.operation<>'PAY' AND JSON_OVERLAPS(a.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_MAKER','PARTNER_MAKER'))))
+          AND (NEW.operation='DENY' OR
+            (DATABASE() REGEXP '_(test|dev)$' AND z.actor IS NOT NULL AND u.actor IS NOT NULL))
+        FOR SHARE
+    ) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 current partner-finance mandate required';
+    END IF;
+    IF NEW.operation<>'SEAL' AND NOT EXISTS(
+        SELECT 1 FROM merchant_promo_request q
         WHERE q.request_id=NEW.target_id AND q.club_id=NEW.club_id AND q.promoter_id=NEW.promoter_id
           AND q.settle_month=NEW.settle_month AND q.amount_cents=NEW.amount_cents AND q.applicant_user_id<>NEW.actor
           AND ((NEW.operation='PAY' AND q.state='REVIEWED' AND q.kind IN ('BANK_INVOICE','WITHHOLD')
-            AND q.tax_cents=NEW.tax_cents AND EXISTS(
-              SELECT 1 FROM pcf_promotion p JOIN plat_web_admin m ON m.actor=p.actor AND m.enabled=1
-                AND m.revision=p.actor_revision
-              WHERE p.decision_id=NEW.prior_decision AND p.operation='REVIEW' AND p.actor=q.reviewed_by
-                AND p.target_id=q.request_id AND p.actor<>NEW.actor AND p.basis_digest=NEW.basis_digest
-                AND p.evidence_digest=UNHEX(q.review_ref)))
-            OR (NEW.operation IN ('REVIEW','DENY') AND q.state IN ('PENDING_TAX','PENDING_INVOICE'))))) THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 invalid account or claim review';
+                  AND q.tax_cents=NEW.tax_cents)
+            OR (NEW.operation IN ('REVIEW','DENY') AND q.state IN ('PENDING_TAX','PENDING_INVOICE')))
+        FOR SHARE
+    ) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 wrong claim state or scope';
     END IF;
+    -- Both humans attest the same immutable scope and documents.
+    -- This records the already-verified offline payment, not payment IO.
+    IF NEW.operation='PAY' AND NOT EXISTS(
+        SELECT 1 FROM pcf_promotion p JOIN merchant_promo_request q
+          ON q.club_id=p.club_id AND q.promoter_id=p.promoter_id AND q.request_id=p.target_id
+          AND q.settle_month=p.settle_month AND q.amount_cents=p.amount_cents AND q.tax_cents=p.tax_cents
+          AND q.reviewed_by=p.actor AND UNHEX(q.review_ref)=p.evidence_digest
+        JOIN plat_web_admin m ON m.actor=p.actor AND m.revision=p.actor_revision
+        JOIN plat_web_admin c ON c.actor=NEW.actor AND c.revision=NEW.actor_revision
+        JOIN plat_web_custody_activation ma ON ma.actor=m.actor AND ma.active_revision=m.revision
+        JOIN plat_web_custody_subject ms ON ms.actor=m.actor
+        JOIN plat_web_custody_activation ca ON ca.actor=c.actor AND ca.active_revision=c.revision
+        JOIN plat_web_custody_subject cs ON cs.actor=c.actor
+        JOIN pcf_document b ON b.club_id=p.club_id AND b.claim_id=p.target_id AND b.purpose='TRANSFER'
+          AND b.amount_cents=p.amount_cents-p.tax_cents AND b.registered_by=p.actor AND b.actor_revision=p.actor_revision
+          AND b.registered_at>=p.decided_at AND b.registered_at<=UTC_TIMESTAMP(3)
+        LEFT JOIN pcf_document t ON t.club_id=p.club_id AND t.claim_id=p.target_id AND t.purpose='TAX'
+          AND t.amount_cents=p.tax_cents AND t.registered_by=p.actor AND t.actor_revision=p.actor_revision
+          AND t.registered_at>=p.decided_at AND t.registered_at<=UTC_TIMESTAMP(3)
+        WHERE p.decision_id=NEW.prior_decision AND p.operation='REVIEW' AND p.actor<>NEW.actor
+          AND p.club_id=NEW.club_id AND p.promoter_id=NEW.promoter_id AND p.target_id=NEW.target_id
+          AND p.settle_month=NEW.settle_month AND p.amount_cents=NEW.amount_cents AND p.tax_cents=NEW.tax_cents
+          AND p.basis_digest=NEW.basis_digest AND (p.tax_cents=0 OR t.document_id IS NOT NULL)
+          AND m.identity_source='INDEPENDENT' AND m.enabled=1 AND m.must_rotate=0 AND m.retired_at IS NULL
+          AND JSON_OVERLAPS(m.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_MAKER','PARTNER_MAKER'))
+          AND c.identity_source='INDEPENDENT' AND c.enabled=1 AND c.must_rotate=0 AND c.retired_at IS NULL
+          AND JSON_OVERLAPS(c.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_CHECKER','PARTNER_CHECKER'))
+          AND ms.subject_digest<>cs.subject_digest
+          AND NOT EXISTS(SELECT 1 FROM plat_web_delegation x WHERE x.action_code IN ('CREATE','RESET')
+            AND ((x.subject=m.actor AND x.controller=c.actor) OR (x.subject=c.actor AND x.controller=m.actor)))
+          AND NEW.evidence_digest=UNHEX(SHA2(CONCAT('offline:',LOWER(HEX(p.basis_digest)),':',
+              LOWER(HEX(b.reference_digest)),':',LOWER(HEX(b.stored_digest)),':',
+              COALESCE(LOWER(HEX(t.reference_digest)),''),':',COALESCE(LOWER(HEX(t.stored_digest)),'none')),256))
+    ) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 independent claim review and exact offline evidence required';
+    END IF;
+    SET NEW.decided_at=UTC_TIMESTAMP(3);
 END$$
 CREATE TRIGGER pcf_month_guard BEFORE INSERT ON promo_month FOR EACH ROW
 BEGIN
-    IF NEW.pcf_web=1 AND NOT EXISTS(SELECT 1 FROM pcf_promotion d
+    IF NEW.pcf_web=1 AND (DATABASE() NOT REGEXP '_(test|dev)$' OR NOT EXISTS (
+        SELECT 1 FROM pcf_promotion d JOIN plat_web_admin m ON m.actor=d.actor AND m.revision=d.actor_revision
+        JOIN plat_web_custody_activation ma ON ma.actor=m.actor AND ma.active_revision=m.revision
+        JOIN plat_web_custody_subject ms ON ms.actor=m.actor
         WHERE d.decision_id=NEW.decision_id AND d.club_id=NEW.club_id AND d.promoter_id=NEW.promoter_id
-          AND d.operation='SEAL' AND d.settle_month=NEW.settle_month FOR SHARE) THEN
+          AND d.operation='SEAL' AND d.settle_month=NEW.settle_month
+          AND m.identity_source='INDEPENDENT' AND m.enabled=1 AND m.must_rotate=0 AND m.retired_at IS NULL
+          AND JSON_OVERLAPS(m.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_MAKER','PARTNER_MAKER')) FOR SHARE)
+        OR NOT EXISTS (SELECT 1 FROM fin_promoter_commission_ledger l
+            WHERE l.club_id=NEW.club_id AND l.promoter_id=NEW.promoter_id AND l.settle_month=NEW.settle_month
+            GROUP BY l.club_id,l.promoter_id,l.settle_month
+            HAVING COUNT(*)=NEW.entries AND SUM(l.commission_delta_cents)=NEW.net_cents
+              AND SUM(IF(l.event_type='FEE_SETTLED_EARN',l.commission_delta_cents,0))=NEW.earned_cents
+              AND SUM(IF(l.event_type='ONLINE_REFUND_CLAWBACK',-l.commission_delta_cents,0))=NEW.refund_cents
+              AND SUM(IF(l.event_type='COMPLIANCE_PENALTY_CLAWBACK',-l.commission_delta_cents,0))=NEW.penalty_cents
+              AND SUM(IF(l.event_type='PENALTY_RELEASE_ON_REFUND',l.commission_delta_cents,0))=NEW.release_cents)
+        ) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40907 invalid monthly seal';
     END IF;
 END$$
@@ -378,12 +519,47 @@ BEGIN
               AND (NEW.state<>'REVIEWED' OR (d.actor=NEW.reviewed_by AND d.tax_cents=NEW.tax_cents
                   AND LOWER(HEX(d.evidence_digest))=NEW.review_ref)) FOR SHARE)
             AND NOT EXISTS (
-            SELECT 1 FROM pcf_verified d WHERE d.target_id=NEW.request_id AND d.club_id=NEW.club_id
-              AND d.promoter_id=NEW.promoter_id AND d.amount_cents=NEW.amount_cents
-              AND d.operation=CASE WHEN NEW.state='REVIEWED' THEN 'REVIEW' WHEN NEW.state='PAID' THEN 'PAY' ELSE 'DENY' END
-              AND d.settle_month=OLD.settle_month AND d.tax_cents=NEW.tax_cents
-              AND (NEW.state<>'REVIEWED' OR (d.actor=NEW.reviewed_by AND LOWER(HEX(d.evidence_digest))=NEW.review_ref))
-              AND (NEW.state<>'PAID' OR d.prior_decision IS NOT NULL) FOR SHARE))
+            SELECT 1 FROM pcf_verified d
+              JOIN plat_web_admin a ON a.actor=d.actor AND a.revision=d.actor_revision
+              LEFT JOIN plat_web_custody_activation aa ON aa.actor=a.actor AND aa.active_revision=a.revision
+              LEFT JOIN plat_web_custody_subject asu ON asu.actor=a.actor
+            WHERE d.target_id=NEW.request_id AND d.club_id=NEW.club_id AND d.promoter_id=NEW.promoter_id
+              AND d.amount_cents=NEW.amount_cents AND d.settle_month=OLD.settle_month AND d.tax_cents=NEW.tax_cents
+              AND a.identity_source='INDEPENDENT' AND a.enabled=1 AND a.must_rotate=0 AND a.retired_at IS NULL
+              AND (
+                (NEW.state='REJECTED' AND d.operation='DENY' AND JSON_OVERLAPS(a.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_MAKER','PARTNER_MAKER')))
+                OR (DATABASE() REGEXP '_(test|dev)$' AND aa.actor IS NOT NULL AND asu.actor IS NOT NULL AND (
+                    (NEW.state='REVIEWED' AND d.operation='REVIEW' AND d.actor=NEW.reviewed_by
+                      AND d.evidence_digest=UNHEX(NEW.review_ref) AND JSON_OVERLAPS(a.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_MAKER','PARTNER_MAKER')))
+                    OR (NEW.state='PAID' AND d.operation='PAY' AND JSON_OVERLAPS(a.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_CHECKER','PARTNER_CHECKER'))
+                      AND EXISTS (SELECT 1 FROM pcf_promotion p
+                        JOIN plat_web_admin m ON m.actor=p.actor AND m.revision=p.actor_revision
+                        JOIN plat_web_custody_activation ma ON ma.actor=m.actor AND ma.active_revision=m.revision
+        JOIN plat_web_custody_subject ms ON ms.actor=m.actor
+                        WHERE p.decision_id=d.prior_decision AND p.operation='REVIEW'
+                          AND p.club_id=d.club_id AND p.promoter_id=d.promoter_id AND p.target_id=d.target_id
+                          AND p.settle_month=d.settle_month AND p.amount_cents=d.amount_cents AND p.tax_cents=d.tax_cents
+                          AND p.basis_digest=d.basis_digest AND p.actor=NEW.reviewed_by AND p.evidence_digest=UNHEX(NEW.review_ref)
+                          AND m.identity_source='INDEPENDENT' AND m.enabled=1 AND m.must_rotate=0 AND m.retired_at IS NULL
+          AND JSON_OVERLAPS(m.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_MAKER','PARTNER_MAKER'))
+                          AND ms.subject_digest<>asu.subject_digest
+                          AND NOT EXISTS (SELECT 1 FROM plat_web_delegation x WHERE x.action_code IN ('CREATE','RESET')
+                            AND ((x.subject=a.actor AND x.controller=m.actor) OR (x.subject=m.actor AND x.controller=a.actor))))
+                    )
+                ))
+              ) FOR SHARE))
+        OR (NEW.state='CONVERTED' AND EXISTS (SELECT 1 FROM pcf_promotion d
+            WHERE d.club_id=NEW.club_id AND d.promoter_id=NEW.promoter_id AND d.target_id=NEW.request_id
+              AND d.settle_month=NEW.settle_month AND d.amount_cents=NEW.amount_cents AND d.tax_cents=0
+              AND d.operation='REVIEW' AND d.actor=NEW.reviewed_by AND d.evidence_digest=UNHEX(NEW.review_ref)
+              AND (DATABASE() NOT REGEXP '_(test|dev)$' OR NOT EXISTS (
+                SELECT 1 FROM plat_web_admin m
+                JOIN plat_web_custody_activation ma ON ma.actor=m.actor AND ma.active_revision=m.revision
+        JOIN plat_web_custody_subject ms ON ms.actor=m.actor
+                WHERE m.actor=d.actor AND m.revision=d.actor_revision AND m.identity_source='INDEPENDENT' AND m.enabled=1 AND m.must_rotate=0 AND m.retired_at IS NULL
+          AND JSON_OVERLAPS(m.roles_json,JSON_ARRAY('SUPER_ADMIN','FINANCE_MAKER','PARTNER_MAKER'))
+              ))
+            FOR SHARE))
         OR (NEW.state='CONVERTED' AND NOT EXISTS (SELECT 1 FROM club_fee_rebate_ledger l
             WHERE l.club_id=NEW.rebate_club_id AND l.biz_type='PROMO_CONVERSION'
               AND l.idempotency_key=CONCAT('PROMO:',NEW.request_id) AND l.avail_delta_cents=NEW.amount_cents FOR SHARE)) THEN

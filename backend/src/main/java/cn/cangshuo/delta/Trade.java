@@ -93,6 +93,7 @@ class Trade {
         return createLine(buyer,item,q,batch,discount,s.client());
     }
     private Map<String,Object> createLine(long buyer,Item item,Quote q,Long batch,long discount,String buyerClient) {
+        OpsPolicy.assertNewBusiness(db,buyer);
         require(item.expectedCents()==null || q.payAmountCents()==item.expectedCents(),40907);
         Checkout.validateFields(db,s.club(),item);
         if(item.fromCart()) Checkout.consume(db,s.club(),buyer,item);

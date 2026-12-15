@@ -170,9 +170,11 @@ class OpsSubjects {
     }
 
     private BoundSubject resolve(Scope scope,String shortId) {
+        // Resolve only server-authoritative bindings. Web publications take the write lock
+        // up front, serializing with orders placed by or for the same buyer.
         var target=db.find("""
-            SELECT user_id FROM usr_account WHERE boss_short_id=? AND account_status='ACTIVE' FOR SHARE
-            """,shortId);
+            SELECT user_id FROM usr_account WHERE boss_short_id=? AND account_status='ACTIVE'
+            """+(web.hasGovernanceIdentity()?" FOR SHARE":" FOR UPDATE"),shortId);
         require(target!=null,40907);
         long uid=num(target,"user_id");
         var ids=scope==Scope.PERSON?db.list("""

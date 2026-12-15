@@ -86,6 +86,7 @@ class ChatController {
                 require(!support || num(prior,"customerId")==uid,40907);
                 return Map.of("conversationId",prior.get("conversationId"),"name",prior.get("name"),"channel",channel);
             }
+            if(channel!=Channel.AFTERSALE)OpsPolicy.assertNewBusiness(db,uid);
             long cid=id();
             String name=switch(channel) { case DIRECT->"私聊";case PRESALE->"售前客服";case AFTERSALE->"售后客服"; };
             db.update("INSERT INTO chat_conversation(club_id,conversation_id,subject,customer_id,staff_user_id) VALUES(?,?,?,?,?)",
@@ -308,7 +309,7 @@ class ChatController {
             String text=Objects.toString(msg.body(),"").strip();
             int extras=(msg.mediaId()!=null?1:0)+(msg.productId()!=null?1:0)+(msg.orderId()!=null?1:0);
             require(extras==0?!text.isEmpty():extras==1 && text.isEmpty(),40000);
-            OpsPolicy.assertSend(db,s,text,extras);
+            OpsPolicy.assertSend(db,s,id,text,extras);
             if(msg.mediaId()!=null) MediaController.requireImage(db,s.club(),s.user(),msg.mediaId(),"CHAT");
             // A Web support agent is not a customer catalog client. These
             // merchant cards target the Android storefront, as proxy orders do.

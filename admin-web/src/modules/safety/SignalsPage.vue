@@ -56,7 +56,7 @@ function act(action:'RESOLVED'|'DISMISSED'|'RESTRICTED'){
   const e=detail.value,d=data.value
   if(!d||!e)return
   prepare('/ops/publishing/signals',{clubId:d.clubId,date:d.date,signalId:e.id,snapshot:e.snapshot,action},
-    action==='RESTRICTED'?'按已核验的发言人实名关联，跨店限制新消息并结案。未实名时拒绝执行。':'将本条告警标记为「'+state[action]+'」。')
+    action==='RESTRICTED'?'按发言人的已核验实名关联，跨店限制新单、私聊和售前直至人工解封。原有仅聊天限制不自动升级；未实名时不执行。':'将本条告警标记为「'+state[action]+'」。')
 }
 </script>
 <template>

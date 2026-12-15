@@ -126,7 +126,29 @@ class OpsPolicy {
              WHERE user_id=? AND verified_at IS NOT NULL AND revoked_at IS NULL
             """,user,user).stream().map(m->m.get("fingerprint").toString()).toList();
     }
-    static void assertSend(Db db,Session s,String text,int extras) {
+    // Only new Web restrictions apply beyond chat. The buyer (including when an agent
+    // places the order) is checked inside the business transaction after idempotent replay.
+    static void assertNewBusiness(Db db,long user) {
+        require(db.find("SELECT 1 FROM usr_account WHERE user_id=? AND account_status='ACTIVE' FOR SHARE",user)!=null,40302);
+        if(db.find("""
+            SELECT 1 FROM plat_web_publication WHERE area='A9' AND subject_key LIKE 'BLOCK:%'
+            AND published IS NOT NULL LIMIT 1 FOR SHARE
+            """)==null)return;
+        for(String key:subjects(db,user)) {
+            var entry=active(db,"A9","BLOCK:"+key,true);
+            if(entry!=null && entry.containsKey("web_published"))
+                require(!parse(entry.get("body"),OpsController.Restriction.class).blocked(),40302);
+        }
+    }
+    private static boolean protectedConversation(Db db,long club,long conversation) {
+        return db.find("""
+            SELECT 1 FROM direct_chat WHERE club_id=? AND conversation_id=? AND channel='AFTERSALE'
+            AND archived_id=0 LIMIT 1 FOR SHARE
+            """,club,conversation)!=null || db.find("""
+            SELECT 1 FROM order_chat WHERE club_id=? AND conversation_id=? LIMIT 1 FOR SHARE
+            """,club,conversation)!=null;
+    }
+    static void assertSend(Db db,Session s,long conversation,String text,int extras) {
         // New-message transaction only. No change to history, appeals, system events or retries.
         var policy=active(db,"A9","WORDS",true);
         if(policy!=null && extras==0) {
@@ -139,7 +161,8 @@ class OpsPolicy {
             return;
         for(String key:subjects(db,s.user())) {
             var entry=active(db,"A9","BLOCK:"+key,true);
-            require(entry==null || !parse(entry.get("body"),OpsController.Restriction.class).blocked(),40302);
+            if(entry!=null && parse(entry.get("body"),OpsController.Restriction.class).blocked())
+                require(entry.containsKey("web_published") && protectedConversation(db,s.club(),conversation),40302);
         }
     }
 }

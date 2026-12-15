@@ -2,6 +2,7 @@ const release=new Set(['/ops/publishing/versions','/ops/publishing/domains','/op
 export function allowed(method:'GET'|'POST',path:string):readonly string[]|undefined{
   if(method!=='GET'&&method!=='POST')return
   if(release.has(path))return []
+  if(path==='/ops/publishing/blacklist'&&method==='GET')return ['after']
   if(path==='/ops/publishing/signals')return method==='GET'?['clubId','date']:[]
   if(path==='/ops/publishing/context'&&method==='GET')return ['clubId','date','signalId']
   if(path==='/ops/publishing/scan'&&method==='POST')return []

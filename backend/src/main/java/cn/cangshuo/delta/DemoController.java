@@ -62,6 +62,7 @@ class DemoController {
         return write(item,()->createLine(item,price(item),null,0));
     }
     Map<String,Object> createLine(TradeController.Item item,Quote q,Long batch,long discount) {
+        OpsPolicy.assertNewBusiness(db,s.user());
         require(item.expectedCents()!=null && item.expectedCents()==q.payAmountCents(),40900);
         Checkout.validateFields(db,s.club(),item);
         if(item.fromCart()) Checkout.consume(db,s.club(),s.user(),item);

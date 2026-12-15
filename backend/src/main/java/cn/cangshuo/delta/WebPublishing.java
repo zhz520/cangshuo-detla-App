@@ -160,6 +160,42 @@ class WebPublishing {
         });
     }
 
+    @GetMapping("/blacklist") @PlatformAccess("A9.read")
+    Api<?> blacklist(@RequestParam(defaultValue="") String after) {
+        require(after.isEmpty() || after.matches("[a-f0-9]{12}"),40000);
+        return web.read("ops.A9.blacklist",()->{
+            var active=db.list("""
+                SELECT c.subject_key target,c.body,v.published revision,v.decided_at decidedAt,0 webCoverage
+                  FROM plat_ops_vote v JOIN plat_ops_change c USING(change_id)
+                 WHERE v.area='A9' AND c.subject_key LIKE 'BLOCK:%' AND v.published IS NOT NULL
+                   AND LEFT(c.subject_key,18)>? AND NOT EXISTS(
+                      SELECT 1 FROM plat_ops_vote n WHERE n.area=v.area AND n.subject_key=v.subject_key AND n.published>v.published)
+                   AND NOT EXISTS(SELECT 1 FROM plat_web_publication p
+                      WHERE p.area=v.area AND p.subject_key=v.subject_key AND p.published IS NOT NULL)
+                UNION ALL
+                SELECT w.subject_key target,w.body,w.published revision,w.created_at decidedAt,1 webCoverage
+                  FROM plat_web_publication w
+                 WHERE w.area='A9' AND w.subject_key LIKE 'BLOCK:%' AND w.published IS NOT NULL
+                   AND LEFT(w.subject_key,18)>? AND NOT EXISTS(
+                      SELECT 1 FROM plat_web_publication n
+                       WHERE n.area=w.area AND n.subject_key=w.subject_key AND n.published>w.published)
+                ORDER BY target LIMIT 101
+                ""","BLOCK:"+after,"BLOCK:"+after);
+            boolean more=active.size()>100;
+            if(more)active.removeLast();
+            var result=new ArrayList<Object>();
+            for(var item:active){
+                var r=OpsPolicy.parse(item.get("body"),Restriction.class);
+                String label=item.get("target").toString().substring(0,18);
+                require(label.equals("BLOCK:"+r.alias()),40907);
+                result.add(Map.of("target",label,"revision",Long.toString(num(item,"revision")),
+                    "alias",r.alias(),"scope",r.scope(),"reason",r.reason(),"blocked",r.blocked(),
+                    "extended",flag(item,"webCoverage"),"decidedAt",item.get("decidedAt").toString()));
+            }
+            return Map.of("records",result,"more",more);
+        });
+    }
+
     // A8 action resolves the sender from the live signal inside the same confirmed transaction.
     // Never permit a user-provided target or a scope change, or relax an existing disposition.
     void restrictSender(String shortId) {

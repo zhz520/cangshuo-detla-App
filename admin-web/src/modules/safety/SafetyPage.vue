@@ -1,25 +1,37 @@
 <script setup lang="ts">
 import {onMounted,ref,computed} from 'vue'
-import {words} from './contracts.ts'
-import {safety} from '../../features/compliance/data.ts'
-import {restrictionDraft,type RestrictionChoice,type RestrictionScope} from '../../features/compliance/restrictions.ts'
+import {words,obj} from './contracts.ts'
+import {restrictionChoice,restrictionDraft,type RestrictionChoice,type RestrictionScope} from '../../features/compliance/restrictions.ts'
 import {useDesk} from './useDesk.ts'
 import ConfirmAction from './ConfirmAction.vue'
 
 const {write,error,notice,busy,confirm,prepare,read,load,commit}=useDesk('A9')
-const dictionary=ref<ReturnType<typeof words>>(),choices=ref<RestrictionChoice[]>([])
+const reasonName:Record<string,string>={HARASSMENT:'骚扰',PROHIBITED_CONTENT:'违禁内容',FRAUD:'欺诈',REVOKE:'已解除'}
+function blacklist(v:unknown){
+  const p=obj(v)
+  if(!Array.isArray(p.records)||p.records.length>100||typeof p.more!=='boolean')throw new TypeError()
+  const records=p.records.map(y=>{
+    const e=obj(y)
+    if(typeof e.target!=='string'||typeof e.revision!=='string'||typeof e.extended!=='boolean'||
+      typeof e.reason!=='string'||!Object.hasOwn(reasonName,e.reason)||typeof e.decidedAt!=='string')throw new TypeError()
+    return {...restrictionChoice(e.target,e.revision,e),reason:e.reason,extended:e.extended,date:e.decidedAt.slice(0,16)}
+  })
+  return {records,more:p.more}
+}
+const dictionary=ref<ReturnType<typeof words>>(),choices=ref<ReturnType<typeof blacklist>['records']>([])
+const cursor=ref(''),more=ref(false)
 const query=ref(''),input=ref(''),editing=ref('')
 const shortId=ref(''),scope=ref<RestrictionScope>('PERSON'),reason=ref('FRAUD'),selected=ref<RestrictionChoice|null>(null)
 const terms=computed(()=>dictionary.value?.active?.terms??[])
 const visible=computed(()=>terms.value.filter(t=>t.includes(query.value.normalize('NFKC').toLowerCase())))
 function reset(){shortId.value='';selected.value=null;scope.value='PERSON';reason.value='FRAUD'}
-function refresh(){
-  reset();editing.value='';input.value=''
-  return load(()=>Promise.all([read('/ops/publishing/words',words),read('/ops/safety',safety)]),([v,state])=>{
-    dictionary.value=v;choices.value=state.board.active.flatMap(e=>e.restriction?[e.restriction]:[])
+function refresh(after=cursor.value){
+  reset();editing.value='';input.value='';dictionary.value=undefined;choices.value=[];more.value=false
+  return load(()=>Promise.all([read('/ops/publishing/words',words),read('/ops/publishing/blacklist',blacklist,{after:after||undefined})]),([v,state])=>{
+    dictionary.value=v;choices.value=state.records;more.value=state.more;cursor.value=after
   })
 }
-onMounted(refresh)
+onMounted(()=>refresh())
 function save(remove?:string){
   const b=dictionary.value
   if(!b)return
@@ -36,15 +48,15 @@ function select(row:RestrictionChoice){reset();selected.value=row;scope.value=ro
 function restrict(){
   try{
     const d=restrictionDraft({shortId:shortId.value,scope:scope.value,reason:reason.value,selected:selected.value},choices.value)
-    prepare('/ops/publishing/restrictions',{seq:Number(d.expected),expected:Number(d.expected),draft:false,value:d.value},d.label+'。适用于全部俱乐部。')
+    prepare('/ops/publishing/restrictions',{seq:Number(d.expected),expected:Number(d.expected),draft:false,value:d.value},d.label+(d.value.blocked?'。全部俱乐部同时限制新单、私聊和售前，直至人工解封。':'。只解除当前所选规则。'))
     shortId.value=''
   }catch{error.value='请核对 7–8 位短号与所选限制对象。'}
 }
 </script>
 <template>
   <main class="ui-page">
-    <header class="ui-page-head"><div><h1>违禁词与跨店限制</h1><p>仅影响新消息。既有记录、查单与申诉不变。</p></div>
-      <button class="ui-btn" :disabled="busy" @click="refresh">刷新</button>
+    <header class="ui-page-head"><div><h1>违禁词与跨店限制</h1><p>新规则限制新增业务；查单、履约、售后、申诉和账号保护不受黑名单影响。</p></div>
+      <button class="ui-btn" :disabled="busy" @click="refresh()">刷新</button>
     </header>
     <p v-if="error" class="ui-error" role="alert">{{error}}</p><p v-if="notice" class="ui-status" role="status">{{notice}}</p>
     <section v-if="dictionary" class="ui-panel">
@@ -65,8 +77,8 @@ function restrict(){
       </table></div>
     </section>
     <section v-if="dictionary" class="ui-panel">
-      <h2>跨店发送限制</h2>
-      <p>按已实名主体或唯一有效的推送设备登记匹配。没有可信登记或匹配多台设备时拒绝变更，不使用设备名称推断。</p>
+      <h2>跨店黑名单</h2>
+      <p>按已实名主体或唯一有效的推送设备登记匹配。未验证或匹配多台设备时拒绝变更。规则持续至人工解封，不回传实名或设备原始标识。</p>
       <form v-if="write" class="ui-toolbar" @submit.prevent="restrict">
         <input v-model.trim="shortId" class="ui-input" type="text" required autocomplete="off" maxlength="8" pattern="[0-9]{7,8}" placeholder="确认用户短号" aria-label="用户短号">
         <select v-model="scope" class="ui-input" :disabled="!!selected" aria-label="限制范围">
@@ -80,12 +92,17 @@ function restrict(){
       </form>
       <p v-if="!choices.length" class="ui-empty">暂无跨店限制记录</p>
       <div v-else class="ui-table-wrap"><table class="ui-table">
-        <thead><tr><th>脱敏编号</th><th>范围</th><th>状态</th><th v-if="write">操作</th></tr></thead>
+        <thead><tr><th>脱敏编号</th><th>匹配依据</th><th>影响范围</th><th>原因</th><th>变更时间（UTC）</th><th>状态</th><th v-if="write">操作</th></tr></thead>
         <tbody><tr v-for="c in choices" :key="c.target">
-          <td>{{c.target.slice(6)}}</td><td>{{c.scope==='PERSON'?'实名主体':'设备登记'}}</td><td>{{c.blocked?'限制中':'已解除'}}</td>
+          <td>{{c.target.slice(6)}}</td><td>{{c.scope==='PERSON'?'实名主体':'设备登记'}}</td><td>{{c.extended?'新单、私聊与售前':'仅聊天'}}</td>
+          <td>{{reasonName[c.reason]}}</td><td>{{c.date}}</td><td>{{c.blocked?'限制中':'已解除'}}</td>
           <td v-if="write"><button class="ui-btn" :disabled="busy" @click="select(c)">{{c.blocked?'解封':'重新拉黑'}}</button></td>
         </tr></tbody>
       </table></div>
+      <div class="ui-toolbar">
+        <button v-if="cursor" class="ui-btn" :disabled="busy" @click="refresh('')">首页</button>
+        <button v-if="more" class="ui-btn" :disabled="busy" @click="refresh(choices.at(-1)?.target.slice(6))">下一页</button>
+      </div>
     </section>
     <ConfirmAction v-if="confirm" :label="confirm.label" @cancel="confirm=null" @confirm="commit($event,refresh)"/>
   </main>

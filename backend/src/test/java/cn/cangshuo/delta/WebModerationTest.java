@@ -91,6 +91,20 @@ class WebModerationTest extends HttpSuite {
             assertFalse(item.toString().contains("4893512"));
             assertFalse(item.toString().contains("sender_id"));
         }
+        var order=Map.of("skuId",1101,"quantity",1,"expectedCents",990);
+        // A second synthetic account in the official store uses the same verified identity.
+        long alias=Db.id();
+        db.update("""
+            INSERT INTO usr_account(user_id,boss_short_id,age_status,password_hash,id_card_hash,last_active_club_id)
+            SELECT ?,'93387215',age_status,password_hash,id_card_hash,1 FROM usr_account WHERE user_id=107
+            """,alias);
+        db.update("""
+            INSERT INTO club_member_binding(club_id,user_id,source_invite_code,club_nickname)
+            VALUES(1,?,'','联动用例')
+            """,alias);
+        var demo=login("93387215").at(1);
+        String orderKey=key();
+        var prior=call(demo,"POST",DemoController.ORDERS,order,orderKey,200);
         var handle=Map.of("clubId",club,"signalId",id,"date",day.toString(),"action","RESTRICTED",
             "snapshot",context.required("snapshot").asText());
         String idem=key();
@@ -100,5 +114,14 @@ class WebModerationTest extends HttpSuite {
         call(buyer,"POST","/api/v1/conversations/"+room+"/messages",
             Map.of("body","验证新消息限制","clientMessageId",key()),key(),40302);
         assertEquals(1,db.number("SELECT COUNT(*) FROM chat_message WHERE club_id=? AND conversation_id=? AND body=?",club,room,marker));
+        assertEquals(prior,call(demo,"POST",DemoController.ORDERS,order,orderKey,200));
+        call(demo,"POST",DemoController.ORDERS,order,key(),40302);
+        get(demo,DemoController.ORDERS);
+        var active=api("blacklist",null,null,200).required("records").get(0);
+        assertTrue(active.required("extended").asBoolean());
+        assertFalse(active.toString().contains("4893512"));
+        api("restrictions",Map.of("seq",1,"expected",1,"draft",false,"value",Map.of("scope","PERSON",
+            "bossShortId","4893512","blocked",false,"reason","REVOKE","targetRef",active.required("target").textValue())),key(),200);
+        post(demo,DemoController.ORDERS,order);
     }
 }

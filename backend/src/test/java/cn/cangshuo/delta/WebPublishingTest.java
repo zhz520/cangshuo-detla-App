@@ -66,6 +66,11 @@ class WebPublishingTest extends HttpSuite {
     @Test void publicationAndConsentVersionsAreIndependentAndNoDomainProbes() throws Exception {
         var initial=boot().required("privacyVersion").textValue();
         var copy=Map.of("terms","条款甲","privacy","隐私甲","resign",false);
+        api("agreements",edit(0,0,false,Map.of("terms","条款甲","privacy","隐私甲","resign",false,
+            "proof","not.a.signature")),key(),40000);
+        var legacy=new HashMap<>(edit(0,0,false,copy));
+        legacy.put("intent","0".repeat(64));
+        api("agreements",legacy,key(),40000);
         api("agreements",edit(0,0,false,copy),key(),200);
         var first=boot();
         assertEquals(initial,first.required("privacyVersion").asText());

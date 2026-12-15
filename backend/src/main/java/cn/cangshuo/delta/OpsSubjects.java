@@ -229,7 +229,9 @@ class OpsSubjects {
         var live=resolve(rule.scope(),owner.get("boss_short_id").toString());
         require(fp.equals(live.fingerprint()) && rule.subjectDigest().equals(live.subjectDigest())
             && rule.shortProof().equals(live.shortProof()),40907);
-        require(!OpsPolicy.subjects(db,maker).contains(fp) && !OpsPolicy.subjects(db,checker).contains(fp),40302);
+        // Independent Web actors are in a separate namespace, not App user IDs.
+        if(web.hasGovernanceIdentity())
+            require(!OpsPolicy.subjects(db,maker).contains(fp) && !OpsPolicy.subjects(db,checker).contains(fp),40302);
         return "NEW_CHAT_MESSAGES";
     }
 

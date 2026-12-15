@@ -1,6 +1,47 @@
 # Club 服务部署与更新
 
-## 当前部署（2026-12-14 UTC，V036）
+## 当前部署（2026-12-15 UTC，V042）
+
+制品来自 `6179b834f31e7eb8982afc35f3f4bb624a36464a`，使用已验收的 `delta-v042-local-closeout` 归档。三站共用一套后端，Web 站只部署各自的 `dist/`，不部署源码、运行环境配置或密钥。
+
+| 宝塔站点 | 公网入口 | 路径与核验结果 |
+| --- | --- | --- |
+| 7 | https://club.idcgov.cn | `/www/wwwroot/club-api/app.jar`，原 `cangshuo-club-api.service` 仅监听 `127.0.0.1:31867`；启动引导 HTTP 200、业务码 200 |
+| 8 | https://merchant.idcgov.cn | `/www/wwwroot/merchant.idcgov.cn/`，商家静态文件 34/34 一致 |
+| 9 | https://admin.idcgov.cn | `/www/wwwroot/admin.idcgov.cn/`，平台静态文件 37/37 一致 |
+
+### 后端升级与停写备份
+
+- 用生产 V036 快照在隔离 MySQL 8.0.46 完成独立恢复和 V037–V042 试迁。首次停服时 systemd 将 JVM 退出 143 记为 `exit-code`，检查未通过即恢复 V036，未进迁移。核实全部 10 个业务连接均属唯一服务进程后，05:56:06 再次停服，确认本次 Tomcat 和 Hikari 已正常关闭、退出 143、MainPID=0；05:56:08 和 05:56:09 两次确认 31867 无监听、同账号或同库非维护连接均为 0。未更改成功退出码配置，未使用 Nginx 503 隔离。
+- 停写备份 `/www/backup/club-deploy/20261215T055609Z/` 包含全库 `cangshuo_club.sql.gz`（`--single-transaction --triggers --hex-blob`）、247 个媒体文件、旧 JAR、`config/.env`、systemd 单元和 drop-in 原状态、宝塔 Nginx 站点及主配置。压缩库 288335 字节，与试迁快照逐字节相同。`gzip -t` 和排除清单自身的 318 项 `SHA256SUMS` 严格校验及回读均通过。
+- 05:56:26 独立 Flyway 仅对 `cangshuo_club` 执行 V037–V042 共 6 条，05:56:28 再次独立 validate 通过 42/42。166 基表、3 视图、197 触发器；320 外键无孤儿引用或排序规则冲突，缺失 DEFINER 为 0。原 149 个非历史表的原列数据摘要和 169 个触发器定义未变。未向应用账号授予 DDL 权限，未修改既有用户、员工或授权。
+- 旧包留在 `releases/previous-v036.jar`；核验 `releases/<SHA-256>.jar` 后原子替换 `app.jar`。原 unit、`.env` 和站点 7 不变。仅新增 `/etc/systemd/system/cangshuo-club-api.service.d/50-merchant-public-origin.conf`，设置 `DELTA_MERCHANT_PUBLIC_ORIGIN=https://merchant.idcgov.cn`，已核实运行进程生效。05:56:44 本机恢复健康，验收时 NRestarts=0。
+- Windows 直连公网，以旧版 APP_ANDROID 2.0.4 不带 `X-App-Build` 实测：引导、首页、分页 107 件唯一商品、94 名达人、2 条公告、107 条价目、搜索、店铺与证照接口通过。接口可用不代表已发布经营信息。两张海报 ETag、immutable、200/304 和字节摘要通过；源站另验 HTTPS HTTP/2。既有验收会员私域真实及模拟报价均为 HTTP 402 / `40203`，没有下单或支付。真实微信支付、分账与退款、短信、推送、实名与电子签未开启，安卓强制更新仍关闭。
+
+| 对象 | SHA-256 |
+| --- | --- |
+| 生产 JAR | `57e7f5ffccdd0118c5a3c38cc181dc94650bf44a374be4ecbefaf650dc929c18` |
+| 停写库 gzip | `939eefbca40c8d30cd499a7e24e99027f09703ec04ed0041d6e09e7e882cf665` |
+| 停写备份清单 | `4e310ed5a7af92792bd39a6ec2a5bcddc90d20fe8bf2b1caae20ea54a4e072e0` |
+| 后端维护记录 `cutover-v042-r2.log` | `77b6fd05cd6ec2b6d0cca7f2c14d8cf1c41c4a6bef5bca86142d78ec8d61e3c2` |
+| 新增商家来源 drop-in | `3d8a9e5f87167db47d929182c15c2591eba752d3ec9edf637024de0f0df1d871` |
+
+### 商家与平台 PC 站
+
+- 发布前备份 `/www/backup/club-deploy/20261215T055831Z-pc-v042/`，初始 69 项清单 SHA-256 `58ae88c1c1b33f5896f9b938bfdb37275f90feb1659322f133fb45f28dceefc5`；后生成的 `*-http.conf`、`*-https.conf` 不在初始清单内。两站静态目录和文件均属 `root:root`，权限分别为 0755 和 0644。两域权威 A 记录均指向 `154.201.90.33`，无 AAAA。06:02:11 通过 `nginx -t` 后重载，原 36 个生效配置块及 UFW 未变。
+- 两站公网 HTTP 根路径 308、HTTPS 根路径 200，TLS 1.3；分别使用独立的 Let's Encrypt YE1 单域证书。商家证书到期 2027-03-15 05:03:13 UTC，平台证书到期 05:03:21 UTC。各站保留独立宝塔证书软链接，续期统一使用 Certbot；`/etc/letsencrypt/renewal-hooks/deploy/52-delta-pc-nginx` 仅针对这两个域名。钩子已配置并通过 `sh -n`，本次未验证到期续签。
+- 配置分站放在 `/www/server/panel/vhost/nginx/extension/<域名>/delta-pc.conf` 和 `/www/server/panel/vhost/nginx/proxy/<域名>/delta-pc.conf`。商家站仅开放静态资源、`/merchant-api/v1/` 及 `/media/public/<64hex>.<jpg|png|wav|m4a>`；保留原 Host 和 Origin，WebSocket 升级仅限带票据的 `/merchant-api/v1/ws/chat`。公开媒体实测 200/304。
+- 平台站只开放静态资源及 `/platform-api/v1/` 下 18 组方法、路径与查询参数白名单。禁用 WebSocket，不从浏览器代办独立签批证明，不向外暴露可绕过限制的旧 finance/governance 直连路由；不等于禁用白名单内的财务查询。平台保留 `Referrer-Policy: strict-origin`，两站启用 CSP。
+- 两站实测未登录受保护接口均为 HTTP 401 / `40100`；跨站接口和原生 `/api/` 均为 404。上线验收时平台管理员数为 0，首名管理员须另行授权并离线初始化，不能借用 App 或商家身份；本次不含后台已登录业务验收。
+- 06:03:51 宝塔复核：`bt status` 正常、`nginx -t` 成功，`cangshuo-club-api.service` 和 `certbot.timer` 均 active。站点 7 与 `cangshuo_club` 关联仍唯一，原站两条证书软链接路径未变；原站回环及公网直连 HTTP/2 均为 200，启动引导业务码 200。
+- 06:32 UTC 独立公网 Chrome 验收 2/2：商家站 `#/m1/store` 与平台站 `#/a1/dashboard` 均保留原路由并显示各自登录页，首屏 JS/CSS 文件名与归档一致，未见站点脚本或 CSP 报错；未输入凭据、登录或提交表单。
+
+### 本次回退边界
+
+- **单站故障先隔离该站。** 只用已留存且复核过的该域名 `*-challenge.conf` 替换对应的 `extension/<域名>/delta-pc.conf`；仅在 `nginx -t` 通过后重载。确认只保留 ACME 挑战，其余请求返回 404，保留该站 TLS、静态根和面板记录。不要回写整套面板库或共享 Nginx，也不要因此回退后端。
+- **V042 已有开服后写入，禁止直接恢复 V036 全库或只切旧 JAR。** `mysql-bin.000009` 停写位点 5229413；05:56:32 启动前和 05:56:48 自检后均为 5260708。至 05:58:34 位点 5268482，目标库仅新增 1 条 `usr_login_session`，无其他变更。后续故障先重新停写，另存当前库和媒体，按 5260708 之后的 binlog 核对会话、订单、账本及媒体增量，优先向前修复。确需回退时先隔离验证 V036 库、媒体、旧包与增量重放方案，联动隔离双站，仅撤本次新增且内容核对一致的来源 drop-in 后执行 `systemctl daemon-reload`。
+
+## V036 部署（2026-12-14 UTC，历史记录）
 
 - 生产后端为提交 fe2ef401c154770c15b4fe1525ffe985efc8c176；生产 app.jar 与同摘要归档 SHA-256 为 a62a793828e9ad20954509b49c60bac03f517d7368f1ecd6cd2d690c485947df。2026-12-14 11:22:52 UTC 独立 Flyway validate 通过，V001–V036 共 36 条成功；150 张基表、3 个视图、169 个触发器，原 26 个触发器定义一致，无孤立 DEFINER。仍由唯一的 cangshuo-club-api.service 以 clubapi 运行，数据库运行账号增删改查权限未变。
 - 发布前用 V009 真实副本验证带数据迁移及 V009 恢复，再直停应用确认 31867 无监听、业务账号无会话；停写期间允许 API 暂时返回 502。保持宝塔站点和 Nginx 配置原样，不编辑、不重载。停写后全量备份：`/www/backup/club-deploy/20261214T112228Z/`，含全库、247 个媒体文件、旧 JAR、环境配置、systemd 单元与 Nginx 配置；gzip 及 319 项清单校验通过。`SHA256SUMS` 摘要 `1d6ea7997efa410a19e7d5807601cd315db709de48972e207c2184043aafb148`，数据库 gzip 摘要 `c095c786e2635fbe0500c3dbb7b4b1175eab41534eb8ad66ebe3a4c65717b5d7`。`releases/previous.jar` 对应这个停写点的 V009。
@@ -17,7 +58,7 @@
 - 主配置 /www/server/panel/vhost/nginx/club.idcgov.cn.conf 保持面板生成结构。extension/club.idcgov.cn/club-api.conf 引用 proxy/club.idcgov.cn/*.conf；独立 club-api.conf 转发 /api/、/merchant-api/、/media/，包含 WebSocket 升级，上传请求 6 MB、文件 5 MB。除公开哈希资源外，媒体访问仍需店头和权限。不要在面板新建同路径代理；保留 SSL、PROXY、PHP、REWRITE、CERT-APPLY-CHECK 起止标记、include 及 .well-known。修改前完整备份，校验失败只还原本站文件，不覆盖其他站点。
 - 首张证书到期 2027-03-12 UTC。Certbot webroot + certbot.timer，面板证书路径软链接到 /etc/letsencrypt/live/club.idcgov.cn；续期后 51-club-nginx 钩子校验再重载。不要同时开启宝塔自动续签或覆盖软链接；更换签发方前先备份并确认唯一续期来源。
 
-## HTTP/2 与官方体验数据（2026-12-12）
+## HTTP/2 与官方体验数据（2026-12-12，历史记录）
 
 - 本站已启用 HTTP/2、JSON gzip（256 B 起）、TLS 会话缓存 20 MB / 1 天。其他站点仍使用 10 MB 的 SSL 共享区，本站用独立 ClubSSL，不能以相同区名声明不同大小。静态映射在 extension/club.idcgov.cn/club-api.conf，保留面板的 SSL、PROXY 及证书标记。只允许 GET/HEAD 访问 /media/public/<sha256>.<jpg|png|m4a|wav>；ETag、30 天 immutable，更新需换哈希，不覆盖原 URL。私聊与举证不放公开目录。
 - 2026-12-12 16:44 UTC 正式切换。切换前 V007 全库及配置备份：`/www/backup/club-deploy/20261212T164403Z/`，`gzip -t` 与 `SHA256SUMS` 通过。旧版 `releases/previous.jar` 与备份一致。**运行中的 app.jar** 与 releases 制品 SHA-256 均为 `5c3bb99edf5f6405de76353327925d64e87ca0aabca8076d4381554e1726bd14`。已配置 `MEDIA_PUBLIC_DIR=/www/wwwroot/club-api/media/public`，clubapi 可写、Nginx 的 www 用户只读，config/ 和 releases/ 不开放。
@@ -96,7 +137,7 @@ $accounts.PSObject.Properties.Name
 
 ## 更新和回滚
 
-先审查后端 diff。以下标准更新限数据库版本相同的构建；新增迁移先停写并在隔离副本试迁移，完成下方备份后，由 DBA 对照 JAR 内 db/migration 审查，使用独立受控 Flyway 任务只对本库 migrate、validate，核对历史成功记录。线上启用 binlog，触发器需要受控 DDL 权限，不给运行账号提权、不改全局参数、不改历史 SQL、不 clean。若迁移不兼容旧程序，禁止直接回滚 JAR；先停写、对账，人工制定恢复方案。
+先审查后端 diff。以下标准更新限数据库版本相同的构建；新增迁移先在隔离副本试迁并独立验证恢复，再停写并按文首标准做全量备份（下方同版本示例不含 drop-in 与完整清单），确认校验通过后，由 DBA 对照 JAR 内 db/migration 审查，使用独立受控 Flyway 任务只对本库 migrate、validate，核对历史成功记录。线上启用 binlog，触发器需要受控 DDL 权限，不给运行账号提权、不改全局参数、不改历史 SQL、不 clean。若迁移不兼容旧程序，禁止直接回滚 JAR；先停写、对账，人工制定恢复方案。
 
 ~~~powershell
 Set-Location "$repo\backend"

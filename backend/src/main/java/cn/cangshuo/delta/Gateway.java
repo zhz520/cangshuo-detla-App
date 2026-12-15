@@ -17,14 +17,17 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
     private final Db db;
     private final Session session;
     private final PlatformSession platform;
+    private final AndroidReleaseGate android;
     private final Tokens tokens;
     private final ObjectMapper json;
     private final HttpServletRequest request;
     private final Map<String,AtomicInteger> limits=new ConcurrentHashMap<>();
     private volatile long minute;
 
-    Gateway(Db db,Session session,Tokens tokens,ObjectMapper json,HttpServletRequest request,PlatformSession platform) {
+    Gateway(Db db,Session session,Tokens tokens,ObjectMapper json,HttpServletRequest request,PlatformSession platform,
+            AndroidReleaseGate android) {
         this.platform=platform;
+        this.android=android;
         this.request=request;
         this.db=db; this.session=session; this.tokens=tokens; this.json=json;
     }
@@ -96,7 +99,8 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
             (a.value()==ACCOUNT && Set.of("changePassword","requestDeletion","feedback").contains(method.getMethod().getName())))
             limit(req.getRemoteAddr());
         String header=req.getHeader("Authorization");
-        long uid=header==null?0:tokens.verified(header,merchantWeb).userId();
+        var auth=header==null?null:tokens.verified(header,merchantWeb);
+        long uid=auth==null?0:auth.userId();
         if(webAuth) {
             if(a.value()==PUBLIC)require(header==null,40100);
             else require(a.value()==ACCOUNT && uid!=0,40100);
@@ -110,8 +114,9 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
             // Searches must not consume the sign-in or SMS budget, even for a guest.
             limit(uid==0?"search-ip:"+req.getRemoteAddr():"search-user:"+uid);
         }
-        checkAvailability(uid,req);
         session.init(uid,client,method.getBeanType().getSimpleName()+"."+method.getMethod().getName());
+        if(!merchantWeb)session.androidRelease(checkAndroid(req,auth,false));
+        checkAvailability(uid,req);
         if(a.write()) session.writeKey(req.getHeader("Idempotency-Key"));
         if(a.value()==PUBLIC || a.value()==ACCOUNT) return true;
         long club;
@@ -149,8 +154,28 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
             (route.equals("/api/v1/media") && Arrays.equals(req.getParameterValues("scope"),new String[]{"EVIDENCE"}))) return;
         require(!maintenance(),50300);
     }
+    private AndroidReleaseGate.Decision checkAndroid(HttpServletRequest req,Tokens.Auth auth,boolean lock) {
+        var route=String.valueOf(req.getAttribute(org.springframework.web.servlet.HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE));
+        boolean recovery=AndroidReleaseGate.recovery(req.getMethod(),route);
+        var decision=android.check(Collections.list(req.getHeaders("X-Client-Type")),
+            Collections.list(req.getHeaders(AndroidReleaseGate.BUILD)),auth,
+            lock && !recovery && !"GET".equals(req.getMethod()) && !"HEAD".equals(req.getMethod()));
+        require(!decision.blocked() || recovery,AndroidReleaseGate.REQUIRED);
+        return decision;
+    }
+    // For HTTP effects using their own transactions instead of Writes. Existing auth,
+    // account, tenant and handler checks still apply; lock holds only to this commit.
+    void recheckAndroidMutation() {
+        if(!session.androidRelease().androidTraffic())return;
+        var header=request.getHeader("Authorization");
+        var auth=header==null?null:tokens.verified(header);
+        require(auth==null || auth.userId()==session.viewer(),40100);
+        checkAndroid(request,auth,true);
+    }
     void recheckSearch() {
-        if(session.viewer()!=0) require(tokens.verify(request.getHeader("Authorization"))==session.viewer(),40100);
+        var auth=session.viewer()==0?null:tokens.verified(request.getHeader("Authorization"));
+        require(auth==null || auth.userId()==session.viewer(),40100);
+        checkAndroid(request,auth,false);
         require(canVisit(session.viewer(),session.club()),40301);
     }
     // Revalidate the original buyer under the live request after partner I/O.
@@ -178,7 +203,9 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
     void recheckWrite(long uid) {
         // 与撤销令牌、提交注销的账号行锁相同；旧会话即使已通过网关也不能排队穿透。
         boolean merchantWeb="MERCHANT_WEB".equals(session.client());
-        require(tokens.verified(request.getHeader("Authorization"),merchantWeb).userId()==uid,40100);
+        var auth=tokens.verified(request.getHeader("Authorization"),merchantWeb);
+        require(auth.userId()==uid,40100);
+        if(!merchantWeb)checkAndroid(request,auth,true);
         if(merchantWeb)require(db.find("SELECT 1 FROM club_tenant WHERE club_id=? AND club_status='ACTIVE' FOR UPDATE",
             session.club())!=null,40301);
         checkAvailability(uid,request);

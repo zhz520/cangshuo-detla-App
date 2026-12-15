@@ -30,7 +30,8 @@ class Errors {
         Map.entry(40903,"CS_LOCK_COOLDOWN"), Map.entry(40904,"PROMOTER_SELF_REFERRAL"),
         Map.entry(40905,"REFUND_QUOTA_EXCEEDED"),
         Map.entry(40906,"UNSETTLED"), Map.entry(40907,"INVALID_STATE"),
-        Map.entry(41300,"FILE_TOO_LARGE"), Map.entry(42900,"RATE_LIMIT"),
+        Map.entry(41300,"FILE_TOO_LARGE"), Map.entry(AndroidReleaseGate.REQUIRED,AndroidReleaseGate.REASON),
+        Map.entry(42900,"RATE_LIMIT"),
         Map.entry(50300,"UNAVAILABLE"), Map.entry(50000,"INTERNAL_ERROR"));
 
     @ExceptionHandler(Exception.class)

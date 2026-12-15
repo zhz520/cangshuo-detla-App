@@ -1138,7 +1138,7 @@ fun AnnouncementsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (St
                                 modifier = Modifier.padding(top = 5.dp)
                             )
                         }
-                        AppImage(
+                        if (ann.coverUrl.isNotBlank()) AppImage(
                             key = ann.coverImage,
                             contentDescription = ann.title,
                             imageUrl = ann.coverUrl.ifBlank { null },
@@ -1152,7 +1152,7 @@ fun AnnouncementsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (St
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "${ann.author} · 阅读 ${ann.views}",
+                            text = listOf(ann.author, ann.views.takeIf { it.isNotBlank() }?.let { "阅读 $it" }.orEmpty()).filter { it.isNotBlank() }.joinToString(" · "),
                             fontSize = 11.sp,
                             color = AppColors.InkMuted,
                             maxLines = 1,
@@ -1179,8 +1179,34 @@ fun AnnouncementsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (St
 /* ==================== P23-DETAIL 公告详情独立展示页（视差头图 + 结构化正文 + 权益亮点 + 底部直达） ==================== */
 @Composable
 fun AnnouncementDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
-    LaunchedEffect(store.currentAnnouncementId){store.news(store.currentAnnouncementId)}
-    val ann = store.announcements.find { it.id == store.currentAnnouncementId } ?: return
+    val id = store.currentAnnouncementId
+    var retry by remember(store, id) { mutableIntStateOf(0) }
+    var failed by remember(store, id, retry) { mutableStateOf(false) }
+    var notice by remember(store, id, retry) { mutableStateOf<StoreNotice?>(null) }
+    var opening by remember(store, id) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(store, id, retry) {
+        try {
+            val result = store.api.readNotice(id)
+            if (isActive && id == store.currentAnnouncementId) notice = result
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+    val loaded = notice
+    if (loaded == null) {
+        Column(Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
+            AppTopBar(title = "公告详情", onBack = onBack, bordered = true)
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text(if (failed) "公告可能已撤回，或网络暂不可用" else "正在读取本店公告", color = AppColors.InkSecondary)
+                if (failed) OutlineButton("重新加载", onClick = { retry++ })
+            }
+        }
+        return
+    }
+    val ann = remember(loaded) { store.announcement(loaded.item) }
     val scrollState = rememberScrollState()
 
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
@@ -1191,8 +1217,7 @@ fun AnnouncementDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate
                 .fillMaxWidth()
                 .verticalScroll(scrollState)
         ) {
-            // Parallax Hero Banner
-            Box(
+            if (ann.coverUrl.isNotBlank()) Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(186.dp)
@@ -1218,7 +1243,7 @@ fun AnnouncementDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (ann.pinned) SoftTag("官方置顶", bg = AppColors.Crimson, fg = Color.White)
+                    if (ann.pinned) SoftTag("置顶", bg = AppColors.Crimson, fg = Color.White)
                     SoftTag(ann.category, bg = Color(0xCC141822), fg = Color.White)
                 }
             }
@@ -1230,6 +1255,12 @@ fun AnnouncementDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate
                     .padding(horizontal = 18.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                if (ann.coverUrl.isBlank()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (ann.pinned) SoftTag("置顶", bg = AppColors.Crimson, fg = Color.White)
+                        SoftTag(ann.category, bg = Color(0xCC141822), fg = Color.White)
+                    }
+                }
                 Text(
                     text = ann.title,
                     fontSize = 20.sp,
@@ -1243,14 +1274,14 @@ fun AnnouncementDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${ann.author} · ${ann.publishedAt}",
+                        text = listOf(ann.author, ann.publishedAt).filter { it.isNotBlank() }.joinToString(" · "),
                         fontSize = 12.sp,
                         color = AppColors.InkMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(end = 10.dp)
                     )
-                    Text(
+                    if (ann.views.isNotBlank()) Text(
                         text = "阅读 ${ann.views}",
                         fontSize = 12.sp,
                         color = AppColors.InkMuted,
@@ -1294,8 +1325,7 @@ fun AnnouncementDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate
 
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
 
-                // Summary callout
-                Text(
+                if (ann.summary.isNotBlank()) Text(
                     text = ann.summary,
                     fontSize = 14.5.sp,
                     lineHeight = 22.sp,
@@ -1309,7 +1339,7 @@ fun AnnouncementDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate
                         modifier = Modifier.scrollReveal("ann_sec_$idx", idx),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(heading, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary)
+                        if (heading.isNotBlank()) Text(heading, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary)
                         Text(body, fontSize = 13.5.sp, lineHeight = 22.sp, color = AppColors.InkSecondary)
                     }
                 }
@@ -1320,8 +1350,7 @@ fun AnnouncementDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate
 
         // Bottom CTA Dock
         val ctaText = ann.ctaLabel
-        val ctaTarget = ann.ctaRoute
-        if (!ctaText.isNullOrBlank() && !ctaTarget.isNullOrBlank()) {
+        if (!ctaText.isNullOrBlank() && loaded.linked) {
             HorizontalDivider(thickness = 0.5.dp, color = AppColors.BorderHairline)
             Row(
                 modifier = Modifier
@@ -1333,9 +1362,22 @@ fun AnnouncementDetailScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlineButton("返回公告箱", modifier = Modifier.weight(0.85f), onClick = onBack)
-                PrimaryButton(ctaText, pill = true, modifier = Modifier.weight(1.35f), onClick = {
-                    if (ctaTarget == AppRoutes.P22) store.chatTarget = ChatTarget.Presale
-                    onNavigate(ctaTarget)
+                PrimaryButton(if (opening) "正在核对商品" else ctaText, pill = true, modifier = Modifier.weight(1.35f), onClick = {
+                    if (!opening) {
+                        opening = true
+                        scope.launch {
+                            try {
+                                store.openNoticeProduct(loaded) { onNavigate(AppRoutes.P11) }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                if (isActive && store.currentAnnouncementId == id)
+                                    store.showToast("关联商品当前不可用，请刷新公告后重试", ToastTone.WARN)
+                            } finally {
+                                opening = false
+                            }
+                        }
+                    }
                 })
             }
         }

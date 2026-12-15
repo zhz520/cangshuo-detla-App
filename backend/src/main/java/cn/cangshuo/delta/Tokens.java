@@ -44,7 +44,7 @@ class Tokens {
         return jwt.serialize();
     }
     long verify(String header) { return verified(header).userId(); }
-    record Auth(long userId,long sessionId) {}
+    record Auth(long userId,long sessionId,String clientType) {}
     Auth verified(String header) {return verified(header,false);}
     Auth verified(String header,boolean web) {
         require(header!=null && header.startsWith("Bearer "),40100);
@@ -56,12 +56,13 @@ class Tokens {
             if(web)require(List.of("merchant-api").equals(c.getAudience())
                 && "MERCHANT_WEB_TOKEN".equals(c.getStringClaim("scope")),40100);
             long userId=Long.parseLong(c.getSubject()), sessionId=Long.parseLong(c.getJWTID());
-            require(db.find("""
-                SELECT 1 FROM usr_login_session t JOIN usr_account u USING(user_id)
+            var session=db.find("""
+                SELECT t.client_type FROM usr_login_session t JOIN usr_account u USING(user_id)
                 WHERE t.user_id=? AND t.session_id=? AND u.account_status='ACTIVE'
                   AND t.revoked_at IS NULL AND t.expires_at>UTC_TIMESTAMP(3)
-                """+(web?" AND t.client_type='MERCHANT_WEB'":" AND t.client_type<>'MERCHANT_WEB'"),userId,sessionId)!=null,40100);
-            return new Auth(userId,sessionId);
+                """+(web?" AND t.client_type='MERCHANT_WEB'":" AND t.client_type<>'MERCHANT_WEB'"),userId,sessionId);
+            require(session!=null,40100);
+            return new Auth(userId,sessionId,session.get("client_type").toString());
         } catch(java.text.ParseException | JOSEException | NumberFormatException | NullPointerException e) {
             throw fail(40100);
         }

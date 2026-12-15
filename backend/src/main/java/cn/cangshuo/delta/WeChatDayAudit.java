@@ -13,13 +13,19 @@ final class WeChatDayAudit {
     private final LocalDateTime start,end;
     private record Key(long version,String type,String number) {}
     private record Leg(long action,String leg,String account) {}
+    record CashEvent(long orderId,String kind,long cents) {}
+    private final java.util.function.Consumer<CashEvent> cash;
     private final Map<Key,Map<String,Object>> lines=new HashMap<>();
     private final Map<Leg,Long> postings=new HashMap<>();
     private long anomalies;
     private boolean unknown;
 
     WeChatDayAudit(Db db,long club,LocalDate day) {
-        this.db=db; this.club=club; this.day=day;
+        this(db,club,day,event->{});
+    }
+
+    WeChatDayAudit(Db db,long club,LocalDate day,java.util.function.Consumer<CashEvent> cash) {
+        this.db=db; this.club=club; this.day=day; this.cash=cash;
         start=day.atStartOfDay().minusHours(8);
         end=start.plusDays(1);
     }
@@ -86,7 +92,7 @@ final class WeChatDayAudit {
 
     private void compare() {
         var payments=db.list("""
-            SELECT a.action_id,a.config_version,a.sub_mchid,a.attempt_no,a.amount_cents,LOWER(HEX(a.binding)) attach,
+            SELECT a.action_id,a.order_id,a.config_version,a.sub_mchid,a.attempt_no,a.amount_cents,LOWER(HEX(a.binding)) attach,
                    r.paid_at,r.transaction_id
             """+WeChatOriginal.SOURCE+"""
             JOIN wx_day_bill b ON b.club_id=a.club_id AND b.config_version=a.config_version AND b.business_day=?
@@ -158,6 +164,8 @@ final class WeChatDayAudit {
             || trade && (!business.get("attempt_no").equals(e.get("attempt_no"))
                   || !business.get("attach").equals(e.get("attach")))
             || detail!=null && business.get(detail)!=null && !business.get(detail).equals(e.get("detail_no"))) anomalies++;
+        else if(!"UNFREEZE".equals(kind))
+            cash.accept(new CashEvent(num(business,"order_id"),kind,amount));
         // Independent control map. Do not validate a posting by calling the writer.
         String receiver=":"+business.get("sub_mchid");
         long action=num(business,"action_id");

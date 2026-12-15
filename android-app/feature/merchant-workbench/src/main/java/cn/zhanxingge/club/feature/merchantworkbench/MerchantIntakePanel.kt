@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlin.properties.ReadWriteProperty
+import kotlin.reflect.KProperty
 import cn.zhanxingge.club.core.designsystem.components.*
 import cn.zhanxingge.club.core.model.AppLiveStore
 import cn.zhanxingge.club.core.network.*
@@ -21,27 +23,69 @@ internal fun StoreEntrySwitch(store: AppLiveStore) {
     }
 }
 
+internal data class IntakeAgreementHashes(val service: String, val mandate: String)
+
+internal fun templateHashes(documents: List<JsonObject>): IntakeAgreementHashes? {
+    fun hash(kind: String) = documents.singleOrNull { it.str("kind") == kind }?.str("sha256")
+        ?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+    return IntakeAgreementHashes(hash("service") ?: return null, hash("mandate") ?: return null)
+}
+
 // 只存于当前页面内存。查看协议后保留输入，离开页面或提交完成即清空。
 internal class IntakeDraft {
-    var name by mutableStateOf("")
-    var company by mutableStateOf("")
-    var credit by mutableStateOf("")
-    var settlement by mutableStateOf("")
-    var promo by mutableStateOf("")
-    var initialized by mutableStateOf(false)
-    var type by mutableStateOf("企业法人")
-    var delegate by mutableStateOf(false)
-    var consent by mutableStateOf(false)
+    var retired by mutableStateOf(false)
+        private set
+    private fun <T> field(initial: T): ReadWriteProperty<IntakeDraft, T> = object : ReadWriteProperty<IntakeDraft, T> {
+        private var state by mutableStateOf(initial)
+        override fun getValue(thisRef: IntakeDraft, property: KProperty<*>): T = state
+        override fun setValue(thisRef: IntakeDraft, property: KProperty<*>, value: T) {
+            if (!retired) state = value
+        }
+    }
+    var name by field("")
+    var company by field("")
+    var credit by field("")
+    var settlement by field("")
+    var promo by field("")
+    var promoTouched by field(false)
+    var initialized by field(false)
+    var type by field("企业法人")
+    var delegate by field(false)
+    var acknowledged by field<IntakeAgreementHashes?>(null)
+    var confirmWithdrawal by field(false)
     fun clear() {
         name="";company="";credit="";settlement="";promo=""
-        initialized=false;type="企业法人";delegate=false;consent=false
+        initialized=false;promoTouched=false;type="企业法人";delegate=false;acknowledged=null;confirmWithdrawal=false
+    }
+    fun retire() { clear(); retired=true }
+
+    fun startRecruitmentPicker(launch: () -> Boolean): Boolean {
+        // A refused or unavailable picker is not consent to replace a manually edited value.
+        if (retired || !launch() || retired) return false
+        promoTouched = false
+        return true
     }
 }
 
+internal fun MerchantData.canImportRecruitment(entry: MerchantData): Boolean =
+    loaded && !fetching && error.isBlank() && !busy && client.policyActive && data.flag("available") &&
+        data.str("state") != "PENDING_IDENTITY" && entry.loaded && !entry.fetching && entry.error.isBlank() &&
+        entry.client.policyActive && entry.data.flag("canApply") && !entry.data.flag("pending")
+
 @Composable
-internal fun MerchantIntakePanel(state:MerchantData,entry:MerchantData,draft:IntakeDraft,documents:List<JsonObject>) {
+internal fun MerchantIntakePanel(state:MerchantData,entry:MerchantData,draft:IntakeDraft,
+    currentDocuments: () -> List<JsonObject>, launchQr: (camera: Boolean, permitted: Boolean) -> Boolean) {
+    if (draft.retired) return
+    val displayed = templateHashes(currentDocuments())
     val pending=state.data.str("state")=="PENDING_IDENTITY"
-    var confirmWithdrawal by remember(state.data) { mutableStateOf(false) }
+    LaunchedEffect(displayed) {
+        val signed = draft.acknowledged
+        if (signed != null && displayed != null && signed != displayed) {
+            draft.acknowledged = null
+            if (!draft.retired) state.store.showToast("协议模板已更新，请阅读后重新确认")
+        }
+    }
+    LaunchedEffect(state.data) { draft.confirmWithdrawal=false }
     LaunchedEffect(entry.data,pending,draft) {
         if (!pending && !draft.initialized && entry.loaded) {
             draft.promo=entry.data.str("code")
@@ -68,14 +112,14 @@ internal fun MerchantIntakePanel(state:MerchantData,entry:MerchantData,draft:Int
                 Caption("尚未开店，未开通收款。")
                 if(state.data.str("verificationStage").isBlank() && state.data.flag("declaredDelegate"))
                     Caption("受托经办须另行核验法人授权委托书。")
-                if(!state.busy && !confirmWithdrawal) OutlineButton("刷新进度",{state.run { state.reload() }})
+                if(!state.busy && !draft.confirmWithdrawal) OutlineButton("刷新进度",{state.run { state.reload() }})
                 Caption("有效至 "+state.data.str("expiresAt").replace("T"," ").replace("Z"," UTC"))
-                if (!state.busy && !confirmWithdrawal) OutlineButton("撤回并清除资料",{confirmWithdrawal=true})
-                if (!state.busy && confirmWithdrawal) {
+                if (!state.busy && !draft.confirmWithdrawal) OutlineButton("撤回并清除资料",{draft.confirmWithdrawal=true})
+                if (!state.busy && draft.confirmWithdrawal) {
                     Caption("撤回会清除已提交的主体资料，无法恢复。")
-                    OutlineButton("取消",{confirmWithdrawal=false})
+                    OutlineButton("取消",{draft.confirmWithdrawal=false})
                     PrimaryButton("确认撤回",{
-                        confirmWithdrawal=false
+                        draft.confirmWithdrawal=false
                         state.send("account/merchant-intake/"+state.data.str("applicationId")+"/withdraw",success="已撤回") {
                             draft.clear()
                             entry.run { entry.reload() }
@@ -96,30 +140,59 @@ internal fun MerchantIntakePanel(state:MerchantData,entry:MerchantData,draft:Int
                 Input("营业执照主体全称",draft.company,128){draft.company=it}
                 Input("统一社会信用代码",draft.credit,18){draft.credit=it.uppercase()}
                 Input("同名结算户名称",draft.settlement,128){draft.settlement=it}
-                Input("招商码（选填）",draft.promo,32){draft.promo=it}
-                Toggle("由受托人经办",draft.delegate){draft.delegate=it; draft.consent=false}
+                Input("招商码（选填）",draft.promo,32){draft.promo=it;draft.promoTouched=true}
+                if (state.canImportRecruitment(entry)) {
+                    Caption("本 App 招商二维码只用于预填，不会自动提交。其他俱乐部邀请码请勿扫描。")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlineButton("拍摄招商码", {
+                            draft.startRecruitmentPicker { launchQr(true, state.canImportRecruitment(entry)) }
+                        }, modifier=Modifier.weight(1f), compact=true)
+                        OutlineButton("从相册选图", {
+                            draft.startRecruitmentPicker { launchQr(false, state.canImportRecruitment(entry)) }
+                        }, modifier=Modifier.weight(1f), compact=true)
+                    }
+                }
+                Toggle("由受托人经办",draft.delegate){draft.delegate=it; draft.acknowledged=null}
                 if (draft.delegate) Caption("另需授权委托书；最终以核身结果为准。")
-                Toggle("已阅读适用模板，同意提交预申请",draft.consent){draft.consent=it}
-                Caption("阅读不等于电子签约，资料未核验前不会创建门店。")
+                Toggle("已阅读适用模板，同意提交预申请", displayed != null && draft.acknowledged == displayed) { checked ->
+                    val fresh = templateHashes(currentDocuments())
+                    draft.acknowledged = if (checked && fresh == displayed) displayed else null
+                    if (checked && draft.acknowledged == null && !draft.retired)
+                        state.store.showToast("请刷新并阅读当前协议模板后确认")
+                }
+                Caption("阅读不等于电子签约，资料未核验前不会创建门店。若离开页面时提交结果未明，回来请先核对本人的申请状态，不会自动重提。")
                 Spacer(Modifier.height(8.dp))
                 if (state.busy) Caption("正在提交…") else PrimaryButton("提交预申请",{
-                    val service=documents.firstOrNull{it.str("kind")=="service"}?.str("sha256")
-                    val mandate=documents.firstOrNull{it.str("kind")=="mandate"}?.str("sha256")
+                    val fresh = templateHashes(currentDocuments())
                     when {
-                        !draft.consent -> state.store.showToast("请先阅读适用模板并确认")
-                        service.isNullOrBlank() || (draft.delegate && mandate.isNullOrBlank()) -> state.store.showToast("请刷新协议模板")
+                        draft.retired -> Unit
+                        fresh == null || draft.acknowledged != fresh -> {
+                            draft.acknowledged = null
+                            state.store.showToast("请阅读并确认当前版本的协议模板后提交")
+                        }
                         draft.name.isBlank() || draft.company.isBlank() || draft.credit.length!=18 -> state.store.showToast("请完整填写主体信息及 18 位信用代码")
                         draft.company.trim()!=draft.settlement.trim() -> state.store.showToast("结算户名称须与执照主体一致")
-                        else -> state.send("club/merchant-intake",body(
+                        else -> {
+                            val delegate = draft.delegate
+                            state.sendChecked("club/merchant-intake",body(
                             "clubName" to draft.name.trim(),"companyName" to draft.company.trim(),
                             "licenseType" to if(draft.type=="企业法人")"ENTERPRISE" else "INDIVIDUAL",
                             "creditCode" to draft.credit,"settlementName" to draft.settlement.trim(),
                             "promoCode" to draft.promo.trim().ifBlank { null },"consent" to true,
-                            "declaredDelegate" to draft.delegate,"serviceSha256" to service,
-                            "mandateSha256" to if(draft.delegate)mandate else null),success="") { receipt ->
+                            "declaredDelegate" to delegate,"serviceSha256" to fresh.service,
+                            "mandateSha256" to if(delegate)fresh.mandate else null), success="", approved={
+                                val valid = !draft.retired && draft.delegate == delegate &&
+                                    draft.acknowledged == fresh && templateHashes(currentDocuments()) == fresh
+                                if (!valid && !draft.retired) {
+                                    draft.acknowledged = null
+                                    state.store.showToast("协议模板或适用条件已变化，请重新确认")
+                                }
+                                valid
+                            }) { receipt ->
                                 draft.clear()
                                 state.store.showToast(if(receipt.str("state")=="PENDING_IDENTITY")"已提交，待核验" else "申请状态已更新")
                             }
+                        }
                     }
                 })
             }

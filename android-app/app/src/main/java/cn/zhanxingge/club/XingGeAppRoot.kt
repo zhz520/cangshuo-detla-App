@@ -55,6 +55,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.cancelChildren
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -86,6 +87,7 @@ import cn.zhanxingge.club.core.designsystem.theme.IosRoundedShape
 import cn.zhanxingge.club.core.designsystem.theme.XingGeTheme
 import cn.zhanxingge.club.core.model.AccountRole
 import cn.zhanxingge.club.core.model.AppLiveStore
+import cn.zhanxingge.club.core.model.DispatchSlot
 import cn.zhanxingge.club.core.model.AppRoutes
 import cn.zhanxingge.club.feature.boosterworkbench.BoosterEditProfileScreen
 import cn.zhanxingge.club.feature.boosterworkbench.BoosterFulfillScreen
@@ -163,6 +165,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.isActive
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.activity.compose.BackHandler
 import cn.zhanxingge.club.feature.invitegate.SmsCodeField
 import androidx.compose.runtime.*
@@ -180,52 +184,62 @@ fun XingGeAppRoot(
 ) {
     val app = LocalContext.current.applicationContext
     val prefs = remember { app.getSharedPreferences("privacy.v1", android.content.Context.MODE_PRIVATE) }
-    var required by remember { mutableStateOf(prefs.getString("required", "1") ?: "1") }
-    var accepted by remember { mutableStateOf(prefs.getString("accepted", null)) }
+    // A pending re-sign must survive process death without contacting the service before consent.
+    val cached = remember { prefs.savedAgreement() }
+    var required by remember { mutableStateOf(cached ?: AppAgreement.bundledCopy) }
+    var accepted by remember { mutableStateOf(prefs.getString("accepted", null)?.takeIf { cached != null }) }
     var justAccepted by remember { mutableStateOf(false) }
+    var pendingChange by remember { mutableStateOf(false) }
     DevicePush.WatchPermission()
-    if (accepted != required) {
+    if (accepted != required.version) {
         LaunchedEffect(Unit) { DevicePush.reset(app) }
         // 不构建 TokenVault、ClubApi、AppLiveStore 或图片加载器，协议全文也只来自本地。
         var document by remember { mutableStateOf("") }
         var error by remember { mutableStateOf("") }
         val scope = rememberCoroutineScope()
-        var saving by remember { mutableStateOf(false) }
+        val writes = remember(required) { AgreementWrites(required, pendingChange) }
+        var saving by remember(required) { mutableStateOf(pendingChange) }
+        suspend fun save(sign: Boolean) {
+            val command = writes.begin(sign) ?: return
+            saving = true
+            val success = prefs.persistAgreement(command)
+            if (writes.finish(command, success)) {
+                justAccepted = true
+                accepted = command.agreement.version
+            }
+            pendingChange = writes.needsStaging
+            error = if (success) "" else "无法保存协议状态，请检查存储空间后重试"
+            saving = false
+        }
+        LaunchedEffect(required) { if (pendingChange) save(false) }
         val closeDoc = { document = "" }
         BackHandler(enabled = document.isNotBlank(), onBack = closeDoc)
         XingGeTheme {
             Box(Modifier.fillMaxSize().background(Color.White)) {
                 when (document) {
-                    AppRoutes.P28_AGREE -> UserAgreementScreen(closeDoc)
-                    AppRoutes.P28_PRIV -> PrivacyPolicyScreen(closeDoc)
-                    else -> PrivacyConsentScreen({ document = it }, onAgree = {
+                    AppRoutes.P28_AGREE -> UserAgreementScreen(closeDoc, required)
+                    AppRoutes.P28_PRIV -> PrivacyPolicyScreen(closeDoc, required)
+                    else -> PrivacyConsentScreen({ if (!saving) document = it }, onAgree = {
                         if (!saving) {
                             saving = true
-                            scope.launch {
-                                val success = withContext(Dispatchers.IO) {
-                                    prefs.edit().putString("accepted", required).putString("required", required).commit()
-                                }
-                                if (success) {
-                                    justAccepted = true
-                                    accepted = required
-                                } else error = "无法保存授权，请检查存储空间后重试"
-                                saving = false
-                            }
+                            scope.launch { save(!pendingChange) }
                         }
-                    }, onDecline = { if (!saving) onDecline() }, message = error)
+                    }, onDecline = { if (!saving) onDecline() }, message = error,
+                        updated = !required.bundled, action = when {
+                            saving -> "正在保存"
+                            pendingChange -> "重试保存协议"
+                            else -> "同意并继续"
+                        })
                 }
             }
         }
         return
     }
-    SessionRoot(onUpdateStatusBarLightContent, justAccepted, invitation, consumeInvitation) { version ->
-        if (version != required) {
-            DevicePush.reset(app)
-            prefs.edit().putString("required", version).remove("accepted").apply()
-            required = version
-            accepted = null
-            false
-        } else true
+    SessionRoot(onUpdateStatusBarLightContent, justAccepted, invitation, consumeInvitation, required, onDecline) { next ->
+        DevicePush.reset(app)
+        pendingChange = true
+        required = next
+        accepted = null
     }
 }
 
@@ -235,29 +249,107 @@ private fun SessionRoot(
     showFirstLogin: Boolean,
     invitation: String?,
     consumeInvitation: (String) -> Unit,
-    consentValid: (String) -> Boolean
+    agreement: AppAgreement,
+    exit: () -> Unit,
+    renewConsent: (AppAgreement) -> Unit
 ) {
     val context = LocalContext.current
     val vault=remember { TokenVault(context.applicationContext) }
     var token by remember { mutableStateOf(vault.load()) }
     var generation by remember { mutableIntStateOf(0) }
+    var updateRequested by remember { mutableStateOf(false) }
+    var clearFailed by remember { mutableStateOf(false) }
     var pendingInvite by remember { mutableStateOf<String?>(null) }
     var fromLogin by remember { mutableStateOf<String?>(null) }
     val revocationScope = rememberCoroutineScope()
     var offerLogin by remember { mutableStateOf(showFirstLogin && token.isBlank()) }
+    // Only one account header may own a continuing, user-started listener. No foreground
+    // client, store or navigation stack is transferred to another policy generation.
+    val client = remember(token, agreement) {
+        ClubApi.configure(context.cacheDir)
+        ClubApi(BuildConfig.API_BASE_URL, BuildConfig.VERSION_NAME, token, buildCode = BuildConfig.VERSION_CODE)
+    }
+    val dispatch = remember(client) { DispatchSlot() }
+    DisposableEffect(dispatch) { onDispose { dispatch.stop() } }
     key(generation) {
-        val client=remember { ClubApi.configure(context.cacheDir);ClubApi(BuildConfig.API_BASE_URL,BuildConfig.VERSION_NAME,token) }
+        val turn = generation
+        val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+        val lease = remember { PolicyLease(agreement, BuildConfig.VERSION_CODE) { android.os.SystemClock.elapsedRealtime() } }
         val scope=rememberCoroutineScope()
         var store by remember { mutableStateOf<AppLiveStore?>(null) }
         var maintenance by remember { mutableStateOf<JsonObject?>(null) }
+        var requiredUpdate by remember { mutableStateOf<AndroidRelease?>(null) }
         var errorMsg by remember { mutableStateOf<String?>(null) }
-        DisposableEffect(Unit) {
+        var retired by remember { mutableStateOf(false) }
+        fun clearWork(rotateForeground: Boolean = false) {
+            DevicePush.pause(context.applicationContext)
+            store?.let { AppImageCache.release(it.api); it.close(rotateForeground) } ?: dispatch.stop()
+            store = null
+            scope.coroutineContext.cancelChildren()
+            lease.revoke()
+        }
+        fun recheck(rotateForeground: Boolean = false) {
+            if (turn != generation) return
+            if (!retired) {
+                retired = true
+                if (lease.updateBlocked) updateRequested = true
+                clearWork(rotateForeground && !lease.updateBlocked)
+            }
+            // A stopped Activity cannot create a new session. Its stale work has already been closed.
+            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) generation++
+        }
+        DisposableEffect(lifecycle) {
+            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) lease.stopped()
+                if (event == androidx.lifecycle.Lifecycle.Event.ON_START &&
+                    (retired || !lease.mayResume()) && requiredUpdate == null && errorMsg == null)
+                    recheck(rotateForeground = true)
+            }
+            lifecycle.addObserver(observer)
             onDispose {
-                DevicePush.pause(context.applicationContext)
-                store?.let { AppImageCache.release(it.api); it.close() }
+                lifecycle.removeObserver(observer)
+                if (!retired) {
+                    retired = true
+                    clearWork()
+                }
+            }
+        }
+        LaunchedEffect(store) {
+            if (store != null) {
+                lease.awaitExpiry()
+                if (!retired) recheck(rotateForeground = true)
+            }
+        }
+        LaunchedEffect(store, lifecycle) {
+            val current = store ?: return@LaunchedEffect
+            if (maintenance != null || !current.api.policyCanRoll) return@LaunchedEffect
+            lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                while (isActive && !retired && turn == generation && current.api.policyActive) {
+                    val wait = lease.remaining() - PolicyLease.FOREGROUND_MS
+                    if (wait > 0) { delay(wait); continue }
+                    // A rolling check is not a new admission. Only a still-live, identical frame retains drafts.
+                    // The independent watchdog above never waits for the network to close expired work.
+                    val renewal = try {
+                        withTimeoutOrNull(6500) {
+                            current.api.renewVisiblePolicy {
+                                turn == generation && !retired && current === store &&
+                                    lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+                            }
+                        } ?: PolicyRenewal.DENIED
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { PolicyRenewal.DENIED }
+                    if (renewal == PolicyRenewal.DENIED) {
+                        if (!retired && turn == generation) recheck()
+                        return@repeatOnLifecycle
+                    }
+                }
             }
         }
         LaunchedEffect(Unit) {
+            if (clearFailed) {
+                clearFailed = !withContext(Dispatchers.IO) { vault.save("") }
+                if (clearFailed) { errorMsg = "无法清除本机登录凭据，请检查存储后重试"; return@LaunchedEffect }
+            }
             // 网络失败和维护页不创建 Link。先停用上次运行，当前会话复核成功后才可恢复。
             DevicePush.pause(context.applicationContext)
             var attempt = 0
@@ -266,28 +358,38 @@ private fun SessionRoot(
                 try {
                     withContext(Dispatchers.IO) { ClubApi.discardPrivateMedia() }
                     val init = client.get(API + "bootstrap")
-                    val revision = init.str("privacyVersion")
-                    if (revision.isBlank()) {
-                        errorMsg = "暂时无法确认协议版本，请重试"
+                    if (turn != generation || retired) return@LaunchedEffect
+                    if (lease.remaining() == 0L) { recheck(); return@LaunchedEffect }
+                    val policy = init.androidPolicy()
+                    if (updateRequested || policy.release.action(BuildConfig.VERSION_CODE) == ReleaseAction.REQUIRED) {
+                        dispatch.stop()
+                        requiredUpdate = policy.release
                         return@LaunchedEffect
                     }
-                    if (!consentValid(revision)) return@LaunchedEffect
+                    if (policy.agreement.replaces(agreement)) {
+                        dispatch.stop()
+                        renewConsent(policy.agreement)
+                        return@LaunchedEffect
+                    }
+                    val revision = agreement.version
                     maintenance = init.child("maintenance").takeIf { it.flag("enabled") }
-                    val api = client.at(init.num("lastActiveClubId"))
+                    lease.bindScope(init)
+                    val api = client.forSession(init.num("lastActiveClubId"), lease)
                     val modes = init.rows("identities").filter { it.num("clubId") == api.club }.map { it.str("mode") }.toSet()
-                    store = AppLiveStore(context.applicationContext, api, scope, { next ->
+                    store = AppLiveStore(context.applicationContext, api, scope, reset@{ next ->
+                        if (!api.permitsReset(turn == generation && !retired, next)) return@reset
                         store?.stopDispatchListening()
                         DevicePush.reset(context.applicationContext)
                         if (next != null) {
                             if (!client.signedIn && next.isNotBlank() && fromLogin != null) pendingInvite = fromLogin
                             if (next.isBlank()) pendingInvite = null
                             fromLogin = null
-                            vault.save(next)
-                            token = next
+                            val persisted = vault.save(next)
+                            token = if (persisted) next else ""
+                            clearFailed = !persisted && (next.isEmpty() || !vault.save(""))
                             offerLogin = false
                         }
-                        AppImageCache.release(api)
-                        generation++
+                        recheck()
                         if (next == "" && client.signedIn) {
                             // 本地先退出。独立、限时的会话撤销不得阻塞离线退出。
                             revocationScope.launch(Dispatchers.IO) {
@@ -296,25 +398,36 @@ private fun SessionRoot(
                                 catch (_: Exception) { /* 网络不可用时由服务端到期失效 */ }
                             }
                         }
-                    }, init.officialVisit(api.club), modes).also {
+                    }, init.officialVisit(api.club), modes, dispatch).also {
                         if (maintenance == null) {
+                            if (offerLogin || invitation != null || pendingInvite != null) dispatch.stop()
+                            else it.restoreListening()
                             AppImageCache.bind(api)
                             it.start(init)
                             val currentStore = it
                             DevicePush.attach(currentStore)
                             scope.launch { DevicePush.restore(context.applicationContext, currentStore, revision) }
-                        }
+                        } else dispatch.stop()
                     }
                     return@LaunchedEffect
                 } catch (e: Rejected) {
+                    if (turn != generation || retired) return@LaunchedEffect
+                    dispatch.stop()
                     if (e.code == 40100 && token.isNotBlank()) {
                         DevicePush.reset(context.applicationContext)
-                        vault.save(""); token = ""; generation++
+                        clearFailed = !vault.save(""); token = ""; generation++
                         return@LaunchedEffect
                     }
                     errorMsg = e.message ?: "服务响应异常 (${e.code})"
                     return@LaunchedEffect
+                } catch (e: PolicyUnavailable) {
+                    if (turn != generation || retired) return@LaunchedEffect
+                    dispatch.stop()
+                    errorMsg = e.message
+                    return@LaunchedEffect
                 } catch (e: java.io.IOException) {
+                    if (turn != generation || retired) return@LaunchedEffect
+                    dispatch.stop()
                     if (attempt >= 2) {
                         errorMsg = "网络连接失败（${e.javaClass.simpleName}），请检查网络后重试"
                     } else {
@@ -323,14 +436,17 @@ private fun SessionRoot(
                 }
             }
         }
-        store?.let { current ->
+        val blocked = requiredUpdate
+        if (blocked != null) {
+            MandatoryReleaseScreen(blocked, retry = { updateRequested = false; generation++ }, exit = exit)
+        } else store?.let { current ->
             val policy = maintenance
             when {
-                policy != null -> EntryRoot(current, policy) { generation++ }
-                offerLogin -> EntryRoot(current, null) { offerLogin = false }
+                policy != null -> EntryRoot(current, policy, agreement) { recheck() }
+                offerLogin -> EntryRoot(current, null, agreement) { offerLogin = false }
                 // A new Activity must start at a fresh bootstrap, never a restored account's routes.
                 else -> CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
-                    LiveRoot(current, onUpdateStatusBarLightContent,
+                    LiveRoot(current, onUpdateStatusBarLightContent, agreement, reloadPolicy = { recheck() },
                         invite = invitation ?: pendingInvite, consumeInvite = {
                             pendingInvite = null
                             invitation?.let(consumeInvitation)
@@ -355,7 +471,7 @@ private fun SessionRoot(
 }
 
 @Composable
-private fun EntryRoot(store: AppLiveStore, policy: JsonObject?, proceed: () -> Unit) {
+private fun EntryRoot(store: AppLiveStore, policy: JsonObject?, agreement: AppAgreement, proceed: () -> Unit) {
     var page by remember { mutableStateOf(if (policy == null) AppRoutes.P03 else AppRoutes.P00) }
     val back: () -> Unit = {
         if (page == AppRoutes.P03 && policy == null) proceed()
@@ -365,8 +481,8 @@ private fun EntryRoot(store: AppLiveStore, policy: JsonObject?, proceed: () -> U
     XingGeTheme {
         Box(Modifier.fillMaxSize().background(Color.White)) {
             when (page) {
-                AppRoutes.P28_AGREE -> UserAgreementScreen(back)
-                AppRoutes.P28_PRIV -> PrivacyPolicyScreen(back)
+                AppRoutes.P28_AGREE -> UserAgreementScreen(back, agreement)
+                AppRoutes.P28_PRIV -> PrivacyPolicyScreen(back, agreement)
                 AppRoutes.P03 -> LoginScreen(store, back, {
                     if (it == AppRoutes.T1 && policy == null) proceed() else page = it
                 }, maintenance = policy != null)
@@ -383,11 +499,13 @@ private fun EntryRoot(store: AppLiveStore, policy: JsonObject?, proceed: () -> U
 @Composable
 private fun LiveRoot(
     store: AppLiveStore, onUpdateStatusBarLightContent: (Boolean) -> Unit,
+    agreement: AppAgreement, reloadPolicy: () -> Unit,
     invite: String?, consumeInvite: () -> Unit, afterLogin: (String?) -> Unit
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route ?: SHELL_PLAYER
+    val initialShell = remember(store) { if (store.accountRole == AccountRole.TALENT) SHELL_TALENT else SHELL_PLAYER }
+    val currentRoute = backStackEntry?.destination?.route ?: initialShell
 
     // 工作台分别保留当前页和滚动状态。
     var activePlayerTab by remember { mutableStateOf(AppRoutes.T1) }
@@ -581,7 +699,7 @@ private fun LiveRoot(
             val navEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
             NavHost(
                 navController = navController,
-                startDestination = SHELL_PLAYER,
+                startDestination = initialShell,
                 modifier = Modifier.weight(1f),
                 // 100% opaque layered horizontal slide (ZERO alpha dip / white flash / overall refresh feel!)
                 enterTransition = {
@@ -713,9 +831,9 @@ private fun LiveRoot(
                 composable("account_reset") { LoginScreen(store, goBack, navigateTo, resetOnly = true) }
                 composable(AppRoutes.P28_PERM) { SystemPermsScreen(store, goBack) }
                 composable(AppRoutes.P28_FB) { FeedbackScreen(store, goBack) }
-                composable(AppRoutes.P28_ABOUT) { AboutAppScreen(store, goBack, navigateTo, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE) }
-                composable(AppRoutes.P28_AGREE) { UserAgreementScreen(goBack) }
-                composable(AppRoutes.P28_PRIV) { PrivacyPolicyScreen(goBack) }
+                composable(AppRoutes.P28_ABOUT) { AboutAppScreen(store, goBack, navigateTo, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, agreement, reloadPolicy) }
+                composable(AppRoutes.P28_AGREE) { UserAgreementScreen(goBack, agreement) }
+                composable(AppRoutes.P28_PRIV) { PrivacyPolicyScreen(goBack, agreement) }
 
                 // 达人工作台二级页
                 composable(AppRoutes.W0) { BoosterOnboardingScreen(store, goBack, navigateTo) }

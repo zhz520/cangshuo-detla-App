@@ -900,13 +900,18 @@ fun FeedbackScreen(store: AppLiveStore, onBack: () -> Unit) {
 
 /* ==================== P28-ABOUT 关于应用 ==================== */
 @Composable
-fun AboutAppScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit, versionName: String, versionCode: Int) {
+fun AboutAppScreen(
+    store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit, versionName: String,
+    versionCode: Int, agreement: AppAgreement, reloadPolicy: () -> Unit
+) {
     var busy by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf("") }
+    var result by remember(store) { mutableStateOf("") }
+    var notes by remember(store) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("关于${BrandConfig.APP_NAME}", onBack = onBack, grayBg = true)
-        Column(modifier = Modifier.padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(16.dp))
             Client3DIcon(Client3DIconType.CROWN, 60.dp)
             Spacer(Modifier.height(10.dp))
@@ -918,13 +923,20 @@ fun AboutAppScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                         busy = true
                         scope.launch {
                             try {
-                                val latest = store.api.get(API + "bootstrap").child("version")
-                                result = when {
-                                    latest.num("latestCode") <= 0 || latest.str("latestName").isBlank() -> "未发布版本信息"
-                                    latest.num("latestCode") > versionCode -> "发现新版本 v" + latest.str("latestName")
-                                    else -> "已是最新版本"
+                                notes = ""
+                                val policy = store.api.get(API + "bootstrap").androidPolicy()
+                                currentCoroutineContext().ensureActive()
+                                val action = policy.release.action(versionCode)
+                                if (action == ReleaseAction.REQUIRED || policy.agreement != agreement) {
+                                    reloadPolicy()
+                                    return@launch
                                 }
+                                if (action == ReleaseAction.OFFER) {
+                                    result = "可更新至 " + policy.release.latestName
+                                    notes = "请通过原安装渠道更新。" + policy.release.notes
+                                } else result = if (action == ReleaseAction.OUTSIDE_ROLLOUT) "暂无可用更新" else "已是最新版本"
                             } catch (e: CancellationException) { throw e }
+                            catch (_: PolicyUnavailable) { reloadPolicy() }
                             catch (_: Exception) { result = "检查失败，点击重试" }
                             finally { busy = false }
                         }
@@ -937,6 +949,8 @@ fun AboutAppScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("ICP 备案号", trailingText = BrandConfig.ICP_FILING, showChevron = false)
             }
+            if (notes.isNotEmpty()) Text(notes, fontSize = 14.sp, color = AppColors.InkSecondary,
+                lineHeight = 22.sp, modifier = Modifier.fillMaxWidth().padding(top = 14.dp))
             Text("${BrandConfig.COMPANY_NAME} 版权所有", fontSize = 11.sp, color = AppColors.InkMuted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 18.dp))
         }
     }
@@ -944,12 +958,16 @@ fun AboutAppScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
 
 /* ==================== P28-AGREE 《用户服务协议》正文（独立页） ==================== */
 @Composable
-fun UserAgreementScreen(onBack: () -> Unit) {
+fun UserAgreementScreen(onBack: () -> Unit, agreement: AppAgreement) {
+    if (!agreement.bundled) {
+        PublishedAgreement("用户服务协议", agreement.version, agreement.terms, onBack)
+        return
+    }
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("用户服务协议", onBack = onBack, bordered = true)
         Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("${BrandConfig.APP_NAME}用户服务协议", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-            Text("生效日期：2026 年 4 月 1 日 · 版本 v2.0", fontSize = 11.5.sp, color = AppColors.InkMuted)
+            Text("内置版本 ${agreement.version}", fontSize = 11.5.sp, color = AppColors.InkMuted)
             LegalSection("一、服务范围与私域归属", "本平台为合规私域电竞服务技术平台。用户通过邀请码或门店链接进入特定认证俱乐部后，所有服务履约、售后保障及账单记录均归属于该俱乐部，平台不跨俱乐部导流。")
             LegalSection("二、交易结算与原路退款", "全部订单资金通过微信支付服务商直连分账通道完成结算，平台与俱乐部均不设立预充值资金池。未开局服务支持全额原路退回至原微信支付账户。")
             LegalSection("三、账号与行为规范", "严禁诱导私下转账、使用外挂/非法脚本、发布涉赌或低俗言论。一经查实，平台有权依据风控条款采取限制接单、冻结或永久封禁等措施。")
@@ -960,16 +978,32 @@ fun UserAgreementScreen(onBack: () -> Unit) {
 
 /* ==================== P28-PRIV 《隐私政策》正文（独立页） ==================== */
 @Composable
-fun PrivacyPolicyScreen(onBack: () -> Unit) {
+fun PrivacyPolicyScreen(onBack: () -> Unit, agreement: AppAgreement) {
+    if (!agreement.bundled) {
+        PublishedAgreement("隐私政策", agreement.version, agreement.privacy, onBack)
+        return
+    }
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("隐私政策", onBack = onBack, bordered = true)
         Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("${BrandConfig.APP_NAME}隐私政策", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-            Text("更新日期：2026 年 4 月 1 日 · 版本 v2.0", fontSize = 11.5.sp, color = AppColors.InkMuted)
+            Text("内置版本 ${agreement.version}", fontSize = 11.5.sp, color = AppColors.InkMuted)
             LegalSection("一、最小必要信息采集原则", "我们仅在您主动使用对应功能时采集必要信息：登录注册需采集手机号；签约达人及合规防沉迷需进行 18+ 实名核验；语音名片仅在您点击录制时申请麦克风权限。")
             LegalSection("二、私域数据隔离承诺", "您在任意俱乐部的聊天记录、订单偏好及消费明细均实行逻辑与权限隔离，绝不向第三方俱乐部或未经授权的外部机构共享。")
             LegalSection("三、第三方 SDK 使用说明", androidx.compose.ui.res.stringResource(R.string.delta_push_disclosure) + "为保护账号安全，登录时记录设备型号、客户端版本与登录时间。您可在账号安全页查看和撤销会话。")
             LegalSection("四、您的隐私控制权利", "您可随时在「设置 - 系统权限管理」关闭单项授权，在「设置 - 排行榜隐身保护」隐藏消费记录，或在「账号安全与注销」申请 15 天冷静期永久注销。")
+        }
+    }
+}
+
+@Composable
+private fun PublishedAgreement(title: String, version: String, content: String, back: () -> Unit) {
+    Column(Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
+        AppTopBar(title, onBack = back, bordered = true)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("版本 $version", fontSize = 12.sp, color = AppColors.InkMuted)
+            Text(content, fontSize = 15.sp, lineHeight = 24.sp, color = AppColors.InkPrimary)
         }
     }
 }

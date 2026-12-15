@@ -3,6 +3,8 @@ package cn.cangshuo.delta;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.server.*;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -24,12 +26,15 @@ class ChatSocket extends TextWebSocketHandler implements WebSocketConfigurer,Han
     private final Set<WebSocketSession> clients=ConcurrentHashMap.newKeySet();
     private final Db db;
     private final Gateway gateway;
+    private final AndroidReleaseGate android;
     private final Tokens tokens;
     private final ObjectMapper json;
     private final SupportChat supportChat;
-    ChatSocket(Db db,Gateway gateway,Tokens tokens,ObjectMapper json,SupportChat supportChat,MerchantWeb web,MerchantOrigin origins){
+    ChatSocket(Db db,Gateway gateway,Tokens tokens,ObjectMapper json,SupportChat supportChat,MerchantWeb web,
+               MerchantOrigin origins,AndroidReleaseGate android){
         this.origins=origins;
         this.web=web;
+        this.android=android;
         this.supportChat=supportChat;
         this.db=db;this.gateway=gateway;this.tokens=tokens;this.json=json;
     }
@@ -63,7 +68,7 @@ class ChatSocket extends TextWebSocketHandler implements WebSocketConfigurer,Han
                 return true;
             }
             long club=Long.parseLong(headers.getFirst("X-Club-Id"));
-            long uid=tokens.verify(headers.getFirst("Authorization"));
+            var auth=tokens.verified(headers.getFirst("Authorization"));
             String version=headers.getFirst("X-App-Version");
             boolean staff=STAFF.equals(req.getURI().getPath());
             require(club>0 && (staff || PLAYER.equals(req.getURI().getPath())),40302);
@@ -73,27 +78,35 @@ class ChatSocket extends TextWebSocketHandler implements WebSocketConfigurer,Han
             String conversation=headers.getFirst("X-Conversation-Id");
             long room=conversation==null?0:Long.parseLong(conversation);
             require(conversation==null || (staff && room>0),40302);
-            var sub=new Subscription(club,uid,staff,room);
-            authorize(sub,headers.getFirst("Authorization"),null);
+            var sub=new Subscription(club,auth.userId(),staff,room);
+            authorize(sub,headers,auth,null);
             state.put("sub",sub);
             return true;
-        } catch(Api.Failure | NumberFormatException ignored) {
-            res.setStatusCode(org.springframework.http.HttpStatus.FORBIDDEN);
+        } catch(Api.Failure denied) {
+            res.setStatusCode(denied.code==AndroidReleaseGate.REQUIRED?HttpStatus.UPGRADE_REQUIRED:HttpStatus.FORBIDDEN);
+            return false;
+        } catch(NumberFormatException invalid) {
+            res.setStatusCode(HttpStatus.FORBIDDEN);
             return false;
         }
     }
-    private boolean authorize(Subscription s,String header,ChatController.NewMessage event) {
-        if(s.merchant()) return supportChat.signal(header,s.club(),s.user(),s.room(),
+    private boolean authorize(Subscription s,HttpHeaders headers,Tokens.Auth auth,ChatController.NewMessage event) {
+        require(auth.userId()==s.user(),40301);
+        require(!android.check(headers.getOrEmpty("X-Client-Type"),headers.getOrEmpty(AndroidReleaseGate.BUILD),
+            auth,false).blocked(),AndroidReleaseGate.REQUIRED);
+        if(s.merchant()) return supportChat.signal(headers.getFirst("Authorization"),s.club(),s.user(),s.room(),
             event==null?0:event.conversation(),event!=null && event.messageId()==0);
-        require(tokens.verify(header)==s.user() && gateway.canVisit(s.user(),s.club()),40301);
+        require(gateway.canVisit(s.user(),s.club()),40301);
         return true;
     }
     public void afterHandshake(ServerHttpRequest req,ServerHttpResponse res,WebSocketHandler h,Exception failure) {}
     public void afterConnectionEstablished(WebSocketSession socket) {clients.add(socket);}
     public void afterConnectionClosed(WebSocketSession socket,CloseStatus status) {clients.remove(socket);}
-    private void detach(WebSocketSession socket) {
+    private void detach(WebSocketSession socket,Exception failure) {
         clients.remove(socket);
-        try {socket.close(CloseStatus.POLICY_VIOLATION);} catch(Exception ignored) {}
+        var reason=failure instanceof Api.Failure denied && denied.code==AndroidReleaseGate.REQUIRED
+            ?new CloseStatus(1008,AndroidReleaseGate.REASON):CloseStatus.POLICY_VIOLATION;
+        try {socket.close(reason);} catch(Exception ignored) {}
     }
     private boolean refresh(WebSocketSession socket,ChatController.NewMessage event,boolean observe) {
         if(socket.getAttributes().get("merchantWeb") instanceof Tokens.Auth auth) {
@@ -101,18 +114,19 @@ class ChatSocket extends TextWebSocketHandler implements WebSocketConfigurer,Han
             return supportChat.webSignal(auth,s.club(),s.room(),event==null?0:event.conversation(),
                 event!=null && event.messageId()==0,observe);
         }
-        return authorize(sub(socket),socket.getHandshakeHeaders().getFirst("Authorization"),event);
+        var headers=socket.getHandshakeHeaders();
+        return authorize(sub(socket),headers,tokens.verified(headers.getFirst("Authorization")),event);
     }
     // 即便没有新消息，退出登录、下班、撤权和转接也会在下一次心跳断开旧订阅。
     @Scheduled(fixedDelay=15000)
     void expireSessions() {
         for(var socket:clients) {
-            try {refresh(socket,null,false);} catch(Exception denied) {detach(socket);}
+            try {refresh(socket,null,false);} catch(Exception denied) {detach(socket,denied);}
         }
     }
     protected void handleTextMessage(WebSocketSession socket,TextMessage msg) throws Exception {
         if(!"PING".equals(msg.getPayload())) {socket.close(CloseStatus.BAD_DATA);return;}
-        try {send(socket,"PONG",null,true);} catch(Exception denied) {detach(socket);}
+        try {send(socket,"PONG",null,true);} catch(Exception denied) {detach(socket,denied);}
     }
     private void send(WebSocketSession socket,String text,ChatController.NewMessage event,boolean observe) throws Exception {
         synchronized(socket) {
@@ -142,7 +156,7 @@ class ChatSocket extends TextWebSocketHandler implements WebSocketConfigurer,Han
                     ?Map.of("type","MESSAGE","conversationId",Long.toString(event.conversation()),"messageId",Long.toString(event.messageId()))
                     :Map.of("type","MESSAGE","conversationId",event.conversation(),"messageId",event.messageId());
                 send(socket,json.writeValueAsString(frame),event,false);
-            } catch(Exception denied) {detach(socket);}
+            } catch(Exception denied) {detach(socket,denied);}
         }
     }
 }

@@ -105,7 +105,7 @@ class SmsVerification {
     }
 
     @Transactional(propagation=Propagation.NEVER)
-    public void send(String ip,String phone,String purpose,String challengeId,String answer) {
+    public void send(String ip,String phone,String purpose,String challengeId,String answer,Runnable authorizeReservation) {
         SmsGateway gateway=gateways.getIfAvailable();
         require(gateway!=null,50300);
         String hash=secrets.phoneHash(phone);
@@ -119,6 +119,7 @@ class SmsVerification {
             // Share the same identity lock as cancellation. Do not recreate a deleted account's
             // delivery or disclose the tombstone to the public caller.
             var recipient=db.find("SELECT user_id,account_status FROM usr_account WHERE phone_hash=? FOR SHARE",hash);
+            authorizeReservation.run();
             if(recipient!=null && "DELETED".equals(recipient.get("account_status"))) return new Reservation(null,true);
             byte[] mac=secrets.mac("sms",hash+":"+purpose+":"+code);
             db.update("""

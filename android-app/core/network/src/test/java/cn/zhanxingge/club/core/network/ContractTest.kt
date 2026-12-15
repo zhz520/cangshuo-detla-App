@@ -35,6 +35,7 @@ class ContractTest {
         val guest = ClubApi(origin,"2.0.4-debug")
         runBlocking {
             val boot = guest.get(API+"bootstrap")
+            assertEquals(boot.str("privacyVersion"), boot.androidPolicy().agreement.version)
             val demo = guest.at(boot.num("lastActiveClubId"))
             assertTrue(demo.get(STORE+"home").rows("products").isNotEmpty())
             suspend fun login(id: String, mode: Mode = Mode.PLAYER_MODE): ClubApi {
@@ -74,6 +75,7 @@ class ContractTest {
                 "hours" to "10:00–23:00", "licenseId" to evidence.num("mediaId"), "priceListId" to priceId)
             manager.write(decor, settings(image.num("mediaId")), "PUT")
             val publicInfo = buyer.get(storefront)
+            assertEquals(StoreDetails("10:00–23:00", image.str("url")), buyer.storeDetails())
             assertEquals("10:00–23:00", publicInfo.str("hours"))
             assertEquals(image.str("url"), publicInfo.str("priceListUrl"))
             assertTrue(buyer.media(publicInfo.str("priceListUrl")).isNotEmpty())
@@ -84,7 +86,7 @@ class ContractTest {
             assertTrue(demo.get(storefront).str("priceListUrl").isEmpty())
             assertEquals(40301, (runCatching { first.get(storefront) }.exceptionOrNull() as Rejected).code)
             manager.write(decor, settings(null), "PUT")
-            assertTrue(buyer.get(storefront).str("priceListUrl").isEmpty())
+            assertTrue(buyer.storeDetails().priceListUrl.isEmpty())
             val sheet = buyer.priceSheet()
             val detail = buyer.get(STORE + "products/211")
             val variants = sheet.filter { it.productId == "211" }

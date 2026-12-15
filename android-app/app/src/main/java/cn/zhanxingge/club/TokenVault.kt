@@ -29,12 +29,22 @@ internal class TokenVault(context: Context) {
         cipher.doFinal(bytes,12,bytes.size-12).decodeToString()
     }.getOrDefault("")
 
-    fun save(token: String) {
-        prefs.edit().clear().apply()
-        if (token.isEmpty()) return
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE,key())
-        val bytes = cipher.iv + cipher.doFinal(token.encodeToByteArray())
-        prefs.edit().putString("session",Base64.encodeToString(bytes,Base64.NO_WRAP)).apply()
+    // The session cannot be resurrected by process death between local exit and remote revocation.
+    fun save(token: String): Boolean {
+        if (token.isEmpty()) {
+            if (runCatching { prefs.edit().remove("session").commit() }.getOrDefault(false)) return true
+            // If preferences cannot be written, invalidate only this app's session-encryption alias.
+            return runCatching {
+                val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                if (store.containsAlias(alias)) store.deleteEntry(alias)
+                !store.containsAlias(alias)
+            }.getOrDefault(false)
+        }
+        return runCatching {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE,key())
+            val bytes = cipher.iv + cipher.doFinal(token.encodeToByteArray())
+            prefs.edit().putString("session",Base64.encodeToString(bytes,Base64.NO_WRAP)).commit()
+        }.getOrDefault(false)
     }
 }

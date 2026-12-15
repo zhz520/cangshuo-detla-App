@@ -56,6 +56,7 @@ class Rejected(val code: Int) : IOException(when (code) {
     40001 -> "请重新选择工作台"
     40100 -> "请重新登录或核对账号和密码"
     40203 -> "本店微信分账授权暂不可用"
+    42600 -> "请先更新应用"
     40301 -> "请重新选择已加入的俱乐部"
     40302 -> "当前身份无权操作"
     40318 -> "需要完成成年人认证"
@@ -90,23 +91,53 @@ private interface Endpoints {
         @Part part: MultipartBody.Part): retrofit2.Response<JsonObject>
 }
 
+// The account credential stays in this network module. A listening run can retain the
+// fixed channel's signer by reference, never a general client or a second bearer.
+private class AccountHeader(private val token: String) {
+    val signedIn get() = token.isNotEmpty()
+    val identity = Any()
+    fun applyTo(request: Request.Builder) {
+        if (signedIn) request.header("Authorization", "Bearer $token")
+    }
+}
+
 // 每个账号、工作台和店铺使用不可变的请求上下文；切换时仅释放旧会话请求，保留共用连接池。
-class ClubApi(
+class ClubApi private constructor(
     private val origin: String,
     private val version: String,
-    private val token: String = "",
+    private val account: AccountHeader,
     val club: Long = 0,
-    val mode: Mode = Mode.PLAYER_MODE
+    val mode: Mode = Mode.PLAYER_MODE,
+    private val buildCode: Int? = null,
+    private val lease: PolicyLease? = null
 ) {
-    val signedIn get() = token.isNotEmpty()
-    internal val playerSession get() = signedIn && !supportClosed && club > 0 && mode == Mode.PLAYER_MODE
+    constructor(origin: String, version: String, token: String = "", club: Long = 0,
+                mode: Mode = Mode.PLAYER_MODE, buildCode: Int? = null, lease: PolicyLease? = null) :
+        this(origin, version, AccountHeader(token), club, mode, buildCode, lease)
+
+    init {
+        require((buildCode == null || buildCode > 0) && (lease == null || lease.buildCode == buildCode))
+    }
+    val policyActive get() = !supportClosed && (lease == null || lease.remaining() > 0)
+    private fun requireActive() { if (!policyActive) throw PolicyUnavailable() }
+    val signedIn get() = account.signedIn
+    internal val playerSession get() = signedIn && policyActive && club > 0 && mode == Mode.PLAYER_MODE
     internal val localCashier get() = origin.matches(Regex("http://127[.]0[.]0[.]1:[1-9][0-9]{0,4}/")) &&
         origin.substringAfterLast(':').dropLast(1).toInt() <= 65535
     fun currentBossId(profileValue: String): String? = profileValue.takeIf {
-        signedIn && !supportClosed && club > 0 && mode == Mode.PLAYER_MODE &&
+        signedIn && policyActive && club > 0 && mode == Mode.PLAYER_MODE &&
             it.length in 7..8 && it.all { digit -> digit in '0'..'9' }
     }
-    internal val canSearch get() = !supportClosed && club > 0 && mode == Mode.PLAYER_MODE
+    internal val canSearch get() = policyActive && club > 0 && mode == Mode.PLAYER_MODE
+    /** Only public store images or private media in this storefront. Voice, evidence and reviewer paths never qualify. */
+    fun storeImage(url: String): String {
+        if (!canSearch) return ""
+        val public = origin + "media/public/"
+        return url.takeIf {
+            (it.startsWith(public) && it.removePrefix(public).matches(Regex("[a-f0-9]{64}[.](jpg|png)"))) ||
+                it.matches(Regex("/api/v1/club/media/$club/[1-9][0-9]*"))
+        }.orEmpty()
+    }
     internal fun localSearchScope(namespace: String): String {
         if (!signedIn && namespace.isEmpty()) return ""
         if (!signedIn || !namespace.matches(Regex("[a-f0-9]{64}"))) throw Rejected(40301)
@@ -115,7 +146,39 @@ class ClubApi(
         return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     }
     val root get() = mode.prefix
-    fun at(id: Long, workspace: Mode = Mode.PLAYER_MODE) = ClubApi(origin, version, token, id, workspace)
+    fun at(id: Long, workspace: Mode = Mode.PLAYER_MODE) =
+        ClubApi(origin, version, account, id, workspace, buildCode, lease)
+    fun forSession(id: Long, admission: PolicyLease): ClubApi {
+        require(lease == null && policyActive && buildCode == admission.buildCode)
+        return ClubApi(origin, version, account, id, Mode.PLAYER_MODE, buildCode, admission)
+    }
+
+    // Exiting the same generation is always a local action, even during denial/expiry.
+    fun permitsReset(current: Boolean, next: String?): Boolean =
+        current && (next == "" || policyActive)
+
+    val policyCanRoll get() = lease?.canRoll() == true
+    suspend fun renewVisiblePolicy(stillCurrent: () -> Boolean): PolicyRenewal {
+        val active = lease ?: return PolicyRenewal.DENIED
+        if (!policyActive || mode != Mode.PLAYER_MODE || club <= 0 || !stillCurrent()) return PolicyRenewal.DENIED
+        val ticket = active.beginRenewal(foreground = true) ?: return PolicyRenewal.DENIED
+        val bootstrap = get(API + "bootstrap")
+        if (!policyActive || !stillCurrent()) return PolicyRenewal.DENIED
+        return active.renew(ticket, bootstrap, club)
+    }
+
+    fun beginListening(): ListeningPort? {
+        val active = lease ?: return null
+        if (!playerSession) return null
+        val proof = active.listeningProof(club) ?: return null
+        return ListeningPort(active, proof, account.identity, active.clock(),
+            LockedTransport(http, origin, version, proof, account::applyTo))
+    }
+
+    fun releaseForeground(port: ListeningPort) = lease?.let { port.detach(it, account.identity) } == true
+    fun acceptListening(port: ListeningPort) = playerSession &&
+        lease?.let { port.adopt(it, account.identity, club) } == true
+
     companion object {
         private var cacheDir: java.io.File? = null
         fun configure(parent: java.io.File) { cacheDir = java.io.File(parent, "media_cache") }
@@ -126,6 +189,16 @@ class ClubApi(
             }
             OkHttpClient.Builder()
                 .dispatcher(dispatcher)
+                .addInterceptor { chain ->
+                    chain.request().tag(ClubApi::class.java)?.requireActive()
+                    val response = chain.proceed(chain.request())
+                    if (response.code == 426) {
+                        response.close()
+                        chain.request().tag(ClubApi::class.java)?.lease?.blockBuild()
+                        throw Rejected(42600)
+                    }
+                    response
+                }
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .retryOnConnectionFailure(true)
@@ -152,26 +225,50 @@ class ClubApi(
         fun clearDisk() = http.cache?.evictAll()
     }
     private fun signed(req: Request): Request {
+        requireActive()
         if (!req.url.toString().startsWith(origin) || !origin.endsWith("/")) throw IOException("Invalid origin")
         val b = req.newBuilder().tag(ClubApi::class.java,this)
             .cacheControl(CacheControl.Builder().noCache().noStore().build())
             .header("X-Client-Type","APP_ANDROID").header("X-App-Version",version)
             .header("X-Workspace-Mode",mode.name)
-        if (signedIn) b.header("Authorization","Bearer $token")
+        if (buildCode != null) b.header("X-App-Build", buildCode.toString())
+        account.applyTo(b)
         if (club > 0) b.header("X-Club-Id",club.toString())
         return b.build()
     }
     private val service by lazy { Retrofit.Builder().baseUrl(origin).callFactory { http.newCall(signed(it)) }
         .addConverterFactory(Json.asConverterFactory("application/json".toMediaType())).build().create(Endpoints::class.java) }
 
+    private fun revokeAuthenticatedSocket(code: Int?) {
+        when (code) {
+            40100 -> if (signedIn) lease?.revoke()
+            42600 -> lease?.blockBuild()
+        }
+    }
+
     private fun unpack(result: retrofit2.Response<JsonObject>): JsonElement {
+        if (!policyActive) { result.errorBody()?.close(); throw PolicyUnavailable() }
         val envelope = result.body() ?: result.errorBody()?.use { Json.parseToJsonElement(it.string()).jsonObject }
             ?: throw Rejected(50000)
         val code = envelope.num("code").toInt()
+        // Ordinary order/workbench conflicts and resource denials are not identity revocations.
+        if (code == 42600) lease?.blockBuild()
         if (!result.isSuccessful || code != 200) throw Rejected(code)
         return envelope.getValue("data")
     }
     suspend fun get(path: String) = withContext(Dispatchers.IO) { unpack(service.get(path)) }
+
+    suspend fun boosterAnnouncements(): JsonElement {
+        require(signedIn && mode == Mode.BOOSTER_MODE && club > 0)
+        val admission = requireNotNull(lease)
+        try {
+            return get(BOOSTER + "announcements")
+        } catch (error: Rejected) {
+            // Only this read-only on-duty probe has no order, document or password operand.
+            if (error.code in setOf(40100, 40301, 40302, 40318, 40319)) admission.revoke()
+            throw error
+        }
+    }
     suspend fun write(path: String, data: JsonObject = body(), method: String = "POST",
                       key: String = UUID.randomUUID().toString()): JsonElement {
         return unpack(when (method) {
@@ -217,7 +314,9 @@ class ClubApi(
     suspend fun media(url: String): ByteArray = withContext(Dispatchers.IO) {
         val req = if (url.startsWith(origin+"media/public/")) {
             require(url.removePrefix(origin+"media/public/").matches(Regex("[a-f0-9]{64}[.](jpg|png|m4a|wav)")))
-            Request.Builder().url(url).build()
+            Request.Builder().url(url).tag(ClubApi::class.java, this@ClubApi).apply {
+                if (buildCode != null) header("X-App-Build", buildCode.toString())
+            }.build()
         } else {
             require(url.matches(Regex("/api/v1/club/media/$club/[0-9]+")) ||
                 (mode == Mode.PLAYER_MODE && club > 0 && url.matches(Regex("/api/v1/club/players/[1-9][0-9]*/voice/[1-9][0-9]*"))) ||
@@ -232,10 +331,11 @@ class ClubApi(
         var lastErr: IOException? = null
         repeat(2) {
             currentCoroutineContext().ensureActive()
+            requireActive()
             try {
                 return@withContext http.newCall(req).execute().use {
                     if (!it.isSuccessful) throw IOException("Media HTTP ${it.code}")
-                    it.body!!.bytes()
+                    it.body!!.bytes().also { requireActive() }
                 }
             } catch (e: IOException) {
                 lastErr = e
@@ -253,15 +353,33 @@ class ClubApi(
         val socket = http.newWebSocket(signed(Request.Builder().url(origin.dropLast(1) + API + "ws/chat").build()),
             object : WebSocketListener() {
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (!policyActive) { webSocket.cancel(); return }
                     if (text != "PONG") trySend(Json.parseToJsonElement(text).num("conversationId"))
                 }
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { close() }
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { close() }
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    revokeAuthenticatedSocket(response?.code?.times(100))
+                    close()
+                }
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    checkUpgradeClose(code, reason)
+                    close()
+                }
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    checkUpgradeClose(code, reason)
+                    close()
+                }
             })
-        awaitClose { socket.cancel() }
+        supportSockets.add(socket)
+        if (!policyActive) socket.cancel()
+        awaitClose { supportSockets.remove(socket); socket.cancel() }
     }
+    internal fun checkUpgradeClose(code: Int, reason: String) {
+        if (code == 1008 && reason == "ANDROID_UPDATE_REQUIRED") lease?.blockBuild()
+    }
+
     private val supportSockets = java.util.concurrent.ConcurrentHashMap.newKeySet<WebSocket>()
     @Volatile private var supportClosed = false
+    init { lease?.bind(this) }
 
     // null 只接收个人队列变化，正数仅订阅该会话。0 为初始化/队列刷新信号，不表示收到正文。
     fun supportSignals(room: Long? = null) = callbackFlow<Long> {
@@ -270,9 +388,11 @@ class ClubApi(
         if (room != null) request.header("X-Conversation-Id", room.toString())
         val socket = http.newWebSocket(signed(request.build()), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (!policyActive) { webSocket.cancel(); return }
                 if (!webSocket.send("PING")) channel.close(IOException("接待握手失败"))
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (!policyActive) { webSocket.cancel(); return }
                 if (text == "PONG") { trySend(0L); return }
                 if (text.length > 256) return
                 val event = runCatching { Json.parseToJsonElement(text) }.getOrNull() ?: return
@@ -281,21 +401,30 @@ class ClubApi(
                     event.num("messageId") > 0) trySend(event.num("messageId"))
             }
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                checkUpgradeClose(code, reason)
                 channel.close(if (code == 1008) Rejected(40302) else null)
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                checkUpgradeClose(code, reason)
                 channel.close(if (code == 1008) Rejected(40302) else null)
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                channel.close(if (response?.code == 401 || response?.code == 403) Rejected(40302) else IOException("接待连接中断"))
+                revokeAuthenticatedSocket(response?.code?.times(100))
+                channel.close(when (response?.code) {
+                    401 -> Rejected(40100)
+                    403 -> Rejected(40302)
+                    426 -> Rejected(42600)
+                    else -> IOException("接待连接中断")
+                })
             }
         })
         supportSockets.add(socket)
-        if (supportClosed) socket.cancel()
+        if (!policyActive) socket.cancel()
         awaitClose { supportSockets.remove(socket); socket.cancel() }
     }
     fun close() {
         supportClosed = true
+        lease?.unbind(this)
         supportSockets.forEach { it.cancel() }
         supportSockets.clear()
         (http.dispatcher.queuedCalls()+http.dispatcher.runningCalls()).filter {

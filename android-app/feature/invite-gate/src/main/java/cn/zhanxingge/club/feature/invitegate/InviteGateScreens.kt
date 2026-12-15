@@ -139,21 +139,22 @@ fun MaintenanceScreen(store: AppLiveStore, policy: JsonObject, refresh: () -> Un
 @Composable
 fun PrivacyConsentScreen(
     onNavigate: (String) -> Unit, onAgree: () -> Unit, onDecline: () -> Unit,
-    message: String = "", preview: Boolean = false
+    message: String = "", updated: Boolean = false, action: String = "同意并继续"
 ) {
     Dialog(onDismissRequest = {}, properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)) {
         Column(Modifier.clip(IosRoundedShape(24.dp)).background(AppColors.BgCanvas)
             .verticalScroll(rememberScrollState()).padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Client3DIcon(Client3DIconType.SHIELD, size = 58.dp)
-            Text("协议与隐私保护", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+            Text(if (updated) "协议与隐私政策已更新" else "协议与隐私保护",
+                fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
             Text("使用${BrandConfig.APP_NAME}前，请阅读以下协议。登录时会处理手机号或短 ID，并记录本次登录的设备型号和应用版本。",
                 fontSize = 14.sp, lineHeight = 21.sp, color = AppColors.InkSecondary)
             SettingRowItem("《用户服务协议》", onClick = { onNavigate(AppRoutes.P28_AGREE) })
             SettingRowItem("《隐私政策》", onClick = { onNavigate(AppRoutes.P28_PRIV) })
             if (message.isNotBlank()) Text(message, color = AppColors.Crimson, fontSize = 12.sp)
-            PrimaryButton("同意并继续", onClick = onAgree, pill = true)
-            Text(if (preview) "返回" else "不同意并退出", fontSize = 13.sp, color = AppColors.InkSecondary,
+            PrimaryButton(action, onClick = onAgree, pill = true)
+            Text("不同意并退出", fontSize = 13.sp, color = AppColors.InkSecondary,
                 modifier = Modifier.clickable(onClick = onDecline).padding(8.dp))
         }
     }

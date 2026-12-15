@@ -86,7 +86,7 @@ internal fun rememberDispatch(store: AppLiveStore): DispatchFeed {
                 while (isActive) {
                     try {
                         val began = SystemClock.elapsedRealtime()
-                        val data = live.client.get(BOOSTER + "announcements")
+                        val data = live.client.boosterAnnouncements()
                         ensureActive()
                         if (generation != feed.generation || store.accountRole != AccountRole.TALENT ||
                             localRevision != store.dispatchRevision) return@repeatOnLifecycle
@@ -135,7 +135,7 @@ internal fun rememberDispatch(store: AppLiveStore): DispatchFeed {
                     } catch (e: CancellationException) { throw e }
                     catch (error: Exception) {
                         feed.silence()
-                        if (error is Rejected && error.code in setOf(40100, 40301, 40302, 40318) &&
+                        if (error is Rejected && error.code in setOf(40100, 40301, 40302, 40318, 40319, 42600) &&
                             LockScreenListening.isListening(store)) store.stopDispatchListening()
                         seen = null
                         feed.online = null

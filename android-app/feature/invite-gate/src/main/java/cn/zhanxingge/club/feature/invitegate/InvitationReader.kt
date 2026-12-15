@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -42,12 +43,24 @@ private const val MAX_EDGE = 1600
 private const val MAX_BYTES = 8 * 1024 * 1024
 
 /** Merchant customer QR uses /s/; a bare QR could be an employee or promoter code. */
-internal fun decodeInvite(width: Int, height: Int, pixels: IntArray): String? {
+internal fun decodeQrText(width: Int, height: Int, pixels: IntArray): String {
     require(width in 1..MAX_EDGE && height in 1..MAX_EDGE && pixels.size == width * height)
     val source = RGBLuminanceSource(width, height, pixels)
-    val result = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source)),
+    return QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source)),
         mapOf(DecodeHintType.TRY_HARDER to true, DecodeHintType.CHARACTER_SET to "UTF-8")).text
-    return invitationCode(result, linkOnly = !result.startsWith("/s/"))
+}
+internal fun decodeInvite(width: Int, height: Int, pixels: IntArray): String? =
+    decodeQrText(width, height, pixels).let { invitationCode(it, linkOnly = !it.startsWith("/s/")) }
+
+private fun readPixels(bitmap: Bitmap, decode: (Int, Int, IntArray) -> String?): String? = try {
+    val w = bitmap.width
+    val h = bitmap.height
+    require(w in 1..MAX_EDGE && h in 1..MAX_EDGE)
+    val pixels = IntArray(w * h)
+    bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+    decode(w, h, pixels)
+} finally {
+    bitmap.recycle()
 }
 
 private fun pickedImage(resolver: ContentResolver, uri: Uri): Bitmap {
@@ -91,17 +104,7 @@ internal fun InvitationReader(store: AppLiveStore) {
         scope.launch {
             try {
                 val code = withContext(Dispatchers.IO) {
-                    val bitmap = image()
-                    try {
-                        val w = bitmap.width
-                        val h = bitmap.height
-                        require(w in 1..MAX_EDGE && h in 1..MAX_EDGE)
-                        val pixels = IntArray(w * h)
-                        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-                        decodeInvite(w, h, pixels)
-                    } finally {
-                        bitmap.recycle()
-                    }
+                    readPixels(image(), ::decodeInvite)
                 }
                 if (store.inviteInput.isEmpty()) preview(code)
             } catch (e: CancellationException) {
@@ -143,5 +146,64 @@ internal fun InvitationReader(store: AppLiveStore) {
                 preview(text?.let { invitationCode(it) })
             }
         })
+    }
+}
+
+/** Does not interpret, navigate or transmit decoded text. Only explicit camera/import actions can launch it. */
+@Composable
+fun <Ticket : Any> rememberLocalQrPicker(
+    canRead: (Ticket) -> Boolean, result: (Ticket, String?) -> Unit
+): (camera: Boolean, ticket: Ticket) -> Boolean {
+    val context = LocalContext.current
+    val active by rememberUpdatedState(canRead)
+    val complete by rememberUpdatedState(result)
+    val scope = rememberCoroutineScope()
+    var launched by remember { mutableStateOf<Ticket?>(null) }
+    var reading by remember { mutableStateOf(false) }
+    fun finish(ticket: Ticket, text: String?) {
+        if (launched === ticket) {
+            launched = null
+            reading = false
+            complete(ticket, text)
+        }
+    }
+    fun read(ticket: Ticket, image: () -> Bitmap) {
+        if (reading) return
+        if (launched !== ticket || !active(ticket)) { finish(ticket, null); return }
+        reading = true
+        scope.launch {
+            try {
+                val text = withContext(Dispatchers.IO) { readPixels(image(), ::decodeQrText) }
+                finish(ticket, text.takeIf { active(ticket) })
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { finish(ticket, null) }
+        }
+    }
+    val camera = rememberLauncherForActivityResult(TakePicturePreview()) { image ->
+        val ticket = launched
+        if (ticket == null || image == null || reading || !active(ticket)) {
+            image?.recycle()
+            if (ticket != null && !reading) finish(ticket, null)
+        } else read(ticket) { image }
+    }
+    val album = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
+        val ticket = launched
+        if (ticket != null) {
+            if (uri == null) finish(ticket, null) else read(ticket) { pickedImage(context.contentResolver, uri) }
+        }
+    }
+    return { takePicture, ticket ->
+        if (launched != null || !active(ticket)) false
+        else {
+            launched = ticket
+            try {
+                if (takePicture) camera.launch(null)
+                else album.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+                true
+            } catch (_: Exception) {
+                finish(ticket, null)
+                false
+            }
+        }
     }
 }

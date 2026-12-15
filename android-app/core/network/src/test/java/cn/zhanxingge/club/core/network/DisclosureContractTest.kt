@@ -37,6 +37,12 @@ class DisclosureContractTest {
                     assertTrue(display.flag("published"))
                     assertTrue(display.str("imageBase64").isBlank())
                     assertFalse(guest.at(1).get(STORE+"license").flag("published"))
+                    val wrongClub = buyer.at(3)
+                    try {
+                        assertEquals(40301, (runCatching { wrongClub.get(STORE + "license") }.exceptionOrNull() as Rejected).code)
+                    } finally {
+                        wrongClub.close()
+                    }
                 } finally {
                     owner.write(MERCHANT+"license/"+receipt.num("revision")+"/revoke")
                 }

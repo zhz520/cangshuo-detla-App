@@ -18,7 +18,8 @@ import android.content.Context
 
 @Stable
 class AppLiveStore(private val context: Context, val api: ClubApi, private val scope: CoroutineScope,
-                   private val reset: (String?) -> Unit, val demo:Boolean, val grants:Set<String>) {
+                   private val reset: (String?) -> Unit, val demo:Boolean, val grants:Set<String>,
+                   private val dispatch: DispatchSlot) {
     private var currentRole by mutableStateOf(AccountRole.PLAYER)
     var accountRole: AccountRole
         get() = currentRole
@@ -29,30 +30,28 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
             }
             currentRole = value
         }
-    var dispatchRevision by mutableIntStateOf(0)
-        private set
-    private var dispatchStop: (() -> Unit)? = null
     private var closed = false
+    val dispatchRevision get() = if (closed) -1 else dispatch.revision
 
-    fun bindDispatchListening(revision: Int, stop: () -> Unit): Boolean {
-        if (closed || revision != dispatchRevision || dispatchStop != null ||
-            accountRole != AccountRole.TALENT || !allows(AccountRole.TALENT) || talentOnline != true) return false
-        dispatchStop = stop
-        return true
+    fun beginDispatchListening(revision: Int): DispatchSlot.Registration? {
+        if (closed || revision != dispatchRevision || accountRole != AccountRole.TALENT ||
+            !allows(AccountRole.TALENT) || talentOnline != true) return null
+        return dispatch.start(api)
     }
 
-    fun finishDispatchListening(revision: Int) {
-        if (revision == dispatchRevision) {
-            dispatchStop = null
-            dispatchRevision++
+    fun ownsDispatch(run: DispatchSlot.Registration) = !closed && dispatch.current === run
+
+    fun restoreListening() {
+        if (closed) return
+        if (!allows(AccountRole.TALENT)) dispatch.stop()
+        else if (dispatch.restore(api)) {
+            accountRole = AccountRole.TALENT
+            talentOnline = true
         }
     }
 
     fun stopDispatchListening() {
-        val stop = dispatchStop
-        dispatchStop = null
-        dispatchRevision++
-        stop?.invoke()
+        if (!closed) dispatch.stop()
     }
 
     private var externalPromoter by mutableStateOf(false)
@@ -72,7 +71,6 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     var p10GridMode by mutableStateOf(false)
     var clubProfile by mutableStateOf(ClubProfile())
     var userProfile by mutableStateOf(UserProfile())
-    var userVoiceSec by mutableIntStateOf(0)
     var showProfileTitleTags by mutableStateOf(true)
     var showProfileBio by mutableStateOf(true)
     var showProfileVoice by mutableStateOf(true)
@@ -158,7 +156,16 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
             contactCard = null
             pendingChat = value
         }
-    var talentOnline by mutableStateOf<Boolean?>(null)
+    private var onDuty by mutableStateOf<Boolean?>(null)
+    var talentOnline: Boolean?
+        get() = onDuty
+        set(value) {
+            onDuty = value
+            if (value != true && !closed && dispatch.current != null) {
+                dispatch.current?.port?.deny()
+                dispatch.stop()
+            }
+        }
     var w1Filter by mutableStateOf("全部")
     var w2Tab by mutableStateOf("进行中")
     var w13Voice by mutableStateOf(true)
@@ -304,9 +311,12 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
             apply(result)
         }
     }
-    fun close() {
+    fun close(rotateForeground: Boolean = false) {
+        if (closed) return
         closed = true
-        stopDispatchListening()
+        if (rotateForeground && accountRole == AccountRole.TALENT && allows(AccountRole.TALENT) && talentOnline == true)
+            dispatch.park(api)
+        else dispatch.stop()
         clearCashier()
         savedProductsJob?.cancel()
         savedProducts = emptyMap()
@@ -391,11 +401,11 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         storefrontFailed = false
         storefrontJob = scope.launch {
             try {
-                val info = api.get(STORE + "storefront")
+                val info = api.storeDetails()
                 currentCoroutineContext().ensureActive()
                 clubProfile = clubProfile.copy(
-                    hours = info.str("hours").trim(),
-                    priceListUrl = info.str("priceListUrl").trim()
+                    hours = info.hours,
+                    priceListUrl = info.priceListUrl
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -448,16 +458,17 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
             if(accountRole==AccountRole.MERCHANT) reviews()
         }
     }
-    private fun announcement(j:JsonObject)=AnnouncementItem(j.str("announcementId"),j.str("category").ifBlank{"公告"},
+    fun announcement(j:JsonObject)=AnnouncementItem(j.str("announcementId"),j.str("category").ifBlank{"公告"},
         j.str("title"),j.str("summary"),j.str("publishedAt").take(10),j.str("author"),j.str("readCount"),j.flag("pinned"),
-        coverUrl=j.str("coverUrl"),sections=j.str("body").lines().map { "" to it },
+        coverUrl=api.storeImage(j.str("coverUrl")),sections=j.str("body").lines().filter { it.isNotBlank() }.map { "" to it },
         highlights=(j["highlights"] as? JsonArray)?.map{it.jsonPrimitive.content} ?: listOfNotNull(j.str("highlight").takeIf(String::isNotEmpty)),
-        ctaLabel=j.str("cta").ifBlank {null},ctaRoute=if(j.num("productId")>0) AppRoutes.P11 else null)
-    fun news(id:String)=read(STORE+"announcements/$id") {
-        val i=announcements.indexOfFirst { a->a.id==id }
-        if(i>=0)announcements[i]=announcement(it.jsonObject)
-        if(it.num("productId")>0) currentProductId=it.str("productId")
+        ctaLabel=j.str("cta").ifBlank {null})
+    suspend fun openNoticeProduct(notice: StoreNotice, open: () -> Unit) {
+        val id = notice.checkedTarget(api, currentAnnouncementId)
+        currentCoroutineContext().ensureActive()
+        if (id == notice.targetFor(api, currentAnnouncementId)) openStoreProduct(id, false, open, notice)
     }
+
     fun product(id:String) {
         p11Addons.clear()
         // 收藏入口已经即时读取了同一份商品及规格，不能再用旧缓存覆盖。
@@ -571,13 +582,14 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     // 收藏和搜索均可能命中目录首屏之外的商品。进入详情前重新读取本店商品与实际规格。
     suspend fun openSavedProduct(id: String, open: () -> Unit) = openStoreProduct(id, true, open)
     suspend fun openSearchProduct(id: String, open: () -> Unit) = openStoreProduct(id, false, open)
-    private suspend fun openStoreProduct(id: String, savedOnly: Boolean, open: () -> Unit) {
+    private suspend fun openStoreProduct(id: String, savedOnly: Boolean, open: () -> Unit, notice: StoreNotice? = null) {
         require(id.toLong() > 0)
         if ((savedOnly && id !in likedServices) || !running.add("open-store-product")) return
         try {
             val product = api.get(STORE + "products/$id")
             currentCoroutineContext().ensureActive()
             if (savedOnly && id !in likedServices) return
+            if (notice != null && notice.targetFor(api, currentAnnouncementId) != id) throw Rejected(40907)
             val skus = product.rows("skus")
             val sku = skus.firstOrNull() ?: throw Rejected(40320)
             if (product.str("productId") != id || skus.any { it.str("productId") != id }) throw Rejected(40907)
@@ -827,5 +839,4 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         inbox()
         showToast("已全部标为已读",ToastTone.SUCCESS)
     }
-    fun unavailable() = showToast("该功能暂未开通")
 }

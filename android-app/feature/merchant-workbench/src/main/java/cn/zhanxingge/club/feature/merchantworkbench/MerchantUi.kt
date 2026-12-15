@@ -36,6 +36,21 @@ internal class MerchantData(
     var error by mutableStateOf("")
     var busy by mutableStateOf(false)
     private var retry: Pair<String,String>? = null
+    private var retired = false
+
+    // M0 owns a separate client for each page read; its sensitive state must not wait for Compose disposal.
+    fun retire() {
+        if (retired) return
+        retired = true
+        retry = null
+        data = body()
+        loaded = false
+        fetching = false
+        busy = false
+        error = ""
+        scope.cancel()
+        client.close()
+    }
 
     private fun message(e: Exception) = when {
         e is Rejected && e.code == 40904 -> "不能推广自己或同一主体的俱乐部"
@@ -45,14 +60,18 @@ internal class MerchantData(
     }
 
     suspend fun reload() {
-        if (fetching) return
+        if (retired || fetching) return
         fetching = true
         try {
-            if (path.isNotBlank()) data = client.get(client.root + path)
+            val result = if (path.isNotBlank()) client.get(client.root + path) else body()
+            currentCoroutineContext().ensureActive()
+            if (retired) return
+            if (path.isNotBlank()) data = result
             loaded = true
             error = ""
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
+            if (retired) return
             if (path == MerchantRbac.PATH) { data = body(); loaded = false }
             error = message(e)
         }
@@ -60,12 +79,13 @@ internal class MerchantData(
     }
 
     fun run(work: suspend () -> Unit) {
-        if (busy) return
+        if (retired || busy) return
         busy = true
         scope.launch {
-            try { work() }
+            try { if (!retired) work() }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
+                if (retired) return@launch
                 if (path == MerchantRbac.PATH && e is Rejected && e.code in setOf(40100,40301,40302,40907)) {
                     data = body()
                     loaded = false
@@ -78,12 +98,19 @@ internal class MerchantData(
 
     // Keep the same key after transport failure. A confirmed write gets a new key next time.
     fun send(url: String, payload: JsonObject = body(), method: String = "POST",
-             success: String = "已保存", done: (JsonElement) -> Unit = {}) {
+             success: String = "已保存", done: (JsonElement) -> Unit = {}) =
+        sendChecked(url, payload, method, success, { true }, done)
+
+    fun sendChecked(url: String, payload: JsonObject, method: String = "POST", success: String,
+                    approved: () -> Boolean, done: (JsonElement) -> Unit) {
         run {
+            if (!approved()) return@run
             val digest = method + ":" + url + ":" + payload
             val key = retry?.takeIf { it.first == digest }?.second ?: UUID.randomUUID().toString()
             retry = digest to key
             val result = client.write(client.root + url, payload, method, key)
+            currentCoroutineContext().ensureActive()
+            if (retired) return@run
             retry = null
             if (success.isNotBlank()) store.showToast(success)
             done(result)

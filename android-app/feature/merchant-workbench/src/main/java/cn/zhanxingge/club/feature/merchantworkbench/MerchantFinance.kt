@@ -177,50 +177,38 @@ fun MerchantFinanceScreen(store:AppLiveStore,onNavigate:(String)->Unit) {
                     })
                 }
             }
-            else -> promoterItems(state,true)
+            else -> merchantReferralItems(state)
         }
     }
 }
 
-@Composable
-fun PromoterDashboardScreen(store:AppLiveStore,onBack:()->Unit,onNavigate:(String)->Unit) {
-    val state=merchantData(store,"promoter/dashboard",player=true)
-    MerchantPage(state,"推广员",onBack,trailing={
-        RoleSwitchCapsule(currentRole=store.accountRole,onClick={store.showRoleSwitcherSheet=true})
-    },tabs={
-        SlidingUnderlineTabs(listOf("总览","俱乐部","月结发票"),store.prTab,{store.prTab=it})
-    }) { promoterItems(state,false) }
-}
-
-private fun LazyListScope.promoterItems(state:MerchantData,merchant:Boolean) {
+private fun LazyListScope.merchantReferralItems(state:MerchantData) {
     val d=state.data
-    val tab=state.store.prTab
     val clubs=d.rows("clubs")
-    if(merchant||tab=="总览")item {
+    item {
         SurfaceCard {
             Heading(d.str("levelName")+" · "+if(d.flag("lifetime"))"终身抽佣" else "按绑定有效期")
             Caption("平台实收净服务费分润比例 "+d.num("shareBps").toYuan()+"% · 一级直推")
             Heading("本月预估 ¥"+clubs.sumOf { it.num("monthCents") }.toYuan())
-            Caption("累计已结算 ¥"+clubs.sumOf { it.num("settledCents") }.toYuan())
+            Caption("累计账务处理（含抵扣，非银行到账） ¥"+clubs.sumOf { it.num("settledCents") }.toYuan())
             Heading("招商码 "+d.str("code"))
             ShareCode(d.str("code"))
-            if (merchant) StoreEntrySwitch(state.store)
+            StoreEntrySwitch(state.store)
         }
     }
-    if(merchant||tab=="俱乐部")items(clubs,key={it.str("sourceClubId")}) { row ->
+    items(clubs,key={it.str("sourceClubId")}) { row ->
         SurfaceCard {
             Heading(row.str("name")+" · "+if(row.flag("lifetime"))"终身" else row.str("expiresAt"))
             Caption("已结账可领 ¥"+row.num("payableCents").toYuan()+" · 审核中 ¥"+row.num("heldCents").toYuan())
             if(row.num("frozenCents")>0) Caption("临时冻结 ¥"+row.num("frozenCents").toYuan())
             if(row.num("recoveryCents")>0) Caption("待追回 ¥"+row.num("recoveryCents").toYuan())
-            if(row.num("payableCents")>0 && (merchant||d.num("linkedClubId")==0L)) {
-                val personal=!merchant && d.str("entityType")=="NATURAL_PERSON"
+            if(row.num("payableCents")>0) {
                 val amount=FormField("申请金额（元）").cents()
-                var rebate by remember { mutableStateOf(merchant) }
-                if(merchant) Toggle("转为商业折扣抵扣金",rebate){rebate=it}
-                val invoice=if(rebate || personal)null else MerchantImageField(state,"市场推广服务费发票",privateFile=true)
-                val path=when {rebate->"convert-to-rebate";merchant->"surplus-cashout";else->"settlements"}
-                val label=when {rebate->"申请转抵扣金";personal->"申请代扣月结";else->"申请对公结算"}
+                var rebate by remember { mutableStateOf(true) }
+                Toggle("转为商业折扣抵扣金",rebate){rebate=it}
+                val invoice=if(rebate)null else MerchantImageField(state,"市场推广服务费发票",privateFile=true)
+                val path=if(rebate)"convert-to-rebate" else "surplus-cashout"
+                val label=if(rebate)"申请转抵扣金" else "申请对公结算"
                 PrimaryButton(label,{
                     state.store.showConfirm("提交结算申请？",if(rebate)"财税复核后入账抵扣金，不可提现或撤销。" else "仅提交票税审核，不会直接打款。",onConfirm={
                         state.send("promoter/"+path,body("sourceClubId" to row.num("sourceClubId"),"amountCents" to amount,
@@ -230,29 +218,27 @@ private fun LazyListScope.promoterItems(state:MerchantData,merchant:Boolean) {
             }
         }
     }
-    if(merchant||tab=="月结发票") {
-        items(d.rows("statements")) {row->
-            SurfaceCard {
-                Heading(row.str("name")+" · "+row.str("settleMonth")+"  ¥"+row.num("netCents").toYuan())
-                Caption("计提 ¥"+row.num("earnedCents").toYuan()+" · 退佣 ¥"+row.num("refundCents").toYuan())
-                Caption("扣回 ¥"+row.num("penaltyCents").toYuan()+" · 重叠释放 ¥"+row.num("releaseCents").toYuan())
-            }
+    items(d.rows("statements")) {row->
+        SurfaceCard {
+            Heading(row.str("name")+" · "+row.str("settleMonth")+"  ¥"+row.num("netCents").toYuan())
+            Caption("计提 ¥"+row.num("earnedCents").toYuan()+" · 退佣 ¥"+row.num("refundCents").toYuan())
+            Caption("扣回 ¥"+row.num("penaltyCents").toYuan()+" · 重叠释放 ¥"+row.num("releaseCents").toYuan())
         }
-        if(d.rows("requests").isEmpty())item {Caption("暂无结算申请")}
-        items(d.rows("requests")) {row->
-            SurfaceCard {
-                Heading(row.str("state")+" · ¥"+row.num("amountCents").toYuan())
-                val kind=when(row.str("kind")) {"REBATE"->"抵扣金";"WITHHOLD"->"代扣月结";else->"对公结算"}
-                Caption(row.str("settleMonth")+" · "+kind)
-                if(row.num("taxCents")>0) Caption("代扣 ¥"+row.num("taxCents").toYuan()+" · 税后 ¥"+
-                    (row.num("amountCents")-row.num("taxCents")).toYuan())
-                if(merchant && row.str("state")=="REVIEWED" && row.str("kind")=="REBATE")
-                    PrimaryButton("确认入账抵扣金",{
-                        state.store.showConfirm("确认入账？","入账后不能撤销，不能提现。",onConfirm={
-                            state.send("promoter/requests/"+row.str("requestId")+"/post-rebate")
-                        })
+    }
+    if(d.rows("requests").isEmpty())item {Caption("暂无结算申请")}
+    items(d.rows("requests")) {row->
+        SurfaceCard {
+            Heading(row.str("state")+" · ¥"+row.num("amountCents").toYuan())
+            val kind=when(row.str("kind")) {"REBATE"->"抵扣金";"WITHHOLD"->"代扣月结";else->"对公结算"}
+            Caption(row.str("settleMonth")+" · "+kind)
+            if(row.num("taxCents")>0) Caption("代扣 ¥"+row.num("taxCents").toYuan()+" · 税后 ¥"+
+                (row.num("amountCents")-row.num("taxCents")).toYuan())
+            if(row.str("state")=="REVIEWED" && row.str("kind")=="REBATE")
+                PrimaryButton("确认入账抵扣金",{
+                    state.store.showConfirm("确认入账？","入账后不能撤销，不能提现。",onConfirm={
+                        state.send("promoter/requests/"+row.str("requestId")+"/post-rebate")
                     })
-            }
+                })
         }
     }
 }

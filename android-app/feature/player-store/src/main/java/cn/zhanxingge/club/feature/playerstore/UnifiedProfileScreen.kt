@@ -120,8 +120,8 @@ fun UnifiedProfileScreen(
     val coverImageUrl = if (isTalent) talent.coverImageUrl.ifBlank { null } else u.backgroundUrl
 
     val voiceKey = if (isTalent) "profile-t-${talent.id}" else "profile-self"
-    val voiceSeconds = if (isTalent) talent.voiceSec else store.userVoiceSec
-    val voiceCaption = if (isTalent) "声线名片 · ${talent.timbre}" else "我的语音签名 · 点击试听"
+    val voiceSeconds = if (isTalent) talent.voiceSec else 0
+    val voiceCaption = "声线名片 · ${talent.timbre}"
 
     val showTitleTags = isTalent || store.showProfileTitleTags
     val showBio = isTalent || store.showProfileBio
@@ -350,16 +350,6 @@ fun UnifiedProfileScreen(
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                         Icon(Icons.Rounded.GraphicEq, null, tint = AppColors.InkSecondary, modifier = Modifier.size(15.dp))
                                         Text(voiceCaption, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = AppColors.InkSecondary)
-                                    }
-                                    if (!isTalent) {
-                                        Text(
-                                            "重录语音",
-                                            fontSize = 12.sp,
-                                            color = AppColors.FocusBlue,
-                                            modifier = Modifier.tactileClickable(shape = IosShapes.Pill) {
-                                store.unavailable()
-                                            }.padding(horizontal = 4.dp, vertical = 2.dp)
-                                        )
                                     }
                                 }
                                 NaturalVoiceBar(

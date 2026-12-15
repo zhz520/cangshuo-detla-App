@@ -75,6 +75,8 @@ class OpsWorkflow {
                 && web.recheck(maker,area+".write").equals(row.get("person"))
                 && num(web.active(maker),"revision")==grant,40302);
             require(decision(area,v.id(),digest,v.accept()).equals(v.intent()),40302);
+            if(v.accept() && "A10".equals(area) && AndroidReleaseGate.CLIENT.equals(key))
+                AndroidReleaseGate.anchor(db,true);
             require(db.find("SELECT 1 FROM plat_ops_vote WHERE change_id=? FOR UPDATE",v.id())==null,40907);
             if(v.accept()) {
                 next(area,key,revision);

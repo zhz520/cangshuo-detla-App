@@ -120,8 +120,7 @@ data class AnnouncementItem(
     val coverUrl: String = "",
     val sections: List<Pair<String, String>> = emptyList(),
     val highlights: List<String> = emptyList(),
-    val ctaLabel: String? = null,
-    val ctaRoute: String? = null
+    val ctaLabel: String? = null
 )
 
 @Immutable

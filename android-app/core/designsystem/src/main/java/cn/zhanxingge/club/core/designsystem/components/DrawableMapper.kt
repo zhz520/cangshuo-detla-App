@@ -74,7 +74,7 @@ object AppImageCache {
     }
 
     @Synchronized private fun cached(client: ClubApi, url: String, size: Int): ImageBitmap? {
-        if (client !== api) return null
+        if (client !== api || !client.policyActive) return null
         return memory.get("$size:$url") ?: if (size == 360) memory.get("960:$url") else null
     }
 
@@ -101,10 +101,10 @@ object AppImageCache {
         val client = api ?: return null
         cached(client, url, size)?.let { return it }
         return locks[url.hashCode() and 63].withLock {
-            if (client !== api) return@withLock null
+            if (client !== api || !client.policyActive) return@withLock null
             cached(client, url, size)?.let { return@withLock it }
             val result = slots.withPermit {
-                if (client !== api) return@withPermit null
+                if (client !== api || !client.policyActive) return@withPermit null
                 try {
                     val start = SystemClock.elapsedRealtime()
                     val data = client.media(url)
@@ -125,7 +125,7 @@ object AppImageCache {
             }
             // A decode finishing after logout or switch must not repopulate the next user's cache.
             synchronized(this) {
-                if (client !== api || result == null) null
+                if (client !== api || !client.policyActive || result == null) null
                 else result.asImageBitmap().also { memory.put("$size:$url", it) }
             }
         }

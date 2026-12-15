@@ -75,15 +75,22 @@ class OpsPolicy {
             require(policy.version().equals(data.get("privacyVersion")),50300);
             data.put("agreement",policy);
         }
-        var release=active(db,"A10",s.client(),false);
-        if(release!=null) {
-            var v=parse(release.get("body"),OpsController.Release.class);
+        boolean android=AndroidReleaseGate.CLIENT.equals(s.client());
+        // Use the same revision that authorized (or redacted) this bootstrap request.
+        var release=android?null:active(db,"A10",s.client(),false);
+        var v=android?s.androidRelease().policy():release==null?null:parse(release.get("body"),OpsController.Release.class);
+        if(v!=null) {
             // Before consent no advertising identifier or device is read for phased rollout.
-            int slot=s.viewer()==0?10000:Integer.parseInt(sha(s.client()+":"+s.viewer()).substring(0,7),16)%10000;
+            int slot=s.viewer()==0 || android && s.androidRelease().blocked()
+                ?10000:Integer.parseInt(sha(s.client()+":"+s.viewer()).substring(0,7),16)%10000;
             boolean eligible=v.rolloutBps()==10000 || slot<v.rolloutBps();
-            data.put("version",Map.of("latestCode",eligible?v.latestCode():v.minimumCode(),
-                "latestName",eligible?v.latestName():"","minimumCode",v.minimumCode(),
-                "eligible",eligible,"notes",eligible?v.notes():""));
+            var versions=new LinkedHashMap<String,Object>();
+            versions.put("latestCode",eligible?v.latestCode():v.minimumCode());
+            versions.put("latestName",eligible?v.latestName():"");
+            versions.put("minimumCode",v.minimumCode());versions.put("eligible",eligible);
+            versions.put("notes",eligible?v.notes():"");
+            if(android)versions.put("updateRequired",s.androidRelease().blocked());
+            data.put("version",versions);
         }
         var display=active(db,"A10","H5",false);
         if(display!=null) {

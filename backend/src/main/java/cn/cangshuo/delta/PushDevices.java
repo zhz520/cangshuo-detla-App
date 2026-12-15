@@ -115,6 +115,7 @@ class PushDevices {
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public Api<?> receipt(@Valid @RequestBody Receipt body) {
         long sid=session(true),id;
+        gateway.recheckAndroidMutation();
         try { id=Long.parseLong(body.proof().split("[.]",2)[0]); }
         catch(NumberFormatException e){ throw fail(40000); }
         var row=db.find("""

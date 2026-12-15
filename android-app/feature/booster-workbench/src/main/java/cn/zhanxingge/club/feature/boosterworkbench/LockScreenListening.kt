@@ -17,14 +17,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import cn.zhanxingge.club.core.model.AppLiveStore
-import cn.zhanxingge.club.core.network.BOOSTER
-import cn.zhanxingge.club.core.network.ClubApi
-import cn.zhanxingge.club.core.network.Mode
-import cn.zhanxingge.club.core.network.Rejected
-import cn.zhanxingge.club.core.network.flag
-import cn.zhanxingge.club.core.network.num
-import cn.zhanxingge.club.core.network.rows
-import cn.zhanxingge.club.core.network.str
+import cn.zhanxingge.club.core.model.DispatchSlot
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,17 +27,16 @@ internal object LockScreenListening {
     const val NOTICE = 1008
     const val STOP = "cn.zhanxingge.club.STOP_LOCKED_DISPATCH"
     const val RUN_ID = "dispatch_generation"
-    const val MAX_SESSION_MS = 6 * 60 * 60 * 1000L
     private val owner = DispatchOwner<Run>()
     private val current = MutableStateFlow<Int?>(null)
     val active = current.asStateFlow()
 
-    class Run(val api: ClubApi, val store: AppLiveStore, val revision: Int) {
+    class Run(val registration: DispatchSlot.Registration) {
         var release: (() -> Unit)? = null
     }
 
     // Controller and Service run on the main thread, so invalidation beats late HTTP/TTS callbacks.
-    fun isListening(store: AppLiveStore): Boolean = current.value?.let { owner.get(it)?.store === store } ?: false
+    fun isListening(store: AppLiveStore): Boolean = current.value?.let { owner.get(it)?.let { run -> store.ownsDispatch(run.registration) } == true } ?: false
     fun find(id: Int) = owner.get(id)
 
     fun noticeAvailable(context: Context): Boolean {
@@ -54,14 +46,11 @@ internal object LockScreenListening {
     }
 
     fun start(context: Context, store: AppLiveStore, revision: Int): Boolean {
-        if (!noticeAvailable(context) || current.value != null) return false
-        val run = Run(store.api.at(store.api.club, Mode.BOOSTER_MODE), store, revision)
-        val id = owner.start(run) ?: return false
-        if (!store.bindDispatchListening(revision) { stop(id) }) {
-            owner.take(id)
-            run.api.close()
-            return false
-        }
+        if (!store.api.policyActive || !noticeAvailable(context) || current.value != null) return false
+        val registration = store.beginDispatchListening(revision) ?: return false
+        val run = Run(registration)
+        val id = owner.start(run) ?: kotlin.run { registration.finish(); return false }
+        registration.cancel = { stop(id) }
         current.value = id
         return try {
             context.startForegroundService(Intent(context, LockedDispatchService::class.java).putExtra(RUN_ID, id))
@@ -73,18 +62,15 @@ internal object LockScreenListening {
     }
 
     fun stop(store: AppLiveStore) {
-        current.value?.takeIf { owner.get(it)?.store === store }?.let { stop(it) }
+        current.value?.takeIf { owner.get(it)?.let { run -> store.ownsDispatch(run.registration) } == true }?.let { stop(it) }
     }
 
     fun stop(id: Int) {
         val run = owner.take(id) ?: return
         current.value = null
+        run.registration.finish()
         try { run.release?.invoke() }
-        finally {
-            run.release = null
-            run.api.close()
-            run.store.finishDispatchListening(run.revision)
-        }
+        finally { run.release = null }
     }
 }
 
@@ -134,9 +120,7 @@ class LockedDispatchService : Service() {
             }
             foreground(notification(generation, "正在核验上班状态"))
             prepareSpeech(generation)
-            running = work.launch {
-                withTimeoutOrNull(LockScreenListening.MAX_SESSION_MS) { poll(run, generation) }
-            }
+            running = work.launch { poll(run, generation) }
         } catch (_: RuntimeException) {
             LockScreenListening.stop(generation)
         }
@@ -182,10 +166,8 @@ class LockedDispatchService : Service() {
     }
 
     private suspend fun poll(run: LockScreenListening.Run, generation: Int) {
-        val window = DispatchWindow()
-        val deadline = SystemClock.elapsedRealtime() + LockScreenListening.MAX_SESSION_MS
+        val port = run.registration.port
         val manager = getSystemService(NotificationManager::class.java)
-        var retries = 0
         var status = ""
         fun show(label: String) {
             if (label != status) {
@@ -195,40 +177,30 @@ class LockedDispatchService : Service() {
         }
         try {
             while (currentCoroutineContext().isActive && LockScreenListening.find(generation) === run) {
-                if (!LockScreenListening.noticeAvailable(this)) return
-                try {
-                    val began = SystemClock.elapsedRealtime()
-                    val result = withTimeout(5500) { run.api.get(BOOSTER + "announcements/locked") }
-                    currentCoroutineContext().ensureActive()
-                    if (LockScreenListening.find(generation) !== run) return
-                    val offers = result.rows("offers").map { row ->
-                        DispatchWindow.Offer(row.str("orderId"), row.flag("permitted"), row.flag("assigned"))
-                    }.filter { it.id.isNotBlank() }
-                    val now = SystemClock.elapsedRealtime()
-                    val lease = minOf(result.num("remainingMs"), deadline - began)
-                    val action = window.accept(result.flag("on"), lease, now - began, offers)
-                    if (!action.keepListening) return
-                    retries = 0
-                    keepCpuAwake(action.wakeMs)
-                    show(if (ready) "上班中 · 等待新单" else "上班中 · 等待设备离线中文语音")
-                    action.assigned?.takeIf { ready }?.let { assigned ->
-                        silence()
+                fun currentRun() = LockScreenListening.find(generation) === run && port.remaining > 0 &&
+                    LockScreenListening.noticeAvailable(this)
+                if (!currentRun()) { port.deny(); return }
+                val action = withTimeoutOrNull(minOf(10_500L, port.remaining)) { port.next() }
+                currentCoroutineContext().ensureActive()
+                if (action == null || !currentRun()) { port.deny(); return }
+                keepCpuAwake(minOf(action.wakeMs, port.remaining).coerceAtLeast(1L))
+                show(if (ready) "上班中 · 等待新单" else "上班中 · 等待设备离线中文语音")
+                action.assigned?.takeIf { ready && currentRun() }?.let { assigned ->
+                    silence()
+                    val duration = minOf(action.speechMs, port.remaining - 150L)
+                    if (duration >= 300L) {
                         val spoken = engine?.speak(if (assigned) "有新的指定订单" else "有新订单",
                             TextToSpeech.QUEUE_FLUSH, null, "dispatch-" + SystemClock.elapsedRealtime())
                         if (spoken == TextToSpeech.SUCCESS)
-                            speechEnd = work.launch { delay(action.speechMs); engine?.stop() }
+                            speechEnd = work.launch { delay(duration); engine?.stop() }
                     }
-                } catch (e: Exception) {
-                    if (e is CancellationException && e !is TimeoutCancellationException) throw e
-                    if (e is Rejected && e.code in setOf(40000, 40001, 40100, 40301, 40302, 40318, 40319, 40400, 40907)) return
-                    silence()
-                    sleepCpu()
-                    window.disconnect()
-                    if (++retries >= 3) return
-                    show("连接中断 · 正在复核")
                 }
-                delay(4_500)
+                delay(minOf(4_500L, port.remaining))
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: RuntimeException) {
+            port.deny()
         } finally { LockScreenListening.stop(generation) }
     }
 
@@ -266,7 +238,10 @@ class LockedDispatchService : Service() {
 
     // Android 15+ terminates long dataSync activity. Never restart or bypass that limit.
     override fun onTimeout(startId: Int, fgsType: Int) {
-        id?.let { LockScreenListening.stop(it) }
+        id?.let {
+            LockScreenListening.find(it)?.registration?.port?.deny()
+            LockScreenListening.stop(it)
+        }
         stopSelf(startId)
     }
 

@@ -23,12 +23,13 @@ class AccountSecurity {
     private final AccountSecrets secrets;
     private final SmsVerification verification;
     private final AccountClosureRules rules;
+    private final Gateway gateway;
     private final BCryptPasswordEncoder passwords=new BCryptPasswordEncoder();
 
     AccountSecurity(Db db,Session s,Tokens tokens,HttpServletRequest request,AccountSecrets secrets,
-                    SmsVerification verification,AccountClosureRules rules) {
+                    SmsVerification verification,AccountClosureRules rules,Gateway gateway) {
         this.db=db; this.s=s; this.tokens=tokens; this.request=request; this.secrets=secrets;
-        this.verification=verification; this.rules=rules;
+        this.verification=verification; this.rules=rules; this.gateway=gateway;
     }
 
     private long current() {
@@ -42,7 +43,7 @@ class AccountSecurity {
             FROM usr_account WHERE user_id=? AND account_status='ACTIVE'
             """+(lock?" FOR UPDATE":""),s.user());
         require(user!=null,40100);
-        if(lock) current();
+        if(lock) {current();gateway.recheckAndroidMutation();}
         return user;
     }
     private void verifyPassword(Map<String,Object> user,String password) {

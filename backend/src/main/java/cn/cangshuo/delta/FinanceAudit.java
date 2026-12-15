@@ -32,6 +32,12 @@ class FinanceAudit {
 
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Report inspect(long club,LocalDate day) {
+        return inspect(club,day,event->{});
+    }
+
+    // Observer is only an in-memory projector in an existing consistent transaction;
+    // callers must discard the events unless all nine independent controls pass.
+    Report inspect(long club,LocalDate day,java.util.function.Consumer<WeChatDayAudit.CashEvent> cash) {
         var now=db.jdbcTime();
         var checks=new ArrayList<Check>();
         long pending=db.number("""
@@ -42,7 +48,7 @@ class FinanceAudit {
               AND paid_at<=UTC_TIMESTAMP(3)-INTERVAL 25 DAY AND settled_status<>'SETTLED' AND order_status<>'REFUNDED'
             """,club);
         long channel=db.number(CHANNEL,club,club,club)+overdue;
-        checks.add(new WeChatDayAudit(db,club,day).check(channel,pending));
+        checks.add(new WeChatDayAudit(db,club,day,cash).check(channel,pending));
         checks.add(check(2,db.number(AUTHORIZATION,club),"PROFIT_SHARING_AUTH"));
         checks.add(check(3,db.number(REBATE,club,club,club),"REBATE_CHAIN_AND_RESERVES"));
         checks.add(check(4,db.number(REFUNDS,club,club),"ORIGINAL_REFUND_AND_QUOTA"));

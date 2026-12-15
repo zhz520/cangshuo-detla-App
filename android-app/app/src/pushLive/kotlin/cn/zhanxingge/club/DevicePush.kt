@@ -119,6 +119,7 @@ internal object DevicePush {
                     // 恢复前台立即复核；多窗口下系统设置变化未必触发 Activity 重建。
                     if (p.getBoolean("stopPending", false))
                         PushLifecycle.suspendDevice(LocalDevice(app), revoke = false)
+                    if (link?.store?.api?.policyActive == false) pause(app)
                     if ((link != null || p.getLong("device", 0) > 0) && !allowed(app)) reset(app)
                     delay(3000)
                 }
@@ -137,7 +138,7 @@ internal object DevicePush {
     }
 
     private fun start(app: Context, store: AppLiveStore, revision: String, mode: Mode): Link {
-        check(store.api.signedIn && revision.isNotBlank() && privacy(app) == revision && allowed(app))
+        check(store.api.policyActive && store.api.signedIn && revision.isNotBlank() && privacy(app) == revision && allowed(app))
         val p = prefs(app)
         check(!p.getBoolean("stopPending", false))
         check(p.edit().putBoolean("sdkStarted", true).commit())
@@ -164,20 +165,20 @@ internal object DevicePush {
             var value = JPushInterface.getRegistrationID(app).orEmpty()
             while (value.isBlank()) {
                 delay(400)
-                check(link === current && privacy(app) == current.revision && allowed(app))
+                check(link === current && current.store.api.policyActive && privacy(app) == current.revision && allowed(app))
                 value = JPushInterface.getRegistrationID(app).orEmpty()
             }
             value
         } ?: error("Registration unavailable")
-        check(link === current && privacy(app) == current.revision && allowed(app))
+        check(link === current && current.store.api.policyActive && privacy(app) == current.revision && allowed(app))
         val api = current.store.api
         val contract = PushContract(api, current.mode)
         contract.register(registration, current.revision, link === current, allowed(app))
         currentCoroutineContext().ensureActive()
-        check(link === current && privacy(app) == current.revision && allowed(app))
+        check(link === current && current.store.api.policyActive && privacy(app) == current.revision && allowed(app))
         val status = contract.status()
         val route = status.child("route")
-        check(link === current && status.flag("available") && route.num("clubId") == api.club
+        check(link === current && current.store.api.policyActive && status.flag("available") && route.num("clubId") == api.club
             && route.str("roleScope") + "_MODE" == current.mode.name && route.num("deviceId") > 0
             && allowed(app) && privacy(app) == current.revision)
         check(prefs(app).edit().putLong("device", route.num("deviceId")).putString("role", current.mode.name)
@@ -200,7 +201,7 @@ internal object DevicePush {
             ?: run { reset(context); return }
         val ticket = openings.ticket(store, store.api.club, mode) ?: return
         val version = generation
-        fun current() = version == generation && openings.valid(mode, ticket, true)
+        fun current() = store.api.policyActive && version == generation && openings.valid(mode, ticket, true)
         try {
             retryRevoke(context, store.api)
             if (!current()) return
@@ -220,12 +221,13 @@ internal object DevicePush {
 
     fun receipt(context: Context, proof: String) {
         val current = link ?: return
+        if (!current.store.api.policyActive) { pause(context); return }
         if (!proof.matches(Regex("[1-9][0-9]{0,18}[.][0-9a-f]{64}"))) return
         current.scope.launch {
             if (link !== current || privacy(context) != current.revision || !allowed(context)) return@launch
             try {
                 val ack = PushContract(current.store.api, current.mode).receipt(proof)
-                if (link === current && allowed(context) && privacy(context) == current.revision && ack.flag("banner")) current.store.showToast("有新消息，请打开应用查看")
+                if (link === current && current.store.api.policyActive && allowed(context) && privacy(context) == current.revision && ack.flag("banner")) current.store.showToast("有新消息，请打开应用查看")
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { /* 不将传输失败显示为已送达 */ }
         }
@@ -269,7 +271,7 @@ internal object DevicePush {
                 busy = true
                 var starting = false
                 var saved = false
-                fun current() = generation == version && openings.valid(mode, ticket, isActive && enabledNow)
+                fun current() = store.api.policyActive && generation == version && openings.valid(mode, ticket, isActive && enabledNow)
                 try {
                     if (!current()) return@launch
                     retryRevoke(app, store.api)

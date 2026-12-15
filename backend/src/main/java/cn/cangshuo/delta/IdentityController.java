@@ -63,8 +63,9 @@ class IdentityController {
 
     @GetMapping("/api/v1/bootstrap") @Access(PUBLIC)
     Api<?> bootstrap() {
-        var data=memberships(s.viewer());
-        if(s.viewer()>0) {
+        long viewer=s.androidRelease().blocked()?0:s.viewer();
+        var data=memberships(viewer);
+        if(viewer>0) {
             data.put("identities",identities(s.viewer()));
             // A menu capability for this authenticated visitor, never an authorization token.
             data.put("externalPromoter",data.get("lastActiveClubId") instanceof Number club
@@ -100,6 +101,7 @@ class IdentityController {
         String hash=user==null?"":user.get("password_hash").toString();
         require(input.password().getBytes(StandardCharsets.UTF_8).length<=72 &&
             passwords.matches(input.password(),hash.isEmpty()?dummy:hash) && !hash.isEmpty(),40100);
+        gateway.recheckAndroidMutation();
         return signedIn(num(user,"user_id"),input.bossShortId(),"PASSWORD",input.deviceName());
     }
 
@@ -132,7 +134,8 @@ class IdentityController {
             require(db.find("SELECT 1 FROM usr_account WHERE user_id=? AND phone_hash=?",
                 s.user(),secrets.phoneHash(input.phone()))!=null,40100);
         }
-        verification.send(request.getRemoteAddr(),input.phone(),input.purpose(),input.challengeId(),input.answer());
+        verification.send(request.getRemoteAddr(),input.phone(),input.purpose(),input.challengeId(),input.answer(),
+            gateway::recheckAndroidMutation);
         return ok(Map.of("retryAfter",60,"validFor",300));
     }
 
@@ -145,6 +148,7 @@ class IdentityController {
         verification.verify(hash,"LOGIN",input.code());
         for(int n=0;n<8;n++) {
             var existing=db.find("SELECT user_id,boss_short_id,account_status FROM usr_account WHERE phone_hash=? FOR UPDATE",hash);
+            gateway.recheckAndroidMutation();
             if(existing!=null) {
                 require("ACTIVE".equals(existing.get("account_status")),40100);
                 return signedIn(num(existing,"user_id"),existing.get("boss_short_id").toString(),"SMS",input.deviceName());
@@ -174,6 +178,7 @@ class IdentityController {
         verification.verify(hash,"RESET",input.code());
         var user=db.find("SELECT user_id,boss_short_id FROM usr_account WHERE phone_hash=? AND account_status='ACTIVE' FOR UPDATE",hash);
         require(user!=null,40100);
+        gateway.recheckAndroidMutation();
         long uid=num(user,"user_id");
         db.update("UPDATE usr_account SET password_hash=? WHERE user_id=?",passwords.encode(input.newPassword()),uid);
         db.update("UPDATE usr_login_session SET revoked_at=UTC_TIMESTAMP(3) WHERE user_id=? AND revoked_at IS NULL",uid);

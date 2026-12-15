@@ -22,10 +22,11 @@ class LicenseDisclosure {
     private final Writes writes;
     private final AccountSecrets secrets;
     private final ChallengeRenderer renderer;
+    private final Gateway gateway;
     private final SecureRandom random=new SecureRandom();
 
-    LicenseDisclosure(Db db,Session s,Writes writes,AccountSecrets secrets,ChallengeRenderer renderer) {
-        this.db=db; this.s=s; this.writes=writes; this.secrets=secrets; this.renderer=renderer;
+    LicenseDisclosure(Db db,Session s,Writes writes,AccountSecrets secrets,ChallengeRenderer renderer,Gateway gateway) {
+        this.db=db; this.s=s; this.writes=writes; this.secrets=secrets; this.renderer=renderer;this.gateway=gateway;
     }
 
     // 只读模板不是有效签章；不代填真实姓名、证件号、微信商户号或已签状态。
@@ -107,6 +108,7 @@ class LicenseDisclosure {
     @PostMapping("/api/v1/club/license/challenge") @Access(STORE)
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public Api<?> challenge(HttpServletRequest request) {
+        gateway.recheckAndroidMutation();
         var current=db.one("SELECT d.revision"+SOURCE+" AND "+VISIBLE+" FOR SHARE",s.club());
         long revision=num(current,"revision");
         byte[] bucket=secrets.mac("license-rate",request.getRemoteAddr());
@@ -135,6 +137,7 @@ class LicenseDisclosure {
     @PostMapping("/api/v1/club/license/view") @Access(STORE)
     @Transactional(isolation=Isolation.READ_COMMITTED,noRollbackFor=Api.Failure.class)
     public Api<?> view(@Valid @RequestBody Answer v,HttpServletRequest request) {
+        gateway.recheckAndroidMutation();
         var challenge=db.find("""
             SELECT answer_mac,revision FROM club_license_challenge WHERE club_id=? AND challenge_id=?
             AND expires_at>UTC_TIMESTAMP(3) FOR UPDATE

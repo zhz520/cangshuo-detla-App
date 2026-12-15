@@ -13,6 +13,9 @@ class Session {
     void access(Access scope){this.scope=scope;}
     private long uid,club,staff,player;
     private String key, client, operation;
+    private AndroidReleaseGate.Decision androidRelease=new AndroidReleaseGate.Decision(null,false,false);
+    void androidRelease(AndroidReleaseGate.Decision state){androidRelease=state;}
+    AndroidReleaseGate.Decision androidRelease(){return androidRelease;}
     private Set<String> grants=Set.of();
     long user() { require(uid>0,40100); return uid; }
     long viewer() { return uid; }

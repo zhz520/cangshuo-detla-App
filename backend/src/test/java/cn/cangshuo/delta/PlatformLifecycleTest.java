@@ -104,7 +104,7 @@ class PlatformLifecycleTest extends HttpSuite {
             "consent",true,"declaredDelegate",false,"serviceSha256",docs.at("/0/sha256").asText()))
             .required("applicationId").asLong();
     }
-    private void attest(long application) throws Exception {
+    private String attest(long application) throws Exception {
         assertTrue(db.isolated(false));
         String person=sha(key()),license=sha(key()),agreement=sha(key());
         db.update("UPDATE usr_account SET id_card_hash=? WHERE user_id=102",person);
@@ -132,6 +132,7 @@ class PlatformLifecycleTest extends HttpSuite {
             "signature",Base64.getEncoder().encodeToString(signature.sign()));
         Files.writeString(vault.resolve(application+".sealed"),secrets.encrypt("intake-review:"+application,
             json.writeValueAsString(packet)),StandardOpenOption.CREATE_NEW);
+        return person;
     }
     @Test void genuineReviewIsBoundToEvidenceAndFreshRunoffNeedsSeparateWebCustodians() throws Exception {
         var root=fx.first();
@@ -148,14 +149,34 @@ class PlatformLifecycleTest extends HttpSuite {
         assertEquals(1,db.number("SELECT COUNT(*) FROM usr_merchant_intake WHERE application_id=? AND state='REJECTED' AND subject_cipher IS NULL",first));
         long second=apply(owner);
         path="/intakes/"+second;
-        attest(second);
+        String applicant=attest(second);
+        var maker=fx.accredit(fx.delegate(root,"FINANCE_MAKER"));
+        var checker=fx.accredit(fx.delegate(root,"FINANCE_CHECKER"));
         var fresh=read(root,path);
         assertTrue(fresh.required("verified").asBoolean());
         assertTrue(read(root,path+"/evidence").path("image").asText().startsWith("/9j/"));
         var intent=Map.of("action","OPEN","revision",fresh.path("revision").asText(),"reason","");
+        var screened=save(maker,path+"/decision",intent,key(),200);
+        assertEquals("PENDING_FINAL",screened.path("status").asText());
+        assertTrue(read(checker,path).hasNonNull("screeningId"));
+        assertEquals(1,db.number("SELECT COUNT(*) FROM usr_merchant_intake WHERE application_id=? AND state='PENDING_IDENTITY'",second));
+        assertEquals(0,db.number("SELECT COUNT(*) FROM plat_lc_review WHERE application_id=?",second));
+        assertThrows(DataAccessException.class,()->db.update("UPDATE usr_merchant_intake SET state='OPENED' WHERE application_id=?",second));
+        var finalIntent=new HashMap<String,Object>(intent);
+        finalIntent.put("screeningId",screened.path("screeningId").asText());
+        save(maker,path+"/finalize",finalIntent,key(),40302);
+        save(checker,path+"/finalize",finalIntent,key(),40302); // independent identities absent
+        String ref=sha("LC_PERSON_V1:"+applicant);
+        // Separate platform and App ids can still represent the same verified beneficial person.
+        var conflicted=fx.accredit(fx.delegate(root,"FINANCE_CHECKER"));
+        db.update("""
+            INSERT INTO plat_lc_person_subject(person_ref,subject_digest)
+            SELECT UNHEX(?),subject_digest FROM plat_web_custody_subject WHERE actor=?
+            """,ref,conflicted.actor());
+        save(conflicted,path+"/finalize",finalIntent,key(),40302);
         String idem=key();
-        var opened=save(root,path+"/decision",intent,idem,200);
-        assertEquals(opened,save(root,path+"/decision",intent,idem,200));
+        var opened=save(checker,path+"/finalize",finalIntent,idem,200);
+        assertEquals(opened,save(checker,path+"/finalize",finalIntent,idem,200));
         long club=opened.path("clubId").asLong();
         assertEquals(1,db.number("""
             SELECT COUNT(*) FROM club_tenant WHERE club_id=? AND owner_user_id=102 AND wechat_pay_enabled=0
@@ -171,17 +192,28 @@ class PlatformLifecycleTest extends HttpSuite {
         for(var action:List.of("FREEZE","UNFREEZE","DISABLE","ENABLE"))
             save(root,shop+"/status",Map.of("action",action,"revision",read(root,shop).required("revision").asText()),key(),200);
         save(root,shop+"/payments",Map.of("receiver","12345678","app","wx"+"1".repeat(16),"evidence",sha(key()),"previousVersion","0"),key(),40302);
-        var maker=fx.accredit(fx.delegate(root,"FINANCE_MAKER"));
-        var checker=fx.accredit(fx.delegate(root,"FINANCE_CHECKER"));
         var clear=read(maker,shop+"/runoff");
         assertTrue(clear.required("blockers").isEmpty());
-        save(maker,shop+"/runoff",Map.of("action","START","revision",clear.path("revision").asText()),key(),200);
+        var ticket=save(maker,shop+"/runoff",Map.of("action","START","revision",clear.path("revision").asText(),
+            "reason","平台受理隔离测试"),key(),200);
+        assertEquals("PENDING_OWNER",ticket.path("status").asText());
+        assertEquals(0,db.number("SELECT COUNT(*) FROM gov_close_request WHERE club_id=?",club));
+        assertTrue(read(maker,shop+"/runoff").path("platformPending").asBoolean());
+        assertEquals("ACTIVE",read(maker,shop+"/runoff").path("state").asText());
+        save(maker,shop+"/runoff",Map.of("action","CHECK","revision",clear.path("revision").asText()),key(),40907);
+        // Seed only the separate, authenticated owner-request record in this isolated database.
+        db.update("INSERT INTO gov_close_request(club_id,owner_user_id,key_digest) VALUES(?,102,UNHEX(?))",club,sha(key()));
         var settling=read(maker,shop+"/runoff");
         save(maker,shop+"/runoff",Map.of("action","CHECK","revision",settling.path("revision").asText()),key(),200);
         var check=read(checker,shop+"/runoff");
         var close=Map.of("action","CLOSE","revision",check.path("revision").asText(),"checkId",check.required("checkId").asText());
         save(maker,shop+"/close",close,key(),40302);
-        save(checker,shop+"/close",close,key(),200);
+        String closeKey=key();
+        var closed=save(checker,shop+"/close",close,closeKey,200);
+        assertEquals(closed,save(checker,shop+"/close",close,closeKey,200));
+        fx.api(maker.token(),"/auth/change-password",Map.of("currentPassword",maker.password(),
+            "newPassword",PlatformAdminFixture.secret()),key(),200);
+        save(checker,shop+"/close",close,closeKey,40302); // old CHECK author revision no longer qualifies
         assertEquals(1,db.number("SELECT COUNT(*) FROM club_tenant WHERE club_id=? AND club_status='CLOSED'",club));
         assertThrows(DataAccessException.class,()->db.update("UPDATE club_staff SET staff_status='ACTIVE' WHERE club_id=?",club));
         assertEquals(0,db.number("SELECT COUNT(*) FROM gov_operator"));

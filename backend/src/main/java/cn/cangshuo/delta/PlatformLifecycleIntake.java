@@ -72,7 +72,8 @@ class PlatformLifecycleIntake {
     private void reviewer() {
         var actor=web.active(web.actor());
         require(actor!=null && "INDEPENDENT".equals(actor.get("identity_source"))
-            && PlatformRole.grants(web.roles(actor.get("roles_json"))).contains("A2.write"),40302);
+            && !flag(actor,"must_rotate") && !Collections.disjoint(PlatformRole.grants(web.roles(actor.get("roles_json"))),
+                Set.of("A2.write","A2.approve")),40302);
     }
     private Review review(long application) {
         require(application>0,40000);
@@ -96,7 +97,6 @@ class PlatformLifecycleIntake {
             WHERE i.application_id=? AND i.state='PENDING_IDENTITY' AND i.expires_at>UTC_TIMESTAMP(3) FOR UPDATE
             """,application);
         long owner=num(row,"user_id");
-        require(owner!=web.actor(),40302);
         MerchantIntake.Draft draft;
         String clear;
         try {
@@ -113,7 +113,17 @@ class PlatformLifecycleIntake {
             && Objects.equals(draft.mandateSha256(),row.get("mandateDoc"))
             && (!draft.declaredDelegate() || draft.mandateSha256().equals(GovernanceIntake.document("mandate")));
         var evidence=ready?verified(application,context):null;
-        return new Review(row,draft,evidence,sha(context+":"+(evidence==null?"PENDING":evidence.digest())));
+        String target="";
+        if(evidence!=null && evidence.transferClub()>0) {
+            var current=db.one("""
+                SELECT lifecycle_revision,owner_user_id,LOWER(id_card_hash) person
+                  FROM club_tenant t JOIN usr_account u ON u.user_id=t.owner_user_id
+                WHERE t.club_id=? AND t.is_official_demo=0 FOR SHARE
+                """,evidence.transferClub());
+            target=String.join(":",Objects.toString(current.get("lifecycle_revision")),
+                Objects.toString(current.get("owner_user_id")),Objects.toString(current.get("person"),""));
+        }
+        return new Review(row,draft,evidence,sha(context+":"+(evidence==null?"PENDING":evidence.digest())+":"+target));
     }
     Object detail(long application) {
         var review=review(application);
@@ -124,6 +134,17 @@ class PlatformLifecycleIntake {
         out.put("verified",review.verified()!=null);
         if(review.verified()!=null && review.verified().transferClub()>0)
             out.put("transferClub",review.verified().transferClub());
+        if(review.verified()!=null) {
+            var screen=db.find("""
+                SELECT screening_id,actor FROM plat_lc_screening
+                WHERE application_id=? AND snapshot_digest=UNHEX(?) AND expires_at>UTC_TIMESTAMP(3)
+                ORDER BY screened_at DESC,screening_id DESC LIMIT 1 FOR SHARE
+                """,application,review.revision());
+            if(screen!=null) {
+                out.put("screeningId",screen.get("screening_id"));
+                out.put("myScreening",num(screen,"actor")==web.actor());
+            }
+        }
         return out;
     }
     Object preview(long application) {
@@ -135,47 +156,113 @@ class PlatformLifecycleIntake {
         require(review.verified()!=null,50300);
         return Map.of("revision",review.revision(),"image",review.verified().thumbnail());
     }
-    Object decide(long application,PlatformLifecycleController.Decision c) {
+    private Review exact(long application,PlatformLifecycleController.Decision c) {
         Review r=review(application);
         require(r.revision().equals(c.revision()),40907);
-        var row=r.row();
-        long owner=num(row,"user_id");
-        boolean reject="REJECT".equals(c.action()),transfer="TRANSFER".equals(c.action());
-        Long club=null;
-        String reason=null;
+        return r;
+    }
+    private static Verified approvalEvidence(Review r,PlatformLifecycleController.Decision c) {
+        require(c.reason().isEmpty(),40000);
         Verified evidence=r.verified();
-        if(reject) {
+        require(evidence!=null,50300);
+        require(evidence.transferClub()==("TRANSFER".equals(c.action())?c.clubId():0),40907);
+        return evidence;
+    }
+    Object decide(long application,PlatformLifecycleController.Decision c) {
+        var r=exact(application,c);
+        var row=r.row();
+        if("REJECT".equals(c.action())) {
             require(!c.reason().isBlank(),40000);
             OpsSubjects.publicText(c.reason());
-            reason=secrets.encrypt("intake-rejection:"+application,c.reason().strip());
-        } else {
-            require(c.reason().isEmpty(),40000);
-            require(evidence!=null,50300);
-            require(evidence.transferClub()==(transfer?c.clubId():0),40907);
-            OpsSubjects.publicText(r.draft().clubName());
-            OpsSubjects.publicText(r.draft().companyName());
-            if(transfer) {
-                web.requireSuperAdmin();
-                club=c.clubId();transfer(club,owner,r);
-            } else {
-                club=id();
-                require(club>1,40907);
-                bootstrap(club,r.draft(),owner,row,referral(row,r.draft()));
-            }
+            receipt(application,c,r,null,null,secrets.encrypt("intake-rejection:"+application,c.reason().strip()));
+            finish(application,num(row,"user_id"),"REJECTED");
+            return Map.of("status","REJECTED");
         }
-        db.update("""
+        var evidence=approvalEvidence(r,c);
+        long screen=id();
+        require(db.update("""
+            INSERT INTO plat_lc_screening(screening_id,application_id,request_mac,purpose,target_club,actor,actor_revision,
+                snapshot_digest,evidence_digest,expires_at,screened_at)
+            VALUES(?,?,?,?,?,?,?,UNHEX(?),UNHEX(?),?,UTC_TIMESTAMP(3))
+            """,screen,application,row.get("request_mac"),c.action(),c.clubId(),web.actor(),web.revision(),
+            r.revision(),evidence.digest(),evidence.deadline())==1,40907);
+        return Map.of("status","PENDING_FINAL","screeningId",screen);
+    }
+
+    private Map<String,Object> screen(long application,PlatformLifecycleController.Decision c) {
+        require(!"REJECT".equals(c.action()) && c.screeningId()!=null,40000);
+        return db.one("""
+            SELECT actor,actor_revision,LOWER(HEX(evidence_digest)) evidence,expires_at
+            FROM plat_lc_screening WHERE application_id=? AND screening_id=? AND purpose=? AND (target_club<=>?)
+              AND snapshot_digest=UNHEX(?) FOR SHARE
+            """,application,c.screeningId(),c.action(),c.clubId(),c.revision());
+    }
+    void reauthorize(long application,PlatformLifecycleController.Decision c) {
+        var maker=screen(application,c);
+        web.requireIndependentReview(num(maker,"actor"),num(maker,"actor_revision"),"A2.write");
+        if("TRANSFER".equals(c.action()))web.requireSuperAdmin();
+    }
+    private void recuse(Map<String,Object> maker,Review r) {
+        var parties=new ArrayList<>(List.of(Objects.toString(r.row().get("id_card_hash"),""),
+            Objects.toString(r.row().get("principal"),"")));
+        if(r.row().get("promoter_id")!=null) {
+            var p=db.one("""
+                SELECT LOWER(u.id_card_hash) person FROM plat_promoter p JOIN usr_account u USING(user_id)
+                WHERE p.promoter_id=? AND u.age_status='ADULT_VERIFIED' AND u.account_status='ACTIVE' FOR SHARE
+                """,r.row().get("promoter_id"));
+            parties.add(Objects.toString(p.get("person"),""));
+        }
+        if(r.verified().transferClub()>0) {
+            var old=db.one("""
+                SELECT LOWER(u.id_card_hash) person FROM club_tenant t JOIN usr_account u ON t.owner_user_id=u.user_id
+                WHERE t.club_id=? AND u.age_status='ADULT_VERIFIED' AND u.account_status='ACTIVE' FOR SHARE
+                """,r.verified().transferClub());
+            parties.add(Objects.toString(old.get("person"),""));
+        }
+        for(String party:new LinkedHashSet<>(parties)) {
+            require(party.matches("[0-9a-f]{64}"),40302);
+            require(db.find("""
+                SELECT 1 FROM plat_lc_person_subject t JOIN plat_web_custody_subject m ON m.actor=?
+                JOIN plat_web_custody_subject f ON f.actor=?
+                WHERE t.person_ref=UNHEX(?) AND t.revoked_at IS NULL AND t.subject_digest NOT IN (m.subject_digest,f.subject_digest) FOR SHARE
+                """,maker.get("actor"),web.actor(),sha("LC_PERSON_V1:"+party))!=null,40302);
+        }
+    }
+    Object finalizeIntake(long application,PlatformLifecycleController.Decision c) {
+        var r=exact(application,c);
+        var evidence=approvalEvidence(r,c);
+        var maker=screen(application,c);
+        require(evidence.digest().equals(maker.get("evidence")),40907);
+        recuse(maker,r);
+        var row=r.row();
+        long owner=num(row,"user_id");
+        boolean transfer="TRANSFER".equals(c.action());
+        OpsSubjects.publicText(r.draft().clubName());
+        OpsSubjects.publicText(r.draft().companyName());
+        long club=transfer?c.clubId():id();
+        require(club>1,40907);
+        if(!transfer)bootstrap(club,r.draft(),owner,row,referral(row,r.draft()));
+        receipt(application,c,r,club,evidence,null);
+        if(transfer)transfer(club,owner,r);
+        finish(application,owner,"OPENED");
+        return Map.of("status",transfer?"TRANSFERRED":"OPENED","clubId",club);
+    }
+    private void receipt(long application,PlatformLifecycleController.Decision c,Review r,Long club,Verified evidence,String reason) {
+        var row=r.row();
+        require(db.update("""
             INSERT INTO plat_lc_review(application_id,user_id,request_mac,purpose,club_id,actor,actor_revision,
-                evidence_digest,license_digest,service_digest,mandate_digest,expires_at,reason_cipher)
-            VALUES(?,?,?,?,?,?,?,UNHEX(?),UNHEX(?),UNHEX(?),UNHEX(?),?,?)
-            """,application,owner,row.get("request_mac"),c.action(),club,web.actor(),web.revision(),
-            reject?null:evidence.digest(),row.get("licenseProof"),row.get("serviceProof"),row.get("mandateProof"),
-            reject?null:evidence.deadline(),reason);
+                screening_id,snapshot_digest,evidence_digest,license_digest,service_digest,mandate_digest,expires_at,reason_cipher,decided_at)
+            VALUES(?,?,?,?,?,?,?,?,UNHEX(?),UNHEX(?),UNHEX(?),UNHEX(?),UNHEX(?),?,?,UTC_TIMESTAMP(3))
+            """,application,num(row,"user_id"),row.get("request_mac"),c.action(),club,web.actor(),web.revision(),
+            c.screeningId(),r.revision(),evidence==null?null:evidence.digest(),row.get("licenseProof"),row.get("serviceProof"),
+            row.get("mandateProof"),evidence==null?null:evidence.deadline(),reason)==1,40907);
+    }
+    private void finish(long application,long owner,String state) {
         require(db.update("""
             UPDATE usr_merchant_intake SET state=?,closed_at=UTC_TIMESTAMP(3),subject_cipher=NULL,
                 source_club_id=NULL,promoter_id=NULL WHERE application_id=? AND user_id=?
                 AND state='PENDING_IDENTITY' AND expires_at>UTC_TIMESTAMP(3)
-            """,reject?"REJECTED":"OPENED",application,owner)==1,40907);
-        return reject?Map.of("status","REJECTED"):Map.of("status",transfer?"TRANSFERRED":"OPENED","clubId",club);
+            """,state,application,owner)==1,40907);
     }
     private void transfer(long club,long owner,Review r) {
         require(club>1 && r.row().get("promoter_id")==null,40907);
@@ -238,7 +325,7 @@ class PlatformLifecycleIntake {
             FOR SHARE
             """,intake.get("promoter_id"),new IdentityController.Invite(v.promoCode()).code(),
             intake.get("source_club_id"),intake.get("source_club_id"),v.companyName(),v.creditCode());
-        require(num(promo,"user_id")!=web.actor() && num(promo,"user_id")!=num(intake,"user_id"),40904);
+        require(num(promo,"user_id")!=num(intake,"user_id"),40904);
         for(String hash:List.of("tax_id_or_idcard_hash","id_card_hash")) {
             String h=promo.get(hash).toString().toLowerCase(Locale.ROOT);
             require(h.matches("[0-9a-f]{64}") && !h.equals(intake.get("principal"))

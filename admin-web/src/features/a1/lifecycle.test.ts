@@ -6,6 +6,8 @@ test('lifecycle route allowlist separates scope, verbs and exact IDs',()=>{
   assert.deepEqual(allowed('GET','/ops/lifecycle/closures'),['page'])
   assert.deepEqual(allowed('POST','/ops/lifecycle/clubs/23/payments'),[])
   assert.deepEqual(allowed('GET','/ops/lifecycle/intakes/8/evidence'),[])
+  assert.deepEqual(allowed('POST','/ops/lifecycle/intakes/8/finalize'),[])
+  assert.equal(allowed('GET','/ops/lifecycle/intakes/8/finalize'),undefined)
   for(const path of ['clubs/0/close','clubs/01/referrals/1','clubs/9223372036854775808/status',
     'intakes/1/evidence','clubs/2/payments/1','maintenance/','../ops/dashboard','clubs/2/referrals/1?other=3'])
     assert.equal(allowed('POST','/ops/lifecycle/'+path),undefined)

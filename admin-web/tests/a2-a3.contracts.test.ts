@@ -53,7 +53,7 @@ test('referral mutation binds the exact request and club, only stores a valid na
     assert.throws(()=>validate({clubId:a,requestId:b,status:'ACTIVE'}))
 })
 test('closure certification time is not invented by web when only the request exists',()=>{
-    const [r]=closures(wrapper([{clubId:'2',clubName:'测试',status:'ACTIVE',requestedAt:'2026-01-01T01:00:00Z',checkedAt:null,closedAt:null}])).items
+    const [r]=closures(wrapper([{clubId:'2',clubName:'测试',status:'ACTIVE',requestedAt:'2026-01-01T01:00:00Z',checkedAt:null,closedAt:null,source:'PLATFORM',platformActor:'9',platformRequestedAt:'2026-01-01T01:00:00Z'}])).items
     assert.equal(r.checkedAt,null)
     assert.equal(r.closedAt,null)
     assert.equal(r.status,'ACTIVE')

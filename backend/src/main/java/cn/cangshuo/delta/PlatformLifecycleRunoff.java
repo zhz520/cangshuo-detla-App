@@ -14,20 +14,25 @@ class PlatformLifecycleRunoff {
     private final Db db;
     private final PlatformSession web;
     private final FinanceAudit audit;
-    PlatformLifecycleRunoff(Db db,PlatformSession web,FinanceAudit audit) {
-        this.db=db;this.web=web;this.audit=audit;
+    private final AccountSecrets secrets;
+    PlatformLifecycleRunoff(Db db,PlatformSession web,FinanceAudit audit,AccountSecrets secrets) {
+        this.db=db;this.web=web;this.audit=audit;this.secrets=secrets;
     }
 
     @GetMapping("/closures") @PlatformAccess("A3.read")
     Api<?> closures(@RequestParam(defaultValue="1") int page) {
         return web.read("lifecycle:closures:"+page,()->PlatformFinanceDesk.page(db,page,"""
-            SELECT CAST(c.club_id AS CHAR) clubId,t.club_name clubName,t.club_status status,c.requested_at requestedAt,
+            SELECT CAST(t.club_id AS CHAR) clubId,t.club_name clubName,t.club_status status,
+                COALESCE(c.requested_at,p.requested_at) requestedAt,
+                IF(c.club_id IS NULL,'PLATFORM','OWNER') source,p.requested_at platformRequestedAt,
+                CAST(p.actor AS CHAR) platformActor,
                 COALESCE((SELECT MAX(w.issued_at) FROM plat_lc_runoff w WHERE w.club_id=c.club_id AND w.purpose='CHECK'),
                     (SELECT MAX(d.decided_at) FROM gov_decision d WHERE d.club_id=c.club_id AND d.operation='CHECK')) checkedAt,
                 COALESCE((SELECT MAX(w.issued_at) FROM plat_lc_runoff w WHERE w.club_id=c.club_id AND w.purpose='CLOSE'),
                     (SELECT MAX(d.decided_at) FROM gov_decision d WHERE d.club_id=c.club_id AND d.operation='CLOSE')) closedAt
-            FROM gov_close_request c JOIN club_tenant t USING(club_id)
-            ORDER BY c.requested_at DESC,c.club_id
+            FROM club_tenant t LEFT JOIN gov_close_request c USING(club_id) LEFT JOIN plat_lc_runoff_ticket p USING(club_id)
+            WHERE c.club_id IS NOT NULL OR p.club_id IS NOT NULL
+            ORDER BY COALESCE(c.requested_at,p.requested_at) DESC,t.club_id
             """));
     }
 
@@ -62,7 +67,7 @@ class PlatformLifecycleRunoff {
     void requireIdle(long club) {
         require(((List<?>)inspect(club).get("blockers")).isEmpty(),40906);
     }
-    private record Snapshot(String digest,String request,Map<String,Object> state,Map<String,Object> check) {}
+    private record Snapshot(String digest,String request,Map<String,Object> state,Map<String,Object> check,boolean platformPending) {}
     private Snapshot snapshot(long club) {
         var tenant=PlatformLifecycleController.shop(db,club);
         require(club>1 && !flag(tenant,"official"),40302);
@@ -79,7 +84,8 @@ class PlatformLifecycleRunoff {
               AND request_digest=UNHEX(?) AND snapshot_digest=UNHEX(?) AND issued_at>UTC_TIMESTAMP(3)-INTERVAL 1 DAY
             ORDER BY issued_at DESC,issue_id DESC LIMIT 1 FOR SHARE
             """,club,key,digest);
-        return new Snapshot(digest,key,state,check);
+        boolean ticket=db.find("SELECT 1 FROM plat_lc_runoff_ticket WHERE club_id=? FOR SHARE",club)!=null;
+        return new Snapshot(digest,key,state,check,ticket && request==null);
     }
     @GetMapping("/clubs/{club}/runoff") @PlatformAccess("A3.read")
     Api<?> preview(@PathVariable long club) {
@@ -88,6 +94,7 @@ class PlatformLifecycleRunoff {
             var out=new LinkedHashMap<String,Object>();
             out.put("revision",s.digest());out.put("state",s.state().get("state"));
             out.put("blockers",s.state().get("blockers"));
+            out.put("platformPending",s.platformPending());
             out.put("expiringRebateCents",s.state().get("expiringRebateCents"));
             if(s.check()!=null) {
                 out.put("checkId",s.check().get("issue_id"));
@@ -98,52 +105,69 @@ class PlatformLifecycleRunoff {
     }
     record Step(@NotNull @Pattern(regexp="START|CHECK|CLOSE") String action,
                 @NotBlank @Pattern(regexp="[a-f0-9]{64}") String revision,
-                @Positive Long checkId,@NotNull String currentPassword) {
+                @Positive Long checkId,@Size(max=180) String reason,@NotNull String currentPassword) {
         @Override public String toString(){return "[runoff]";}
     }
     @PostMapping("/clubs/{club}/runoff") @PlatformAccess("A3.write")
     Api<?> advance(@PathVariable long club,@Valid @RequestBody Step c) {
-        require(!"CLOSE".equals(c.action()) && c.checkId()==null,40000);
+        require(!"CLOSE".equals(c.action()) && c.checkId()==null
+            && ("START".equals(c.action())?(c.reason()!=null && !c.reason().isBlank()):c.reason()==null),40000);
         return write(club,c);
     }
     @PostMapping("/clubs/{club}/close") @PlatformAccess("A3.approve")
     Api<?> close(@PathVariable long club,@Valid @RequestBody Step c) {
-        require("CLOSE".equals(c.action()) && c.checkId()!=null,40000);
+        require("CLOSE".equals(c.action()) && c.checkId()!=null && c.reason()==null,40000);
         return write(club,c);
     }
+    private void reauthorizeClose(long club,Step c) {
+        // Called before any cached receipt: keep the original independent CHECK, identity, revision
+        // and governance role bound to this particular club/request/snapshot after terminal closure.
+        var check=db.one("""
+            SELECT m.actor,m.actor_revision FROM plat_lc_runoff m JOIN gov_close_request r ON r.club_id=m.club_id
+            JOIN club_tenant t ON t.club_id=r.club_id AND t.owner_user_id=r.owner_user_id
+            LEFT JOIN plat_lc_runoff f ON f.club_id=m.club_id AND f.purpose='CLOSE'
+            WHERE m.club_id=? AND m.issue_id=? AND m.purpose='CHECK' AND m.request_digest=r.key_digest
+              AND m.snapshot_digest=UNHEX(?) AND ((t.club_status='ACTIVE' AND f.issue_id IS NULL
+                  AND m.issued_at BETWEEN UTC_TIMESTAMP(3)-INTERVAL 1 DAY AND UTC_TIMESTAMP(3))
+                OR (t.club_status='CLOSED' AND f.checked_issue=m.issue_id AND f.request_digest=r.key_digest
+                  AND f.snapshot_digest=m.snapshot_digest AND f.actor=? AND f.actor_revision=?
+                  AND f.idempotency_digest=UNHEX(?) AND m.issued_at BETWEEN f.issued_at-INTERVAL 1 DAY AND f.issued_at))
+            FOR SHARE
+            """,club,c.checkId(),c.revision(),web.actor(),web.revision(),sha(web.key()));
+        web.requireIndependentReview(num(check,"actor"),num(check,"actor_revision"),"A3.write");
+    }
     private Api<?> write(long club,Step c) {
-        return web.confirmedWrite("runoff:"+c.action()+":"+club,Arrays.asList(c.action(),c.revision(),c.checkId()),
-            c.currentPassword(),web::requireFinancialCustody,()->{
+        String reason=Objects.toString(c.reason(),"").strip();
+        return web.confirmedWrite("runoff:"+c.action()+":"+club,Arrays.asList(c.action(),c.revision(),c.checkId(),sha(reason)),
+            c.currentPassword(),()->{
+                web.requireFinancialCustody();
+                if("CLOSE".equals(c.action()))reauthorizeClose(club,c);
+            },()->{
                 var s=snapshot(club);
                 require(c.revision().equals(s.digest()),40907);
                 String key=s.request();
                 if("START".equals(c.action())) {
-                    require(key.isEmpty(),40907);
-                    key=sha("WEB:"+club+":"+web.actor()+":"+web.key());
+                    require(key.isEmpty() && !s.platformPending() && secrets.configured(),40907);
+                    OpsSubjects.publicText(reason);
                     require(db.update("""
-                        INSERT INTO gov_close_request(club_id,owner_user_id,key_digest)
-                        SELECT club_id,owner_user_id,UNHEX(?) FROM club_tenant
-                        WHERE club_id=? AND is_official_demo=0 AND club_status='ACTIVE'
-                        """,key,club)==1,40907);
-                } else {
-                    require(!key.isEmpty() && "SETTLING".equals(s.state().get("state")),40907);
-                    require(((List<?>)s.state().get("blockers")).isEmpty(),40906);
-                    if("CLOSE".equals(c.action())) {
-                        var maker=s.check();
-                        require(maker!=null && num(maker,"issue_id")==c.checkId(),40907);
-                        web.requireIndependentReview(num(maker,"actor"),num(maker,"actor_revision"),"A3.write");
-                    }
+                        INSERT INTO plat_lc_runoff_ticket(club_id,actor,actor_revision,reason_cipher,requested_at)
+                        VALUES(?,?,?,?,UTC_TIMESTAMP(3))
+                        """,club,web.actor(),web.revision(),secrets.encrypt("platform-runoff:"+club,reason))==1,40907);
+                    return Map.of("clubId",club,"status","PENDING_OWNER");
+                }
+                require(!key.isEmpty() && "SETTLING".equals(s.state().get("state")),40907);
+                require(((List<?>)s.state().get("blockers")).isEmpty(),40906);
+                if("CLOSE".equals(c.action())) {
+                    var maker=s.check();
+                    require(maker!=null && num(maker,"issue_id")==c.checkId(),40907);
                 }
                 db.update("""
                     INSERT INTO plat_lc_runoff(issue_id,club_id,purpose,actor,actor_revision,request_digest,
-                       snapshot_digest,checked_issue) VALUES(?,?,?,?,?,UNHEX(?),UNHEX(?),?)
-                    """,id(),club,c.action(),web.actor(),web.revision(),key,s.digest(),c.checkId());
+                       snapshot_digest,checked_issue,idempotency_digest,issued_at)
+                    VALUES(?,?,?,?,?,UNHEX(?),UNHEX(?),?,UNHEX(?),UTC_TIMESTAMP(3))
+                    """,id(),club,c.action(),web.actor(),web.revision(),key,s.digest(),c.checkId(),sha(web.key()));
                 if("CLOSE".equals(c.action()))GovernanceSettlement.finish(db,club);
-                return Map.of("clubId",club,"status",switch(c.action()) {
-                    case "CLOSE" -> "CLOSED";
-                    case "CHECK" -> "CHECKED";
-                    default -> "SETTLING";
-                });
+                return Map.of("clubId",club,"status","CLOSE".equals(c.action())?"CLOSED":"CHECKED");
             });
     }
 }

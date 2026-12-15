@@ -25,7 +25,8 @@ export function overview(x:unknown){
 export function review(x:unknown){
   const o=object(x)
   return {name:str(o.name),company:str(o.company),type:str(o.type),creditSuffix:str(o.creditSuffix),verified:bool(o.verified),
-    transferClub:o.transferClub==null?undefined:adminId(o.transferClub),revision:rev(o.revision)}
+    transferClub:o.transferClub==null?undefined:adminId(o.transferClub),revision:rev(o.revision),
+    screeningId:o.screeningId==null?undefined:adminId(o.screeningId),myScreening:o.screeningId!=null&&bool(o.myScreening)}
 }
 export const image=(expected:string)=>(x:unknown)=>{
   const o=object(x)
@@ -44,6 +45,6 @@ export const settlement=(x:unknown)=>{
   const o=object(x)
   if(!Array.isArray(o.blockers)||!['ACTIVE','SETTLING'].includes(str(o.state)))return invalid()
   return {revision:rev(o.revision),state:str(o.state),blockers:o.blockers.map(str),rebate:count(o.expiringRebateCents),
-    checkId:o.checkId==null?undefined:adminId(o.checkId),myCheck:o.checkId!=null&&bool(o.myCheck)}
+    checkId:o.checkId==null?undefined:adminId(o.checkId),myCheck:o.checkId!=null&&bool(o.myCheck),platformPending:bool(o.platformPending)}
 }
 export const hint=(e:unknown)=>e instanceof Error?e.message:'读取失败，请刷新。'

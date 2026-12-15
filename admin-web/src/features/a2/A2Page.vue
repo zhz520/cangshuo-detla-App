@@ -36,7 +36,7 @@ watch(()=>session.value?.epoch,()=>{notice.value='';page.value=1;load()},{immedi
 onBeforeUnmount(reset)
 function select(r:Intake){
   reset();chosen.value=r
-  if(!can('A2.write')||!r.state.startsWith('PENDING_'))return
+  if(!(can('A2.write')||can('A2.approve'))||!r.state.startsWith('PENDING_'))return
   void perform(async signal=>{
     const out=await api.get(`/ops/lifecycle/intakes/${r.applicationId}`,{decode:review,signal})
     if(!signal.aborted)details.value=out
@@ -51,21 +51,25 @@ function view(){
     if(!signal.aborted){preview.value=URL.createObjectURL(bytes);timer=setTimeout(clear,60_000)}
   })
 }
-function decide(reject:boolean){
+function decide(step:'REJECT'|'SCREEN'|'FINAL'){
   const item=chosen.value,d=details.value
+  const reject=step==='REJECT',final=step==='FINAL'
   if(!item||!d||(!reject&&!d.verified))return
   if(reject&&!reason.value.trim()){error.value='请填写驳回原因。';return}
+  if(final&&(!d.screeningId||d.myScreening||!can('A2.approve')||!session.value?.financiallyAccredited))return
   clear()
-  action.value={title:reject?'驳回申请':d.transferClub?'变更俱乐部归属':'通过并新建俱乐部',
-    description:d.company+' · '+d.name+'\n'+(reject?'原因：'+reason.value.trim():d.transferClub
-      ?'将俱乐部 '+d.transferClub+' 店主权限移交给已核验的新经营人。':'为申请人创建私域店及店主工作台。收款默认关闭。'),
-    path:`/ops/lifecycle/intakes/${item.applicationId}/decision`,
+  action.value={title:reject?'驳回申请':!final?'初审通过':d.transferClub?'终审并变更归属':'终审并创建俱乐部',
+    description:d.company+' · '+d.name+'\n'+(reject?'原因：'+reason.value.trim():!final
+      ?'提交这一版本材料给另一位经核验的管理员复核；不会开店或移交权限。':d.transferClub
+      ?'向已核验的新经营人移交俱乐部 '+d.transferClub+' 的店主权限。':'为申请人创建私域店及店主工作台。收款默认关闭。'),
+    path:`/ops/lifecycle/intakes/${item.applicationId}/${final?'finalize':'decision'}`,
     body:{revision:d.revision,action:reject?'REJECT':d.transferClub?'TRANSFER':'OPEN',
-      clubId:reject?undefined:d.transferClub,reason:reject?reason.value.trim():''},
-    expect:reject?'REJECTED':d.transferClub?'TRANSFERRED':'OPENED'}
+      screeningId:final?d.screeningId:undefined,clubId:reject?undefined:d.transferClub,reason:reject?reason.value.trim():''},
+    expect:reject?'REJECTED':!final?'PENDING_FINAL':d.transferClub?'TRANSFERRED':'OPENED'}
 }
 function saved(status:string,club?:string){
-  notice.value=status==='REJECTED'?'申请已驳回。':status==='TRANSFERRED'?'已变更俱乐部归属：'+club:'已创建私域俱乐部：'+club
+  notice.value=status==='REJECTED'?'申请已驳回。':status==='PENDING_FINAL'?'初审通过，等待异人终审。尚未变更门店。':
+    status==='TRANSFERRED'?'已变更俱乐部归属：'+club:'已创建私域俱乐部：'+club
   load()
 }
 </script>
@@ -91,11 +95,15 @@ function saved(status:string,club?:string){
     <template v-if="details&&can('A2.write')">
       <label class="lc-reason">驳回原因<textarea v-model="reason" class="ui-input" maxlength="180" placeholder="请描述待补正的材料，不填写个人敏感信息。"/></label>
       <div class="ui-toolbar">
-        <button class="ui-btn" :disabled="busy||!reason.trim()" @click="decide(true)">驳回</button>
-        <button v-if="!details.transferClub||session?.roles.includes('SUPER_ADMIN')" class="ui-btn ui-btn--primary"
-          :disabled="busy||!details.verified||!!reason.trim()" @click="decide(false)">{{details.transferClub?'通过并变更归属':'通过并新建俱乐部'}}</button>
+        <button class="ui-btn" :disabled="busy||!reason.trim()" @click="decide('REJECT')">驳回</button>
+        <button class="ui-btn ui-btn--primary" :disabled="busy||!details.verified||!!reason.trim()" @click="decide('SCREEN')">
+          {{details.screeningId?'重新初审当前材料':'初审通过'}}</button>
       </div>
     </template>
+    <p v-if="details?.screeningId" class="ui-status">初审已登记，等待另一位身份与资质均已核验的管理员终审。门店尚未变更。</p>
+    <button v-if="details?.screeningId&&can('A2.approve')&&(!details.transferClub||session?.roles.includes('SUPER_ADMIN'))"
+      class="ui-btn ui-btn--primary" :disabled="busy||details.myScreening||!session?.financiallyAccredited"
+      @click="decide('FINAL')">{{details.transferClub?'终审并变更归属':'终审并创建俱乐部'}}</button>
   </article>
   <p v-if="data&&!data.items.length" class="ui-empty">没有当前页的入驻记录。</p>
   <div v-if="data?.items.length" class="ui-table-wrap"><table class="ui-table"><thead>
@@ -103,7 +111,7 @@ function saved(status:string,club?:string){
     <tbody><tr v-for="r in data.items" :key="r.applicationId">
       <td>{{r.applicationId}}</td><td>{{r.delegated?'委托':'本人'}}</td><td>{{display(r.state)}}</td>
       <td>{{timestamp(r.submittedAt)}}</td><td>{{timestamp(r.expiresAt)}}</td>
-      <td><button class="ui-btn" :disabled="busy" @click="select(r)">{{can('A2.write')&&r.state.startsWith('PENDING_')?'审查':'查看'}}</button></td>
+      <td><button class="ui-btn" :disabled="busy" @click="select(r)">{{(can('A2.write')||can('A2.approve'))&&r.state.startsWith('PENDING_')?'审查':'查看'}}</button></td>
     </tr></tbody>
   </table></div>
   <div v-if="data" class="ui-toolbar"><button class="ui-btn" :disabled="busy||page===1" @click="load(-1)">上一页</button>

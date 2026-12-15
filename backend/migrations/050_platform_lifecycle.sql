@@ -26,6 +26,46 @@ CREATE TABLE plat_lc_payment_draft (
     CHECK(channel='WECHAT_ISV_PS' AND maker_revision>0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- Private bridge between provider-verified person evidence and the same opaque
+-- subject namespace used by independently accredited platform custodians.
+-- Do not populate from browser data, a nickname or equal numeric account ids.
+CREATE TABLE plat_lc_person_subject (
+    person_ref BINARY(32) PRIMARY KEY,
+    subject_digest BINARY(32) NOT NULL UNIQUE,
+    revoked_at DATETIME(3)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE plat_lc_screening (
+    screening_id BIGINT UNSIGNED PRIMARY KEY,
+    application_id BIGINT UNSIGNED NOT NULL,
+    request_mac BINARY(32) NOT NULL,
+    purpose ENUM('OPEN','TRANSFER') NOT NULL,
+    target_club BIGINT UNSIGNED,
+    actor BIGINT UNSIGNED NOT NULL,
+    actor_revision BIGINT UNSIGNED NOT NULL,
+    snapshot_digest BINARY(32) NOT NULL,
+    evidence_digest BINARY(32) NOT NULL,
+    expires_at DATETIME(3) NOT NULL,
+    screened_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY ix_lc_screen(application_id,snapshot_digest,screened_at),
+    FOREIGN KEY(application_id) REFERENCES usr_merchant_intake(application_id),
+    FOREIGN KEY(target_club) REFERENCES club_tenant(club_id),
+    FOREIGN KEY(actor) REFERENCES plat_web_admin(actor),
+    CHECK((purpose='TRANSFER')=(target_club IS NOT NULL) AND actor_revision>0 AND expires_at>screened_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- A platform intake does not stand in for a shop owner's authenticated request.
+CREATE TABLE plat_lc_runoff_ticket (
+    club_id BIGINT UNSIGNED PRIMARY KEY,
+    actor BIGINT UNSIGNED NOT NULL,
+    actor_revision BIGINT UNSIGNED NOT NULL,
+    reason_cipher TEXT NOT NULL,
+    requested_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    FOREIGN KEY(club_id) REFERENCES club_tenant(club_id),
+    FOREIGN KEY(actor) REFERENCES plat_web_admin(actor),
+    CHECK(actor_revision>0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 -- No plaintext applicant PII, credential or evidence bytes in receipts. Rejection reason is encrypted.
 CREATE TABLE plat_lc_review (
     application_id BIGINT UNSIGNED PRIMARY KEY,
@@ -35,6 +75,8 @@ CREATE TABLE plat_lc_review (
     club_id BIGINT UNSIGNED,
     actor BIGINT UNSIGNED NOT NULL,
     actor_revision BIGINT UNSIGNED NOT NULL,
+    screening_id BIGINT UNSIGNED,
+    snapshot_digest BINARY(32) NOT NULL,
     evidence_digest BINARY(32),
     license_digest BINARY(32),
     service_digest BINARY(32),
@@ -45,7 +87,8 @@ CREATE TABLE plat_lc_review (
     FOREIGN KEY(application_id,user_id) REFERENCES usr_merchant_intake(application_id,user_id),
     FOREIGN KEY(club_id) REFERENCES club_tenant(club_id),
     FOREIGN KEY(actor) REFERENCES plat_web_admin(actor),
-    CHECK(actor_revision>0 AND actor<>user_id),
+    FOREIGN KEY(screening_id) REFERENCES plat_lc_screening(screening_id),
+    CHECK(actor_revision>0 AND (purpose='REJECT')=(screening_id IS NULL)),
     CHECK((purpose='REJECT' AND reason_cipher IS NOT NULL AND club_id IS NULL AND evidence_digest IS NULL)
         OR (purpose IN ('OPEN','TRANSFER') AND club_id>1 AND club_id IS NOT NULL AND reason_cipher IS NULL
            AND evidence_digest IS NOT NULL AND license_digest IS NOT NULL AND service_digest IS NOT NULL
@@ -63,16 +106,40 @@ CREATE TABLE plat_lc_runoff (
     request_digest BINARY(32) NOT NULL,
     snapshot_digest BINARY(32) NOT NULL,
     checked_issue BIGINT UNSIGNED,
+    idempotency_digest BINARY(32) NOT NULL,
     issued_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     final_club BIGINT UNSIGNED GENERATED ALWAYS AS (IF(purpose='CLOSE',club_id,NULL)) STORED,
     UNIQUE(final_club),
+    UNIQUE(actor,idempotency_digest),
     UNIQUE(club_id,issue_id),
     KEY ix_lc_runoff(club_id,purpose,issued_at),
     FOREIGN KEY(club_id) REFERENCES gov_close_request(club_id),
     FOREIGN KEY(club_id,checked_issue) REFERENCES plat_lc_runoff(club_id,issue_id),
     FOREIGN KEY(actor) REFERENCES plat_web_admin(actor),
-    CHECK(actor_revision>0 AND (purpose='CLOSE')=(checked_issue IS NOT NULL))
+    CHECK(actor_revision>0 AND purpose<>'START' AND (purpose='CLOSE')=(checked_issue IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+DELIMITER $
+CREATE TRIGGER lc_person_insert BEFORE INSERT ON plat_lc_person_subject FOR EACH ROW
+BEGIN
+    IF BINARY SESSION_USER() NOT IN ('root@localhost','root@127.0.0.1') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 independent local identity evidence required';
+    END IF;
+END$
+DELIMITER ;
+
+CREATE TRIGGER lc_person_update BEFORE UPDATE ON plat_lc_person_subject FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable independent identity evidence';
+CREATE TRIGGER lc_person_delete BEFORE DELETE ON plat_lc_person_subject FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable independent identity evidence';
+CREATE TRIGGER lc_screening_update BEFORE UPDATE ON plat_lc_screening FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable platform screening';
+CREATE TRIGGER lc_screening_delete BEFORE DELETE ON plat_lc_screening FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable platform screening';
+CREATE TRIGGER lc_runoff_ticket_update BEFORE UPDATE ON plat_lc_runoff_ticket FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable platform runoff ticket';
+CREATE TRIGGER lc_runoff_ticket_delete BEFORE DELETE ON plat_lc_runoff_ticket FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable platform runoff ticket';
 
 CREATE TRIGGER lc_payment_draft_update BEFORE UPDATE ON plat_lc_payment_draft FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable platform payment_draft';
@@ -89,7 +156,27 @@ SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable platform runoff';
 
 DROP TRIGGER gov_intake_guard;
 DROP TRIGGER gov_terminal_guard;
-DELIMITER $$
+DELIMITER $
+CREATE TRIGGER lc_transfer_interest_guard BEFORE INSERT ON plat_lc_review FOR EACH ROW
+BEGIN
+    IF NEW.purpose='TRANSFER' AND NOT EXISTS(
+        SELECT 1 FROM club_tenant t JOIN usr_account u ON u.user_id=t.owner_user_id
+        JOIN plat_lc_screening b ON b.screening_id=NEW.screening_id AND b.target_club=t.club_id
+        JOIN plat_web_custody_subject m ON m.actor=b.actor
+        JOIN plat_web_custody_subject f ON f.actor=NEW.actor
+        JOIN plat_lc_person_subject outgoing ON outgoing.person_ref=
+            UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(u.id_card_hash)),256))
+        WHERE t.club_id=NEW.club_id AND t.owner_user_id<>NEW.user_id AND t.club_status='ACTIVE'
+          AND t.is_official_demo=0 AND t.wechat_pay_enabled=0
+          AND b.application_id=NEW.application_id AND b.request_mac=NEW.request_mac AND b.purpose='TRANSFER'
+          AND b.snapshot_digest=NEW.snapshot_digest AND b.evidence_digest=NEW.evidence_digest
+          AND u.age_status='ADULT_VERIFIED' AND u.account_status='ACTIVE'
+          AND outgoing.revoked_at IS NULL AND outgoing.subject_digest NOT IN (m.subject_digest,f.subject_digest)
+    ) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 independent transfer review required';
+    END IF;
+END$
+
 CREATE TRIGGER gov_intake_guard BEFORE UPDATE ON usr_merchant_intake FOR EACH ROW
 BEGIN
     IF NEW.application_id<>OLD.application_id OR NEW.user_id<>OLD.user_id OR NEW.request_mac<>OLD.request_mac
@@ -120,17 +207,52 @@ BEGIN
                 WHERE w.application_id=OLD.application_id AND w.user_id=OLD.user_id
                   AND w.request_mac=OLD.request_mac AND a.revision=w.actor_revision
                   AND a.identity_source='INDEPENDENT' AND a.enabled=1 AND a.must_rotate=0 AND a.retired_at IS NULL
-                  AND (a.roles_json=JSON_ARRAY('SUPER_ADMIN') OR JSON_CONTAINS(a.roles_json,JSON_QUOTE('FINANCE_MAKER')))
                   AND w.decided_at BETWEEN UTC_TIMESTAMP(3)-INTERVAL 1 MINUTE AND UTC_TIMESTAMP(3)
-                  AND ((w.purpose='REJECT' AND NEW.state='REJECTED')
+                  AND ((w.purpose='REJECT' AND NEW.state='REJECTED'
+                    AND (a.roles_json=JSON_ARRAY('SUPER_ADMIN') OR JSON_CONTAINS(a.roles_json,JSON_QUOTE('FINANCE_MAKER'))))
                     OR (NEW.state='OPENED' AND w.purpose IN ('OPEN','TRANSFER') AND w.expires_at>UTC_TIMESTAMP(3)
-                      AND (w.purpose='OPEN' OR a.roles_json=JSON_ARRAY('SUPER_ADMIN'))
+                      AND (a.roles_json=JSON_ARRAY('SUPER_ADMIN') OR
+                        (w.purpose='OPEN' AND JSON_CONTAINS(a.roles_json,JSON_QUOTE('FINANCE_CHECKER'))))
+                      AND EXISTS(
+                        SELECT 1 FROM plat_lc_screening b
+                        JOIN plat_web_admin x ON x.actor=b.actor AND x.revision=b.actor_revision
+                        JOIN plat_web_custody_activation p ON p.actor=x.actor AND p.active_revision=x.revision
+                        JOIN plat_web_custody_activation q ON q.actor=a.actor AND q.active_revision=a.revision
+                        JOIN plat_web_custody_subject ps ON ps.actor=x.actor
+                        JOIN plat_web_custody_subject qs ON qs.actor=a.actor
+                        WHERE b.screening_id=w.screening_id AND b.application_id=w.application_id
+                          AND b.request_mac=w.request_mac AND b.purpose=w.purpose
+                          AND (b.target_club<=>IF(w.purpose='TRANSFER',w.club_id,NULL))
+                          AND b.evidence_digest=w.evidence_digest AND b.snapshot_digest=w.snapshot_digest
+                          AND b.expires_at=w.expires_at AND b.screened_at BETWEEN w.decided_at-INTERVAL 15 MINUTE AND w.decided_at
+                          AND x.actor<>a.actor AND ps.subject_digest<>qs.subject_digest
+                          AND x.identity_source='INDEPENDENT' AND x.enabled=1 AND x.must_rotate=0 AND x.retired_at IS NULL
+                          AND (x.roles_json=JSON_ARRAY('SUPER_ADMIN') OR JSON_CONTAINS(x.roles_json,JSON_QUOTE('FINANCE_MAKER')))
+                          AND NOT EXISTS (SELECT 1 FROM plat_web_delegation z WHERE z.action_code IN ('CREATE','RESET')
+                            AND ((z.subject=x.actor AND z.controller=a.actor) OR (z.subject=a.actor AND z.controller=x.actor)))
+                      )
                       AND EXISTS(
                         SELECT 1 FROM club_tenant t JOIN usr_account u ON t.owner_user_id=u.user_id
                         JOIN gov_proof k ON k.user_id=u.user_id AND k.application_id=w.application_id AND k.stage='LICENSE'
                         JOIN gov_proof s ON s.user_id=u.user_id AND s.application_id=w.application_id AND s.stage='SERVICE'
                         LEFT JOIN gov_proof m ON m.user_id=u.user_id AND m.application_id=w.application_id AND m.stage='MANDATE'
-                        WHERE t.club_id=w.club_id AND t.is_official_demo=0 AND t.wechat_pay_enabled=0
+                        JOIN plat_lc_screening b ON b.screening_id=w.screening_id
+                        JOIN plat_web_custody_subject mover ON mover.actor=b.actor
+                        JOIN plat_web_custody_subject finisher ON finisher.actor=w.actor
+                        JOIN plat_lc_person_subject applicant ON applicant.person_ref=
+                            UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(HEX(k.person_digest))),256))
+                        JOIN plat_lc_person_subject principal ON principal.person_ref=
+                            UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(HEX(k.principal_digest))),256))
+                        WHERE t.club_id=w.club_id
+                          AND applicant.revoked_at IS NULL AND principal.revoked_at IS NULL
+                          AND applicant.subject_digest NOT IN (mover.subject_digest,finisher.subject_digest)
+                          AND principal.subject_digest NOT IN (mover.subject_digest,finisher.subject_digest)
+                          AND (OLD.promoter_id IS NULL OR EXISTS(
+                            SELECT 1 FROM plat_promoter promo JOIN usr_account ac USING(user_id)
+                            JOIN plat_lc_person_subject ps ON ps.person_ref=
+                              UNHEX(SHA2(CONCAT('LC_PERSON_V1:',LOWER(ac.id_card_hash)),256))
+                            WHERE promo.promoter_id=OLD.promoter_id
+                              AND ps.revoked_at IS NULL AND ps.subject_digest NOT IN (mover.subject_digest,finisher.subject_digest))) AND t.is_official_demo=0 AND t.wechat_pay_enabled=0
                           AND u.user_id=w.user_id AND u.account_status='ACTIVE' AND u.age_status='ADULT_VERIFIED'
                           AND k.person_digest=UNHEX(u.id_card_hash) AND s.person_digest=k.person_digest
                           AND k.principal_digest=s.principal_digest AND k.evidence_digest=w.license_digest
@@ -163,12 +285,15 @@ BEGIN
               JOIN plat_web_admin y ON y.actor=f.actor AND y.revision=f.actor_revision
               JOIN plat_web_custody_activation p ON p.actor=x.actor AND p.active_revision=x.revision
               JOIN plat_web_custody_activation q ON q.actor=y.actor AND q.active_revision=y.revision
+              JOIN plat_web_custody_subject ps ON ps.actor=x.actor
+              JOIN plat_web_custody_subject qs ON qs.actor=y.actor AND ps.subject_digest<>qs.subject_digest
               WHERE f.club_id=OLD.club_id AND f.purpose='CLOSE' AND x.actor<>y.actor
                AND f.request_digest=r.key_digest AND m.request_digest=r.key_digest AND m.snapshot_digest=f.snapshot_digest
                AND m.issued_at BETWEEN UTC_TIMESTAMP(3)-INTERVAL 1 DAY AND f.issued_at
                AND f.issued_at BETWEEN UTC_TIMESTAMP(3)-INTERVAL 1 MINUTE AND UTC_TIMESTAMP(3)
                AND x.identity_source='INDEPENDENT' AND y.identity_source='INDEPENDENT'
                AND x.enabled=1 AND y.enabled=1 AND x.must_rotate=0 AND y.must_rotate=0
+               AND x.retired_at IS NULL AND y.retired_at IS NULL
                AND (x.roles_json=JSON_ARRAY('SUPER_ADMIN') OR JSON_CONTAINS(x.roles_json,JSON_QUOTE('FINANCE_MAKER')))
                AND (y.roles_json=JSON_ARRAY('SUPER_ADMIN') OR JSON_CONTAINS(y.roles_json,JSON_QUOTE('FINANCE_CHECKER')))
                AND NOT EXISTS (SELECT 1 FROM plat_web_delegation z WHERE z.action_code IN ('CREATE','RESET')

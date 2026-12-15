@@ -45,7 +45,8 @@ export const paymentVersions=(v:unknown)=>page(v,x=>{const o=obj(x),mask=text(o.
 }})
 export const closures=(v:unknown)=>page(v,x=>{const o=obj(x);return {
     clubId:id(o.clubId),name:text(o.clubName),status:text(o.status),requestedAt:text(o.requestedAt),
-    checkedAt:opt(o.checkedAt),closedAt:opt(o.closedAt)
+    checkedAt:opt(o.checkedAt),closedAt:opt(o.closedAt),source:text(o.source),
+    platformActor:optId(o.platformActor),platformRequestedAt:opt(o.platformRequestedAt)
 }})
 const referralStates=['OPEN','REFERRED','DECLINED'] as const
 type ReferralState=typeof referralStates[number]

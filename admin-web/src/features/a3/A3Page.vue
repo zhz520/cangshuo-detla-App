@@ -21,14 +21,14 @@ const tenants=shallowRef<ReturnType<typeof clubs>>(),versions=shallowRef<ReturnT
 const closing=shallowRef<ReturnType<typeof closures>>(),inbox=shallowRef<ReturnType<typeof referrals>>()
 const activeData=computed(()=>tenants.value??versions.value??closing.value??inbox.value)
 const action=shallowRef<Action>(),editor=ref<ReturnType<ReturnType<typeof profile>>>()
-const runoff=shallowRef<ReturnType<typeof settlement>>(),selected=ref('')
+const runoff=shallowRef<ReturnType<typeof settlement>>(),selected=ref(''),runoffReason=ref('')
 const latest=computed(()=>versions.value?.items[0]?.version??'0')
 const next=computed(()=>String(BigInt(latest.value)+1n))
 const payment=reactive({receiver:'',app:'',evidence:''})
 let ctrl:AbortController|undefined
 function clear(){
   ctrl?.abort();busy.value=false;error.value='';action.value=undefined
-  editor.value=undefined;runoff.value=undefined;selected.value=''
+  editor.value=undefined;runoff.value=undefined;selected.value='';runoffReason.value=''
   Object.assign(payment,{receiver:'',app:'',evidence:''})
 }
 async function perform(work:(signal:AbortSignal)=>Promise<void>){
@@ -95,15 +95,15 @@ const labels:Record<string,string>={orders:'未结订单',originalRefundWindow:'
   activeSupport:'客服会话或锁客中',sending:'通知发送中',withdrawals:'提现或收益未清',deposits:'押金未清',recovery:'待追偿',
   promotion:'推广未结',reserved:'抵扣金占用',billConflict:'账单冲突',openDispute:'差错未决',missingBill:'缺渠道账单',
   reconciliation:'对账未通过',wallet:'预付余额未清',paymentDraft:'收款版本待审',paymentReferral:'收款变更待处理'}
-const steps={START:['发起关店清偿','SETTLING','将停止新增订单与支付，保留历史售后。提交后不能自行撤回。'],
+const steps={START:['登记平台清偿工单','PENDING_OWNER','等待门店经营人独立确认；登记不会停止营业、下单或支付。'],
   CHECK:['提交清偿核查','CHECKED','核查结果交由另一位具备资金权限的管理员复核。'],
   CLOSE:['确认永久关店','CLOSED','将清退成员、停用员工、退役支付配置并使剩余抵扣金失效。不可撤销。']} as const
 function advance(step:keyof typeof steps){
   const s=runoff.value,club=selected.value
-  if(!s||!club)return
-  action.value={title:steps[step][0],description:'门店 '+club+' · 剩余抵扣金 ¥'+formatCents(s.rebate)+'\n'+steps[step][2],
+  if(!s||!club||step==='START'&&!runoffReason.value.trim())return
+  action.value={title:steps[step][0],description:'门店 '+club+' · 剩余抵扣金 ¥'+formatCents(s.rebate)+'\n'+steps[step][2]+(step==='START'?'\n原因：'+runoffReason.value.trim():''),
     path:`/ops/lifecycle/clubs/${club}/${step==='CLOSE'?'close':'runoff'}`,
-    body:{action:step,revision:s.revision,checkId:step==='CLOSE'?s.checkId:undefined},club,expect:steps[step][1]}
+    body:{action:step,revision:s.revision,checkId:step==='CLOSE'?s.checkId:undefined,reason:step==='START'?runoffReason.value.trim():undefined},club,expect:steps[step][1]}
 }
 function createVersion(){
   const club=activeClub.value
@@ -118,7 +118,7 @@ function receipt(r:Referral,outcome:'REFERRED'|'DECLINED'){
     path:`/ops/lifecycle/clubs/${r.clubId}/referrals/${r.requestId}`,body:{outcome},club:r.clubId,expect:outcome}
 }
 function saved(result:string){
-  notice.value=({UPDATED:'俱乐部资料已更新。',CHECKED:'已核查，待另一位管理员终审。',DRAFT:'新版本已提交，待异人复核。'} as Record<string,string>)[result]
+  notice.value=({UPDATED:'俱乐部资料已更新。',CHECKED:'已核查，待另一位管理员终审。',PENDING_OWNER:'平台工单已登记，待门店经营人确认；未停止营业。',DRAFT:'新版本已提交，待异人复核。'} as Record<string,string>)[result]
     ??'操作已完成：'+display(result)
   read()
 }
@@ -165,7 +165,11 @@ function saved(result:string){
     <p v-if="runoff.blockers.length" class="ui-error">尚未清结：{{runoff.blockers.map(s=>labels[s]??'资金审计未通过').join('、')}}</p>
     <p v-if="!finance" class="ui-status">清偿操作需具备资金经办或复核资质。</p>
     <div v-else class="ui-toolbar">
-      <button v-if="runoff.state==='ACTIVE'&&can('A3.write')" class="ui-btn" @click="advance('START')">发起关店清偿</button>
+      <template v-if="runoff.state==='ACTIVE'&&can('A3.write')&&!runoff.platformPending">
+        <label>平台工单原因 <input v-model="runoffReason" class="ui-input" maxlength="180" required/></label>
+        <button class="ui-btn" :disabled="busy||!runoffReason.trim()" @click="advance('START')">登记平台清偿工单</button>
+      </template>
+      <span v-if="runoff.platformPending">平台登记，待门店经营人确认。门店仍正常营业。</span>
       <button v-if="runoff.state==='SETTLING'&&can('A3.write')" class="ui-btn" :disabled="!!runoff.blockers.length" @click="advance('CHECK')">提交核查</button>
       <button v-if="runoff.checkId&&can('A3.approve')" class="ui-btn" :disabled="runoff.myCheck||!!runoff.blockers.length" @click="advance('CLOSE')">终审关店</button>
       <span v-if="runoff.myCheck">已核查，请另一人终审。</span>
@@ -205,7 +209,8 @@ function saved(result:string){
         <td>{{v.maskedReceiver??'未披露'}}</td><td>{{v.verified?'已核验':'未核验'}}</td></tr></tbody></table></div>
   </template>
   <div v-if="closing?.items.length" class="ui-table-wrap"><table class="ui-table"><thead><tr><th>俱乐部</th><th>申请</th><th>核查</th><th>终审</th></tr></thead>
-    <tbody><tr v-for="r in closing.items" :key="r.clubId"><td>{{r.name}} · {{r.clubId}}</td><td>{{timestamp(r.requestedAt)}}</td>
+    <tbody><tr v-for="r in closing.items" :key="r.clubId"><td>{{r.name}} · {{r.clubId}}</td><td>{{r.source==='OWNER'?'店主确认':'平台登记（待店主确认）'}} · {{timestamp(r.requestedAt)}}
+      <small v-if="r.platformActor"><br/>平台经办 {{r.platformActor}} · {{timestamp(r.platformRequestedAt)}}</small></td>
       <td>{{timestamp(r.checkedAt)}}</td><td><button v-if="!r.closedAt" class="ui-btn" @click="inspect(r.clubId,true)">进度与清偿</button>
       <span v-else>{{timestamp(r.closedAt)}}</span></td></tr></tbody></table></div>
   <template v-if="mode==='a3.referrals'">

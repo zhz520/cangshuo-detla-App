@@ -34,8 +34,9 @@ class PlatformLifecycleController {
                   (SELECT COUNT(*) FROM trd_order o JOIN club_tenant t USING(club_id) WHERE t.is_official_demo=0) orders,
                   (SELECT COUNT(*) FROM usr_merchant_intake WHERE state='PENDING_IDENTITY'
                        AND expires_at>UTC_TIMESTAMP(3)) intakeCount,
-                  (SELECT COUNT(*) FROM gov_close_request r JOIN club_tenant t USING(club_id)
-                       WHERE t.club_status<>'CLOSED') runoffCount,
+                  (SELECT COUNT(*) FROM club_tenant t LEFT JOIN gov_close_request r USING(club_id)
+                       LEFT JOIN plat_lc_runoff_ticket p USING(club_id)
+                       WHERE t.club_status<>'CLOSED' AND (r.club_id IS NOT NULL OR p.club_id IS NOT NULL)) runoffCount,
                   (SELECT COUNT(*) FROM merchant_payment_change c LEFT JOIN merchant_payment_change_receipt r
                        USING(club_id,request_id) WHERE r.request_id IS NULL) referralCount
                 """));
@@ -87,17 +88,26 @@ class PlatformLifecycleController {
         return web.read("intake:evidence:"+application,()->intake.preview(application));
     }
     record Decision(@NotNull @Pattern(regexp="OPEN|REJECT|TRANSFER") String action,
-                    @NotNull @Size(max=180) String reason,@Positive Long clubId,
+                    @NotNull @Size(max=180) String reason,@Positive Long clubId,@Positive Long screeningId,
                     @NotBlank @Pattern(regexp="[a-f0-9]{64}") String revision,
                     @NotNull String currentPassword) {
         @Override public String toString(){return "[admission decision]";}
     }
     @PostMapping("/intakes/{application}/decision") @PlatformAccess("A2.write")
     Api<?> decide(@PathVariable long application,@RequestBody @Valid Decision c) {
-        require(application>0 && ("TRANSFER".equals(c.action())==(c.clubId()!=null)),40000);
+        require(application>0 && c.screeningId()==null && ("TRANSFER".equals(c.action())==(c.clubId()!=null)),40000);
         return web.confirmedWrite("intake:"+c.action()+":"+application,
             Arrays.asList(c.action(),c.clubId(),c.revision(),sha(c.reason())),c.currentPassword(),
             ()->intake.decide(application,c));
+    }
+
+    @PostMapping("/intakes/{application}/finalize") @PlatformAccess("A2.approve")
+    Api<?> finalizeIntake(@PathVariable long application,@RequestBody @Valid Decision c) {
+        require(application>0 && c.screeningId()!=null && !"REJECT".equals(c.action())
+            && ("TRANSFER".equals(c.action())==(c.clubId()!=null)),40000);
+        return web.confirmedWrite("intake:finalize:"+application,
+            Arrays.asList(c.action(),c.clubId(),c.revision(),c.screeningId(),sha(c.reason())),c.currentPassword(),
+            ()->intake.reauthorize(application,c),()->intake.finalizeIntake(application,c));
     }
 
     static Map<String,Object> shop(Db db,long club) {

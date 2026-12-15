@@ -29,6 +29,8 @@ const boss=ref(''),reason=ref('FRAUD')
 const restricted=ref<RestrictionChoice|null>(null)
 const client=ref('APP_ANDROID'),minimum=ref('0'),latest=ref(''),latestName=ref(''),rollout=ref('0'),notes=ref('')
 const origins=ref<string[]>([])
+const draftClient=ref('APP_ANDROID'),draftNotes=ref('')
+const copyDraft=computed(()=>page==='A10'&&can('A10.draft'))
 const authorizedRead=computed(()=>can(page+'.read'))
 const write=computed(()=>can(page+'.write'))
 const approve=computed(()=>can(page+'.approve'))
@@ -96,6 +98,23 @@ async function load(){
   finally{if(current())loading.value=false}
 }
 function start(){requestPage.value='0';notice.value='';void load()}
+async function saveReleaseCopy(){
+  const epoch=session.value?.epoch
+  if(!copyDraft.value||!ready.value||saving.value||!epoch)return
+  const body={client:draftClient.value,notes:draftNotes.value.trim()}
+  if(!body.notes)return
+  saving.value=true;notice.value='';error.value=''
+  try{
+    const id=await api.prepareWrite('POST','/ops/versions',{body,releaseCopy:true,decode:(value:unknown)=>{
+      if(!value||typeof value!=='object')throw new TypeError()
+      const x=value as Record<string,unknown>
+      if(x.state!=='DRAFT_ONLY')throw new TypeError()
+      return adminId(x.draftId)
+    }}).run(life.signal)
+    if(same(epoch)){draftNotes.value='';notice.value='草稿已保存（'+id+'），未发布。';void load()}
+  }catch(e){if(same(epoch))error.value=readableError(e)}
+  finally{if(same(epoch))saving.value=false}
+}
 function nextClosure(){
   const last=requests.value?.requests.at(-1)?.requestId
   if(!last||requests.value?.requests.length!==50)return
@@ -275,6 +294,17 @@ onBeforeUnmount(()=>{life.abort();inflight?.abort();dismiss();clearBoard()})
     <article class="ui-panel admin-fields">
      <h2>客户端策略</h2><p>旧 Android 版本：{{release.legacy.name||'未配置'}} <span v-if="release.legacy.code">（{{release.legacy.code}}）</span></p>
      <p class="ui-status">此处仅更新引导策略，不发布安装包。</p>
+     <form v-if="copyDraft" class="admin-fields" @submit.prevent="saveReleaseCopy">
+      <p class="ui-status">仅记录发布说明草稿，不设置版本号、不发布，也不改变最低版本或强制更新。</p>
+      <label>草稿客户端 <select v-model="draftClient" class="ui-input"><option value="APP_ANDROID">Android</option><option value="APP_IOS">iOS</option><option value="APP_HARMONY">HarmonyOS NEXT</option></select></label>
+      <label>说明草稿 <textarea v-model="draftNotes" data-testid="release-copy-notes" class="ui-input" required maxlength="600" rows="3" /></label>
+      <button class="ui-btn" type="submit" :disabled="saving">保存发布说明草稿</button>
+     </form>
+     <ul v-if="copyDraft&&release.copyDrafts.length" class="admin-fields" aria-label="近期说明草稿">
+      <li v-for="draft in release.copyDrafts" :key="draft.draftId">
+       <span>{{draft.client}} · {{draft.createdAt}}</span><p>{{draft.notes}}</p>
+      </li>
+     </ul>
      <form v-if="write&&!intent" class="admin-fields" @submit.prevent="versionAction">
       <label>客户端 <select v-model="client" class="ui-input"><option value="APP_ANDROID">Android</option><option value="APP_IOS">iOS</option><option value="APP_HARMONY">HarmonyOS NEXT</option></select></label>
       <label>最新版本码 <input v-model.trim="latest" class="ui-input" inputmode="numeric" required maxlength="10"></label>

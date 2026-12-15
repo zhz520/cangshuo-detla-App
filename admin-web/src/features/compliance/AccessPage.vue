@@ -10,7 +10,7 @@ const reading=computed(()=>can('A12.read')), writing=computed(()=>can('A12.write
 const life=new AbortController(),error=ref(''),notice=ref(''),busy=ref(false),saving=ref(false)
 const tab=ref<'actors'|'requests'|'audit'>('actors')
 function roles(v:unknown){return list(v,p=>{const x=object(p);return {code:string(x.code),permissions:list(x.permissions,string),assignable:flag(x.assignable)}})}
-function actors(v:unknown){return list(v,p=>{const x=object(p);return {actorId:adminId(x.actorId),revision:numeric(x.revision),roles:list(x.roles,string),enabled:flag(x.enabled),live:flag(x.identityLive)}})}
+function actors(v:unknown){return list(v,p=>{const x=object(p);return {actorId:adminId(x.actorId),revision:numeric(x.revision),roles:list(x.roles,string),enabled:flag(x.enabled),live:flag(x.identityLive),independent:x.independent===undefined?false:flag(x.independent)}})}
 function requests(v:unknown){return list(v,p=>{const x=object(p);return {requestId:adminId(x.requestId),makerId:adminId(x.makerId),actorId:adminId(x.actorId),revision:numeric(x.revision),roles:list(x.roles,string),enabled:flag(x.enabled),intent:digest(x.intent),createdAt:string(x.createdAt)}})}
 function audit(v:unknown){return list(v,p=>{const x=object(p);return {id:adminId(x.auditId),actorId:x.actorId==null?null:adminId(x.actorId),
   permission:string(x.permission),operation:string(x.operation),resource:string(x.resourceId),outcome:string(x.outcome),
@@ -69,7 +69,7 @@ function advance(){
   void load()
 }
 function edit(row:ReturnType<typeof actors>[number]){
-  if(!writing.value||!row.live||row.actorId===session.value?.actorId||row.roles.some(r=>r.startsWith('ACCESS_'))||saving.value)return
+  if(!writing.value||!row.live||row.independent||row.actorId===session.value?.actorId||row.roles.some(r=>r.startsWith('ACCESS_'))||saving.value)return
   confirmation.value=null;selection.value=row;enabled.value=row.enabled;selectedRoles.value=[...row.roles]
 }
 async function hash(input:string){
@@ -139,7 +139,7 @@ onBeforeUnmount(()=>{life.abort();active?.abort();confirmation.value=null;select
    <p v-if="!actorRows.length" class="ui-empty">没有可显示的人员记录。</p>
    <div v-else class="ui-table-wrap"><table class="ui-table"><thead><tr><th>操作者编号</th><th>状态</th><th>角色</th><th v-if="writing">变更</th></tr></thead><tbody>
     <tr v-for="a in actorRows" :key="a.actorId"><td>{{a.actorId}}</td><td>{{!a.live?'身份不可用':a.enabled?'启用':'停用'}}</td><td>{{a.roles.join('、')}}</td><td v-if="writing">
-      <button v-if="a.live&&a.actorId!==session?.actorId&&!a.roles.some(r=>r.startsWith('ACCESS_'))" class="ui-btn" type="button" :disabled="saving||!!confirmation" @click="edit(a)">编辑</button>
+      <button v-if="a.live&&!a.independent&&a.actorId!==session?.actorId&&!a.roles.some(r=>r.startsWith('ACCESS_'))" class="ui-btn" type="button" :disabled="saving||!!confirmation" @click="edit(a)">编辑</button>
     </td></tr>
    </tbody></table></div>
    <button v-if="actorRows.length===50" type="button" class="ui-btn" :disabled="saving" @click="advance">下一页</button>

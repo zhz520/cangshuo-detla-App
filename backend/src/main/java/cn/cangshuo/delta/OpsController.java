@@ -2,8 +2,10 @@ package cn.cangshuo.delta;
 
 import java.time.*;
 import java.util.*;
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 import static cn.cangshuo.delta.Api.*;
 import static cn.cangshuo.delta.OpsWorkflow.Plan;
@@ -14,8 +16,9 @@ class OpsController {
     private final PlatformSession web;
     private final OpsWorkflow flow;
     private final OpsSubjects subjects;
-    OpsController(PlatformSession web,OpsWorkflow flow,OpsSubjects subjects) {
-        this.web=web; this.flow=flow; this.subjects=subjects;
+    private final Db db;
+    OpsController(PlatformSession web,OpsWorkflow flow,OpsSubjects subjects,Db db) {
+        this.web=web; this.flow=flow; this.subjects=subjects; this.db=db;
     }
     record Change<T>(@NotNull @Min(0) @Max(2147483646) Long expected,@Valid @NotNull T value,
                      @Pattern(regexp="[a-f0-9]{64}") String intent) {}
@@ -68,7 +71,17 @@ class OpsController {
     @GetMapping("/safety") @PlatformAccess("A9.read")
     Api<?> safety() {return web.read("ops.A9",()->flow.board("A9",Map.of("appliesTo","NEW_CHAT_MESSAGES","deviceScope","VERIFIED_PUSH_REGISTRATION_ASSOCIATED_WITH_ACCOUNT")));}
     @GetMapping("/delivery") @PlatformAccess("A10.read")
-    Api<?> delivery() {return web.read("ops.A10",()->flow.board("A10",subjects.delivery()));}
+    Api<?> delivery() {
+        return web.read("ops.A10",()->{
+            var result=flow.board("A10",subjects.delivery());
+            if(web.canDraftReleaseCopy())result.put("copyDrafts",db.list("""
+                SELECT CAST(draft_id AS CHAR) draftId,client,notes,
+                  DATE_FORMAT(created_at,'%Y-%m-%dT%H:%i:%s.%fZ') createdAt
+                FROM plat_web_config_draft WHERE author=? ORDER BY created_at DESC,draft_id DESC LIMIT 12
+                """,web.actor()));
+            return result;
+        });
+    }
     @GetMapping("/agreements") @PlatformAccess("A11.read")
     Api<?> agreements() {return web.read("ops.agreements",()->flow.board("A11",subjects.agreements(),"AGREEMENT"));}
     @GetMapping("/account-closures") @PlatformAccess("A11.read")
@@ -107,9 +120,29 @@ class OpsController {
     Api<?> block(@RequestBody @Valid Change<Block> c) {
         return flow.stage("A9",c,subjects.blockReceipt(c),()->subjects.block(c.value()));
     }
-    @PostMapping("/versions") @PlatformAccess("A10.write")
+    @PostMapping(path="/versions",consumes=MediaType.APPLICATION_JSON_VALUE) @PlatformAccess("A10.write")
     Api<?> version(@RequestBody @Valid Change<Release> c) {
         return flow.stage("A10",c,()->new Plan(c.value().client().name(),c.value()));
+    }
+    @PostMapping(path="/versions",consumes="application/vnd.delta.release-draft+json") @PlatformAccess("A10.draft")
+    Api<?> versionCopyDraft(@RequestBody JsonNode body) {
+        require(body.isObject() && body.size()==2 && body.path("client").isTextual() && body.path("notes").isTextual(),40000);
+        Client client;
+        try { client=Client.valueOf(body.path("client").asText()); }
+        catch(IllegalArgumentException invalid){throw fail(40000);}
+        String notes=body.path("notes").asText().strip();
+        require(!notes.isBlank() && notes.length()<=600,40000);
+        OpsSubjects.publicText(notes);
+        return web.write("ops.A10.copy-draft",Map.of("client",client.name(),"notes",notes),()->{
+            require(db.number("""
+                SELECT COUNT(*) FROM plat_web_config_draft WHERE author=?
+                  AND created_at>=UTC_TIMESTAMP(3)-INTERVAL 1 DAY
+                """,web.actor())<20,42900);
+            long id=Db.id();
+            db.update("INSERT INTO plat_web_config_draft(draft_id,author,client,notes) VALUES(?,?,?,?)",
+                id,web.actor(),client.name(),notes);
+            return Map.of("draftId",Long.toString(id),"state","DRAFT_ONLY");
+        });
     }
     @PostMapping("/domains") @PlatformAccess("A10.write")
     Api<?> domains(@RequestBody @Valid Change<Domains> c) {

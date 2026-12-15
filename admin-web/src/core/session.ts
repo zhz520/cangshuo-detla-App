@@ -19,7 +19,11 @@ function identity(input:unknown):Summary{
   const p=object(input)
   if(p.tokenType!=='PLATFORM_ADMIN_TOKEN'||typeof p.expiresAt!=='string'||
     !/^[0-9T:.Z-]+Z$/.test(p.expiresAt)||!(Date.parse(p.expiresAt)>Date.now()))throw new TypeError()
-  return {actorId:adminId(p.actorId),permissions:array(p.permissions,grantFormat),roles:array(p.roles,roleFormat),expiresAt:p.expiresAt}
+  const permissions=array(p.permissions,grantFormat),roles=array(p.roles,roleFormat)
+  const drafts=p.draftPermissions===undefined?[]:array(p.draftPermissions,/^A10[.]draft$/)
+  if(drafts.length&&(!roles.includes('BASIC_ADMIN_DRAFT')||!permissions.includes('A10.read')||
+      permissions.some(x=>!x.endsWith('.read'))))throw new TypeError()
+  return {actorId:adminId(p.actorId),permissions:[...permissions,...drafts],roles,expiresAt:p.expiresAt}
 }
 function signed(input:unknown){
   const p=object(input)

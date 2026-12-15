@@ -61,21 +61,21 @@ class PlatformIdentity {
     public Api<?> roles() {
         return web.read("roles",()->Arrays.stream(PlatformRole.values()).map(role->Map.of(
             "code",role.name(),"permissions",role.permissions,
-            "assignable",!role.name().startsWith("ACCESS_"))).toList());
+            "assignable",PlatformRole.webAssignable(role.name()))).toList());
     }
     @GetMapping("/admins")
     @PlatformAccess("A12.read")
     public Api<?> admins(@RequestParam(defaultValue="0") long after,@RequestParam(defaultValue="50") int limit) {
         require(after>=0 && limit>0 && limit<=100,40000);
         return web.read("admins",()->db.list("""
-            SELECT a.actor,a.enabled,a.revision,a.roles_json,
-              (g.revoked_at IS NULL AND u.account_status='ACTIVE' AND u.age_status='ADULT_VERIFIED'
-                AND g.person_digest=UNHEX(u.id_card_hash)
-                AND NOT EXISTS(SELECT 1 FROM usr_delete_request d WHERE d.pending_user_id=a.actor)) identity_live
-            FROM plat_web_admin a JOIN gov_operator g USING(actor) JOIN usr_account u ON u.user_id=a.actor
+            SELECT a.actor,a.enabled,a.revision,a.roles_json,a.identity_source,
+            """+PlatformSession.IDENTITY_LIVE+"""
+              identity_live FROM plat_web_admin a
+            """+PlatformSession.GOVERNANCE_JOINS+"""
             WHERE a.actor>? ORDER BY a.actor LIMIT ?
             """,after,limit).stream().map(a->Map.of("actorId",a.get("actor").toString(),
                 "enabled",flag(a,"enabled"),"identityLive",flag(a,"identity_live"),
+                "independent","INDEPENDENT".equals(a.get("identity_source")),
                 "revision",a.get("revision").toString(),"roles",web.roles(a.get("roles_json")))).toList());
     }
     @GetMapping("/audit-logs")

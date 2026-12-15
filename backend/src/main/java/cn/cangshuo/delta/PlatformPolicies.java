@@ -326,14 +326,14 @@ class PlatformPolicies {
         return web.read("proposals:"+scope+":"+page,()->{
             var rows=PlatformFinanceDesk.page(db,page,"""
                 SELECT CAST(p.proposal_id AS CHAR) proposalId,CAST(p.target_id AS CHAR) targetId,
-                  p.created_at createdAt,p.maker=? ownProposal,p.terms,
+                  p.created_at createdAt,(? AND p.maker=?) ownProposal,p.terms,
                   CASE WHEN r.decision='APPROVED' AND p.scope='INVOICE' THEN 'AWAITING_TAX_PROVIDER'
                     WHEN r.decision IS NOT NULL THEN r.decision
                     WHEN p.created_at<=UTC_TIMESTAMP(3)-INTERVAL 24 HOUR THEN 'EXPIRED' ELSE 'PENDING' END state,
                   r.decided_at decidedAt
                 FROM ops_proposal p LEFT JOIN ops_review r USING(proposal_id)
                 WHERE p.scope=? ORDER BY p.created_at DESC,p.proposal_id
-                """,web.actor(),scope.name());
+                """,web.hasGovernanceIdentity(),web.actor(),scope.name());
             for(var item:(List<?>)rows.get("items")) {
                 @SuppressWarnings("unchecked") var row=(Map<String,Object>)item;
                 row.put("terms",decoded(row.get("terms")));

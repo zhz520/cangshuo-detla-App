@@ -68,10 +68,10 @@ class PlatformFinanceDesk {
             tenant(club);
             return page(db,page,"""
                 SELECT CAST(config_version AS CHAR) version,channel,state,is_verified verified,
-                  CONCAT('****',RIGHT(receiver_ref,4)) maskedReceiver,operator_id=? ownDraft,
+                  CONCAT('****',RIGHT(receiver_ref,4)) maskedReceiver,(? AND operator_id=?) ownDraft,
                   reviewer_id IS NOT NULL reviewed
                 FROM pay_config_version WHERE club_id=? ORDER BY config_version DESC
-                """,web.actor(),club);
+                """,web.hasGovernanceIdentity(),web.actor(),club);
         });
     }
     @GetMapping("/closures") @PlatformAccess("A3.read")

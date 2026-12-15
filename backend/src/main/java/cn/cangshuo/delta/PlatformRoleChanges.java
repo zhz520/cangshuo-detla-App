@@ -41,13 +41,13 @@ class PlatformRoleChanges {
     }
     private void editable(Collection<String> roles) {
         PlatformRole.grants(roles);
-        require(roles.stream().noneMatch(code->code.startsWith("ACCESS_")),40302);
+        require(roles.stream().allMatch(PlatformRole::webAssignable),40302);
     }
     private void target(long subject,long revision) {
         require(subject!=web.actor(),40302);
         var row=db.find("""
-            SELECT a.roles_json FROM plat_web_admin a JOIN gov_operator g USING(actor)
-            JOIN usr_account u ON u.user_id=a.actor
+            SELECT a.roles_json FROM plat_web_admin a JOIN gov_operator g ON g.actor=a.legacy_governance_actor
+            JOIN usr_account u ON u.user_id=g.actor
             WHERE a.actor=? AND a.revision=? AND g.revoked_at IS NULL
               AND g.person_digest<>UNHEX(?) AND u.account_status='ACTIVE'
               AND u.age_status='ADULT_VERIFIED' AND g.person_digest=UNHEX(u.id_card_hash)

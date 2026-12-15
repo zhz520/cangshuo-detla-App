@@ -2,7 +2,7 @@ export type AdminPath = `/${string}`
 export type Query = Readonly<Record<string,string|number|boolean|null|undefined>>
 export type Decode<T> = (value: unknown) => T
 export interface ReadOptions<T>{ decode:Decode<T>; query?:Query; signal?:AbortSignal }
-export interface WriteOptions<T>{ decode:Decode<T>; body?:unknown; query?:Query }
+export interface WriteOptions<T>{ decode:Decode<T>; body?:unknown; query?:Query; releaseCopy?:true }
 export interface Mutation<T>{ readonly key:string; run(signal?:AbortSignal,proof?:string):Promise<T> }
 export interface AdminApi{
   get<T>(path:AdminPath,options:ReadOptions<T>):Promise<T>
@@ -126,7 +126,7 @@ function bodyOf(value:unknown,identity=false):string|undefined {
   })}catch{throw new AdminApiError('protocol')}
 }
 async function send<T>(fetcher:typeof fetch,url:string,method:'GET'|'POST',decode:Decode<T>,o:{
-  token?:string; key?:string; body?:string; signal?:AbortSignal; proof?:string
+  token?:string; key?:string; body?:string; signal?:AbortSignal; proof?:string; releaseCopy?:true
 }):Promise<T>{
   const headers=new Headers({Accept:'application/json','X-Client-Type':'PLATFORM_WEB'})
   if(o.token) {
@@ -134,7 +134,8 @@ async function send<T>(fetcher:typeof fetch,url:string,method:'GET'|'POST',decod
     headers.set('Authorization','Bearer '+o.token)
   }
   if(o.key)headers.set('Idempotency-Key',o.key)
-  if(o.body!==undefined)headers.set('Content-Type','application/json;charset=UTF-8')
+  if(o.body!==undefined)headers.set('Content-Type',o.releaseCopy?
+    'application/vnd.delta.release-draft+json':'application/json;charset=UTF-8')
   if(o.proof!==undefined) {
     if(method!=='POST'||o.proof.length>4096||!proofPattern.test(o.proof))throw new AdminApiError('business',40100,401)
     headers.set('X-Operator-Proof',o.proof)
@@ -152,7 +153,7 @@ async function send<T>(fetcher:typeof fetch,url:string,method:'GET'|'POST',decod
 export function createAdminApi(deps:ApiDeps):AdminApi {
   const fetcher=deps.fetcher??fetch
   async function request<T>(scope:Scope,method:'GET'|'POST',url:string,decode:Decode<T>,options:{
-    key?:string;body?:string;signal?:AbortSignal;proof?:string
+    key?:string;body?:string;signal?:AbortSignal;proof?:string;releaseCopy?:true
   }):Promise<T>{
     if(!deps.current(scope)||options.signal?.aborted)throw new AdminApiError('scope')
     try{
@@ -170,9 +171,13 @@ export function createAdminApi(deps:ApiDeps):AdminApi {
     get<T>(path:AdminPath,o:ReadOptions<T>){if(path==='/auth/me')throw new AdminApiError('protocol')
       return request(deps.capture(),'GET',pathFor('GET',path,o.query),o.decode,{signal:o.signal})},
     prepareWrite<T>(method:'POST',path:AdminPath,o:WriteOptions<T>){
-      if(path==='/auth/logout')throw new AdminApiError('protocol')
+      if(path==='/auth/logout'||(o.releaseCopy&&(path!=='/ops/versions'||!o.body)))throw new AdminApiError('protocol')
       const scope=deps.capture(),url=pathFor(method,path,o.query),body=bodyOf(o.body),key=crypto.randomUUID(),decode=o.decode
-      return {key,run:(signal,proof)=>request(scope,method,url,decode,{key,body,signal,proof})}
+      const releaseCopy=o.releaseCopy
+      return {key,run:(signal,proof)=>{
+        if(releaseCopy&&proof!==undefined)throw new AdminApiError('protocol')
+        return request(scope,method,url,decode,{key,body,signal,proof,releaseCopy})
+      }}
     },
   }
 }

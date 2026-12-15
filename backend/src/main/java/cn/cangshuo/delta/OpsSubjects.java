@@ -230,7 +230,7 @@ class OpsSubjects {
         return "NEW_CHAT_MESSAGES";
     }
 
-    private static void publicText(String value) {
+    static void publicText(String value) {
         require(value.codePoints().noneMatch(cp->cp=='<' || cp=='>' || Character.getType(cp)==Character.FORMAT
             || Character.isISOControl(cp) && cp!='\n'),40000);
     }

@@ -99,7 +99,11 @@ export function safety(v:unknown){return {board:board(v,'A9')}}
 export function delivery(v:unknown){
   const x=object(v),legacy=object(x.legacyAndroid)
   const origins=Object.entries(object(x.ownedOrigins)).map(([value,state])=>({value:origin(value),state:string(state)}))
-  return {board:board(v,'A10'),origins,legacy:{name:string(legacy.latestName),code:string(legacy.latestCode)}}
+  const copyDrafts=x.copyDrafts===undefined?[]:list(x.copyDrafts,v=>{
+    const d=object(v)
+    return {draftId:adminId(d.draftId),client:string(d.client),notes:string(d.notes),createdAt:string(d.createdAt)}
+  })
+  return {board:board(v,'A10'),origins,copyDrafts,legacy:{name:string(legacy.latestName),code:string(legacy.latestCode)}}
 }
 export function agreements(v:unknown){
   return {board:board(v,'A11'),privacyVersion:string(object(v).privacyVersion)}

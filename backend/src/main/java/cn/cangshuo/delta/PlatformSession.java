@@ -35,11 +35,13 @@ class PlatformSession {
         this.json=json.copy().enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
         this.signatures=signatures;
     }
-    record Principal(long actor,long revision,String person,Set<String> roles,Set<String> grants,
+    record Principal(long actor,long revision,boolean independent,String person,Set<String> roles,Set<String> grants,
                      Instant expires) {
         Map<String,Object> summary() {
+            var regular=grants.stream().filter(code->!code.endsWith(".draft")).sorted().toList();
+            var drafts=independent && grants.contains("A10.draft")?List.of("A10.draft"):List.of();
             return Map.of("tokenType","PLATFORM_ADMIN_TOKEN","actorId",Long.toString(actor),
-                "roles",roles,"permissions",grants,"expiresAt",expires.toString());
+                "roles",roles,"permissions",regular,"draftPermissions",drafts,"expiresAt",expires.toString());
         }
     }
 
@@ -71,7 +73,8 @@ class PlatformSession {
                 require(r.getHeader("Authorization")==null,40302);
                 return;
             }
-        } else require(permission.matches("A([1-9]|1[0-5]|3-B)[.]"+(write?"(write|approve)":"read")),40302);
+        } else require((write && "A10.draft".equals(permission))
+            || permission.matches("A([1-9]|1[0-5]|3-B)[.]"+(write?"(write|approve)":"read")),40302);
         String bearer=GovernanceKeys.one(r,"Authorization",40100);
         require(bearer.matches("Bearer paw_[A-Za-z0-9_-]{43}"),40100);
         token=sha(bearer.substring(7));
@@ -82,13 +85,20 @@ class PlatformSession {
             throw denied;
         }
     }
-    private static final String LIVE="""
-        JOIN gov_operator g ON g.actor=a.actor
-        JOIN usr_account u ON u.user_id=a.actor
-        WHERE a.enabled=1 AND g.revoked_at IS NULL AND u.account_status='ACTIVE'
-          AND u.age_status='ADULT_VERIFIED' AND g.person_digest=UNHEX(u.id_card_hash)
-          AND NOT EXISTS(SELECT 1 FROM usr_delete_request d WHERE d.pending_user_id=a.actor)
+    static final String GOVERNANCE_JOINS="""
+        LEFT JOIN gov_operator g ON g.actor=a.legacy_governance_actor
+        LEFT JOIN usr_account u ON u.user_id=g.actor
         """;
+    static final String IDENTITY_LIVE="""
+        ((a.identity_source='INDEPENDENT'
+          AND EXISTS(SELECT 1 FROM plat_web_bootstrap_guard i WHERE i.guard_id=1 AND i.consumed_at IS NOT NULL)
+          AND EXISTS(SELECT 1 FROM plat_web_audit q WHERE q.actor=a.actor AND q.permission_code='OFFLINE-BOOTSTRAP'
+            AND q.operation='first-platform-admin' AND q.resource_id='platform-first-admin' AND q.outcome='OK'))
+         OR (g.actor IS NOT NULL AND g.revoked_at IS NULL
+          AND u.account_status='ACTIVE' AND u.age_status='ADULT_VERIFIED' AND g.person_digest=UNHEX(u.id_card_hash)
+          AND NOT EXISTS(SELECT 1 FROM usr_delete_request d WHERE d.pending_user_id=g.actor)))
+        """;
+    private static final String LIVE=GOVERNANCE_JOINS+" WHERE a.enabled=1 AND "+IDENTITY_LIVE;
     Set<String> roles(Object encoded) {
         try {
             var roles=new TreeSet<>(Arrays.asList(json.readValue(encoded.toString(),String[].class)));
@@ -98,7 +108,7 @@ class PlatformSession {
     }
     private void verify(boolean locked) {
         var row=db.find("""
-            SELECT a.actor,a.revision,a.roles_json,LOWER(HEX(g.person_digest)) person,
+            SELECT a.actor,a.revision,a.roles_json,a.identity_source,LOWER(HEX(g.person_digest)) person,
                    UNIX_TIMESTAMP(s.expires_at) expires
             FROM plat_web_session s JOIN plat_web_admin a ON a.actor=s.actor AND a.revision=s.revision
             """+LIVE+"""
@@ -106,33 +116,43 @@ class PlatformSession {
             """+(locked?(write?" FOR UPDATE":" FOR SHARE"):""),token);
         require(row!=null,40100);
         var roles=roles(row.get("roles_json"));
-        var principal=new Principal(num(row,"actor"),num(row,"revision"),row.get("person").toString(),
-            roles,PlatformRole.grants(roles),Instant.ofEpochSecond(num(row,"expires")));
+        boolean independent="INDEPENDENT".equals(row.get("identity_source"));
+        require(independent?PlatformRole.independent(roles):row.get("person")!=null,40302);
+        var principal=new Principal(num(row,"actor"),num(row,"revision"),independent,
+            independent?null:row.get("person").toString(),roles,PlatformRole.grants(roles),
+            Instant.ofEpochSecond(num(row,"expires")));
         if(self!=null)require(self.equals(principal),40100);
         self=principal;
-        require(Set.of("LOGIN","SELF","LOGOUT").contains(permission) || self.grants().contains(permission),40302);
+        if(Set.of("LOGIN","SELF","LOGOUT").contains(permission))return;
+        require(self.grants().contains(permission),40302);
+        if(independent) require(!write || "A10.draft".equals(permission),40302);
+        else require(!"A10.draft".equals(permission),40302);
     }
     Map<String,Object> active(long actor) {
         require(TransactionSynchronizationManager.isActualTransactionActive(),50300);
         return db.find("""
-            SELECT a.actor,a.revision,a.roles_json,LOWER(HEX(g.person_digest)) person
+            SELECT a.actor,a.revision,a.roles_json,a.identity_source,LOWER(HEX(g.person_digest)) person
             FROM plat_web_admin a
             """+LIVE+" AND a.actor=? FOR SHARE",actor);
     }
     String recheck(long actor,String expected) {
         var row=active(actor);
-        require(row!=null && PlatformRole.grants(roles(row.get("roles_json"))).contains(expected),40302);
+        require(row!=null && "LEGACY_GOVERNANCE".equals(row.get("identity_source")) && row.get("person")!=null
+            && PlatformRole.grants(roles(row.get("roles_json"))).contains(expected),40302);
         return row.get("person").toString();
     }
     long actor(){ require(self!=null,40100); return self.actor(); }
     long revision(){ return self.revision(); }
-    String person(){ return self.person(); }
+    boolean hasGovernanceIdentity(){ return self!=null && !self.independent() && self.person()!=null; }
+    boolean canDraftReleaseCopy(){ return self!=null && self.independent() && self.grants().contains("A10.draft"); }
+    String person(){ require(hasGovernanceIdentity(),40302); return self.person(); }
     String key(){ require(key!=null,40002); return key; }
     String tokenDigest(){return token;}
     Map<String,Object> summary(){return self.summary();}
 
     // Lab-only dedicated operator signatures cannot be replaced by a platform session or an App token.
     String proof(String intent) {
+        require(hasGovernanceIdentity(),40302);
         var keys=signatures.getIfAvailable();
         require(keys!=null && db.isolated(true) && request.getRemoteAddr().equals("127.0.0.1")
             && request.getLocalAddr().equals("127.0.0.1"),50300);

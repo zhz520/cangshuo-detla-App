@@ -166,6 +166,87 @@ class PromotionPeriodTest extends WeChatPaySuite {
         assertEquals("FAIL",audit.inspect(2,partnerDay.day()).checks().getLast().result());
     }
 
+    @Test void independentWebPeriodAndOfflineReceiptsNeverManufactureAnAutomaticPayment() throws Exception {
+        external();
+        var users=new PlatformAdminFixture(this);
+        var root=users.first();
+        var applicant=users.accredit(users.delegate(root,"PARTNER_MAKER"));
+        var reviewer=users.accredit(users.delegate(root,"PARTNER_CHECKER"));
+        var unbound=users.delegate(root,"FINANCE_CHECKER");
+        var api=new FinanceWeb(this);
+        // Seed independently attested admission and penalty through the existing
+        // signed channel fixture. The browser is not an issuer for either.
+        var risk=ops.operator();var finance=ops.operator();var certifier=ops.operator();
+        call(issue(new Action(certifier,"CERTIFY",pid,0,0,0)),200);
+        var partnerDay=new WeChatDayFixture(this,manager,settlement);
+        long order=partnerDay.complete();
+        call(issue(new Action(risk,"FREEZE",order,2,3,0)),200);
+        call(issue(new Action(finance,"PENALTY",order,2,3,0)),200);
+        clock.month=clock.month.plusMonths(1);
+        var preview=api.get(applicant.token(),"/finance/periods",200).at("/items/0");
+        assertEquals("3",preview.path("penaltyCents").textValue());
+        assertEquals("9",preview.path("netCents").textValue());
+        var closing=new TreeMap<String,String>();
+        for(String field:List.of("entries","period","earnedCents","refundCents","penaltyCents","releaseCents","netCents"))
+            closing.put(field,preview.path(field).textValue());
+        var closeBody=Map.of("terms",closing,"currentPassword",applicant.password());
+        closing.put("netCents","8");
+        api.post(applicant.token(),"/finance/periods/2/91",closeBody,key(),40907);
+        closing.put("netCents","9");
+        api.post(applicant.token(),"/finance/periods/2/91",closeBody,key(),200);
+        var promoter=login("7539264").at(3);
+        var amount=Map.of("sourceClubId",2,"amountCents",9,"acknowledged",true);
+        var request=call(promoter,"POST",PR+"settlements",amount,key(),200).path("requestId").asLong();
+        String route="/finance/claims/"+request;
+        var check=Map.of("approve",true,"amountCents","9","taxCents","1","reason","已核实个人代扣申请","checked",true);
+        api.post(applicant.token(),route+"/review",Map.of("terms",check,"currentPassword",applicant.password()),key(),200);
+        var settlementTerms=new HashMap<String,Object>();
+        settlementTerms.put("transferRef","RCPT102468");
+        settlementTerms.put("taxRef","TAX765432");
+        settlementTerms.put("netCents","8");
+        settlementTerms.put("reason","复核实付金额和完税凭证");
+        settlementTerms.put("checked",true);
+        var settleBody=Map.of("terms",settlementTerms,"currentPassword",reviewer.password());
+        api.post(reviewer.token(),route+"/settle",settleBody,key(),40400);
+        for(var purpose:List.of("TRANSFER","TAX")) {
+            var fields=new HashMap<String,Object>();
+            boolean payout="TRANSFER".equals(purpose);
+            fields.put("mime","image/png");
+            fields.put("file",PlatformWebInvoiceTest.testCopy(payout?0x010102:0xd23410));
+            fields.put("amountCents",payout?"9":"1");
+            fields.put("reference",payout?"RCPT102468":"TAX765432");
+            fields.put("checked",true);
+            var attachment=Map.of("terms",Map.of("image",fields,"purpose",purpose),"currentPassword",applicant.password());
+            if(payout) {
+                api.post(applicant.token(),route+"/proof",attachment,key(),40907);
+                fields.put("amountCents","8");
+            }
+            api.post(applicant.token(),route+"/proof",attachment,key(),200);
+            if(payout)api.post(reviewer.token(),route+"/settle",settleBody,key(),40400);
+            assertEquals("REVIEWED",db.one("SELECT state FROM merchant_promo_request WHERE request_id=?",request).get("state"));
+        }
+        api.post(unbound.token(),route+"/settle",Map.of("terms",settlementTerms,"currentPassword",unbound.password()),key(),40302);
+        api.post(applicant.token(),route+"/settle",Map.of("terms",settlementTerms,"currentPassword",applicant.password()),key(),40302);
+        settlementTerms.put("taxRef","TAX765433");
+        api.post(reviewer.token(),route+"/settle",settleBody,key(),40400);
+        settlementTerms.put("taxRef","TAX765432");
+        String idem=key();
+        var paid=api.post(reviewer.token(),route+"/settle",settleBody,idem,200);
+        assertEquals("OFFLINE_SETTLED",paid.path("state").asText());
+        assertEquals(paid,api.post(reviewer.token(),route+"/settle",settleBody,idem,200));
+        var report=audit.inspect(2,partnerDay.day());
+        assertEquals("PASS",report.result());
+        assertEquals(9,report.checks().stream().filter(c->"PASS".equals(c.result())).count());
+        assertEquals(3,report.promoPenaltyCents());
+        assertEquals(9,report.promoPaidCents());
+        var history=get(promoter,HISTORY);
+        assertEquals("NOT_VERIFIABLE",history.at("/statements/items/0/verificationState").asText());
+        assertEquals("WEB_VERIFIED_SEAL",history.at("/statements/items/0/webVerification/state").asText());
+        assertEquals("WEB_OFFLINE_SETTLED",history.at("/requests/items/0/webVerification/state").asText());
+        assertEquals("8",history.at("/requests/items/0/webVerification/paidNetCents").asText());
+        assertThrows(DataAccessException.class,()->db.update("DELETE FROM pcf_promotion WHERE operation='PAY'"));
+    }
+
     @Test void signedPromotionPeriodWithPenaltyMatchesAllNineChecks() throws Exception {
         external();
         assertEquals(0,PromoterController.eligible(170,120,120));

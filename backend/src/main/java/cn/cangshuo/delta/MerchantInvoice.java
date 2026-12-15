@@ -69,7 +69,14 @@ class InvoiceBasis {
         SELECT CAST(i.request_id AS CHAR) requestId,CAST(i.club_id AS CHAR) clubId,i.period,
           CAST(i.gross_cents AS CHAR) grossCents,CAST(i.discount_cents AS CHAR) discountCents,
           CAST(i.amount_cents AS CHAR) amountCents,i.submitted_at submittedAt,
-          CASE WHEN EXISTS(SELECT 1 FROM ops_proposal p JOIN ops_review r USING(proposal_id)
+          CASE WHEN EXISTS(SELECT 1 FROM pcf_document d
+                 WHERE d.invoice_id=i.request_id AND d.club_id=i.club_id AND d.purpose='INVOICE')
+            THEN 'OFFLINE_DOCUMENT_REGISTERED'
+            WHEN EXISTS(SELECT 1 FROM pcf_invoice_review w WHERE w.request_id=i.request_id AND w.outcome='APPROVED')
+            THEN 'AWAITING_TAX_PROVIDER'
+            WHEN EXISTS(SELECT 1 FROM pcf_invoice_review w WHERE w.request_id=i.request_id AND w.outcome='REJECTED')
+            THEN 'REJECTED'
+            WHEN EXISTS(SELECT 1 FROM ops_proposal p JOIN ops_review r USING(proposal_id)
                  WHERE p.scope='INVOICE' AND p.target_id=i.request_id AND r.decision='APPROVED')
             THEN 'AWAITING_TAX_PROVIDER'
             WHEN EXISTS(SELECT 1 FROM ops_proposal p LEFT JOIN ops_review r USING(proposal_id)
@@ -89,6 +96,9 @@ class InvoiceBasis {
     }
     record Basis(long gross,long discount,long amount,String digest) {}
     void unaccepted(long club,String period) {
+        require(db.find("""
+            SELECT 1 FROM pcf_invoice_review WHERE club_id=? AND accepted_period=? FOR UPDATE
+            """,club,period)==null,40907);
         require(db.find("""
             SELECT 1 FROM ops_invoice_request i JOIN ops_proposal p ON p.scope='INVOICE' AND p.target_id=i.request_id
             JOIN ops_review r ON r.proposal_id=p.proposal_id AND r.decision='APPROVED'

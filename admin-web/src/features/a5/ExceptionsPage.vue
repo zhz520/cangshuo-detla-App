@@ -4,6 +4,7 @@ import {useAdmin} from '../../core/context.ts'
 import {decodeExceptions,money} from '../a4/contracts.ts'
 import {useFinanceRead} from '../a4/useFinance.ts'
 import PageControls from '../a4/PageControls.vue'
+import Tickets from '../../modules/finance/Tickets.vue'
 import Filters from './Filters.vue'
 const {api}=useAdmin()
 const subject=shallowRef<{clubId:string}>(),current=ref(1)
@@ -18,14 +19,15 @@ function clear(){subject.value=undefined;desk.clear()}
 </script>
 <template>
   <article class="ui-page">
-    <header class="ui-page-head"><div><h1>差错与红蓝冲正</h1><p>本页只读。冲正须由异人完成独立签名流程，保留原始分录。</p></div></header>
+    <header class="ui-page-head"><div><h1>差错与红蓝冲正</h1><p>经办与复核必须为不同管理员。仅追加更正，保留原始分录。</p></div></header>
     <Filters :busy="desk.loading.value" @search="pick" @invalidate="clear"/>
+    <Tickets v-if="subject" :key="subject.clubId" :club-id="subject.clubId" @refresh="load(1)"/>
     <p v-if="desk.loading.value" class="ui-skeleton" role="status">正在读取差错记录……</p>
     <p v-else-if="desk.error.value" class="ui-error" role="alert">{{desk.error.value}}</p>
     <template v-else-if="desk.result.value">
       <section class="ui-panel" aria-label="差错与冲正">
         <h2>差错记录 · 俱乐部 #{{subject?.clubId}}</h2>
-        <p>交接给独立签名岗位时提供俱乐部编号、动作编号、账日和差错类目即可。此处不收取密钥或签名。</p>
+        <p>仅限渠道金额与业务金额一致且控制分录错误的原单。</p>
         <p v-if="!desk.result.value.cases.items.length" class="ui-empty">本页没有已登记差错，不表示全部已对平。</p>
         <div v-else class="ui-table-wrap"><table class="ui-table"><thead><tr>
           <th scope="col">原动作 / 账日</th><th scope="col">差错类目</th><th scope="col">已入账 / 应入账 / 渠道</th>

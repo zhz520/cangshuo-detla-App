@@ -149,10 +149,12 @@ class PlatformFinanceDesk {
             return Map.of("cases",page(db,page,"""
                 SELECT CAST(c.original_id AS CHAR) actionId,c.business_day businessDay,c.finding,
                   c.posted_cents postedCents,c.business_cents businessCents,c.bill_cents billCents,
-                  CAST(a.red_id AS CHAR) redId,CAST(a.blue_id AS CHAR) blueId,a.correction_day correctionDay,
+                  CAST(COALESCE(a.red_id,w.red_id) AS CHAR) redId,CAST(COALESCE(a.blue_id,w.blue_id) AS CHAR) blueId,
+                    COALESCE(a.correction_day,w.correction_day) correctionDay,
                   EXISTS(SELECT 1 FROM gov_decision d WHERE d.operation='PROPOSE'
                     AND d.club_id=c.club_id AND d.target_id=c.original_id) proposed
                 FROM gov_finance_case c LEFT JOIN gov_adjustment a USING(club_id,original_id)
+                  LEFT JOIN pcf_adjustment w USING(club_id,original_id)
                 WHERE c.club_id=? ORDER BY c.business_day DESC,c.original_id
                 """,clubId),"alerts",page(db,page,"""
                 SELECT business_day businessDay,check_no checkNo,result,reason,anomalies,observed_at observedAt
@@ -166,7 +168,8 @@ class PlatformFinanceDesk {
         return web.read("levels:"+page,()->page(db,page,"""
             SELECT CAST(level_id AS CHAR) levelId,level_code code,level_name name,
               share_of_platform_fee_bps shareBps,is_lifetime_default lifetime,duration_months_default months,
-              status enabled FROM plat_promoter_level ORDER BY sort_order,level_id
+              status enabled,CAST(pcf_revision AS CHAR) revision,CAST(min_active_clubs AS CHAR) minimum,
+              CAST(sort_order AS CHAR) rankOrder FROM plat_promoter_level ORDER BY sort_order,level_id
             """));
     }
     @GetMapping("/promoters") @PlatformAccess("A14.read")
@@ -177,8 +180,12 @@ class PlatformFinanceDesk {
               COALESCE(p.custom_share_of_fee_bps,l.share_of_platform_fee_bps) effectiveBps,
               COALESCE(p.custom_is_lifetime,l.is_lifetime_default) lifetime,u.age_status='ADULT_VERIFIED' adultVerified,
               p.esign_promoter_contract_id<>'' signedContract,
-              IF(p.promoter_status='ACTIVE',p.promo_code_display,NULL) promoCode,
-              EXISTS(SELECT 1 FROM promo_decision d WHERE d.promoter_id=p.promoter_id AND d.operation='CERTIFY') certified
+              IF(p.promoter_status='ACTIVE' AND p.pcf_code_live=1,p.promo_code_display,NULL) promoCode,
+              p.pcf_code_live codeLive,CAST(p.pcf_revision AS CHAR) revision,
+              (SELECT a.outcome FROM pcf_admission a WHERE a.promoter_id=p.promoter_id) admission,
+              (EXISTS(SELECT 1 FROM promo_decision d WHERE d.promoter_id=p.promoter_id AND d.operation='CERTIFY')
+               OR EXISTS(SELECT 1 FROM pcf_contract k WHERE k.promoter_id=p.promoter_id
+                    AND LOWER(HEX(k.receipt_digest))=p.esign_promoter_contract_id)) certified
             FROM plat_promoter p JOIN usr_account u USING(user_id) JOIN plat_promoter_level l USING(level_id)
             ORDER BY p.created_at DESC,p.promoter_id
             """));
@@ -194,9 +201,18 @@ class PlatformFinanceDesk {
             SELECT CAST(r.request_id AS CHAR) requestId,CAST(r.club_id AS CHAR) clubId,
               CAST(r.promoter_id AS CHAR) promoterId,r.settle_month period,r.kind,r.state,
               r.amount_cents amountCents,r.tax_cents taxCents,r.invoice_media_id IS NOT NULL invoiceAttached,
-              d.decided_at paymentRecordedAt,LOWER(HEX(d.evidence_digest)) paymentEvidence
+              COALESCE(d.decided_at,w.decided_at) paymentRecordedAt,
+              LOWER(HEX(COALESCE(d.evidence_digest,w.evidence_digest))) paymentEvidence,
+              EXISTS(SELECT 1 FROM pcf_document f WHERE f.claim_id=r.request_id AND f.purpose='TRANSFER') bankAttached,
+              EXISTS(SELECT 1 FROM pcf_document f WHERE f.claim_id=r.request_id AND f.purpose='TAX') taxAttached,
+              EXISTS(SELECT 1 FROM pcf_verified v WHERE v.target_id=r.request_id AND v.operation='REVIEW'
+                AND v.actor=r.reviewed_by AND v.evidence_digest=UNHEX(r.review_ref)) webReviewed,
+              w.decision_id IS NOT NULL offlinePaid
             FROM merchant_promo_request r LEFT JOIN promo_decision d ON d.target_id=r.request_id
               AND d.promoter_id=r.promoter_id AND d.club_id=r.club_id AND d.operation='PAY'
+            LEFT JOIN pcf_verified w ON w.target_id=r.request_id AND w.operation='PAY' AND w.club_id=r.club_id
+              AND w.promoter_id=r.promoter_id AND w.settle_month=r.settle_month AND w.amount_cents=r.amount_cents
+              AND w.tax_cents=r.tax_cents AND r.state='PAID'
             ORDER BY r.created_at DESC,r.request_id
             """)));
     }

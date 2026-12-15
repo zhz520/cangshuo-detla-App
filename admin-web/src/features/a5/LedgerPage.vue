@@ -4,6 +4,7 @@ import {useAdmin} from '../../core/context.ts'
 import {decodeLedger,money} from '../a4/contracts.ts'
 import {useFinanceRead} from '../a4/useFinance.ts'
 import PageControls from '../a4/PageControls.vue'
+import LedgerSummary from '../../modules/finance/LedgerSummary.vue'
 import Filters from './Filters.vue'
 const {api}=useAdmin()
 type Scope={clubId:string;date?:string}
@@ -30,6 +31,7 @@ function clear(){scope.value=undefined;ledger.clear()}
     <p v-else-if="ledger.error.value" class="ui-error" role="alert">{{ledger.error.value}}</p>
     <template v-else-if="ledger.result.value">
       <p class="ui-status">俱乐部 #{{scope?.clubId}} · {{ledger.result.value.businessDay}} · 金额按分存储，以下显示为人民币元。</p>
+      <LedgerSummary v-if="scope" :key="scope.clubId+ledger.result.value.businessDay" :club-id="scope.clubId" :date="ledger.result.value.businessDay"/>
       <section class="ui-panel" aria-label="财务分录">
         <h2>财务分录</h2><p>按服务端业务类型、账户类别和有符号变动展示，不根据金额正负推断借贷科目。</p>
         <p v-if="!ledger.result.value.postings.items.length" class="ui-empty">本页没有财务分录。</p>

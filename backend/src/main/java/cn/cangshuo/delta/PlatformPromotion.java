@@ -182,7 +182,19 @@ class PlatformPromotion {
         return ok(Map.of("decisionId",Long.toString(id)));
     }
 
-    private static Map<String,Object> party(Db db,long pid,boolean admission) {
+    static Map<String,Object> webPartner(Db db,long pid) {
+        var owner=party(db,pid,false);
+        require(db.find("""
+            SELECT 1 FROM promo_decision d JOIN promo_grant g USING(token_digest)
+            WHERE d.promoter_id=? AND d.operation='CERTIFY' AND d.target_id=d.promoter_id
+              AND g.revoked_at IS NULL AND LOWER(HEX(d.evidence_digest))=? FOR SHARE
+            """,pid,owner.get("esign_promoter_contract_id"))!=null || db.find("""
+            SELECT 1 FROM pcf_contract k JOIN pcf_admission a USING(promoter_id,subject_digest)
+            WHERE k.promoter_id=? AND a.outcome='AWAITING_CONTRACT' AND LOWER(HEX(k.receipt_digest))=? FOR SHARE
+            """,pid,owner.get("esign_promoter_contract_id"))!=null,40302);
+        return owner;
+    }
+    static Map<String,Object> party(Db db,long pid,boolean admission) {
         var owner=db.find("""
             SELECT p.user_id,p.linked_club_id,p.entity_type,LOWER(p.tax_id_or_idcard_hash) tax_hash,
               LOWER(u.id_card_hash) person,p.settlement_channel,p.esign_promoter_contract_id,p.promoter_status,

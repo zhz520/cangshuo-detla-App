@@ -79,6 +79,25 @@ class PlatformPolicies {
             """,club,a.id(),a.person(),a.id(),a.person(),a.id(),a.person(),a.id(),a.person(),
             a.person(),a.person(),a.id(),a.person(),a.person())==null,40302);
     }
+    // The normal Web form acts on the displayed version, never on a stale fallback
+    // or on a previously inherited rate that has since been overridden.
+    Object configureFee(long target,Integer desired,Integer expected,Integer global) {
+        require(target>=0 && global!=null && global>=0 && global<=10000,40000);
+        require(target==0 ? desired!=null && global.equals(expected) : true,40000);
+        var fields=json.createObjectNode().put("feeBps",desired);
+        var plan=fee(target,fields,new Actor(web.actor(),web.hasGovernanceIdentity()?web.person():null));
+        var prior=db.one("SELECT config_value FROM plat_system_config WHERE config_key='default_fee_bps' FOR UPDATE");
+        require(Integer.parseInt(prior.get("config_value").toString())==global,40907);
+        if(target!=0) {
+            var old=db.one("SELECT custom_fee_rate_bps FROM club_tenant WHERE club_id=? FOR UPDATE",target);
+            require(old.get("custom_fee_rate_bps")==null?expected==null:
+                expected!=null && num(old,"custom_fee_rate_bps")==expected,40907);
+        }
+        require(!Objects.equals(expected,desired),40907);
+        plan.apply().run();
+        return Map.of("state","APPLIED","targetId",Long.toString(target),"inherited",desired==null,
+            "effectiveBps",desired==null?global:desired);
+    }
     private Plan fee(long target,JsonNode v,Actor actor) {
         fields(v,"feeBps");
         var desired=integer(v.get("feeBps"),0,10000,target>0);
@@ -132,8 +151,14 @@ class PlatformPolicies {
                   old_commission_mode,new_commission_mode,change_reason,operator_admin_id)
                 VALUES(?,?,?,'WECHAT_ISV_PS','WECHAT_ISV_PS',?,?)
                 """,target,target==0?Integer.valueOf(fallback):clubs.getFirst().get("custom_fee_rate_bps"),
-                desired,"WEB_REVIEW:"+sha(web.key()),web.actor());
+                desired,(actor.person()==null?"WEB_CONFIG:":"WEB_REVIEW:")+sha(web.key()),web.actor());
         });
+    }
+    void applyPartner(long target,JsonNode terms,boolean level) {
+        require(!web.hasGovernanceIdentity(),40302);
+        var actor=new Actor(web.actor(),null);
+        var plan=level?level(target,terms,actor):promoter(target,terms,actor);
+        plan.apply().run();
     }
     private Plan level(long target,JsonNode v,Actor actor) {
         fields(v,"code","name","shareBps","lifetime","months");
@@ -175,7 +200,8 @@ class PlatformPolicies {
         });
     }
     private Object eligible(long pid,Actor actor,boolean lifetime,List<Runnable> extensions) {
-        var promoter=PlatformPromotion.requirePolicyActor(db,pid,actor.id(),actor.person());
+        var promoter=actor.person()==null?PlatformPromotion.webPartner(db,pid):
+            PlatformPromotion.requirePolicyActor(db,pid,actor.id(),actor.person());
         var affiliations=db.list("""
             SELECT t.club_id,t.owner_user_id,t.club_status,t.is_official_demo,t.promoter_bind_is_lifetime,
               t.promoter_bind_expire_at,t.promoter_invite_code,t.updated_at,t.promoter_bind_expire_at>UTC_TIMESTAMP(3) live,
@@ -261,6 +287,7 @@ class PlatformPolicies {
         });
     }
     private Plan invoice(long target,JsonNode v,Actor actor) {
+        require(db.find("SELECT 1 FROM pcf_invoice_review WHERE request_id=? FOR SHARE",target)==null,40907);
         fields(v,"discountReviewed");
         require(v.get("discountReviewed").isBoolean() && v.get("discountReviewed").booleanValue(),40000);
         var row=db.one("""

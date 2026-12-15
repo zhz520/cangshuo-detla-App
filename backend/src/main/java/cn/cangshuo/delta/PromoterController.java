@@ -26,7 +26,7 @@ class PromoterController implements AccountClosureCheck {
     }
 
     private static final String PLAN="""
-        SELECT p.promoter_id promoterId,p.promo_code_display code,p.linked_club_id linkedClubId,
+        SELECT p.promoter_id promoterId,p.promo_code_display code,p.pcf_code_live codeEnabled,p.linked_club_id linkedClubId,
             p.entity_type entityType,p.promoter_status status,l.level_name levelName,
             COALESCE(p.custom_is_lifetime,l.is_lifetime_default) lifetime,
             COALESCE(p.custom_share_of_fee_bps,l.share_of_platform_fee_bps) shareBps
@@ -104,7 +104,7 @@ class PromoterController implements AccountClosureCheck {
                         WHERE st.club_id=t.club_id AND st.is_super_manager=1 AND st.staff_status='ACTIVE' AND
                           (st.user_id=p.user_id OR (v.id_card_hash<>'' AND v.id_card_hash IN (u.id_card_hash,p.tax_id_or_idcard_hash))))) selfMatch
                 FROM club_tenant t JOIN usr_account a ON a.user_id=t.owner_user_id
-                JOIN plat_promoter p ON p.promo_code_norm=? JOIN usr_account u ON u.user_id=p.user_id
+                JOIN plat_promoter p ON p.promo_code_norm=? AND p.pcf_code_live=1 JOIN usr_account u ON u.user_id=p.user_id
                 JOIN plat_promoter_level l ON l.level_id=p.level_id
                 WHERE t.club_id=? AND t.owner_user_id=? AND t.is_official_demo=0 AND p.promoter_status='ACTIVE'
                     AND u.account_status='ACTIVE' AND l.status=1 FOR UPDATE
@@ -200,13 +200,29 @@ class PromoterController implements AccountClosureCheck {
                   AND reviewed_by<>applicant_user_id AND review_ref<>'' FOR UPDATE
                 """,id,p.get("promoterId"),s.club());
             long pid=num(p,"promoterId"),source=num(r,"club_id");
-            require(balance(db,pid,source)>=0 && db.find("""
+            require(balance(db,pid,source)>=0,40906);
+            var online=db.find("""
+                SELECT m.roles_json FROM pcf_verified d JOIN plat_web_admin m ON m.actor=d.actor
+                WHERE d.operation='REVIEW' AND d.target_id=? AND d.actor=? AND d.evidence_digest=UNHEX(?)
+                  AND d.club_id=? AND d.promoter_id=? AND d.amount_cents=? AND d.tax_cents=0
+                  AND d.settle_month=? AND m.revision=d.actor_revision AND m.enabled=1
+                  AND (JSON_CONTAINS(m.roles_json,JSON_QUOTE('SUPER_ADMIN'))
+                    OR JSON_CONTAINS(m.roles_json,JSON_QUOTE('FINANCE_MAKER'))
+                    OR JSON_CONTAINS(m.roles_json,JSON_QUOTE('PARTNER_MAKER'))) FOR SHARE
+                """,id,r.get("reviewed_by"),r.get("review_ref"),source,pid,r.get("amount_cents"),r.get("settle_month"));
+            if(online!=null) {
+                var party=PlatformPromotion.webPartner(db,pid);
+                require(num(party,"linked_club_id")==s.club() && num(party,"user_id")==s.user(),40302);
+                PlatformPromotion.noSelf(db,source,pid,party);
+            } else {
+                require(db.find("""
                 SELECT 1 FROM promo_decision d JOIN promo_grant g USING(token_digest) JOIN gov_operator a ON a.actor=d.actor
                 WHERE d.club_id=? AND d.promoter_id=? AND d.target_id=? AND d.operation='REVIEW'
                   AND d.actor=? AND d.amount_cents=? AND d.evidence_digest=UNHEX(?)
                   AND g.revoked_at IS NULL AND a.revoked_at IS NULL FOR SHARE
                 """,source,pid,id,r.get("reviewed_by"),r.get("amount_cents"),r.get("review_ref"))!=null,40906);
-            PlatformPromotion.recheckRebate(db,source,pid,s.club(),s.user(),num(r,"reviewed_by"));
+                PlatformPromotion.recheckRebate(db,source,pid,s.club(),s.user(),num(r,"reviewed_by"));
+            }
             PlatformPromotion.verifyPeriod(db,audit,source,pid,(String)r.get("settle_month"));
             var account=db.one("SELECT * FROM club_fee_rebate_account WHERE club_id=? FOR UPDATE",s.club());
             long amount=num(r,"amount_cents"),before=num(account,"available_rebate_cents");

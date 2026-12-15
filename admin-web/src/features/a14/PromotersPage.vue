@@ -1,102 +1,81 @@
 <script setup lang="ts">
-import {computed,ref,watch} from 'vue'
-import type {AdminPath} from '../../core/api.ts'
+import {computed,ref,shallowRef} from 'vue'
 import {useAdmin} from '../../core/context.ts'
-import {makePromoter,maySetPolicy,pageOf,ratio,readLevel,readPromoter,stateName,type Promoter} from '../a13/partner.ts'
+import {adminId} from '../../core/decimal.ts'
+import {makePromoter,maySetPolicy,object,pageOf,readPromoter} from '../a13/partner.ts'
 import {useRead} from '../a13/useRead.ts'
-import {useAction} from '../a13/useAction.ts'
-import ProposalQueue from '../a13/ProposalQueue.vue'
-const {can,session}=useAdmin()
-const {page,data,busy,error,go,load}=useRead('A14.read','/ops/promoters',v=>pageOf(v,readPromoter))
-const row=ref<Promoter|null>(null)
-const levels=useRead('A13.read','/ops/levels',v=>pageOf(v,readLevel),()=>!!row.value&&can('A14.write'))
-const draft=ref({level:'',share:'',lifetime:'inherit' as 'inherit'|'yes'|'no'})
-const formError=ref(''),showProposals=ref(false),proposalEpoch=ref(0)
-const enabledLevels=computed(()=>levels.data.value?.items.filter(i=>i.enabled)??[])
-const {pending,busy:saving,error:writeError,message,stage,run,clear}=useAction('A14.write',async()=>{
-  row.value=null
-  await load()
-  proposalEpoch.value++
-  showProposals.value=true
-})
-function mayEdit(p:Promoter):boolean{return can('A14.write')&&can('A13.read')&&maySetPolicy(p)}
-function open(p:Promoter):void{
-  if(!mayEdit(p)||pending.value||saving.value)return
-  clear();formError.value='';row.value=p
-  draft.value={level:p.levelId,share:p.customBps===null?'':String(p.customBps),
-    lifetime:p.customLifetime===null?'inherit':p.customLifetime?'yes':'no'}
+import PageControls from '../a4/PageControls.vue'
+import FinanceAction from '../../modules/finance/FinanceAction.vue'
+const {can}=useAdmin()
+function partner(value:unknown){
+  const row=object(value)
+  return {...readPromoter(value),revision:adminId(row.revision),waiting:row.admission==='AWAITING_CONTRACT',
+    live:row.codeLive===true||row.codeLive===1||row.codeLive==='1'}
 }
-function prepare(){
-  const p=row.value
-  if(!p||!mayEdit(p)||pending.value||saving.value)return
-  try{
-    const t=makePromoter(draft.value.level,draft.value.share,draft.value.lifetime)
-    if(!enabledLevels.value.some(l=>l.levelId===t.levelId))throw new TypeError()
-    formError.value=''
-    stage('推广员 '+p.promoterId+' / 等级 '+t.levelId+' / '+(t.customBps===null?'继承等级比例':ratio(t.customBps))+
-      ' / '+(t.customLifetime===null?'继承等级期限':t.customLifetime?'终身':'非终身'),
-      ('/ops/promoters/'+p.promoterId+'/proposals') as AdminPath,t)
-  }catch{formError.value='请选择当前页已启用等级，比例留空继承或填写 1500–3300 bps。'}
+const {page,data,busy,error,go,load}=useRead('A14.read','/ops/promoters',v=>pageOf(v,partner))
+const selected=shallowRef<ReturnType<typeof partner>>()
+const level=ref(''),share=ref(''),lifetime=ref<'inherit'|'yes'|'no'>('inherit'),code=ref(''),reason=ref('')
+function edit(r:ReturnType<typeof partner>){
+  selected.value=r;level.value=r.levelId;code.value='';reason.value=''
+  share.value=r.customBps?.toString()??''
+  lifetime.value=r.customLifetime===null?'inherit':r.customLifetime?'yes':'no'
 }
-watch([()=>session.value?.epoch,()=>can('A14.write'),()=>can('A13.read')],()=>{row.value=null;formError.value=''})
+const rules=computed(()=>{try{return makePromoter(level.value,share.value,lifetime.value)}catch{return null}})
+function refresh(){selected.value=undefined;void load()}
 </script>
 <template>
-  <section class="ui-page">
-    <header class="ui-page-head"><h1>推广员认证与特批</h1><button type="button" class="ui-btn" :disabled="busy || saving" @click="load">刷新</button></header>
-    <p class="ui-status">这里只查看已有认证记录；新实名、电子签和发码由独立授权流程办理。</p>
-    <section class="ui-panel">
-      <p v-if="error" class="ui-error" role="alert">{{ error }}</p><p v-if="busy" class="ui-status" role="status">正在读取…</p>
-      <p v-else-if="data && !data.items.length" class="ui-empty">没有推广员</p>
-      <div v-else-if="data" class="ui-table-wrap">
-        <table class="ui-table"><thead><tr><th scope="col">推广员 / 主体</th><th scope="col">已有审核记录</th><th scope="col">有效规则</th><th scope="col">已有招商码</th><th scope="col">操作</th></tr></thead>
-          <tbody><tr v-for="p in data.items" :key="p.promoterId">
-            <td>{{ p.promoterId }}<br><small>{{ p.entityType }} · {{ stateName(p.status) }}</small></td>
-            <td>实名：{{ p.adultVerified?'已有成年验证记录':'无' }}<br>协议：{{ p.signedContract?'有签约记录':'无' }}<br>复核：{{ p.certified?'有认证决定':'无' }}</td>
-            <td>等级 {{ p.levelId }}<br>{{ ratio(p.effectiveBps) }} · {{ p.lifetime?'终身':'非终身' }}<br><small v-if="p.customBps!==null||p.customLifetime!==null">存在单人覆盖</small></td>
-            <td>{{ p.promoCode??'—' }}</td>
-            <td><button v-if="mayEdit(p)" type="button" class="ui-btn" :disabled="!!pending || saving" @click="open(p)">特批提案</button><span v-else>—</span></td>
-          </tr></tbody>
-        </table>
+  <article class="ui-page">
+    <header class="ui-page-head"><div><h1>推广员与招商码</h1><p>资格复核与签约分开。停发招商码不撤销已经生效的归因。</p></div>
+      <button class="ui-btn" type="button" @click="refresh">刷新</button></header>
+    <section v-if="selected" class="ui-panel">
+      <div class="ui-toolbar"><h2>推广员 #{{selected.promoterId}}</h2><button class="ui-btn" type="button" @click="selected=undefined">取消</button></div>
+      <div v-if="selected.status==='PENDING_AUDIT'&&can('A14.approve')" class="ui-toolbar">
+        <template v-if="!selected.waiting">
+          <label>审核意见 <input v-model.trim="reason" class="ui-input" maxlength="240"></label>
+          <FinanceAction v-for="task in ['ACCEPT','DECLINE']" :key="task" permission="A14.approve" :path="`/ops/finance/admissions/${selected.promoterId}`"
+            :body="{terms:{task,revision:selected.revision,reason}}" :title="task==='ACCEPT'?'审核通过':'驳回申请'" :danger="task==='DECLINE'"
+            :detail="reason+(task==='ACCEPT'?'。仅在签约回执核验通过后正式入驻。':'。驳回后本申请终止。')"
+            :disabled="reason.length<2||task==='ACCEPT'&&!selected.adultVerified" @done="refresh"/>
+        </template>
+        <FinanceAction v-else permission="A14.approve" :path="`/ops/finance/admissions/${selected.promoterId}`"
+          :body="{terms:{task:'VERIFY',revision:selected.revision}}" title="核验签约" detail="重新核实签约回执，缺少可信签章时保持待签约。" @done="refresh"/>
       </div>
-      <footer class="ui-toolbar partner-footer">
-        <button class="ui-btn" type="button" :disabled="page<=1 || busy || !!pending" @click="go(page-1)">上一页</button><span>第 {{ page }} 页</span>
-        <button class="ui-btn" type="button" :disabled="!data?.hasMore || busy || !!pending" @click="go(page+1)">下一页</button>
-      </footer>
-    </section>
-    <section v-if="row && mayEdit(row)" class="ui-panel partner-fields" aria-label="编辑单人策略">
-      <h2>单人策略 · {{ row.promoterId }}</h2>
-      <form class="ui-grid" @submit.prevent="prepare">
-        <label>启用等级<select v-model="draft.level" class="ui-input" :disabled="levels.busy.value || !!pending" required>
-          <option v-if="!enabledLevels.some(l=>l.levelId===draft.level)" value="" disabled>当前页没有选中的等级</option>
-          <option v-for="l in enabledLevels" :key="l.levelId" :value="l.levelId">{{ l.name }}（{{ l.code }}）</option>
-        </select></label>
-        <label>分润基点（留空继承）<input v-model.trim="draft.share" class="ui-input" inputmode="numeric" maxlength="4" :disabled="!!pending"></label>
-        <label>期限覆盖<select v-model="draft.lifetime" class="ui-input" :disabled="!!pending">
-          <option value="inherit">继承等级</option><option value="yes">终身</option><option value="no">非终身</option>
-        </select></label>
+      <template v-if="maySetPolicy(selected)&&can('A14.write')">
         <div class="ui-toolbar">
-          <button class="ui-btn" type="button" :disabled="levels.page.value<=1 || levels.busy.value || !!pending" @click="levels.go(levels.page.value-1)">上一组等级</button>
-          <button class="ui-btn" type="button" :disabled="!levels.data.value?.hasMore || levels.busy.value || !!pending" @click="levels.go(levels.page.value+1)">下一组等级</button>
+          <label>等级编号 <input v-model.trim="level" class="ui-input" inputmode="numeric" maxlength="19"></label>
+          <label>特批基点 <input v-model.trim="share" class="ui-input" inputmode="numeric" maxlength="4" placeholder="留空继承等级"></label>
+          <label>抽佣期限 <select v-model="lifetime" class="ui-input"><option value="inherit">继承等级</option><option value="yes">终身</option><option value="no">按期限</option></select></label>
+          <FinanceAction permission="A14.write" :path="`/ops/finance/partners/${selected.promoterId}`"
+            :body="{terms:{task:'POLICY',revision:selected.revision,rules}}" :disabled="!rules" title="保存特批"
+            :detail="'等级 #'+level+' · '+(share?share+' 基点':'继承比例')+'。已授予的终身权益不回收。'" @done="refresh"/>
         </div>
-        <div class="ui-toolbar"><button type="submit" class="ui-btn ui-btn--primary" :disabled="!!pending || saving || levels.busy.value">预览提案</button>
-          <button class="ui-btn" type="button" :disabled="saving" @click="row=null;clear()">关闭</button></div>
-      </form>
-      <p v-if="formError || levels.error.value" class="ui-error" role="alert">{{ formError || levels.error.value }}</p>
-      <div v-if="pending" class="ui-panel" aria-label="确认特批提案">
-        <p>{{ pending.label }}</p>
-        <div class="ui-toolbar"><button class="ui-btn ui-btn--primary" :disabled="saving" type="button" @click="run">{{ writeError?'用原请求重试':'确认提交' }}</button>
-          <button class="ui-btn" :disabled="saving" type="button" @click="clear">返回编辑</button></div>
-      </div>
+        <div class="ui-toolbar">
+          <label>专属招商码 <input v-model.trim="code" class="ui-input" maxlength="16" placeholder="留空恢复原码"></label>
+          <FinanceAction permission="A14.write" :path="`/ops/finance/partners/${selected.promoterId}`"
+            :body="{terms:{task:'ISSUE',revision:selected.revision,code}}" title="发放招商码" :disabled="!code&&selected.live"
+            :detail="'新码 '+(code||'沿用原码')+'。已有归因的账号不能替换原码。'" @done="refresh"/>
+          <FinanceAction v-if="selected.live" permission="A14.write" :path="`/ops/finance/partners/${selected.promoterId}`"
+            :body="{terms:{task:'PAUSE',revision:selected.revision}}" title="停用招商码" detail="阻止新增绑定，原有合同与历史佣金不受影响。" danger @done="refresh"/>
+        </div>
+      </template>
     </section>
-    <p v-if="writeError" class="ui-error" role="alert">{{ writeError }}</p><p v-if="message" class="ui-status" role="status">{{ message }}</p>
-    <button type="button" class="ui-btn partner-self" :aria-expanded="showProposals" @click="showProposals=!showProposals">{{ showProposals?'收起变更提案':'查看变更提案' }}</button>
-    <ProposalQueue v-if="showProposals" :key="proposalEpoch" kind="promoters" area="A14" @changed="load"/>
-  </section>
+    <section class="ui-panel">
+      <h2>推广员名单</h2>
+      <p v-if="busy" role="status">加载中…</p><p v-else-if="error" role="alert" class="ui-error">{{error}}</p>
+      <template v-else-if="data">
+        <p v-if="!data.items.length" class="ui-empty">暂无推广申请。</p>
+        <div v-else class="ui-table-wrap"><table class="ui-table">
+          <thead><tr><th>推广员 / 类型</th><th>审核进度</th><th>等级</th><th>提成</th><th>招商码</th><th>管理</th></tr></thead>
+          <tbody><tr v-for="r in data.items" :key="r.promoterId"><td>{{r.promoterId}} / {{r.entityType}}</td>
+            <td>{{r.status==='PENDING_AUDIT'?(r.waiting?'待电子签约':'待审核'):r.status==='REJECTED'?'已驳回':r.status==='ACTIVE'?'已入驻':r.status}} · {{r.adultVerified?'实名成年':'待实名'}}</td>
+            <td>{{r.levelId}}</td><td>{{(r.effectiveBps/100).toFixed(2)}}% · {{r.lifetime?'终身':'按期限'}}</td>
+            <td>{{r.live?r.promoCode??'未发放':'已停用'}}</td>
+            <td><button v-if="r.status==='PENDING_AUDIT'&&can('A14.approve')||maySetPolicy(r)&&can('A14.write')"
+               type="button" class="ui-btn" @click="edit(r)">{{r.status==='PENDING_AUDIT'?'审核':'管理'}}</button></td>
+          </tr></tbody>
+        </table></div>
+        <PageControls :page="page" :has-more="data.hasMore" :loading="busy" @change="go"/>
+      </template>
+    </section>
+  </article>
 </template>
-<style scoped>
-.partner-fields{display:grid;gap:12px}
-.partner-fields label{display:grid;gap:5px}
-.partner-footer{margin-top:12px}
-.partner-self{justify-self:start}
-h2{font-size:17px}
-</style>

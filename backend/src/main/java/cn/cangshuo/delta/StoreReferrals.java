@@ -26,7 +26,7 @@ class StoreReferrals {
             AND t.club_status='ACTIVE' AND t.is_official_demo=0
             AND p.entity_type='ENTERPRISE' AND t.company_name=p.entity_name AND t.company_name<>''
             AND t.unified_credit_code<>'' AND SHA2(UPPER(TRIM(t.unified_credit_code)),256)=p.tax_id_or_idcard_hash
-        WHERE p.promoter_status='ACTIVE' AND l.status=1 AND promoterAccount.account_status='ACTIVE'
+        WHERE p.promoter_status='ACTIVE' AND p.pcf_code_live=1 AND l.status=1 AND promoterAccount.account_status='ACTIVE'
             AND promoterAccount.age_status='ADULT_VERIFIED' AND TRIM(p.esign_promoter_contract_id)<>''
         """;
 

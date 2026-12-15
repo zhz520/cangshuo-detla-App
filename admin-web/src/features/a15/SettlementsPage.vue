@@ -1,101 +1,138 @@
 <script setup lang="ts">
-import {computed,ref,watch} from 'vue'
+import {computed,ref,shallowRef,watch} from 'vue'
 import {useAdmin} from '../../core/context.ts'
-import {formatCents} from '../../core/decimal.ts'
-import {handoff,recorded,settlement,stateName,type Claim} from '../a13/partner.ts'
+import {adminId,cents,formatCents} from '../../core/decimal.ts'
+import {object,pageOf,readClaim,recorded,settlement,stateName,text} from '../a13/partner.ts'
 import {useRead} from '../a13/useRead.ts'
-const {can,session}=useAdmin()
-const {page,data,busy,error,go,load}=useRead('A15.read','/ops/settlements',settlement)
-const view=ref<'months'|'claims'>('months')
-const selected=ref<Claim|null>(null)
-const feedback=ref('')
-const policy=computed(()=>({maker:can('A15.write'),checker:can('A15.approve')}))
-const visible=computed(()=>data.value?.[view.value])
-function kindLabel(value:string):string{
-  return ({BANK_INVOICE:'企业发票 / 对公',WITHHOLD:'个税代扣',REBATE:'抵扣金'} as Record<string,string>)[value]??value
+import PageControls from '../a4/PageControls.vue'
+import EvidenceInput from '../../modules/finance/EvidenceInput.vue'
+import FinanceAction from '../../modules/finance/FinanceAction.vue'
+import FileCopy from '../../modules/finance/FileCopy.vue'
+import type {ReceiptImage} from '../../modules/finance/privateFile.ts'
+const {can}=useAdmin()
+function openPeriod(value:unknown){
+  const r=object(value),period=text(r.period)
+  if(!/^20\d{2}-(?:0[1-9]|1[0-2])$/.test(period))throw new TypeError()
+  const terms={period,entries:adminId(r.entries),earnedCents:cents(r.earnedCents),refundCents:cents(r.refundCents),
+    penaltyCents:cents(r.penaltyCents),releaseCents:cents(r.releaseCents),netCents:cents(r.netCents)}
+  if(BigInt(terms.earnedCents)-BigInt(terms.refundCents)-BigInt(terms.penaltyCents)+BigInt(terms.releaseCents)!==BigInt(terms.netCents))throw new TypeError()
+  return {club:adminId(r.clubId),pid:adminId(r.promoterId),terms}
 }
-function setView(v:'months'|'claims'):void{
-  if(view.value!==v){view.value=v;selected.value=null;feedback.value='';if(page.value!==1)go(1)}
+function recordOf(value:unknown){
+  const v=object(value),flag=(x:unknown)=>x===1||x==='1'||x===true
+  return {...readClaim(value),bank:flag(v.bankAttached),tax:flag(v.taxAttached),web:flag(v.webReviewed),offline:flag(v.offlinePaid)}
 }
-function handoffTitle(row:Claim):'初审'|'独立复核'|null{return handoff(row,policy.value)}
-function show(r:Claim):void{
-  if(data.value?.claims.items.includes(r)&&handoffTitle(r)){selected.value=r;feedback.value=''}
+const pending=useRead('A15.read','/ops/finance/periods',x=>pageOf(x,openPeriod))
+const {page,data,busy,error,go,load}=useRead('A15.read','/ops/settlements',x=>({
+  months:settlement(x).months,claims:pageOf(object(x).claims,recordOf)
+}))
+const current=shallowRef<ReturnType<typeof recordOf>>()
+const checked=ref(false),tax=ref('0'),reason=ref(''),transfer=ref(''),taxRef=ref('')
+const image=shallowRef<ReceiptImage|null>(null)
+function select(r?:ReturnType<typeof recordOf>){
+  current.value=r;checked.value=false;tax.value=r?.taxCents??'0'
+  reason.value='';transfer.value='';taxRef.value='';image.value=null
 }
-const summary=computed(()=>{
-  const r=selected.value,actor=session.value?.actorId
-  if(!r||!actor||!data.value?.claims.items.includes(r))return ''
-  const stage=handoffTitle(r)
-  if(!stage)return ''
-  return ['推广结算移交（查询摘要，非付款指令）','当前协同管理员编号：'+actor,'工单：'+r.requestId+' / 阶段：'+stage,
-    '俱乐部：'+r.clubId+' / 推广员：'+r.promoterId+' / 账期：'+r.period,'类型：'+kindLabel(r.kind),
-    '金额（分）：'+r.amountCents+' / 税额（分）：'+r.taxCents,'状态：'+stateName(r.state),
-    '请在已授权的独立审核端重新核对原始证据；不在此处签发、转账或改账。'].join('\n')
-})
-async function copy():Promise<void>{
-  const value=summary.value,epoch=session.value?.epoch
-  if(!value||epoch===undefined)return
-  try{
-    await navigator.clipboard.writeText(value)
-    if(session.value?.epoch===epoch&&summary.value===value)feedback.value='已复制移交摘要。'
-  }catch{if(session.value?.epoch===epoch&&summary.value===value)feedback.value='无法访问剪贴板，可选中摘要手动复制。'}
-}
-watch([()=>session.value?.epoch,()=>can('A15.write'),()=>can('A15.approve'),data],()=>{
-  selected.value=null;feedback.value=''
-},{flush:'sync'})
+watch(data,()=>select(),{flush:'sync'})
+function refresh(){select();void load();void pending.load()}
+const net=computed(()=>current.value?(BigInt(current.value.amountCents)-BigInt(current.value.taxCents)).toString():'0')
+const upload=computed(()=>!current.value?.bank?'TRANSFER':!current.value.tax&&current.value.taxCents!=='0'?'TAX':null)
+const permitted=(value:string)=>/^[A-Z0-9]{8,48}$/.test(value)
+const kind=(k:string)=>({BANK_INVOICE:'对公发票',WITHHOLD:'自然人代扣',REBATE:'转抵扣金'}[k]??k)
 </script>
 <template>
-  <section class="ui-page">
-    <header class="ui-page-head"><h1>推广月结与凭证</h1><button class="ui-btn" type="button" :disabled="busy" @click="load">刷新</button></header>
-    <p class="ui-status">这里只读账务和独立核验结果，不办理转账、不上传付款凭证。</p>
-    <nav class="ui-toolbar" aria-label="结算视图">
-      <button class="ui-btn" type="button" :aria-pressed="view==='months'" @click="setView('months')">月度核算</button>
-      <button class="ui-btn" type="button" :aria-pressed="view==='claims'" @click="setView('claims')">结算工单</button>
-    </nav>
+  <article class="ui-page">
+    <header class="ui-page-head">
+      <div><h1>推广月结与付款凭证</h1><p>按来源门店逐月核算。只登记线下已发生的付款，不发起银行转账。</p></div>
+      <button class="ui-btn" type="button" @click="refresh">刷新</button>
+    </header>
     <section class="ui-panel">
-      <p v-if="error" class="ui-error" role="alert">{{ error }}</p>
-      <p v-if="busy" role="status" class="ui-status">正在读取…</p>
-      <p v-else-if="visible && !visible.items.length" class="ui-empty">没有相关记录</p>
-      <div v-else-if="data && view==='months'" class="ui-table-wrap">
-        <table class="ui-table"><thead><tr><th scope="col">账期</th><th scope="col">俱乐部 / 推广员</th><th scope="col">收益（元）</th><th scope="col">退款（元）</th><th scope="col">扣罚（元）</th><th scope="col">释放（元）</th><th scope="col">净额（元）</th></tr></thead>
-          <tbody><tr v-for="r in data.months.items" :key="[r.period,r.clubId,r.promoterId].join(':')">
-            <td>{{ r.period }}</td><td>{{ r.clubId }} / {{ r.promoterId }}</td><td>{{ formatCents(r.earnedCents) }}</td><td>{{ formatCents(r.refundCents) }}</td>
-            <td>{{ formatCents(r.penaltyCents) }}</td><td>{{ formatCents(r.releaseCents) }}</td><td>{{ formatCents(r.netCents) }}</td>
-          </tr></tbody>
-        </table>
-      </div>
-      <div v-else-if="data && view==='claims'" class="ui-table-wrap">
-        <table class="ui-table"><thead><tr><th scope="col">工单 / 账期</th><th scope="col">俱乐部 / 推广员</th><th scope="col">类型 / 金额</th><th scope="col">状态</th><th scope="col">付款凭证</th><th scope="col">移交</th></tr></thead>
-          <tbody><tr v-for="r in data.claims.items" :key="r.requestId">
-            <td>{{ r.requestId }}<br>{{ r.period??'未记录账期' }}</td><td>{{ r.clubId }} / {{ r.promoterId }}</td>
-            <td>{{ kindLabel(r.kind) }}<br>金额 ¥{{ formatCents(r.amountCents) }}<br>税 ¥{{ formatCents(r.taxCents) }}
-              <small v-if="r.invoiceAttached"><br>已有发票索引</small></td>
-            <td>{{ stateName(r.state) }}</td>
-            <td v-if="recorded(r)"><strong>独立凭证已核验</strong><br>
-              <small>{{ r.paymentRecordedAt }}</small><br><code class="partner-digest">{{ r.paymentEvidence }}</code>
+      <h2>待封账月份</h2>
+      <p v-if="pending.busy.value" role="status">核算中…</p>
+      <p v-else-if="pending.error.value" class="ui-error">{{pending.error.value}}</p>
+      <template v-else-if="pending.data.value">
+        <p v-if="!pending.data.value.items.length" class="ui-empty">无可核算的历史月份。</p>
+        <div v-else class="ui-table-wrap"><table class="ui-table">
+          <thead><tr><th>账期</th><th>门店 / 推广员</th><th>应计（元）</th><th>退款 / 扣罚 / 释放</th><th>净额（元）</th><th>操作</th></tr></thead>
+          <tbody><tr v-for="r in pending.data.value.items" :key="r.club+':'+r.pid">
+            <td>{{r.terms.period}}</td><td>{{r.club}} / {{r.pid}}</td><td>{{formatCents(r.terms.earnedCents)}}</td>
+            <td>{{formatCents(r.terms.refundCents)}} / {{formatCents(r.terms.penaltyCents)}} / {{formatCents(r.terms.releaseCents)}}</td>
+            <td>{{formatCents(r.terms.netCents)}}</td><td>
+              <FinanceAction permission="A15.write" :path="`/ops/finance/periods/${r.club}/${r.pid}`" :body="{terms:r.terms}"
+                title="核算封账" :detail="r.terms.period+' · 门店 #'+r.club+' · 推广员 #'+r.pid+'，核算 '+r.terms.entries+' 笔，净额 ¥'+formatCents(r.terms.netCents)+'。缺少可信账证时拒绝封账。'" @done="refresh"/>
             </td>
-            <td v-else>{{ r.state==='PAID'?'凭证未核验，不确认到账':'—' }}</td>
-            <td><button v-if="handoffTitle(r)" class="ui-btn" type="button" @click="show(r)">查看移交摘要</button><span v-else>—</span></td>
           </tr></tbody>
-        </table>
-      </div>
-      <footer class="ui-toolbar partner-footer">
-        <button type="button" class="ui-btn" :disabled="page<=1 || busy" @click="go(page-1)">上一页</button><span>第 {{ page }} 页</span>
-        <button type="button" class="ui-btn" :disabled="!visible?.hasMore || busy" @click="go(page+1)">下一页</button>
-      </footer>
+        </table></div>
+        <PageControls :page="pending.page.value" :has-more="pending.data.value.hasMore" :loading="pending.busy.value" @change="pending.go"/>
+      </template>
     </section>
-    <section v-if="summary" class="ui-panel" aria-label="独立审核移交摘要"><h2>独立审核移交</h2>
-      <pre class="partner-summary">{{ summary }}</pre>
+    <section v-if="current" :key="current.requestId" class="ui-panel">
+      <div class="ui-toolbar"><h2>工单 #{{current.requestId}} · {{kind(current.kind)}} · ¥{{formatCents(current.amountCents)}}</h2>
+        <button class="ui-btn" type="button" @click="select()">关闭</button>
+      </div>
+      <p>门店 #{{current.clubId}} · 推广员 #{{current.promoterId}} · {{current.period}}</p>
       <div class="ui-toolbar">
-        <button class="ui-btn" type="button" @click="copy">复制摘要</button>
-        <button class="ui-btn" type="button" @click="selected=null;feedback=''">关闭</button>
+        <FileCopy v-if="current.invoiceAttached" :path="`/ops/finance/claims/${current.requestId}/invoice`" label="查看发票"/>
+        <FileCopy v-if="current.bank" :path="`/ops/finance/claims/${current.requestId}/files/TRANSFER`" label="查看付款回单"/>
+        <FileCopy v-if="current.tax" :path="`/ops/finance/claims/${current.requestId}/files/TAX`" label="查看完税证明"/>
       </div>
-      <p v-if="feedback" class="ui-status" role="status">{{ feedback }}</p>
+      <div v-if="current.period&&['PENDING_INVOICE','PENDING_TAX'].includes(current.state)&&can('A15.write')" class="ui-toolbar">
+        <label v-if="current.kind==='WITHHOLD'">代扣税额（分） <input v-model.trim="tax" class="ui-input" maxlength="19" inputmode="numeric"></label>
+        <label>审核说明 <input v-model.trim="reason" class="ui-input" maxlength="240"></label>
+        <label><input v-model="checked" type="checkbox"> 已核原始申请、发票或代扣依据及金额</label>
+        <FinanceAction v-for="approve in [true,false]" :key="String(approve)" permission="A15.write"
+          :path="`/ops/finance/claims/${current.requestId}/review`"
+          :body="{terms:{approve,amountCents:current.amountCents,taxCents:approve?tax:'0',reason,checked}}"
+          :title="approve?'确认审核':'驳回申请'" :danger="!approve" :disabled="reason.length<2||approve&&(!checked||!/^(0|[1-9][0-9]{0,18})$/.test(tax))"
+          :detail="reason+(approve?'。审核后尚未付款。':'。释放本次申请占额。')" @done="refresh"/>
+      </div>
+      <template v-if="current.web&&current.state==='REVIEWED'&&current.kind!=='REBATE'">
+        <p>实付净额 ¥{{formatCents(net)}} · 代扣 ¥{{formatCents(current.taxCents)}}</p>
+        <div v-if="upload&&can('A15.write')" class="ui-toolbar">
+          <EvidenceInput @change="image=$event"/>
+          <label>{{upload==='TAX'?'完税凭证号':'银行回单号'}} <input v-model.trim="transfer" autocomplete="off" class="ui-input" maxlength="48"></label>
+          <label><input v-model="checked" type="checkbox"> 已核实线下凭证、收款主体、金额及账期</label>
+          <FinanceAction permission="A15.write" :path="`/ops/finance/claims/${current.requestId}/proof`"
+            :body="{terms:{purpose:upload,image:{...image,checked,reference:transfer,amountCents:upload==='TAX'?current.taxCents:net}}}"
+            :title="upload==='TAX'?'登记完税凭证':'登记付款回单'" :disabled="!checked||!image||!permitted(transfer)"
+            detail="仅限原审核人按已核实的线下凭证登记。凭证不可覆盖，登记不会直接结清。" @done="refresh"/>
+        </div>
+        <div v-else-if="!upload&&can('A15.approve')" class="ui-toolbar">
+          <label>银行回单号 <input v-model.trim="transfer" class="ui-input" maxlength="48" autocomplete="off"></label>
+          <label v-if="current.taxCents!=='0'">完税凭证号 <input v-model.trim="taxRef" class="ui-input" maxlength="48" autocomplete="off"></label>
+          <label>复核说明 <input v-model.trim="reason" class="ui-input" maxlength="240"></label>
+          <label><input v-model="checked" type="checkbox"> 已独立核实线下到账、税额与凭证</label>
+          <FinanceAction permission="A15.approve" :path="`/ops/finance/claims/${current.requestId}/settle`"
+            :body="{terms:{transferRef:transfer,taxRef,netCents:net,reason,checked}}" title="确认线下结清"
+            :disabled="!checked||reason.length<2||!permitted(transfer)||(current.taxCents!=='0'&&!permitted(taxRef))"
+            :detail="'工单 #'+current.requestId+' 线下实付 ¥'+formatCents(net)+'。不发起银行转账，原审核人不得自批。'" @done="refresh"/>
+        </div>
+        <p v-else>等待{{upload?'经办人登记回单':'另一位管理员独立复核'}}。</p>
+      </template>
     </section>
-  </section>
+    <section class="ui-panel">
+      <h2>结算申请</h2><p v-if="busy" role="status">加载中…</p><p v-else-if="error" class="ui-error">{{error}}</p>
+      <template v-if="data">
+        <p v-if="!data.claims.items.length" class="ui-empty">本页无申请。</p>
+        <div v-else class="ui-table-wrap"><table class="ui-table"><thead><tr>
+          <th>工单 / 账期</th><th>来源 / 推广员</th><th>类型</th><th>毛额 / 税（元）</th><th>状态</th><th>处理</th>
+        </tr></thead><tbody><tr v-for="r in data.claims.items" :key="r.requestId">
+          <td>{{r.requestId}} · {{r.period??'未归期'}}</td><td>{{r.clubId}} / {{r.promoterId}}</td><td>{{kind(r.kind)}}</td>
+          <td>{{formatCents(r.amountCents)}} / {{formatCents(r.taxCents)}}</td>
+          <td>{{r.state==='PAID'?(recorded(r)?(r.offline?'线下实付已复核':'已核实付款'):'待核实'):stateName(r.state)}}</td>
+          <td><button class="ui-btn" type="button" @click="select(r)">查看与处理</button></td>
+        </tr></tbody></table></div>
+        <h2>已封账明细</h2>
+        <p v-if="!data.months.items.length" class="ui-empty">本页无封账记录。</p>
+        <div v-else class="ui-table-wrap"><table class="ui-table"><thead><tr>
+          <th>账期</th><th>来源 / 推广员</th><th>应计</th><th>退款</th><th>扣罚</th><th>释放</th><th>净额（元）</th>
+        </tr></thead><tbody><tr v-for="r in data.months.items" :key="r.clubId+':'+r.promoterId+':'+r.period">
+          <td>{{r.period}}</td><td>{{r.clubId}} / {{r.promoterId}}</td><td>{{formatCents(r.earnedCents)}}</td>
+          <td>{{formatCents(r.refundCents)}}</td><td>{{formatCents(r.penaltyCents)}}</td>
+          <td>{{formatCents(r.releaseCents)}}</td><td>{{formatCents(r.netCents)}}</td>
+        </tr></tbody></table></div>
+        <PageControls :page="page" :has-more="data.claims.hasMore||data.months.hasMore" :loading="busy" @change="go"/>
+      </template>
+    </section>
+  </article>
 </template>
-<style scoped>
-.partner-footer{margin-top:12px}
-.partner-summary{font-family:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
-.partner-digest{overflow-wrap:anywhere}
-h2{font-size:17px}
-</style>

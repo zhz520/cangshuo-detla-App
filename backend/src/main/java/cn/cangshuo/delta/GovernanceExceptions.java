@@ -181,20 +181,43 @@ class GovernanceExceptions {
         return new Plan(digest,club,Map.of("state","WRONG_CONTROL_AMOUNT","originalDay",day.toString(),
             "postedCents",prior,"verifiedCents",correct,"kind",kind),()->{},decision->{
             if(!"RESOLVE".equals(p.op()))return;
-            var before=new WeChatDayAudit(db,club,day).check(0,0);
-            require(before.anomalies()>=2,40906);
-            var now=db.jdbcTime();
-            long red=adjust(p,decision,f,digest,"ADJUST_RED",prior,now);
-            long blue=adjust(p,decision,f,digest,"ADJUST_BLUE",correct,now);
-            db.update("""
+            correct(club,action,decision,f,check,false);
+        });
+    }
+    // Web reviewers never create a gov_operator/decision. The only allowed arithmetic
+    // is still derived from a sealed, signed channel event and its original postings.
+    void verifyWeb(long club,long action,String evidence,long ticket,boolean apply) {
+        var f=source(club,action);
+        var check=assess(club,action,f);
+        require("WRONG_CONTROL_AMOUNT".equals(check.state()) && check.digest().equals(evidence)
+            && db.find("""
+                SELECT 1 FROM gov_finance_case t JOIN gov_finance_alert a USING(club_id,business_day,check_no,alert_digest)
+                WHERE t.club_id=? AND t.original_id=? AND t.business_day=? AND t.evidence_digest=UNHEX(?)
+                  AND a.result='FAIL' AND t.posted_cents=? AND t.business_cents=? AND t.bill_cents=?
+                  AND t.finding='WRONG_CONTROL_AMOUNT' FOR SHARE
+                """,club,action,check.day(),evidence,check.prior(),check.correct(),check.bill())!=null,40906);
+        if(apply)correct(club,action,ticket,f,check,true);
+    }
+    private void correct(long club,long action,long decision,Map<String,Object> f,Assessment check,boolean web) {
+        var day=check.day();
+        var before=new WeChatDayAudit(db,club,day).check(0,0);
+        require(before.anomalies()>=2 && !"NOT_VERIFIABLE".equals(before.result()),40906);
+        var now=db.jdbcTime();
+        String proof=(web?"pcf:":"gov:")+decision;
+        long red=adjust(club,action,proof,f,check.digest(),"ADJUST_RED",check.prior(),now);
+        long blue=adjust(club,action,proof,f,check.digest(),"ADJUST_BLUE",check.correct(),now);
+        db.update(web?"""
+                INSERT INTO pcf_adjustment(club_id,original_id,ticket_id,red_id,blue_id,original_day,correction_day)
+                VALUES(?,?,?,?,?,?,?)
+                """:"""
                 INSERT INTO gov_adjustment(club_id,original_id,decision_id,red_id,blue_id,original_day,correction_day)
                 VALUES(?,?,?,?,?,?,?)
                 """,club,action,decision,red,blue,day,now.plusHours(8).toLocalDate());
-            var after=new WeChatDayAudit(db,club,day).check(0,0);
-            require(after.anomalies()==before.anomalies()-2 && !"NOT_VERIFIABLE".equals(after.result()),40906);
-        });
+        var after=new WeChatDayAudit(db,club,day).check(0,0);
+        require(after.anomalies()==before.anomalies()-2 && !"NOT_VERIFIABLE".equals(after.result()),40906);
     }
-    private long adjust(Permit p,long decision,Map<String,Object> original,String digest,String kind,long amount,LocalDateTime now) {
+    private long adjust(long club,long action,String proof,Map<String,Object> original,String digest,String kind,
+                        long amount,LocalDateTime now) {
         long id=id();
         boolean reverse=kind.equals("ADJUST_RED");
         String leg=original.get("kind").toString();
@@ -202,10 +225,10 @@ class GovernanceExceptions {
             INSERT INTO fin_action(action_id,club_id,order_id,kind,biz_no,parent_no,channel,amount_cents,request_digest,
               state,evidence_ref,adjusts_action_id)
             VALUES(?,?,?,?,?,?,'INTERNAL',?,UNHEX(?),'SUCCESS',?,?)
-            """,id,p.club(),original.get("order_id"),kind,kind+":"+p.target(),original.get("biz_no"),
-            amount,digest,"gov:"+decision,p.target());
+            """,id,club,original.get("order_id"),kind,kind+":"+action,original.get("biz_no"),
+            amount,digest,proof,action);
         for(var entry:WeChatPosting.pair(leg,original.get("receiver_ref").toString(),amount))
-            WeChatPosting.post(db,p.club(),id,leg,entry.account(),reverse?-entry.delta():entry.delta(),now);
+            WeChatPosting.post(db,club,id,leg,entry.account(),reverse?-entry.delta():entry.delta(),now);
         return id;
     }
 }

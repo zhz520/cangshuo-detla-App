@@ -2,6 +2,7 @@
 import {useAdmin} from '../../core/context.ts'
 import {decodeChecks,money,type Outcome} from '../a4/contracts.ts'
 import {useFinanceRead} from '../a4/useFinance.ts'
+import FinanceAction from '../../modules/finance/FinanceAction.vue'
 import Filters from './Filters.vue'
 const {api}=useAdmin()
 type Scope={clubId:string;date?:string}
@@ -22,6 +23,10 @@ const report=useFinanceRead((filter:Scope,signal)=>api.get('/ops/checks',{query:
     <template v-else-if="report.result.value">
       <section class="ui-panel" aria-label="巡检摘要">
         <h2>俱乐部 #{{report.result.value.clubId}} · {{report.result.value.businessDay}}</h2>
+        <FinanceAction permission="A5.write" :path="`/ops/finance/reconcile/${report.result.value.clubId}`"
+          :body="{terms:{date:report.result.value.businessDay,confirmed:true}}" title="立即执行三方对账与九项巡检"
+          :detail="'重新校验并记录 #'+report.result.value.clubId+' 在 '+report.result.value.businessDay+' 的账单、订单和分录。缺失凭证将标为不可核验。'"
+          @done="report.load({clubId:report.result.value!.clubId,date:report.result.value!.businessDay})"/>
         <p class="ui-status" role="status"><strong>{{report.result.value.audit.grade==='PASS'?'9/9 已通过':status[report.result.value.audit.grade]}}</strong> · 检查时间 {{report.result.value.audit.checkedAt}}</p>
         <p>未决动作：{{report.result.value.audit.pendingActions}} · 逾期订单：{{report.result.value.audit.overdueOrders}}</p>
         <dl class="ui-grid">

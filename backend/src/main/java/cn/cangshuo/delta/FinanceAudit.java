@@ -294,9 +294,11 @@ class FinanceAudit {
               SELECT 1 FROM promo_lines l WHERE l.comm_id=d.decision_id AND l.event_type='COMPLIANCE_PENALTY_CLAWBACK'))
           +(SELECT COUNT(*) FROM promo_month m JOIN c ON m.club_id=c.cid
               LEFT JOIN period_totals t USING(club_id,promoter_id,settle_month)
-              LEFT JOIN decisions d ON d.decision_id=m.decision_id AND d.operation='SEAL'
+              LEFT JOIN decisions d ON m.pcf_web=0 AND d.decision_id=m.decision_id AND d.operation='SEAL'
                   AND d.promoter_id=m.promoter_id AND d.settle_month=m.settle_month
-              WHERE d.decision_id IS NULL OR t.entries IS NULL OR t.entries<>m.entries OR t.net<>m.net_cents
+              LEFT JOIN pcf_verified w ON w.club_id=m.club_id AND m.pcf_web=1 AND w.decision_id=m.decision_id
+                  AND w.operation='SEAL' AND w.promoter_id=m.promoter_id AND w.settle_month=m.settle_month
+              WHERE (d.decision_id IS NULL AND w.decision_id IS NULL) OR t.entries IS NULL OR t.entries<>m.entries OR t.net<>m.net_cents
                 OR t.earned<>m.earned_cents OR t.refunded<>m.refund_cents OR t.charge<>m.penalty_cents OR t.released<>m.release_cents)
           +(SELECT COUNT(*) FROM merchant_promo_request r JOIN c ON r.club_id=c.cid
               LEFT JOIN decisions v ON v.operation='REVIEW' AND v.target_id=r.request_id AND v.promoter_id=r.promoter_id
@@ -304,8 +306,15 @@ class FinanceAudit {
                   AND v.settle_month=r.settle_month AND v.evidence_digest=UNHEX(r.review_ref)
               LEFT JOIN decisions z ON z.operation='PAY' AND z.prior_decision=v.decision_id AND z.actor<>v.actor
                   AND z.amount_cents=r.amount_cents AND z.tax_cents=r.tax_cents AND z.settle_month=r.settle_month
-              WHERE (r.state IN ('REVIEWED','PAID','CONVERTED') AND v.decision_id IS NULL)
-                 OR (r.state='PAID' AND z.decision_id IS NULL)
+              LEFT JOIN pcf_verified w ON w.club_id=r.club_id AND w.operation='REVIEW'
+                  AND w.target_id=r.request_id AND w.promoter_id=r.promoter_id AND w.amount_cents=r.amount_cents
+                  AND w.tax_cents=r.tax_cents AND w.actor=r.reviewed_by AND w.actor<>r.applicant_user_id
+                  AND w.settle_month=r.settle_month AND w.evidence_digest=UNHEX(r.review_ref)
+              LEFT JOIN pcf_verified b ON b.club_id=r.club_id AND b.operation='PAY' AND b.prior_decision=w.decision_id
+                  AND b.target_id=r.request_id AND b.promoter_id=r.promoter_id AND b.actor<>r.applicant_user_id
+                  AND b.amount_cents=r.amount_cents AND b.tax_cents=r.tax_cents AND b.settle_month=r.settle_month
+              WHERE (r.state IN ('REVIEWED','PAID','CONVERTED') AND v.decision_id IS NULL AND w.decision_id IS NULL)
+                 OR (r.state='PAID' AND z.decision_id IS NULL AND b.decision_id IS NULL)
                  OR (r.state='CONVERTED' AND NOT EXISTS(SELECT 1 FROM club_fee_rebate_ledger l
                     WHERE l.club_id=r.rebate_club_id AND l.biz_type='PROMO_CONVERSION'
                       AND l.idempotency_key=CONCAT('PROMO:',r.request_id) AND l.avail_delta_cents=r.amount_cents)))

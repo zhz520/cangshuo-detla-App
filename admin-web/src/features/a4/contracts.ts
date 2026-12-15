@@ -50,7 +50,7 @@ export function decodeFees(x:unknown) {
   })),defaultBps:nullable(r.defaultBps,bps)}
 }
 const states=['PENDING','APPROVED','REJECTED','EXPIRED'] as const
-const invoiceStates=['PENDING','PENDING_FINAL','REJECTED','AWAITING_TAX_PROVIDER'] as const
+const invoiceStates=['OFFLINE_DOCUMENT_REGISTERED','PENDING','PENDING_FINAL','REJECTED','AWAITING_TAX_PROVIDER'] as const
 const invoiceQueueStates=['PENDING','REJECTED','EXPIRED','AWAITING_TAX_PROVIDER'] as const
 const invoiceProposalStates=[...states,'AWAITING_TAX_PROVIDER'] as const
 const proposalBase=(r:Record<string,unknown>)=>({
@@ -105,7 +105,7 @@ export function feeLabel(value:number|null):string { return value===null?'未提
 export function money(value:string|null):string { return value===null?'未取得':'¥ '+formatCents(value) }
 export function stateLabel(value:string):string {
   return ({PENDING:'待复核',APPROVED:'已复核通过',REJECTED:'已驳回',EXPIRED:'已过期',
-    PENDING_FINAL:'待异人复核',AWAITING_TAX_PROVIDER:'待税务服务 · 未开票'} as Record<string,string>)[value]??'未知状态'
+    OFFLINE_DOCUMENT_REGISTERED:'线下凭证已登记',PENDING_FINAL:'待异人复核',AWAITING_TAX_PROVIDER:'待税务服务 · 未开票'} as Record<string,string>)[value]??'未知状态'
 }
 
 export function dateText(x:unknown):string {

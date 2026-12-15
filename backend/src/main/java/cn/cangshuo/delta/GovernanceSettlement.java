@@ -113,7 +113,18 @@ class GovernanceSettlement {
           NOT EXISTS(SELECT 1 FROM club_fee_rebate_account WHERE club_id=c.id AND reserved_rebate_cents=0) reserved,
           EXISTS(SELECT 1 FROM wx_bill_conflict WHERE club_id=c.id) billConflict,
           EXISTS(SELECT 1 FROM gov_finance_case f WHERE f.club_id=c.id AND NOT EXISTS(
-            SELECT 1 FROM gov_adjustment a WHERE a.club_id=c.id AND a.original_id=f.original_id)) openDispute,
+            SELECT 1 FROM gov_adjustment a WHERE a.club_id=c.id AND a.original_id=f.original_id) AND NOT EXISTS(
+            SELECT 1 FROM pcf_adjustment w JOIN pcf_ticket t USING(ticket_id,club_id,original_id)
+              JOIN pcf_verdict v ON v.ticket_id=t.ticket_id AND v.maker=t.maker AND v.checker<>v.maker
+              JOIN fin_action r ON r.club_id=w.club_id AND r.action_id=w.red_id AND r.adjusts_action_id=w.original_id
+              JOIN fin_action b ON b.club_id=w.club_id AND b.action_id=w.blue_id AND b.adjusts_action_id=w.original_id
+            WHERE w.club_id=c.id AND w.original_id=f.original_id AND w.original_day=f.business_day
+              AND w.state='APPLIED' AND v.outcome='APPROVED' AND t.evidence_digest=f.evidence_digest
+              AND t.finding=f.finding AND f.finding='WRONG_CONTROL_AMOUNT'
+              AND r.kind='ADJUST_RED' AND b.kind='ADJUST_BLUE' AND r.state='SUCCESS' AND b.state='SUCCESS'
+              AND r.request_digest=t.evidence_digest AND b.request_digest=t.evidence_digest
+              AND r.amount_cents=f.posted_cents AND b.amount_cents=f.bill_cents
+              AND (SELECT COUNT(*) FROM fin_posting p WHERE p.club_id=w.club_id AND p.action_id IN (w.red_id,w.blue_id))=4)) openDispute,
           EXISTS(SELECT 1 FROM fin_action f WHERE f.club_id=c.id AND f.channel='WECHAT_ISV_PS' AND f.state='SUCCESS'
             AND NOT EXISTS(SELECT 1 FROM wx_day_bill_line l
               LEFT JOIN wx_app_resolution r ON r.club_id=f.club_id AND r.action_id=f.action_id AND r.outcome='PAID'

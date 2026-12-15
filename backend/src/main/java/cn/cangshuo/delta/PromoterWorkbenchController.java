@@ -38,7 +38,7 @@ class PromoterWorkbenchController {
             """,user,auth.sessionId(),session.client())!=null,40100);
         require(gateway.canVisit(user,session.club()),40301);
         var result=db.find("""
-            SELECT p.promoter_id pid,p.promo_code_display code,p.entity_type entityType,l.level_name levelName,
+            SELECT p.promoter_id pid,p.promo_code_display code,p.pcf_code_live codeEnabled,p.entity_type entityType,l.level_name levelName,
                 COALESCE(p.custom_is_lifetime,l.is_lifetime_default) lifetime,
                 COALESCE(p.custom_share_of_fee_bps,l.share_of_platform_fee_bps) shareBps
             FROM plat_promoter p JOIN plat_promoter_level l USING(level_id)
@@ -50,7 +50,11 @@ class PromoterWorkbenchController {
                     AND p.tax_id_or_idcard_hash=u.id_card_hash)
                 OR (p.entity_type IN ('ENTERPRISE','INDIVIDUAL_BIZ') AND p.settlement_channel='BANK_INVOICE'))
               AND NOT EXISTS(SELECT 1 FROM usr_delete_request r WHERE r.pending_user_id=u.user_id)
-              AND EXISTS(
+              AND (EXISTS(
+                SELECT 1 FROM pcf_contract k JOIN pcf_admission a USING(promoter_id,subject_digest)
+                WHERE k.promoter_id=p.promoter_id AND a.outcome='AWAITING_CONTRACT'
+                  AND BINARY p.esign_promoter_contract_id=BINARY LOWER(HEX(k.receipt_digest)) FOR SHARE)
+                OR EXISTS(
                 SELECT 1 FROM promo_decision d JOIN promo_grant g USING(token_digest)
                 JOIN gov_operator op ON op.actor=d.actor
                 WHERE d.promoter_id=p.promoter_id AND d.target_id=p.promoter_id AND d.club_id IS NULL
@@ -60,7 +64,7 @@ class PromoterWorkbenchController {
                   AND g.actor=d.actor AND g.operation='CERTIFY' AND g.target_id=d.target_id
                   AND g.promoter_id=d.promoter_id AND g.club_id IS NULL AND g.expires_at>d.decided_at
                   AND g.revoked_at IS NULL AND (op.revoked_at IS NULL OR op.revoked_at>d.decided_at)
-                FOR SHARE)
+                FOR SHARE))
             FOR SHARE
             """,user);
         require(result!=null,40302);
@@ -101,7 +105,7 @@ class PromoterWorkbenchController {
     private static final String SEALED="""
         SELECT m.*,d.decided_at sealedAt
         FROM promo_month m LEFT JOIN decisions d
-          ON d.decision_id=m.decision_id AND d.operation='SEAL' AND d.club_id=m.club_id
+          ON m.pcf_web=0 AND d.decision_id=m.decision_id AND d.operation='SEAL' AND d.club_id=m.club_id
           AND d.promoter_id=m.promoter_id AND d.target_id=m.promoter_id AND d.settle_month=m.settle_month
           AND d.amount_cents=0 AND d.tax_cents=0
         WHERE m.promoter_id=?
@@ -145,6 +149,7 @@ class PromoterWorkbenchController {
         var result=self(request); long pid=num(result,"pid"); result.remove("pid");
         String month=YearMonth.from(db.jdbcTime().plusHours(8)).toString();
         result.put("month",month);
+        result.put("codeEnabled",flag(result,"codeEnabled"));
         var counts=db.one(cte(SCOPE)+"""
             SELECT (SELECT COUNT(*) FROM live) activeSourceClubs,SUM(l.commission_delta_cents) currentEstimateCents
             FROM live JOIN fin_promoter_commission_ledger l USING(club_id)
@@ -250,6 +255,43 @@ class PromoterWorkbenchController {
             FROM claims c LEFT JOIN live ON live.club_id=c.clubId
             ORDER BY c.settleMonth DESC,c.requestId DESC LIMIT ? OFFSET ?
             """,pid,pid,pid,pid,session.user(),limit+1,requestOffset);
+        // Do not pass browser-reviewed evidence off as SIGNED_SEAL or a live bank transfer.
+        for(var entry:statements) {
+            if(!"NOT_VERIFIABLE".equals(entry.get("verificationState")))continue;
+            var web=db.find("""
+                SELECT 'WEB_VERIFIED_SEAL' state,d.decided_at sealedAt,CAST(m.earned_cents AS CHAR) earnedCents,
+                    CAST(m.refund_cents AS CHAR) refundCents,CAST(m.penalty_cents AS CHAR) penaltyCents,
+                    CAST(m.release_cents AS CHAR) releaseCents,CAST(m.net_cents AS CHAR) netCents
+                FROM promo_month m JOIN pcf_verified d ON d.decision_id=m.pcf_web_id AND d.operation='SEAL'
+                  AND d.club_id=m.club_id AND d.promoter_id=m.promoter_id AND m.settle_month=d.settle_month
+                WHERE m.promoter_id=? AND m.decision_id=?
+                """,pid,entry.get("statementId"));
+            if(web!=null) {
+                for(String key:List.of("sealedAt","verifiedAt"))if(web.get(key) instanceof java.time.LocalDateTime at)
+                    web.put(key,at.toInstant(java.time.ZoneOffset.UTC).toString());
+                entry.put("webVerification",web);
+            }
+        }
+        for(var entry:requests) {
+            if(!"NOT_VERIFIABLE".equals(entry.get("verificationState")))continue;
+            var web=db.find("""
+                SELECT IF(q.state='PAID','WEB_OFFLINE_SETTLED','WEB_REVIEWED') state,
+                    CAST(q.tax_cents AS CHAR) taxCents,
+                    IF(q.state='PAID',CAST(q.amount_cents-q.tax_cents AS CHAR),NULL) paidNetCents,z.decided_at verifiedAt
+                FROM merchant_promo_request q JOIN pcf_verified v ON v.operation='REVIEW' AND v.target_id=q.request_id
+                  AND v.club_id=q.club_id AND v.promoter_id=q.promoter_id AND v.settle_month=q.settle_month
+                  AND v.actor=q.reviewed_by AND v.evidence_digest=UNHEX(q.review_ref)
+                  AND v.amount_cents=q.amount_cents AND v.tax_cents=q.tax_cents
+                LEFT JOIN pcf_verified z ON z.operation='PAY' AND z.prior_decision=v.decision_id AND z.target_id=q.request_id
+                WHERE q.request_id=? AND q.promoter_id=? AND q.applicant_user_id=?
+                  AND (q.state='REVIEWED' OR (q.state='PAID' AND z.decision_id IS NOT NULL))
+                """,entry.get("requestId"),pid,session.user());
+            if(web!=null) {
+                for(String key:List.of("sealedAt","verifiedAt"))if(web.get(key) instanceof java.time.LocalDateTime at)
+                    web.put(key,at.toInstant(java.time.ZoneOffset.UTC).toString());
+                entry.put("webVerification",web);
+            }
+        }
         return ok(Map.of("statements",paged(statements,statementPage,limit),"requests",paged(requests,requestPage,limit)));
     }
 }

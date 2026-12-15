@@ -3,6 +3,7 @@ package cn.cangshuo.delta;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.net.http.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.*;
@@ -134,6 +135,22 @@ class PlatformLifecycleTest extends HttpSuite {
             json.writeValueAsString(packet)),StandardOpenOption.CREATE_NEW);
         return person;
     }
+    JsonNode ownerWeb(User u,String method,String path,Map<String,?> body,String idem,int code) throws Exception {
+        assertTrue(db.isolated(false));
+        var req=request(u,"/merchant-api/v1/"+path).setHeader("X-Client-Type","MERCHANT_WEB")
+            .header("Origin",base()).header("Content-Type","application/json");
+        if(idem!=null)req.header("Idempotency-Key",idem);
+        var response=http.send(req.method(method,body==null?HttpRequest.BodyPublishers.noBody():
+            HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body))).build(),HttpResponse.BodyHandlers.ofString());
+        var result=json.readTree(response.body());
+        assertEquals(code,result.path("code").asInt(),method+" "+path+" "+result.path("message"));
+        return result.path("data");
+    }
+    private User merchant(String id,long club) throws Exception {
+        var login=ownerWeb(GUEST.merchant(0),"POST","auth/password-login",
+            Map.of("shortId",id,"password",LocalMysql.PASSWORD),key(),200);
+        return new User(login.required("token").asText(),club,"MERCHANT_MODE");
+    }
     @Test void genuineReviewIsBoundToEvidenceAndFreshRunoffNeedsSeparateWebCustodians() throws Exception {
         var root=fx.first();
         var reader=fx.delegate(root,"FINANCE_READER");
@@ -201,8 +218,40 @@ class PlatformLifecycleTest extends HttpSuite {
         assertTrue(read(maker,shop+"/runoff").path("platformPending").asBoolean());
         assertEquals("ACTIVE",read(maker,shop+"/runoff").path("state").asText());
         save(maker,shop+"/runoff",Map.of("action","CHECK","revision",clear.path("revision").asText()),key(),40907);
-        // Seed only the separate, authenticated owner-request record in this isolated database.
-        db.update("INSERT INTO gov_close_request(club_id,owner_user_id,key_digest) VALUES(?,102,UNHEX(?))",club,sha(key()));
+        var webOwner=merchant("3902785",club);
+        var wrongOwner=merchant("5371692",club);
+        String ownerPath="web/closure-ticket";
+        ownerWeb(wrongOwner,"GET",ownerPath,null,null,40301);
+        ownerWeb(webOwner.merchant(3),"GET",ownerPath,null,null,40301);
+        var pendingOwner=ownerWeb(webOwner,"GET",ownerPath,null,null,200);
+        assertEquals("PENDING_OWNER",pendingOwner.path("status").asText());
+        var decline=Map.of("action","DECLINE","stopNewOrders",false,"revision",pendingOwner.path("revision").asText(),
+            "currentPassword",LocalMysql.PASSWORD);
+        String declineKey=key();
+        var declined=ownerWeb(webOwner,"POST",ownerPath+"/decision",decline,declineKey,200);
+        assertEquals(declined,ownerWeb(webOwner,"POST",ownerPath+"/decision",decline,declineKey,200));
+        assertEquals("DECLINED",declined.path("status").asText());
+        assertEquals(0,db.number("SELECT COUNT(*) FROM gov_close_request WHERE club_id=?",club));
+        var declinedBefore=read(maker,shop+"/runoff");
+        save(maker,shop+"/runoff",Map.of("action","START","revision",declinedBefore.path("revision").asText(),
+            "reason","隔离复核后续清偿"),key(),200);
+        var pendingAgain=ownerWeb(webOwner,"GET",ownerPath,null,null,200);
+        assertNotEquals(pendingOwner.path("ticketId"),pendingAgain.path("ticketId"));
+        ownerWeb(webOwner,"POST",ownerPath+"/decision",decline,key(),40907);
+        var accept=new HashMap<String,Object>();
+        accept.put("action","ACCEPT");accept.put("stopNewOrders",true);accept.put("revision",pendingAgain.path("revision").asText());
+        accept.put("currentPassword","wrong");
+        ownerWeb(webOwner,"POST",ownerPath+"/decision",accept,key(),40100);
+        accept.put("currentPassword",LocalMysql.PASSWORD);
+        String ownerKey=key();
+        var accepted=ownerWeb(webOwner,"POST",ownerPath+"/decision",accept,ownerKey,200);
+        assertEquals("SETTLING",accepted.path("status").asText());
+        assertEquals(accepted,ownerWeb(webOwner,"POST",ownerPath+"/decision",accept,ownerKey,200));
+        assertEquals(1,db.number("""
+            SELECT COUNT(*) FROM gov_close_request WHERE club_id=? AND owner_user_id=102 AND request_source='OWNER_WEB'
+            """,club));
+        ownerWeb(webOwner,"POST","auth/logout",Map.of(),key(),200);
+        ownerWeb(webOwner,"POST",ownerPath+"/decision",accept,ownerKey,40100);
         var settling=read(maker,shop+"/runoff");
         save(maker,shop+"/runoff",Map.of("action","CHECK","revision",settling.path("revision").asText()),key(),200);
         var check=read(checker,shop+"/runoff");

@@ -35,8 +35,11 @@ class PlatformLifecycleController {
                   (SELECT COUNT(*) FROM usr_merchant_intake WHERE state='PENDING_IDENTITY'
                        AND expires_at>UTC_TIMESTAMP(3)) intakeCount,
                   (SELECT COUNT(*) FROM club_tenant t LEFT JOIN gov_close_request r USING(club_id)
-                       LEFT JOIN plat_lc_runoff_ticket p USING(club_id)
-                       WHERE t.club_status<>'CLOSED' AND (r.club_id IS NOT NULL OR p.club_id IS NOT NULL)) runoffCount,
+                       LEFT JOIN plat_lc_runoff_ticket p ON p.club_id=t.club_id AND p.ticket_id=(
+                          SELECT MAX(q.ticket_id) FROM plat_lc_runoff_ticket q WHERE q.club_id=t.club_id)
+                       LEFT JOIN plat_lc_owner_response a ON a.club_id=p.club_id AND a.ticket_id=p.ticket_id
+                       WHERE t.club_status<>'CLOSED' AND (r.club_id IS NOT NULL OR (p.ticket_id IS NOT NULL
+                         AND p.requested_at>=UTC_TIMESTAMP(3)-INTERVAL 2 DAY AND a.ticket_id IS NULL))) runoffCount,
                   (SELECT COUNT(*) FROM merchant_payment_change c LEFT JOIN merchant_payment_change_receipt r
                        USING(club_id,request_id) WHERE r.request_id IS NULL) referralCount
                 """));

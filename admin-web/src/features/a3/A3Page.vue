@@ -209,7 +209,7 @@ function saved(result:string){
         <td>{{v.maskedReceiver??'未披露'}}</td><td>{{v.verified?'已核验':'未核验'}}</td></tr></tbody></table></div>
   </template>
   <div v-if="closing?.items.length" class="ui-table-wrap"><table class="ui-table"><thead><tr><th>俱乐部</th><th>申请</th><th>核查</th><th>终审</th></tr></thead>
-    <tbody><tr v-for="r in closing.items" :key="r.clubId"><td>{{r.name}} · {{r.clubId}}</td><td>{{r.source==='OWNER'?'店主确认':'平台登记（待店主确认）'}} · {{timestamp(r.requestedAt)}}
+    <tbody><tr v-for="r in closing.items" :key="r.clubId"><td>{{r.name}} · {{r.clubId}}</td><td>{{r.source==='OWNER'?'店主确认':r.platformStatus==='DECLINE'?'店主不同意':r.platformStatus==='EXPIRED'?'工单超时':'平台登记（待店主确认）'}} · {{timestamp(r.requestedAt)}}
       <small v-if="r.platformActor"><br/>平台经办 {{r.platformActor}} · {{timestamp(r.platformRequestedAt)}}</small></td>
       <td>{{timestamp(r.checkedAt)}}</td><td><button v-if="!r.closedAt" class="ui-btn" @click="inspect(r.clubId,true)">进度与清偿</button>
       <span v-else>{{timestamp(r.closedAt)}}</span></td></tr></tbody></table></div>

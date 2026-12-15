@@ -26,11 +26,16 @@ class PlatformLifecycleRunoff {
                 COALESCE(c.requested_at,p.requested_at) requestedAt,
                 IF(c.club_id IS NULL,'PLATFORM','OWNER') source,p.requested_at platformRequestedAt,
                 CAST(p.actor AS CHAR) platformActor,
+                COALESCE(response.action,IF(p.ticket_id IS NULL,NULL,
+                    IF(p.requested_at<UTC_TIMESTAMP(3)-INTERVAL 2 DAY,'EXPIRED','PENDING_OWNER'))) platformStatus,
                 COALESCE((SELECT MAX(w.issued_at) FROM plat_lc_runoff w WHERE w.club_id=c.club_id AND w.purpose='CHECK'),
                     (SELECT MAX(d.decided_at) FROM gov_decision d WHERE d.club_id=c.club_id AND d.operation='CHECK')) checkedAt,
                 COALESCE((SELECT MAX(w.issued_at) FROM plat_lc_runoff w WHERE w.club_id=c.club_id AND w.purpose='CLOSE'),
                     (SELECT MAX(d.decided_at) FROM gov_decision d WHERE d.club_id=c.club_id AND d.operation='CLOSE')) closedAt
-            FROM club_tenant t LEFT JOIN gov_close_request c USING(club_id) LEFT JOIN plat_lc_runoff_ticket p USING(club_id)
+            FROM club_tenant t LEFT JOIN gov_close_request c USING(club_id)
+            LEFT JOIN plat_lc_runoff_ticket p ON p.club_id=t.club_id AND p.ticket_id=(
+                SELECT MAX(latest.ticket_id) FROM plat_lc_runoff_ticket latest WHERE latest.club_id=t.club_id)
+            LEFT JOIN plat_lc_owner_response response ON response.club_id=p.club_id AND response.ticket_id=p.ticket_id
             WHERE c.club_id IS NOT NULL OR p.club_id IS NOT NULL
             ORDER BY COALESCE(c.requested_at,p.requested_at) DESC,t.club_id
             """));
@@ -77,15 +82,22 @@ class PlatformLifecycleRunoff {
             SELECT LOWER(HEX(key_digest)) digest FROM gov_close_request WHERE club_id=? AND owner_user_id=? FOR SHARE
             """,club,tenant.get("ownerId"));
         require((request!=null)==flag(tenant,"closing"),40907);
+        if(request!=null)MerchantOwnerRunoff.verifyReceipt(db,secrets,club);
         String key=request==null?"":request.get("digest").toString();
-        String digest=sha(web.encode(List.of("LC-CLOSE",tenant,state,key)));
+        var ticket=db.find("""
+            SELECT p.ticket_id,COALESCE(a.action,IF(p.requested_at<UTC_TIMESTAMP(3)-INTERVAL 2 DAY,'EXPIRED','PENDING_OWNER')) state
+            FROM plat_lc_runoff_ticket p LEFT JOIN plat_lc_owner_response a USING(club_id,ticket_id)
+            WHERE p.club_id=? ORDER BY p.ticket_id DESC LIMIT 1 FOR SHARE
+            """,club);
+        long ticketRevision=ticket==null?0:num(ticket,"ticket_id");
+        String ticketStatus=ticket==null?"NONE":ticket.get("state").toString();
+        String digest=sha(web.encode(List.of("LC-CLOSE",tenant,state,key,ticketRevision,ticketStatus)));
         var check=db.find("""
             SELECT issue_id,actor,actor_revision FROM plat_lc_runoff WHERE club_id=? AND purpose='CHECK'
               AND request_digest=UNHEX(?) AND snapshot_digest=UNHEX(?) AND issued_at>UTC_TIMESTAMP(3)-INTERVAL 1 DAY
             ORDER BY issued_at DESC,issue_id DESC LIMIT 1 FOR SHARE
             """,club,key,digest);
-        boolean ticket=db.find("SELECT 1 FROM plat_lc_runoff_ticket WHERE club_id=? FOR SHARE",club)!=null;
-        return new Snapshot(digest,key,state,check,ticket && request==null);
+        return new Snapshot(digest,key,state,check,"PENDING_OWNER".equals(ticketStatus) && request==null);
     }
     @GetMapping("/clubs/{club}/runoff") @PlatformAccess("A3.read")
     Api<?> preview(@PathVariable long club) {
@@ -134,6 +146,7 @@ class PlatformLifecycleRunoff {
                   AND f.idempotency_digest=UNHEX(?) AND m.issued_at BETWEEN f.issued_at-INTERVAL 1 DAY AND f.issued_at))
             FOR SHARE
             """,club,c.checkId(),c.revision(),web.actor(),web.revision(),sha(web.key()));
+        MerchantOwnerRunoff.verifyReceipt(db,secrets,club);
         web.requireIndependentReview(num(check,"actor"),num(check,"actor_revision"),"A3.write");
     }
     private Api<?> write(long club,Step c) {

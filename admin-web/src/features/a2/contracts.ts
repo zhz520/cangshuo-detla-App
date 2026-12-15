@@ -46,7 +46,8 @@ export const paymentVersions=(v:unknown)=>page(v,x=>{const o=obj(x),mask=text(o.
 export const closures=(v:unknown)=>page(v,x=>{const o=obj(x);return {
     clubId:id(o.clubId),name:text(o.clubName),status:text(o.status),requestedAt:text(o.requestedAt),
     checkedAt:opt(o.checkedAt),closedAt:opt(o.closedAt),source:text(o.source),
-    platformActor:optId(o.platformActor),platformRequestedAt:opt(o.platformRequestedAt)
+    platformActor:optId(o.platformActor),platformRequestedAt:opt(o.platformRequestedAt),
+    platformStatus:opt(o.platformStatus)
 }})
 const referralStates=['OPEN','REFERRED','DECLINED'] as const
 type ReferralState=typeof referralStates[number]
@@ -78,7 +79,7 @@ export const display=(value:string|null)=>{
         FROZEN:'已冻结',SUSPENDED:'已暂停',RETIRED:'已退役（保留旧单链）',DRAFT:'申请记录（复核结论见上方）',HEALTHY:'记录为正常（非实收证明）',NO_PROOF:'缺独立证据',
         NO_ACTIVE_CONFIGURATION:'无有效配置',OFF:'关闭',DISABLED:'未授权',CHECK_PENDING:'待下一次检查',STALE_PROOF:'证据过期或过旧',
         BELOW_FEE:'授权不足',INVALID_PROOF:'证据无效',INVALID_RATE:'比例无效',NEED_NEW_PROOF:'需重新获取证据',SETTLING:'清偿中',
-        WECHAT_ISV_PS:'微信服务商分账',OPEN:'待登记回执',REFERRED:'已登记转介',DECLINED:'已登记不转介',
+        WECHAT_ISV_PS:'微信服务商分账',OPEN:'待登记回执',REFERRED:'已登记转介',DECLINED:'已登记不转介',PENDING_OWNER:'待店主确认',
         SUBJECT:'主体变更',SETTLEMENT:'结算信息变更',AUTHORIZATION:'授权变更',REGISTRATION_CHANGED:'登记信息变动',
         BANK_CHANGED:'结算资料变动',GRANT_EXPIRING:'分账授权临近失效',VERIFIED:'核验通过',SIGNED:'签署证明已验',PASSED:'通过'
     }

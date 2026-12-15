@@ -69,7 +69,10 @@ class PlatformPayouts {
     @PostMapping("/periods/{club}/{pid}") @PlatformAccess("A15.write")
     Api<?> seal(@PathVariable long club,@PathVariable long pid,@RequestBody Confirm<Period> input) {
         var period=input.terms();
-        return web.confirmedWrite("seal:"+club+":"+pid,period,input.currentPassword(),web::requireFinancialCustody,()->{
+        return web.confirmedWrite("seal:"+club+":"+pid,period,input.currentPassword(),()->{
+            web.requireFinancialCustody();
+            FinanceRecusal.promoter(db,club,pid,web.actor(),web.revision());
+        },()->{
             var owner=PlatformPromotion.webPartner(db,pid);
             PlatformPromotion.noSelf(db,club,pid,owner);
             require(db.find("SELECT 1 FROM promo_open_hold WHERE club_id=? AND promoter_id=? LIMIT 1 FOR SHARE",club,pid)==null,40906);
@@ -155,7 +158,10 @@ class PlatformPayouts {
         require(!approve || v.checked()!=null && v.checked().isBoolean() && v.checked().booleanValue(),40000);
         long tax="0".equals(v.taxCents())?0:identifier(v.taxCents());
         return web.confirmedWrite("claim-review:"+request,v,input.currentPassword(),()->{
-            if(approve)web.requireFinancialCustody();
+            if(approve) {
+                web.requireFinancialCustody();
+                FinanceRecusal.claim(db,request,web.actor(),web.revision());
+            }
         },()->{
             var c=claim(request,false,approve,approve?tax:0);
             require(c.gross()==identifier(v.amountCents()),40907);
@@ -197,6 +203,7 @@ class PlatformPayouts {
             web.requireFinancialCustody();
             var prior=reviewAuthority(request);
             require(web.actor()==num(prior,"actor") && web.revision()==num(prior,"actor_revision"),40302);
+            FinanceRecusal.claim(db,request,web.actor(),web.revision());
         },()->{
             var c=claim(request,true,true,0);
             var old=prior(c);
@@ -232,7 +239,10 @@ class PlatformPayouts {
         long net=identifier(v.netCents());
         return web.confirmedWrite("offline-settlement:"+request,List.of(bank,tax,net,note),input.currentPassword(),()->{
             var author=reviewAuthority(request);
-            web.requireIndependentReview(num(author,"actor"),num(author,"actor_revision"),"A15.write");
+            long maker=num(author,"actor"),revision=num(author,"actor_revision");
+            web.requireIndependentReview(maker,revision,"A15.write");
+            FinanceRecusal.claim(db,request,maker,revision);
+            FinanceRecusal.claim(db,request,web.actor(),web.revision());
         },()->{
             var c=claim(request,true,true,0);
             var earlier=prior(c);

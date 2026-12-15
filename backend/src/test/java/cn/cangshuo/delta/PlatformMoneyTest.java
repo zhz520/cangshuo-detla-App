@@ -42,18 +42,31 @@ class PlatformMoneyTest extends WeChatPaySuite {
         var maker=users.accredit(users.delegate(root,"FINANCE_MAKER"));
         var checker=users.accredit(users.delegate(root,"FINANCE_CHECKER"));
         var unbound=users.delegate(root,"BILLING_MAKER");
+        var buyerReviewer=users.accredit(users.delegate(root,"BILLING_CHECKER"));
+        long buyerId=db.number("SELECT customer_user_id FROM trd_order WHERE club_id=2 AND order_id=?",order);
         String path="/finance/tickets/2";
         var terms=Map.of("originalId",Long.toString(action),"reason","控制分录与渠道凭证差一分");
         var body=Map.of("terms",terms,"currentPassword",maker.password());
         String idem=key();
         api.post(unbound.token(),path,Map.of("terms",terms,"currentPassword",unbound.password()),key(),40302);
         api.post(maker.token(),"/finance/tickets/3",body,key(),40400);
+        api.post(maker.token(),path,body,key(),40302); // no trusted mapping for the original buyer
+        assertEquals(0,db.number("SELECT COUNT(*) FROM pcf_ticket WHERE original_id=?",action));
+        // The strict sandbox here does not call a real identity provider. Supply a
+        // synthetic verified original buyer, not an independent reviewer alias.
+        db.update("UPDATE usr_account SET id_card_hash=? WHERE user_id=?",
+            GovernanceKeys.sha(key()),buyerId);
+        FinanceRecusalFixture.approve(db,buyerId,users,buyerReviewer);
+        String eligibility="SELECT COUNT(*) FROM pcf_correction_recusal WHERE club_id=2 AND action_id=? AND actor=? AND revision=?";
+        assertEquals(0,db.number(eligibility,action,buyerReviewer.actor(),buyerReviewer.revision()));
+        assertEquals(1,db.number(eligibility,action,checker.actor(),checker.revision()));
         var ticket=api.post(maker.token(),path,body,idem,200);
         assertEquals("PENDING",ticket.get("state").asText());
         assertEquals(ticket,api.post(maker.token(),path,body,idem,200));
         String vote=path+"/"+ticket.path("ticketId").asText()+"/review";
         var decision=Map.of("approve",true,"reason","签名账证和原科目一致");
         api.post(maker.token(),vote,Map.of("terms",decision,"currentPassword",maker.password()),key(),40302);
+        api.post(buyerReviewer.token(),vote,Map.of("terms",decision,"currentPassword",buyerReviewer.password()),key(),40302);
         assertEquals(0,db.number("SELECT COUNT(*) FROM pcf_adjustment"));
         var approval=Map.of("terms",decision,"currentPassword",checker.password());
         String reviewKey=key();
@@ -70,6 +83,9 @@ class PlatformMoneyTest extends WeChatPaySuite {
             """,action));
         assertEquals(0,db.number("SELECT COUNT(*) FROM gov_decision WHERE operation='RESOLVE' AND target_id=?",action));
         assertEquals("PASS",audit.inspect(2,fixture.day()).result());
+        FinanceRecusalFixture.revoke(db,buyerId);
+        assertEquals(0,db.number(eligibility,action,checker.actor(),checker.revision()));
+        api.post(checker.token(),vote,approval,reviewKey,40302);
         assertEquals(1,db.update("UPDATE plat_web_admin SET enabled=0 WHERE actor=?",maker.actor()));
         api.post(checker.token(),vote,approval,reviewKey,40302);
         assertEquals(1,db.number("SELECT COUNT(*) FROM pcf_adjustment WHERE original_id=? AND state='APPLIED'",action));

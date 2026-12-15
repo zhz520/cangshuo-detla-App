@@ -166,9 +166,12 @@ class PlatformMoney {
             if(db.find("""
                 SELECT 1 FROM gov_finance_case WHERE club_id=? AND original_id=?
                   AND finding='WRONG_CONTROL_AMOUNT' FOR SHARE
-                """,club,original)!=null)web.requireFinancialCustody();
+                """,club,original)!=null) {
+                web.requireFinancialCustody();
+                FinanceRecusal.correction(db,club,original,web.actor(),web.revision());
+            }
         },()->{
-            checkSource(club,original,web.actor());
+            checkSource(club,original);
             var data=db.find("""
                 SELECT finding,LOWER(HEX(evidence_digest)) evidence FROM gov_finance_case
                 WHERE club_id=? AND original_id=? FOR SHARE
@@ -194,18 +197,13 @@ class PlatformMoney {
         });
     }
 
-    private void checkSource(long club,long original,long actor) {
-        var row=db.one("""
-            SELECT o.customer_user_id buyer FROM fin_action f JOIN trd_order o USING(club_id,order_id)
+    private void checkSource(long club,long original) {
+        db.one("""
+            SELECT 1 FROM fin_action f JOIN trd_order o USING(club_id,order_id)
             WHERE f.club_id=? AND f.action_id=? AND f.adjusts_action_id IS NULL AND f.channel='WECHAT_ISV_PS'
               AND NOT EXISTS(SELECT 1 FROM fin_action z WHERE z.club_id=f.club_id AND z.adjusts_action_id=f.action_id)
             FOR UPDATE
             """,club,original);
-        var identity=web.active(actor);
-        require(identity!=null,40302);
-        if(identity.get("person")!=null)require(db.find("""
-            SELECT 1 FROM usr_account WHERE user_id=? AND (user_id=? OR id_card_hash=?)
-            """,row.get("buyer"),actor,identity.get("person"))==null,40302);
     }
     @PostMapping("/tickets/{club}/{ticket}/review") @PlatformAccess("A5.approve")
     Api<?> review(@PathVariable long club,@PathVariable long ticket,@RequestBody Confirm<Vote> input) {
@@ -217,11 +215,22 @@ class PlatformMoney {
             tenant(club,true);
             // Immutable provenance also survives terminal states. Never replay a financial
             // receipt after either human lost the mandate, even with the original key.
-            var author=db.one("SELECT maker,maker_revision,finding FROM pcf_ticket WHERE club_id=? AND ticket_id=? FOR SHARE",club,ticket);
-            long maker=num(author,"maker");
-            if(approve || "WRONG_CONTROL_AMOUNT".equals(author.get("finding")))
-                web.requireIndependentReview(maker,num(author,"maker_revision"),"A5.write");
-            else require(web.actor()!=maker,40302); // close a non-posting inquiry only
+            var author=db.one("""
+                SELECT original_id,maker,maker_revision,finding,
+                    created_at>UTC_TIMESTAMP(3)-INTERVAL 24 HOUR AND created_at<=UTC_TIMESTAMP(3) live
+                FROM pcf_ticket WHERE club_id=? AND ticket_id=? FOR SHARE
+                """,club,ticket);
+            long maker=num(author,"maker"),revision=num(author,"maker_revision");
+            if("WRONG_CONTROL_AMOUNT".equals(author.get("finding"))) {
+                require(flag(author,"live"),40907);
+                web.requireIndependentReview(maker,revision,"A5.write");
+                long original=num(author,"original_id");
+                FinanceRecusal.correction(db,club,original,maker,revision);
+                FinanceRecusal.correction(db,club,original,web.actor(),web.revision());
+            } else {
+                require(!approve,40906);
+                require(web.actor()!=maker,40302); // close a non-posting inquiry only
+            }
         },()->{
             var row=db.one("""
                 SELECT t.original_id,t.maker,t.maker_revision,t.finding,LOWER(HEX(t.evidence_digest)) evidence
@@ -233,8 +242,7 @@ class PlatformMoney {
             long maker=num(row,"maker"),original=num(row,"original_id");
             if(approve) {
                 require("WRONG_CONTROL_AMOUNT".equals(row.get("finding")),40906);
-                checkSource(club,original,maker);
-                checkSource(club,original,web.actor());
+                checkSource(club,original);
             }
             db.update("""
                 INSERT INTO pcf_verdict(ticket_id,maker,checker,checker_revision,outcome,reason) VALUES(?,?,?,?,?,?)

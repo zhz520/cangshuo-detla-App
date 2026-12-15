@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LegacyQueue from '../../modules/finance/LegacyQueue.vue'
 import { computed,nextTick,onBeforeUnmount,onMounted,ref } from 'vue'
 import { useAdmin } from '../../core/context.ts'
 import { readableError,type AdminPath } from '../../core/api.ts'
@@ -233,6 +234,7 @@ onBeforeUnmount(()=>{life.abort();active?.abort();close()})
       <button class="ui-btn" :disabled="busy||exporting||(tab==='actors'?actorRows.length:auditRows.length)<50" @click="next">下一页</button>
       <span v-if="busy" role="status">正在加载…</span>
     </footer>
+    <LegacyQueue kind="roles"/>
     <dialog ref="dialog" class="ui-panel editor" aria-labelledby="edit-title" @cancel.prevent="!saving&&close()">
       <form :key="action+(selection?.actorId??'new')" class="grid" autocomplete="off" @submit.prevent="save">
         <h2 id="edit-title">{{labels[action]}}</h2>

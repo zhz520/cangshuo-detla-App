@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LegacyQueue from '../../modules/finance/LegacyQueue.vue'
 import {computed,onMounted,ref} from 'vue'
 import {useAdmin} from '../../core/context.ts'
 import {decodeFees,feeInput,feeLabel} from './contracts.ts'
@@ -69,5 +70,6 @@ onMounted(refresh)
         <PageControls :page="feePage" :has-more="loans.result.value.hasMore" :loading="loans.loading.value" @change="loadFees"/>
       </template>
     </section>
+    <LegacyQueue kind="fees"/>
   </article>
 </template>

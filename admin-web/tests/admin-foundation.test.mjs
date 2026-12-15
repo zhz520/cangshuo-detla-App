@@ -18,10 +18,10 @@ test('admin browser API rejects direct-only or malformed paths and secret querie
   assert.throws(()=>pathFor('GET','/ops/media',{proof:'ABC'}),AdminApiError)
   assert.throws(()=>pathFor('POST','/ops/agreements',{clubId:'3'}),AdminApiError)
   assert.equal(pathFor('GET','/ops/clubs/31/payments',{page:2}),'/platform-api/v1/ops/clubs/31/payments?page=2')
-  assert.equal(pathFor('POST','/ops/payment-change-requests/5/receipt',{clubId:'9007199254740995'}),'/platform-api/v1/ops/payment-change-requests/5/receipt?clubId=9007199254740995')
-  assert.throws(()=>pathFor('POST','/ops/payment-change-requests/5/receipt',{clubId:'01'}))
-  assert.throws(()=>pathFor('POST','/ops/payment-change-requests/5/receipt',{clubId:71}))
-  assert.throws(()=>pathFor('POST','/ops/payment-change-requests/5/receipt',{clubId:'9223372036854775808'}))
+  assert.equal(pathFor('POST','/ops/lifecycle/clubs/9007199254740995/referrals/5'),'/platform-api/v1/ops/lifecycle/clubs/9007199254740995/referrals/5')
+  for(const id of ['01','0','9223372036854775808'])assert.throws(()=>pathFor('POST','/ops/lifecycle/clubs/'+id+'/referrals/5'))
+  assert.throws(()=>pathFor('POST','/ops/lifecycle/clubs/7/referrals/5',{clubId:7}))
+  assert.throws(()=>pathFor('POST','/ops/payment-change-requests/5/receipt',{clubId:'7'}))
 })
 test('login uses a real Bearer only after authentication and role refresh rotates scope',async t=>{
   const received=[]
@@ -46,16 +46,16 @@ test('login uses a real Bearer only after authentication and role refresh rotate
   const old=app.session.value.epoch
   assert.equal(app.session.value.actorId,'9007199254740997')
   assert.equal(Object.hasOwn(app.session.value,'token'),false)
-  const mutation=app.api.prepareWrite('POST','/ops/A11/review',{body:{id:'9',intent:'a'.repeat(64),accept:true},decode:v=>v})
+  const mutation=app.api.prepareWrite('POST','/ops/publishing/closures',{body:{requestId:'9',accept:true},decode:v=>v})
   await app.refreshIdentity()
   assert.equal(app.can('A11.approve'),false)
   assert.ok(app.session.value.epoch>old)
-  await assert.rejects(mutation.run(undefined,'aa.bb.cc'),e=>e.kind==='scope')
+  await assert.rejects(mutation.run(undefined,'test credential'),e=>e.kind==='scope')
   assert.equal(received.length,2)
   await app.logout()
   assert.equal(app.session.value,null)
 })
-test('same idempotency key and snapshotted body are reused; proof is sent only by that explicit attempt',async()=>{
+test('same idempotency key and snapshotted body are reused; the current password is never retained for retries',async()=>{
   const life=new AbortController(),scope={token,epoch:1,signal:life.signal}
   const calls=[]
   const api=createAdminApi({capture:()=>scope,current:()=>!life.signal.aborted,reject(){},fetcher:async(url,init)=>{
@@ -63,22 +63,22 @@ test('same idempotency key and snapshotted body are reused; proof is sent only b
     return response({ok:true})
   }})
   const payload={id:'9223372036854775807',accept:true}
-  const write=api.prepareWrite('POST','/ops/A9/review',{body:payload,decode:v=>v})
+  const write=api.prepareWrite('POST','/ops/publishing/words',{body:payload,decode:v=>v})
   payload.accept=false
-  await write.runLegacyProof(undefined,'aaa.bbb.ccc')
+  await write.run(undefined,'first-try-only')
   await write.run()
   assert.deepEqual(calls.map(c=>c.key),[write.key,write.key])
-  assert.deepEqual(calls.map(c=>c.proof),['aaa.bbb.ccc',null])
-  assert.equal(calls[0].body,calls[1].body)
-  assert.equal(JSON.parse(calls[0].body).accept,true)
-  assert.ok(!calls[0].url.includes('aaa'))
-  assert.throws(()=>api.prepareWrite('POST','/ops/A9/review',{body:{operatorProof:'x'},decode:v=>v}))
+  assert.deepEqual(calls.map(c=>c.proof),[null,null])
+  assert.deepEqual(JSON.parse(calls[0].body),{...payload,accept:true,currentPassword:'first-try-only'})
+  assert.deepEqual(JSON.parse(calls[1].body),{...payload,accept:true})
+  assert.ok(!calls[0].url.includes('first-try-only'))
+  assert.throws(()=>api.prepareWrite('POST','/ops/publishing/words',{body:{operatorProof:'x'},decode:v=>v}))
 })
 test('stale response is not committed across a session epoch and never rendered with dropped authority',async()=>{
   let resolve
   const abort=new AbortController(),scope={token,epoch:1,signal:abort.signal}
   const api=createAdminApi({capture:()=>scope,current:()=>!abort.signal.aborted,reject(){},fetcher:()=>new Promise(ok=>{resolve=ok})})
-  const loading=api.get('/ops/media',{query:{clubId:'2'},decode:v=>v})
+  const loading=api.get('/ops/publishing/media',{query:{clubId:'2',kind:'STORE'},decode:v=>v})
   abort.abort()
   resolve(response({items:[]}))
   await assert.rejects(loading,e=>e.kind==='scope')
@@ -96,13 +96,13 @@ test('groups, permissions, and decimal value display do not spill route credenti
   assert.throws(()=>adminId(9007199254740993))
 })
 
-test('development proxy rejects direct-only paths and duplicate receipt query even if a caller bypasses the API',()=>{
+test('development proxy rejects direct-only paths and query parameters on referral writes',()=>{
   assert.equal(bridgeAllowed('POST','/platform-api/v1/auth/login'),true)
   assert.equal(bridgeAllowed('POST','/platform-api/v1/auth/login?x='),false)
-  assert.equal(bridgeAllowed('POST','/platform-api/v1/ops/payment-change-requests/5/receipt?clubId=9'),true)
-  assert.equal(bridgeAllowed('POST','/platform-api/v1/ops/payment-change-requests/5/receipt?clubId=9&clubId=9'),false)
+  assert.equal(bridgeAllowed('POST','/platform-api/v1/ops/lifecycle/clubs/9/referrals/5'),true)
+  assert.equal(bridgeAllowed('POST','/platform-api/v1/ops/lifecycle/clubs/9/referrals/5?clubId=9'),false)
   assert.equal(bridgeAllowed('POST','/platform-api/v1/ops/clubs/5/payment-config-versions/2/activate'),false)
-  assert.equal(bridgeAllowed('GET','/platform-api/v1/ops/media?clubId=2'),true)
+  assert.equal(bridgeAllowed('GET','/platform-api/v1/ops/publishing/media?clubId=2&kind=STORE'),true)
 })
 
 test('current password lives only on one HTTPS body and never becomes a header, reusable intent or query',async()=>{

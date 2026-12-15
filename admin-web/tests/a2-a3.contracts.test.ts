@@ -43,7 +43,7 @@ test('referral mutation binds the exact request and club, only stores a valid na
     const [r]=referrals(wrapper([initial])).items
     assert.equal('receiver' in r,false)
     assert.deepEqual(receiptFor(r,'REFERRED',true),{
-        path:'/ops/payment-change-requests/'+b+'/receipt',query:{clubId:a},body:{outcome:'REFERRED'}
+        path:'/ops/lifecycle/clubs/'+a+'/referrals/'+b,body:{outcome:'REFERRED'}
     })
     assert.throws(()=>receiptFor(r,'REFERRED',false))
     assert.throws(()=>receiptFor({...r,status:'REFERRED'},'DECLINED',true))

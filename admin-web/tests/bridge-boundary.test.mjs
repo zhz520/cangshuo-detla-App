@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {bridgeAllowed,bridgeRequestAllowed,bodyLimit} from '../src/core/bridge.ts'
-import {pathFor} from '../src/core/api.ts'
+import {createAdminApi,pathFor} from '../src/core/api.ts'
 
 const host='127.0.0.1:4178'
 const origin='http://'+host
@@ -84,6 +84,50 @@ test('proxied finance and moderation endpoints are narrow and independent of que
     assert.equal(permit('GET','ops/publishing/preview?'+bad,read),false,bad)
   assert.equal(permit('POST','ops/publishing/preview',write),false)
   assert.equal(permit('GET','ops/publishing/future-feature',read),false)
+})
+
+test('V050 and V051 installed routes are enforceable without adding a signed or alternate write path',()=>{
+  const write={...login,authorization:bearer}
+  for(const route of ['dashboard','intakes/2','intakes/2/evidence','clubs/8','clubs/8/runoff','closures?page=2'])
+    assert.equal(permit('GET','ops/lifecycle/'+route,read),true,route)
+  for(const route of ['maintenance','intakes/2/decision','clubs/8/profile','clubs/8/status','clubs/8/payments',
+    'clubs/8/runoff','clubs/8/close','clubs/8/referrals/12'])
+    assert.equal(permit('POST','ops/lifecycle/'+route,write),true,route)
+  assert.equal(permit('GET','ops/finance/payments/8?page=2',read),true)
+  assert.equal(permit('POST','ops/finance/payments/8/1/review',write),true)
+  assert.equal(permit('POST','auth/finance-enrollment',login),false)
+  assert.equal(permit('POST','auth/finance-enrollment',write),true)
+  for(const route of ['ops/maintenance','ops/A3-B/review','ops/A7/review','ops/A11/review','ops/versions',
+    'ops/fees/0/proposals','ops/invoices/proposals/5/review','ops/payment-change-requests/5/receipt',
+    'admins/5/role-requests','admin-role-requests/5/approve','ops/lifecycle/intakes/2/evidence',
+    'ops/lifecycle/clubs/8/referrals/1?clubId=8','ops/finance/payments/8/1/review?override=yes'])
+    assert.equal(permit('POST',route,write),false,route)
+  assert.equal(permit('POST','ops/lifecycle/maintenance',{...write,'x-operator-proof':'example'}),false)
+  assert.equal(permit('GET','admin-role-requests?after=0&limit=10',read),true)
+  assert.equal(permit('GET','ops/fees/proposals?page=1',read),true)
+})
+
+test('web client never stores or sends a signing string and keeps identity and finance verification body-only',async()=>{
+  const calls=[]
+  const scope={token:bearer.slice(7),epoch:1,signal:new AbortController().signal}
+  const api=createAdminApi({capture:()=>scope,current:()=>true,reject(){},fetcher:async(url,init)=>{
+    calls.push({url,body:JSON.parse(init.body),header:init.headers.get('X-Operator-Proof'),key:init.headers.get('Idempotency-Key')})
+    return Response.json({code:200,data:true})
+  }})
+  const step=api.prepareWrite('POST','/ops/lifecycle/maintenance',{body:{enabled:false},decode:x=>x})
+  assert.equal(Object.hasOwn(step,'runLegacyProof'),false)
+  await step.run(undefined,'test confirmation')
+  await step.run()
+  assert.deepEqual(calls[0].body,{enabled:false,currentPassword:'test confirmation'})
+  assert.deepEqual(calls[1].body,{enabled:false})
+  assert.equal(calls[0].key,calls[1].key)
+  for(const [route,extra] of [['/admins/2/access',[]],['/auth/finance-enrollment',['next test value','test enrollment']]]){
+    const intent=api.prepareWrite('POST',route,{body:{},decode:x=>x})
+    assert.throws(()=>intent.run())
+    await intent.run(undefined,'current test value',...extra)
+  }
+  assert.deepEqual(calls[3].body,{currentPassword:'current test value',newPassword:'next test value',enrollmentCode:'test enrollment'})
+  assert.ok(calls.every(c=>c.header===null&&!c.url.includes('test')))
 })
 
 test('the larger encoded request limits apply only to media and evidence registration',()=>{

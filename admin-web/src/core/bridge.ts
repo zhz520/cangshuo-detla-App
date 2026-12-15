@@ -48,6 +48,5 @@ export function bridgeRequestAllowed(method:string|undefined,url:string|undefine
   if(typeof key!=='string'||!/^[A-Za-z0-9_.:-]{1,128}$/.test(key)||Number(length)>bodyLimit(url))return false
   if(url!==prefix+'auth/login'&&!h.authorization)return false
   if(length==='0')return url!==prefix+'auth/login'&&h['content-type']===undefined
-  return /^application\/json(?:;\s*charset=utf-8)?$/i.test(h['content-type']??'') ||
-    (url===prefix+'ops/versions'&&h['content-type']==='application/vnd.delta.release-draft+json')
+  return /^application\/json(?:;\s*charset=utf-8)?$/i.test(h['content-type']??'')
 }

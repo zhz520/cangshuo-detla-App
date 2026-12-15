@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LegacyQueue from '../../modules/finance/LegacyQueue.vue'
 import {computed,ref,shallowRef} from 'vue'
 import {useAdmin} from '../../core/context.ts'
 import {adminId} from '../../core/decimal.ts'
@@ -77,5 +78,6 @@ function refresh(){selected.value=undefined;void load()}
         <PageControls :page="page" :has-more="data.hasMore" :loading="busy" @change="go"/>
       </template>
     </section>
+    <LegacyQueue kind="promoters"/>
   </article>
 </template>

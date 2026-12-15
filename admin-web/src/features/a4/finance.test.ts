@@ -92,7 +92,7 @@ test('A6 requires reviewed discounts, exact amounts and renders incomplete provi
   assert.throws(()=>decode({...proposal,state:'APPROVED'}))
   assert.throws(()=>decode({...proposal,targetId:'2',state:'AWAITING_TAX_PROVIDER'}))
 })
-test('exact A4/A6 proposal and checker paths: same immutable request key/body on network retry; no proof',async()=>{
+test('exact A4/A6 management paths: same immutable request key/body on network retry; no proof',async()=>{
   const seen:Array<{url:string;key:string|null;proof:string|null;body:unknown}>=[]
   let state='PENDING',targetId='0',failed=false
   const scope={token:'paw_'+'A'.repeat(43),epoch:1,signal:new AbortController().signal}
@@ -102,19 +102,19 @@ test('exact A4/A6 proposal and checker paths: same immutable request key/body on
     if(!failed){failed=true;throw new TypeError('network')}
     return Response.json({code:200,data:{proposalId:'991',targetId,state}})
   }})
-  const a=api.prepareWrite('POST','/ops/fees/0/proposals',{decode:expectedReceipt('0','PENDING'),body:{feeBps:225}})
+  const a=api.prepareWrite('POST','/ops/finance/fees/0',{decode:expectedReceipt('0','PENDING'),body:{terms:{feeBps:225}}})
   await assert.rejects(a.run())
   assert.equal((await a.run()).proposalId,'991')
   assert.deepEqual(seen[0],seen[1])
   state='REJECTED'
-  await api.prepareWrite('POST','/ops/fees/proposals/991/review',{decode:expectedReceipt('0','REJECTED','991'),body:{approve:false}}).run()
+  await api.prepareWrite('POST','/ops/finance/fees/105',{decode:expectedReceipt('0','REJECTED','991'),body:{approve:false}}).run()
   state='PENDING';targetId=large
-  await api.prepareWrite('POST',`/ops/invoices/${large}/proposals`,{decode:expectedReceipt(large,'PENDING'),body:{discountReviewed:true}}).run()
+  await api.prepareWrite('POST',`/ops/finance/invoices/${large}/register`,{decode:expectedReceipt(large,'PENDING'),body:{discountReviewed:true}}).run()
   state='AWAITING_TAX_PROVIDER'
-  await api.prepareWrite('POST','/ops/invoices/proposals/991/review',{decode:expectedReceipt(large,'AWAITING_TAX_PROVIDER','991'),body:{approve:true}}).run()
+  await api.prepareWrite('POST','/ops/finance/invoices/991/review',{decode:expectedReceipt(large,'AWAITING_TAX_PROVIDER','991'),body:{approve:true}}).run()
   assert.deepEqual(seen.map(r=>r.url),[
-    '/platform-api/v1/ops/fees/0/proposals','/platform-api/v1/ops/fees/0/proposals','/platform-api/v1/ops/fees/proposals/991/review',
-    '/platform-api/v1/ops/invoices/'+large+'/proposals','/platform-api/v1/ops/invoices/proposals/991/review'])
+    '/platform-api/v1/ops/finance/fees/0','/platform-api/v1/ops/finance/fees/0','/platform-api/v1/ops/finance/fees/105',
+    '/platform-api/v1/ops/finance/invoices/'+large+'/register','/platform-api/v1/ops/finance/invoices/991/review'])
   assert.equal(new Set(seen.map(r=>r.key)).size,4)
   assert.ok(seen.every(r=>r.key&&r.proof===null))
 })
@@ -133,8 +133,10 @@ test('registered routes require exact grants, and the bridge exposes only verifi
   for(const path of ['/ops/fees','/ops/fees/proposals?page=1','/ops/checks?clubId=2&date=2026-12-13',
     '/ops/exceptions?clubId=2&page=1','/ops/ledger?clubId=2&page=1','/ops/invoices','/ops/invoices/proposals'])
     assert.equal(bridgeAllowed('GET','/platform-api/v1'+path),true)
-  for(const path of ['/ops/fees/0/proposals','/ops/fees/proposals/91/review','/ops/invoices/93/proposals','/ops/invoices/proposals/99/review'])
+  for(const path of ['/ops/finance/fees/0','/ops/finance/fees/91','/ops/finance/invoices/93/review','/ops/finance/invoices/99/register'])
     assert.equal(bridgeAllowed('POST','/platform-api/v1'+path),true)
+  for(const path of ['/ops/fees/0/proposals','/ops/fees/proposals/91/review','/ops/invoices/93/proposals','/ops/invoices/proposals/99/review'])
+    assert.equal(bridgeAllowed('POST','/platform-api/v1'+path),false)
   for(const path of ['/ops/finance/exceptions/99/propose','/ops/finance/exceptions/99/resolve','/ops/clubs/2/wechat-ps-check'])
     assert.equal(bridgeAllowed('POST','/platform-api/v1'+path),false)
 })

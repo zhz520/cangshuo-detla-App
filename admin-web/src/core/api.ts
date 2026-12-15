@@ -1,16 +1,16 @@
 import {allowed as catalogAllowed} from '../modules/catalog/allowlist.ts'
 import {allowed as financeAllowed} from '../modules/finance/allowlist.ts'
 import {allowed as safetyAllowed} from '../modules/safety/allowlist.ts'
+import {allowed as lifecycleAllowed} from '../modules/lifecycle/allowlist.ts'
 
 export type AdminPath = `/${string}`
 export type Query = Readonly<Record<string,string|number|boolean|null|undefined>>
 export type Decode<T> = (value: unknown) => T
 export interface ReadOptions<T>{ decode:Decode<T>; query?:Query; signal?:AbortSignal }
-export interface WriteOptions<T>{ decode:Decode<T>; body?:unknown; query?:Query; releaseCopy?:true }
+export interface WriteOptions<T>{ decode:Decode<T>; body?:unknown; query?:Query }
 export interface Mutation<T>{
   readonly key:string
   run(signal?:AbortSignal,currentPassword?:string,newPassword?:string,enrollmentCode?:string):Promise<T>
-  runLegacyProof(signal:AbortSignal|undefined,proof:string):Promise<T>
 }
 export interface AdminApi{
   get<T>(path:AdminPath,options:ReadOptions<T>):Promise<T>
@@ -40,9 +40,7 @@ export function readableError(error:unknown):string{
 const prefix='/platform-api/v1'
 const id='[1-9][0-9]{0,18}'
 const inPath=(pattern:string,path:string)=>new RegExp('^'+pattern+'$').test(path)
-const posts=new Set(['maintenance','demo','media','compliance','words','restrictions','versions','domains','agreements','account-closures'])
-const reads=new Set(['dashboard','demo','media','compliance','safety','delivery','agreements','account-closures',
-  'intakes','clubs','closures','fees','checks','ledger','exceptions','levels','promoters','settlements','invoices','payment-change-requests',
+const reads=new Set(['intakes','clubs','closures','fees','checks','ledger','exceptions','levels','promoters','settlements','invoices','payment-change-requests',
   'fees/proposals','levels/proposals','promoters/proposals','invoices/proposals'])
 // List each reviewed module explicitly. The Vite bridge reuses pathFor without a second route grammar.
 type RouteMatch = (method:'GET'|'POST',path:string)=>readonly string[]|undefined
@@ -50,6 +48,7 @@ const modules:readonly RouteMatch[]=[
   catalogAllowed,
   financeAllowed,
   safetyAllowed,
+  lifecycleAllowed,
 ]
 function allowed(method:'GET'|'POST',path:string):boolean {
   if(method==='GET') {
@@ -58,18 +57,10 @@ function allowed(method:'GET'|'POST',path:string):boolean {
       inPath('/ops/clubs/'+id+'/payments',path)
   }
   return path==='/auth/logout' || path==='/auth/change-password' || path==='/auth/finance-enrollment' || path==='/admins' ||
-    inPath('/admins/'+id+'/(?:access|reset|retire)',path) ||
-    (path.startsWith('/ops/') && posts.has(path.slice(5))) ||
-    /^\/ops\/(?:A1|A3-B|A7|A8|A9|A10|A11)\/review$/.test(path) ||
-    inPath('/admins/'+id+'/role-requests',path) ||
-    inPath('/admin-role-requests/'+id+'/approve',path) ||
-    inPath('/ops/(?:fees|levels|promoters|invoices)/'+ '(?:0|'+id+')'+'/proposals',path) ||
-    inPath('/ops/(?:fees|levels|promoters|invoices)/proposals/'+id+'/review',path) ||
-    inPath('/ops/payment-change-requests/'+id+'/receipt',path)
+    inPath('/admins/'+id+'/(?:access|reset|retire)',path)
 }
 const queryParameters: Readonly<Record<string,readonly string[]>>={
   '/admins':['after','limit'],'/admin-role-requests':['after','limit'],'/audit-logs':['before','actor','permission','module','from','until','limit'],
-  '/ops/media':['clubId'],'/ops/compliance':['clubId','date'],'/ops/account-closures':['after'],
   '/ops/checks':['clubId','date'],'/ops/ledger':['clubId','date','page'],'/ops/exceptions':['clubId','page'],
   '/ops/payment-change-requests':['clubId','pending','page','size'],
 }
@@ -122,23 +113,19 @@ export function pathFor(method:'GET'|'POST',path:AdminPath,query?:Query):string 
     path.split('/').some(segment=>/^\d{19}$/.test(segment)&&segment>'9223372036854775807'))
     throw new AdminApiError('protocol')
   const q=new URLSearchParams()
-  const receipt=method==='POST'&&inPath('/ops/payment-change-requests/'+id+'/receipt',path)
-  const fields=byModule??(receipt?['clubId']:queryParameters[path] || ((path.startsWith('/ops/')&&paged.has(path.slice(5)))||
+  const fields=byModule??(queryParameters[path] || ((path.startsWith('/ops/')&&paged.has(path.slice(5)))||
     inPath('/ops/clubs/'+id+'/payments',path)?['page']:[]))
   for(const [k,v] of Object.entries(query||{})) {
     if(v==null)continue
-    if((method!=='GET'&&!receipt)||!fields.includes(k)||!['string','number','boolean'].includes(typeof v)||
+    if(method!=='GET'||!fields.includes(k)||!['string','number','boolean'].includes(typeof v)||
       (typeof v==='number'&&!Number.isSafeInteger(v))||!validQuery(k,String(v)))throw new AdminApiError('protocol')
     q.append(k,String(v))
   }
-  if(receipt&&(q.size!==1||!inPath(id,q.get('clubId')??'')||typeof query?.clubId!=='string'||
-     (query.clubId.length===19&&query.clubId>'9223372036854775807')))throw new AdminApiError('protocol')
   return prefix+path+(q.size?'?'+q.toString():'')
 }
 interface Scope {token:string;epoch:number;signal:AbortSignal}
 interface ApiDeps {capture():Scope; current(scope:Scope):boolean; reject(scope:Scope,e:AdminApiError):void; fetcher?:typeof fetch}
 const tokenPattern=/^paw_[A-Za-z0-9_-]{43}$/
-const proofPattern=/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
 const jsonLimit=2*1024*1024
 async function envelope<T>(response:Response,decode:Decode<T>):Promise<T>{
   if(response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase()!=='application/json') {
@@ -184,7 +171,7 @@ function bodyOf(value:unknown,identity=false):string|undefined {
   })}catch{throw new AdminApiError('protocol')}
 }
 async function send<T>(fetcher:typeof fetch,url:string,method:'GET'|'POST',decode:Decode<T>,o:{
-  token?:string; key?:string; body?:string; signal?:AbortSignal; proof?:string; releaseCopy?:true
+  token?:string; key?:string; body?:string; signal?:AbortSignal
 }):Promise<T>{
   const headers=new Headers({Accept:'application/json','X-Client-Type':'PLATFORM_WEB'})
   if(o.token) {
@@ -192,12 +179,7 @@ async function send<T>(fetcher:typeof fetch,url:string,method:'GET'|'POST',decod
     headers.set('Authorization','Bearer '+o.token)
   }
   if(o.key)headers.set('Idempotency-Key',o.key)
-  if(o.body!==undefined)headers.set('Content-Type',o.releaseCopy?
-    'application/vnd.delta.release-draft+json':'application/json;charset=UTF-8')
-  if(o.proof!==undefined) {
-    if(method!=='POST'||o.proof.length>4096||!proofPattern.test(o.proof))throw new AdminApiError('business',40100,401)
-    headers.set('X-Operator-Proof',o.proof)
-  }
+  if(o.body!==undefined)headers.set('Content-Type','application/json;charset=UTF-8')
   let response:Response
   try{
     response=await fetcher(url,{method,headers,body:o.body,signal:o.signal,mode:'same-origin',
@@ -211,7 +193,7 @@ async function send<T>(fetcher:typeof fetch,url:string,method:'GET'|'POST',decod
 export function createAdminApi(deps:ApiDeps):AdminApi {
   const fetcher=deps.fetcher??fetch
   async function request<T>(scope:Scope,method:'GET'|'POST',url:string,decode:Decode<T>,options:{
-    key?:string;body?:string;signal?:AbortSignal;proof?:string;releaseCopy?:true
+    key?:string;body?:string;signal?:AbortSignal
   }):Promise<T>{
     if(!deps.current(scope)||options.signal?.aborted)throw new AdminApiError('scope')
     try{
@@ -229,33 +211,26 @@ export function createAdminApi(deps:ApiDeps):AdminApi {
     get<T>(path:AdminPath,o:ReadOptions<T>){if(path==='/auth/me')throw new AdminApiError('protocol')
       return request(deps.capture(),'GET',pathFor('GET',path,o.query),o.decode,{signal:o.signal})},
     prepareWrite<T>(method:'POST',path:AdminPath,o:WriteOptions<T>){
-      if(path==='/auth/logout'||(o.releaseCopy&&(path!=='/ops/versions'||!o.body)))throw new AdminApiError('protocol')
+      if(path==='/auth/logout')throw new AdminApiError('protocol')
       const scope=deps.capture(),url=pathFor(method,path,o.query),body=bodyOf(o.body),key=crypto.randomUUID(),decode=o.decode
-      const releaseCopy=o.releaseCopy
       const enrolling=path==='/auth/finance-enrollment'
       const rotates=enrolling||path==='/admins'||path==='/auth/change-password'||inPath('/admins/'+id+'/reset',path)
       const protectedRoute=rotates||inPath('/admins/'+id+'/(?:access|retire)',path)
       return {
         key,
-        // Old isolated signatures must never be inferred from the format of a current password.
-        runLegacyProof:(signal,proof)=>{
-          if(releaseCopy||!/^\/ops\/(?:(?:A1|A3-B|A7|A8|A9|A10|A11)\/review|maintenance|demo|media|compliance|words|restrictions|versions|domains|agreements|account-closures)$/.test(path))
-            throw new AdminApiError('protocol')
-          return request(scope,method,url,decode,{key,body,signal,proof})
-        },
         run:(signal,currentPassword,newPassword,enrollmentCode)=>{
           if(enrolling!==(enrollmentCode!==undefined))throw new AdminApiError('protocol')
           if(rotates!==(newPassword!==undefined)||((protectedRoute||newPassword!==undefined)&&!currentPassword))
             throw new AdminApiError('protocol')
           let wire=body
           if(currentPassword!==undefined){
-            if(releaseCopy||!currentPassword||typeof currentPassword!=='string'||new TextEncoder().encode(currentPassword).length>72)
+            if(!currentPassword||typeof currentPassword!=='string'||new TextEncoder().encode(currentPassword).length>72)
               throw new AdminApiError('protocol')
             const snapshot:unknown=body===undefined?{}:JSON.parse(body)
             if(!snapshot||typeof snapshot!=='object'||Array.isArray(snapshot))throw new AdminApiError('protocol')
             wire=bodyOf({...snapshot,currentPassword,newPassword,enrollmentCode},true)
           }
-          return request(scope,method,url,decode,{key,body:wire,signal,releaseCopy})
+          return request(scope,method,url,decode,{key,body:wire,signal})
         },
       }
     },

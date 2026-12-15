@@ -59,8 +59,7 @@ export type ReceiptChoice='REFERRED'|'DECLINED'
 export function receiptFor(row:Referral,outcome:ReceiptChoice,canWrite:boolean){
     if(!canWrite||row.status!=='OPEN'||(outcome!=='REFERRED'&&outcome!=='DECLINED'))throw new Error('仅授权经办可登记当前待处理的转介。')
     const clubId=id(row.clubId),requestId=id(row.requestId)
-    return {path:`/ops/payment-change-requests/${requestId}/receipt` as const,
-        query:{clubId},body:{outcome}}
+    return {path:`/ops/lifecycle/clubs/${clubId}/referrals/${requestId}` as const,body:{outcome}}
 }
 export const receipt=(expected:{clubId:string;requestId:string;outcome:ReceiptChoice})=>(v:unknown)=>{
     const o=obj(v)

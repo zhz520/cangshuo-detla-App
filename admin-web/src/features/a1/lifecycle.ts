@@ -36,12 +36,23 @@ export function overview(x:unknown){
     revision:rev(o.revision),current:{enabled:bool(m.enabled),message:str(m.message),recoveryAt:str(m.recoveryAt)}
   }
 }
+const evidenceStates=['UNCONFIGURED','PENDING','UNUSABLE','VERIFIED'] as const
+export type EvidenceReadiness=typeof evidenceStates[number]
 export function review(x:unknown){
-  const o=object(x)
-  return {name:str(o.name),company:str(o.company),type:str(o.type),creditSuffix:str(o.creditSuffix),verified:bool(o.verified),
+  const o=object(x),verified=bool(o.verified)
+  const readiness=(o.evidenceReadiness??(verified?'VERIFIED':'PENDING')) as EvidenceReadiness
+  if(!evidenceStates.includes(readiness)||verified!==(readiness==='VERIFIED')
+     ||!verified&&(o.transferClub!=null||o.screeningId!=null))return invalid()
+  return {name:str(o.name),company:str(o.company),type:str(o.type),creditSuffix:str(o.creditSuffix),verified,evidenceReadiness:readiness,
     transferClub:o.transferClub==null?undefined:adminId(o.transferClub),revision:rev(o.revision),
     screeningId:o.screeningId==null?undefined:adminId(o.screeningId),myScreening:o.screeningId!=null&&bool(o.myScreening)}
 }
+export const evidenceReadinessNotice=(state:EvidenceReadiness)=>({
+  UNCONFIGURED:'独立材料核验未配置，暂不能初审通过或终审。',
+  PENDING:'仍在等待资质、签约或限时审查材料。',
+  UNUSABLE:'当前材料无法用于审查，请等待可信来源重新提供。',
+  VERIFIED:''
+})[state]
 export const image=(expected:string)=>(x:unknown)=>{
   const o=object(x)
   if(rev(o.revision)!==expected||typeof o.image!=='string'||!/^\/9j\/[0-9A-Za-z+/]+=*$/.test(o.image))return invalid()

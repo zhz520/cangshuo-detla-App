@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import {onBeforeUnmount,ref,shallowRef,watch} from 'vue'
 import {useAdmin} from '../../core/context'
-import {display,intakes,timestamp,type Intake} from './contracts'
-import {hint,image,review,type Action} from '../a1/lifecycle'
+import {intakeQueueLabel,intakes,timestamp,type Intake} from './contracts'
+import {evidenceReadinessNotice,hint,image,review,type Action} from '../a1/lifecycle'
 import ConfirmAction from '../a1/ConfirmAction.vue'
 const {api,session,can,navigate}=useAdmin()
 const data=shallowRef<ReturnType<typeof intakes>>(),chosen=shallowRef<Intake>(),details=shallowRef<ReturnType<typeof review>>()
@@ -25,22 +25,27 @@ async function perform(work:(signal:AbortSignal)=>Promise<void>){
   finally{if(!signal.aborted)busy.value=false}
 }
 function load(change=0){
+  const previous=change===0?chosen.value?.applicationId:undefined
   reset();data.value=undefined;page.value=Math.max(1,page.value+change)
   if(!session.value||!can('A2.read'))return
   void perform(async signal=>{
     const out=await api.get('/ops/intakes',{query:{page:page.value},decode:intakes,signal})
-    if(!signal.aborted)data.value=out
+    if(signal.aborted)return
+    data.value=out
+    const selected=out.items.find(item=>item.applicationId===previous)
+    if(selected){chosen.value=selected;await refreshDetails(selected,signal)}
   })
 }
 watch(()=>session.value?.epoch,()=>{notice.value='';page.value=1;load()},{immediate:true})
 onBeforeUnmount(reset)
-function select(r:Intake){
-  reset();chosen.value=r
+async function refreshDetails(r:Intake,signal:AbortSignal){
   if(!(can('A2.write')||can('A2.approve'))||!r.state.startsWith('PENDING_'))return
-  void perform(async signal=>{
-    const out=await api.get(`/ops/lifecycle/intakes/${r.applicationId}`,{decode:review,signal})
-    if(!signal.aborted)details.value=out
-  })
+  const out=await api.get(`/ops/lifecycle/intakes/${r.applicationId}`,{decode:review,signal})
+  if(!signal.aborted&&chosen.value?.applicationId===r.applicationId)details.value=out
+}
+function select(r:Intake){
+  reset();notice.value='';chosen.value=r
+  void perform(signal=>refreshDetails(r,signal))
 }
 function view(){
   const item=chosen.value,d=details.value
@@ -54,9 +59,10 @@ function view(){
 function decide(step:'REJECT'|'SCREEN'|'FINAL'){
   const item=chosen.value,d=details.value
   const reject=step==='REJECT',final=step==='FINAL'
-  if(!item||!d||(!reject&&!d.verified))return
+  if(busy.value||!item||!d||(!reject&&!d.verified)||(!final&&!can('A2.write')))return
   if(reject&&!reason.value.trim()){error.value='请填写驳回原因。';return}
-  if(final&&(!d.screeningId||d.myScreening||!can('A2.approve')||!session.value?.financiallyAccredited))return
+  if(final&&(!d.screeningId||d.myScreening||!can('A2.approve')||!session.value?.financiallyAccredited
+     ||(d.transferClub&&!session.value?.roles.includes('SUPER_ADMIN'))))return
   clear()
   action.value={title:reject?'驳回申请':!final?'初审通过':d.transferClub?'终审并变更归属':'终审并创建俱乐部',
     description:d.company+' · '+d.name+'\n'+(reject?'原因：'+reason.value.trim():!final
@@ -68,7 +74,7 @@ function decide(step:'REJECT'|'SCREEN'|'FINAL'){
     expect:reject?'REJECTED':!final?'PENDING_FINAL':d.transferClub?'TRANSFERRED':'OPENED'}
 }
 function saved(status:string,club?:string){
-  notice.value=status==='REJECTED'?'申请已驳回。':status==='PENDING_FINAL'?'初审通过，等待异人终审。尚未变更门店。':
+  notice.value=status==='REJECTED'?'申请已驳回。':status==='PENDING_FINAL'?'当前材料的初审已登记，终审仍须重新核验。门店未变更。':
     status==='TRANSFERRED'?'已变更俱乐部归属：'+club:'已创建私域俱乐部：'+club
   load()
 }
@@ -82,12 +88,15 @@ function saved(status:string,club?:string){
   <p v-if="error" class="ui-error" role="alert">{{error}}</p>
   <p v-if="notice" class="ui-status" role="status">{{notice}}</p>
   <article v-if="chosen" class="ui-panel">
-    <header class="ui-page-head"><h2>申请 {{chosen.applicationId}}</h2><button class="ui-btn" @click="reset">收起</button></header>
+    <header class="ui-page-head"><h2>申请 {{chosen.applicationId}}</h2><div class="ui-toolbar">
+      <button class="ui-btn" :disabled="busy" @click="load()">刷新此申请</button>
+      <button class="ui-btn" @click="reset">收起</button></div></header>
     <p v-if="details">{{details.name}} · {{details.company}} · {{details.type==='ENTERPRISE'?'企业':'个体户'}} · 信用代码尾号 {{details.creditSuffix}}</p>
     <p>营业执照：{{chosen.license.status==='LICENSE_LIVE'?'已收到核验记录':'待核验'}} ·
        经营授权：{{!chosen.delegated?'本人经营':chosen.mandate.status==='SEAL_DELEGATE'?'已收到委托签章':'待签章'}} ·
        服务协议：{{chosen.service.status==='PLATFORM_MERCHANT'?'已收到签章':'待签约'}}</p>
-    <p v-if="details&&!details.verified" class="ui-status">资质、签约或限时审查凭证未完成核验，不能通过或开店。</p>
+    <p v-if="details&&!details.verified" class="ui-status">{{evidenceReadinessNotice(details.evidenceReadiness)}}</p>
+    <p v-if="chosen.webScreening==='RECORDED'&&!details?.screeningId" class="ui-status">队列已有初审记录，不能据此终审。请核对当前材料。</p>
     <template v-if="details?.verified">
       <button class="ui-btn" @click="preview?clear():view()" :disabled="busy">{{preview?'关闭预览':'预览营业执照（仅限入驻审查，60 秒）'}}</button>
       <img v-if="preview" class="lc-evidence" :src="preview" alt="入驻核验专用脱敏副本" @error="clear"/>
@@ -100,7 +109,7 @@ function saved(status:string,club?:string){
           {{details.screeningId?'重新初审当前材料':'初审通过'}}</button>
       </div>
     </template>
-    <p v-if="details?.screeningId" class="ui-status">初审已登记，等待另一位身份与资质均已核验的管理员终审。门店尚未变更。</p>
+    <p v-if="details?.screeningId" class="ui-status">当前材料的初审已登记。须由另一位管理员重新核验并终审，门店尚未变更。</p>
     <button v-if="details?.screeningId&&can('A2.approve')&&(!details.transferClub||session?.roles.includes('SUPER_ADMIN'))"
       class="ui-btn ui-btn--primary" :disabled="busy||details.myScreening||!session?.financiallyAccredited"
       @click="decide('FINAL')">{{details.transferClub?'终审并变更归属':'终审并创建俱乐部'}}</button>
@@ -109,7 +118,7 @@ function saved(status:string,club?:string){
   <div v-if="data?.items.length" class="ui-table-wrap"><table class="ui-table"><thead>
     <tr><th>申请编号</th><th>经营方式</th><th>状态</th><th>申请时间</th><th>截止时间</th><th>操作</th></tr></thead>
     <tbody><tr v-for="r in data.items" :key="r.applicationId">
-      <td>{{r.applicationId}}</td><td>{{r.delegated?'委托':'本人'}}</td><td>{{display(r.state)}}</td>
+      <td>{{r.applicationId}}</td><td>{{r.delegated?'委托':'本人'}}</td><td>{{intakeQueueLabel(r)}}</td>
       <td>{{timestamp(r.submittedAt)}}</td><td>{{timestamp(r.expiresAt)}}</td>
       <td><button class="ui-btn" :disabled="busy" @click="select(r)">{{(can('A2.write')||can('A2.approve'))&&r.state.startsWith('PENDING_')?'审查':'查看'}}</button></td>
     </tr></tbody>

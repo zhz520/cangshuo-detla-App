@@ -7,14 +7,13 @@ export const id=(v:unknown):string=>{const s=text(v); return /^[1-9][0-9]{0,18}$
 const optId=(v:unknown)=>v==null?null:id(v)
 const flag=(v:unknown):boolean=>v===true||v===1?true:v===false||v===0?false:bad()
 const maybeFlag=(v:unknown)=>v==null?null:flag(v)
-const digest=(v:unknown)=>{
-    if(v==null)return null
-    const s=text(v)
-    return /^[a-f0-9]{64}$/.test(s)?s:bad()
+const evidence=(status:unknown,at:unknown)=>({status:opt(status),at:opt(at)})
+const intakeStates=['PENDING_IDENTITY','PENDING_MANDATE','PENDING_SERVICE','PENDING_REVIEW','OPENED','REJECTED','WITHDRAWN','EXPIRED'] as const
+const intakeState=(v:unknown)=>{
+    const state=v==='PENDING_FINAL'?'PENDING_REVIEW':text(v) as typeof intakeStates[number]
+    return intakeStates.includes(state)?state:bad()
 }
-const evidence=(status:unknown,at:unknown,sha:unknown,document?:unknown)=>({
-    status:opt(status),at:opt(at),digest:digest(sha),document:digest(document)
-})
+const webScreening=(v:unknown)=>v==null||v==='NONE'?'NONE' as const:v==='RECORDED'?'RECORDED' as const:bad()
 const p=(value:unknown)=>{
     if(typeof value!=='number'||!Number.isSafeInteger(value)||value<1||value>1_000_000)return bad()
     return value
@@ -25,10 +24,9 @@ function page<T>(v:unknown,decode:(v:unknown)=>T){
 }
 export const intakes=(v:unknown)=>page(v,x=>{const o=obj(x);return {
     applicationId:id(o.applicationId),submittedAt:text(o.submittedAt),expiresAt:text(o.expiresAt),
-    delegated:flag(o.delegated),state:text(o.state),
-    license:evidence(o.licenseStatus,o.licenseAt,o.licenseEvidence),
-    mandate:evidence(o.mandateStatus,o.mandateAt,o.mandateEvidence,o.mandateDocument),
-    service:evidence(o.serviceStatus,o.serviceAt,o.serviceEvidence,o.serviceDocument)
+    delegated:flag(o.delegated),state:intakeState(o.state),webScreening:webScreening(o.webScreening),
+    license:evidence(o.licenseStatus,o.licenseAt),mandate:evidence(o.mandateStatus,o.mandateAt),
+    service:evidence(o.serviceStatus,o.serviceAt)
 }})
 export type Intake=ReturnType<typeof intakes>['items'][number]
 export const clubs=(v:unknown)=>page(v,x=>{const o=obj(x);return {
@@ -85,8 +83,7 @@ export const display=(value:string|null)=>{
     }
     return value?(Object.hasOwn(labels,value)?labels[value]:value):'未观测'
 }
-export function handoff(x:Intake){
-    if(x.state==='PENDING_REVIEW')return {label:'入驻初审',permission:'A2.write',instruction:'核验主体与签章。'}
-    if(x.state==='PENDING_FINAL')return {label:'入驻终审',permission:'A2.approve',instruction:'核对复核状态。'}
-    return null
+export function intakeQueueLabel(x:Intake){
+    return x.state.startsWith('PENDING_')&&x.webScreening==='RECORDED'
+        ?'初审已登记（需核对当前材料）':display(x.state)
 }

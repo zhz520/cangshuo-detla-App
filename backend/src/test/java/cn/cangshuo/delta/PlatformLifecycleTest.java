@@ -152,6 +152,12 @@ class PlatformLifecycleTest extends HttpSuite {
             Map.of("shortId",id,"password",LocalMysql.PASSWORD),key(),200);
         return new User(login.required("token").asText(),club,"MERCHANT_MODE");
     }
+    private JsonNode queue(PlatformAdminFixture.Account actor,long application) throws Exception {
+        var rows=fx.api(actor.token(),"/ops/intakes",null,null,200).required("items");
+        for(var row:rows)if(Long.toString(application).equals(row.required("applicationId").asText()))return row;
+        throw new AssertionError("Application missing from its local queue");
+    }
+
     @Test void genuineReviewIsBoundToEvidenceAndFreshRunoffNeedsSeparateWebCustodians() throws Exception {
         var root=fx.first();
         var reader=fx.delegate(root,"FINANCE_READER");
@@ -161,6 +167,8 @@ class PlatformLifecycleTest extends HttpSuite {
         fx.api(reader.token(),BASE+path,null,null,40302);
         var pending=read(root,path);
         assertFalse(pending.required("verified").asBoolean());
+        assertEquals("PENDING",pending.required("evidenceReadiness").asText());
+        assertEquals("NONE",queue(root,first).required("webScreening").asText());
         String unverified=pending.path("revision").asText();
         save(root,path+"/decision",Map.of("action","OPEN","revision",unverified,"reason",""),key(),50300);
         save(root,path+"/decision",Map.of("action","REJECT","revision",unverified,"reason","材料未齐"),key(),200);
@@ -172,11 +180,33 @@ class PlatformLifecycleTest extends HttpSuite {
         var checker=fx.accredit(fx.delegate(root,"FINANCE_CHECKER"));
         var fresh=read(root,path);
         assertTrue(fresh.required("verified").asBoolean());
+        assertEquals("VERIFIED",fresh.required("evidenceReadiness").asText());
         assertTrue(read(root,path+"/evidence").path("image").asText().startsWith("/9j/"));
+        long expired=Db.id();
+        assertEquals(1,db.update("""
+            INSERT INTO plat_lc_screening(screening_id,application_id,request_mac,purpose,actor,actor_revision,
+                snapshot_digest,evidence_digest,expires_at,screened_at)
+            SELECT ?,application_id,request_mac,'OPEN',?,?,UNHEX(?),UNHEX(?),
+                UTC_TIMESTAMP(3)-INTERVAL 1 SECOND,UTC_TIMESTAMP(3)-INTERVAL 2 SECOND
+            FROM usr_merchant_intake WHERE application_id=?
+            """,expired,maker.actor(),maker.revision(),fresh.path("revision").asText(),sha(key()),second));
+        assertEquals("PENDING_REVIEW",queue(checker,second).required("state").asText());
+        assertEquals("NONE",queue(checker,second).required("webScreening").asText());
+        assertFalse(read(checker,path).has("screeningId"));
         var intent=Map.of("action","OPEN","revision",fresh.path("revision").asText(),"reason","");
         var screened=save(maker,path+"/decision",intent,key(),200);
         assertEquals("PENDING_FINAL",screened.path("status").asText());
-        assertTrue(read(checker,path).hasNonNull("screeningId"));
+        assertTrue(screened.required("screeningId").isTextual());
+        var current=read(checker,path);
+        assertEquals(screened.required("screeningId"),current.required("screeningId"));
+        assertFalse(current.required("myScreening").asBoolean());
+        assertTrue(read(maker,path).required("myScreening").asBoolean());
+        var listed=queue(checker,second);
+        assertEquals("PENDING_REVIEW",listed.required("state").asText());
+        assertEquals("RECORDED",listed.required("webScreening").asText());
+        for(String name:List.of("screeningId","actor","snapshotDigest","evidenceDigest","licenseEvidence",
+            "mandateEvidence","serviceEvidence","serviceDocument","mandateDocument","applicant","verified"))
+            assertFalse(listed.has(name),name);
         assertEquals(1,db.number("SELECT COUNT(*) FROM usr_merchant_intake WHERE application_id=? AND state='PENDING_IDENTITY'",second));
         assertEquals(0,db.number("SELECT COUNT(*) FROM plat_lc_review WHERE application_id=?",second));
         assertThrows(DataAccessException.class,()->db.update("UPDATE usr_merchant_intake SET state='OPENED' WHERE application_id=?",second));
@@ -192,9 +222,30 @@ class PlatformLifecycleTest extends HttpSuite {
             SELECT UNHEX(?),subject_digest FROM plat_web_custody_subject WHERE actor=?
             """,ref,conflicted.actor());
         save(conflicted,path+"/finalize",finalIntent,key(),40302);
+        var file=vault.resolve(second+".sealed");
+        var withheld=vault.resolve(second+".sealed.qa-withheld");
+        Files.move(file,withheld,StandardCopyOption.ATOMIC_MOVE);
+        try {
+            var awaiting=read(checker,path);
+            assertEquals("PENDING",awaiting.required("evidenceReadiness").asText());
+            assertFalse(awaiting.has("screeningId"));
+            assertEquals("RECORDED",queue(checker,second).required("webScreening").asText());
+            save(checker,path+"/finalize",finalIntent,key(),40907);
+            Files.writeString(file,"invalid-fixture",StandardOpenOption.CREATE_NEW);
+            var unusable=read(checker,path);
+            assertEquals("UNUSABLE",unusable.required("evidenceReadiness").asText());
+            assertFalse(unusable.has("screeningId"));
+            assertFalse(unusable.has("evidenceDigest"));
+            save(checker,path+"/finalize",finalIntent,key(),40907);
+        } finally {
+            Files.deleteIfExists(file);
+            Files.move(withheld,file,StandardCopyOption.ATOMIC_MOVE);
+        }
         String idem=key();
         var opened=save(checker,path+"/finalize",finalIntent,idem,200);
         assertEquals(opened,save(checker,path+"/finalize",finalIntent,idem,200));
+        assertTrue(opened.required("clubId").isTextual());
+        assertEquals("NONE",queue(checker,second).required("webScreening").asText());
         long club=opened.path("clubId").asLong();
         assertEquals(1,db.number("""
             SELECT COUNT(*) FROM club_tenant WHERE club_id=? AND owner_user_id=102 AND wechat_pay_enabled=0

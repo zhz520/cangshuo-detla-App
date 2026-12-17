@@ -27,6 +27,8 @@ class PlatformFinanceDesk {
         require(club>0 && db.find("SELECT 1 FROM club_tenant WHERE club_id=? AND is_official_demo=0",club)!=null,40400);
     }
 
+    // A recorded queue entry is not an eligibility check. The detail and mutation
+    // revalidate the exact application revision, evidence and independent actors.
     @GetMapping("/intakes") @PlatformAccess("A2.read")
     Api<?> intakes(@RequestParam(defaultValue="1") int page) {
         return web.read("intakes:"+page,()->page(db,page,"""
@@ -37,16 +39,17 @@ class PlatformFinanceDesk {
                 WHEN k.application_id IS NULL THEN 'PENDING_IDENTITY'
                 WHEN i.declared_delegate=1 AND m.application_id IS NULL THEN 'PENDING_MANDATE'
                 WHEN s.application_id IS NULL THEN 'PENDING_SERVICE'
-                WHEN NOT EXISTS(SELECT 1 FROM gov_decision d WHERE d.target_id=i.application_id AND d.operation='REVIEW')
-                  THEN 'PENDING_REVIEW' ELSE 'PENDING_FINAL' END state,
-              k.result licenseStatus,k.received_at licenseAt,LOWER(HEX(k.evidence_digest)) licenseEvidence,
-              m.result mandateStatus,m.received_at mandateAt,LOWER(HEX(m.evidence_digest)) mandateEvidence,
-              s.result serviceStatus,s.received_at serviceAt,LOWER(HEX(s.evidence_digest)) serviceEvidence,
-              LOWER(HEX(i.service_sha256)) serviceDocument,LOWER(HEX(i.mandate_sha256)) mandateDocument
+                ELSE 'PENDING_REVIEW' END state,
+              CASE WHEN i.state='PENDING_IDENTITY' AND i.expires_at>UTC_TIMESTAMP(3)
+                AND EXISTS(SELECT 1 FROM plat_lc_screening w WHERE w.application_id=i.application_id
+                  AND w.request_mac=i.request_mac AND w.expires_at>UTC_TIMESTAMP(3)
+                  AND w.screened_at<=UTC_TIMESTAMP(3)) THEN 'RECORDED' ELSE 'NONE' END webScreening,
+              k.result licenseStatus,k.received_at licenseAt,m.result mandateStatus,m.received_at mandateAt,
+              s.result serviceStatus,s.received_at serviceAt
             FROM usr_merchant_intake i
-            LEFT JOIN gov_proof k ON k.application_id=i.application_id AND k.stage='LICENSE'
-            LEFT JOIN gov_proof s ON s.application_id=i.application_id AND s.stage='SERVICE'
-            LEFT JOIN gov_proof m ON m.application_id=i.application_id AND m.stage='MANDATE'
+            LEFT JOIN gov_proof k ON k.application_id=i.application_id AND k.user_id=i.user_id AND k.stage='LICENSE'
+            LEFT JOIN gov_proof s ON s.application_id=i.application_id AND s.user_id=i.user_id AND s.stage='SERVICE'
+            LEFT JOIN gov_proof m ON m.application_id=i.application_id AND m.user_id=i.user_id AND m.stage='MANDATE'
             ORDER BY i.submitted_at DESC,i.application_id
             """));
     }

@@ -1,13 +1,28 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {allowed} from '../../modules/lifecycle/allowlist.ts'
-import {overview,result,profile,image,settlement,maintenanceDraft,runoffQueueLabel} from './lifecycle.ts'
+import {overview,result,profile,image,settlement,maintenanceDraft,runoffQueueLabel,review,evidenceReadinessNotice} from './lifecycle.ts'
 
 test('runoff queue distinguishes expiry, actual pause, pending confirmation and formal owner request',()=>{
   assert.equal(runoffQueueLabel('PLATFORM','NEW_ORDERS_PAUSED'),'已停止新订单（未进入清偿）')
   assert.equal(runoffQueueLabel('PLATFORM','EXPIRED'),'工单超时，可重新登记')
   assert.equal(runoffQueueLabel('PLATFORM','PENDING_OWNER'),'平台登记（待店主确认）')
   assert.equal(runoffQueueLabel('OWNER','OWNER_REQUEST_RECORDED'),'已有停单申请')
+})
+
+test('intake detail binds verified evidence to exact decimal IDs and never grants authority from a queue status',()=>{
+  const row={name:'测试门店',company:'测试主体',type:'ENTERPRISE',creditSuffix:'1234',revision:'a'.repeat(64)}
+  for(const readiness of ['UNCONFIGURED','PENDING','UNUSABLE'] as const){
+    const checked=review({...row,verified:false,evidenceReadiness:readiness})
+    assert.equal(checked.screeningId,undefined)
+    assert.notEqual(evidenceReadinessNotice(checked.evidenceReadiness),'')
+    assert.throws(()=>review({...row,verified:false,evidenceReadiness:readiness,screeningId:'9223372036854775807',myScreening:false}))
+  }
+  const screened={...row,evidenceReadiness:'VERIFIED',verified:true,screeningId:'9223372036854775807',myScreening:false}
+  assert.equal(review(screened).screeningId,'9223372036854775807')
+  assert.throws(()=>review({...screened,screeningId:9007199254740993}))
+  assert.throws(()=>review({...screened,evidenceReadiness:'RECORDED'}))
+  assert.equal(result('OPENED')({status:'OPENED',clubId:'9223372036854775807'}).club,'9223372036854775807')
 })
 test('lifecycle route allowlist separates scope, verbs and exact IDs',()=>{
   assert.deepEqual(allowed('GET','/ops/lifecycle/closures'),['page'])

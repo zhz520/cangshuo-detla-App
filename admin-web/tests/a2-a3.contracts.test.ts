@@ -1,19 +1,23 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {clubs,closures,handoff,intakes,paymentVersions,receipt,receiptFor,referrals} from '../src/features/a2/contracts.ts'
+import {clubs,closures,intakeQueueLabel,intakes,paymentVersions,receipt,receiptFor,referrals} from '../src/features/a2/contracts.ts'
 const b='9223372036854775807',a='9007199254740999'
 const wrapper=(rows:unknown[])=>({page:1,hasMore:false,items:rows})
-test('intake displays stage and evidence digests only; never forwards private artifacts, raw identity or fake verification',()=>{
-    const [it]=intakes(wrapper([{applicationId:b,submittedAt:'2026-01-01T01:00:00Z',expiresAt:'2026-01-02T01:00:00Z',
-        delegated:0,state:'PENDING_IDENTITY',licenseStatus:null,serviceDocument:'a'.repeat(64),licenseFile:'N/A',applicant:'Not projected'}])).items
+test('intake queue status is a recorded receipt only; no private artifacts, digests, actor or action eligibility',()=>{
+    const row={applicationId:b,submittedAt:'2026-01-01T01:00:00Z',expiresAt:'2026-01-02T01:00:00Z',
+        delegated:0,state:'PENDING_REVIEW',webScreening:'RECORDED',licenseStatus:null,
+        serviceDocument:'a'.repeat(64),licenseEvidence:'b'.repeat(64),licenseFile:'N/A',applicant:'Not projected',
+        screeningId:b,actor:b,eligible:true}
+    const [it]=intakes(wrapper([row])).items
     assert.equal(it.applicationId,b)
-    assert.equal(it.license.status,null)
-    assert.equal(it.service.document,'a'.repeat(64))
-    assert.equal('licenseFile' in it,false)
-    assert.equal('applicant' in it,false)
-    assert.equal(handoff(it),null)
-    assert.equal(handoff({...it,state:'PENDING_REVIEW'})?.permission,'A2.write')
-    assert.equal(handoff({...it,state:'PENDING_FINAL'})?.permission,'A2.approve')
+    assert.deepEqual(it.license,{status:null,at:null})
+    assert.equal('document' in it.service,false)
+    for(const key of ['licenseFile','applicant','screeningId','actor','eligible'])assert.equal(key in it,false)
+    assert.equal(intakeQueueLabel(it),'初审已登记（需核对当前材料）')
+    assert.equal(intakeQueueLabel({...it,state:'OPENED'}),'已开店')
+    const [legacy]=intakes(wrapper([{...row,state:'PENDING_FINAL',webScreening:undefined}])).items
+    assert.equal(intakeQueueLabel(legacy),'待审查')
+    assert.throws(()=>intakes(wrapper([{...row,webScreening:'ELIGIBLE'}])))
 })
 test('unknown authorization is not favorable; official scope remains explicit and 63-bit club ID exact',()=>{
     const data={clubId:a,clubName:'测试私域',status:'ACTIVE',officialDemo:0,paymentEnabled:1,channel:'WECHAT_ISV_PS',

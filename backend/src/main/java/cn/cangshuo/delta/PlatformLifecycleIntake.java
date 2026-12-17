@@ -3,6 +3,7 @@ package cn.cangshuo.delta;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.*;
 import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.security.spec.X509EncodedKeySpec;
@@ -38,37 +39,49 @@ class PlatformLifecycleIntake {
         @Override public String toString(){return "[redacted intake evidence]";}
     }
     private record Verified(long transferClub,LocalDateTime deadline,byte[] thumbnail,String digest) {}
+    private enum EvidenceState { UNCONFIGURED, PENDING, UNUSABLE, VERIFIED }
+    private record Evidence(EvidenceState state,Verified verified) {
+        static Evidence notReady(EvidenceState state){return new Evidence(state,null);}
+    }
     private record Review(Map<String,Object> row,MerchantIntake.Draft draft,Verified verified,String revision,
-                          boolean transferPaused) {}
+                          EvidenceState evidenceState,boolean transferPaused) {}
     private static final String PURPOSE="LC_INTRUST_V1";
-    private Verified verified(long application,String context) {
-        if(vault.isBlank() || key.isBlank() || !secrets.configured())return null;
+    private Evidence evidence(long application,String context,boolean ready) {
+        if(vault.isBlank() || key.isBlank() || !secrets.configured())return Evidence.notReady(EvidenceState.UNCONFIGURED);
+        if(!ready)return Evidence.notReady(EvidenceState.PENDING);
         try {
             Path base=Path.of(vault);
-            if(!base.isAbsolute() || !Files.isDirectory(base,LinkOption.NOFOLLOW_LINKS))return null;
+            if(!base.isAbsolute() || !Files.isDirectory(base,LinkOption.NOFOLLOW_LINKS))return Evidence.notReady(EvidenceState.UNUSABLE);
             Path file=base.resolve(application+".sealed");
-            if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS) || Files.size(file)>2_000_000)return null;
+            var attrs=Files.readAttributes(file,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+            if(!attrs.isRegularFile() || attrs.size()>2_000_000)return Evidence.notReady(EvidenceState.UNUSABLE);
             Packet packet;
             try(var in=Files.newInputStream(file,LinkOption.NOFOLLOW_LINKS)) {
                 byte[] bytes=in.readNBytes(2_000_001);
-                if(bytes.length>2_000_000)return null;
+                if(bytes.length>2_000_000)return Evidence.notReady(EvidenceState.UNUSABLE);
                 String clear=secrets.decrypt("intake-review:"+application,new String(bytes,StandardCharsets.US_ASCII));
                 packet=json.readValue(clear,Packet.class);
             }
             long now=db.jdbcTime().toEpochSecond(ZoneOffset.UTC);
-            if(packet.transferClub()<0 || packet.transferClub()==1 || packet.deadline()<=now
-                    || packet.deadline()>now+900 || !Set.of("image/png","image/jpeg").contains(packet.mime()))return null;
+            if(packet==null || packet.mime()==null || packet.image()==null || packet.signature()==null
+                    || packet.transferClub()<0 || packet.transferClub()==1 || packet.deadline()<=now
+                    || packet.deadline()>now+900 || !Set.of("image/png","image/jpeg").contains(packet.mime()))
+                return Evidence.notReady(EvidenceState.UNUSABLE);
             String message=String.join(":",PURPOSE,context,Long.toString(packet.deadline()),
                 Long.toString(packet.transferClub()),packet.mime(),sha(packet.image()));
             Signature verifier=Signature.getInstance("Ed25519");
             verifier.initVerify(KeyFactory.getInstance("Ed25519")
                 .generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(key))));
             verifier.update(message.getBytes(StandardCharsets.US_ASCII));
-            if(!verifier.verify(Base64.getDecoder().decode(packet.signature())))return null;
+            if(!verifier.verify(Base64.getDecoder().decode(packet.signature())))return Evidence.notReady(EvidenceState.UNUSABLE);
             var image=LicenseImage.render(Base64.getDecoder().decode(packet.image()),packet.mime(),application);
-            if(image.length>1_400_000)return null;
-            return new Verified(packet.transferClub(),LocalDateTime.ofEpochSecond(packet.deadline(),0,ZoneOffset.UTC),image,sha(message));
-        } catch(IOException|GeneralSecurityException|IllegalArgumentException|Api.Failure invalid){return null;}
+            if(image.length>1_400_000)return Evidence.notReady(EvidenceState.UNUSABLE);
+            return new Evidence(EvidenceState.VERIFIED,
+                new Verified(packet.transferClub(),LocalDateTime.ofEpochSecond(packet.deadline(),0,ZoneOffset.UTC),image,sha(message)));
+        } catch(NoSuchFileException pending) {return Evidence.notReady(EvidenceState.PENDING);}
+        catch(IOException|GeneralSecurityException|IllegalArgumentException|SecurityException|Api.Failure invalid) {
+            return Evidence.notReady(EvidenceState.UNUSABLE);
+        }
     }
     private void reviewer() {
         var actor=web.active(web.actor());
@@ -113,22 +126,25 @@ class PlatformLifecycleIntake {
             && draft.serviceSha256().equals(row.get("serviceDoc")) && draft.serviceSha256().equals(GovernanceIntake.document("service"))
             && Objects.equals(draft.mandateSha256(),row.get("mandateDoc"))
             && (!draft.declaredDelegate() || draft.mandateSha256().equals(GovernanceIntake.document("mandate")));
-        var evidence=ready?verified(application,context):null;
+        var result=evidence(application,context,ready);
+        var evidence=result.verified();
         String target="";
         boolean transferPaused=false;
         if(evidence!=null && evidence.transferClub()>0) {
-            var current=db.one("""
+            var current=db.find("""
                 SELECT lifecycle_revision,owner_user_id,LOWER(id_card_hash) person,
                   EXISTS(SELECT 1 FROM plat_lc_owner_order_stop h WHERE h.club_id=t.club_id FOR SHARE) order_stop
                   FROM club_tenant t JOIN usr_account u ON u.user_id=t.owner_user_id
                 WHERE t.club_id=? AND t.is_official_demo=0 FOR SHARE
                 """,evidence.transferClub());
+            if(current==null)return new Review(row,draft,null,sha(context+":PENDING:"),EvidenceState.UNUSABLE,false);
             transferPaused=flag(current,"order_stop");
             target=String.join(":",Objects.toString(current.get("lifecycle_revision")),
                 Objects.toString(current.get("owner_user_id")),Objects.toString(current.get("person"),""));
             if(transferPaused)target+=":NEW_ORDERS_PAUSED";
         }
-        return new Review(row,draft,evidence,sha(context+":"+(evidence==null?"PENDING":evidence.digest())+":"+target),transferPaused);
+        return new Review(row,draft,evidence,sha(context+":"+(evidence==null?"PENDING":evidence.digest())+":"+target),
+            result.state(),transferPaused);
     }
     Object detail(long application) {
         var review=review(application);
@@ -137,16 +153,18 @@ class PlatformLifecycleIntake {
         out.put("revision",review.revision());out.put("name",d.clubName());out.put("company",d.companyName());
         out.put("type",d.licenseType());out.put("creditSuffix",d.creditCode().substring(14));
         out.put("verified",review.verified()!=null);
+        out.put("evidenceReadiness",review.evidenceState().name());
         if(review.verified()!=null && review.verified().transferClub()>0)
-            out.put("transferClub",review.verified().transferClub());
+            out.put("transferClub",Long.toString(review.verified().transferClub()));
         if(review.verified()!=null) {
             var screen=db.find("""
                 SELECT screening_id,actor FROM plat_lc_screening
-                WHERE application_id=? AND snapshot_digest=UNHEX(?) AND expires_at>UTC_TIMESTAMP(3)
+                WHERE application_id=? AND request_mac=? AND snapshot_digest=UNHEX(?) AND evidence_digest=UNHEX(?)
+                  AND expires_at>UTC_TIMESTAMP(3) AND screened_at<=UTC_TIMESTAMP(3)
                 ORDER BY screened_at DESC,screening_id DESC LIMIT 1 FOR SHARE
-                """,application,review.revision());
+                """,application,review.row().get("request_mac"),review.revision(),review.verified().digest());
             if(screen!=null) {
-                out.put("screeningId",screen.get("screening_id"));
+                out.put("screeningId",Long.toString(num(screen,"screening_id")));
                 out.put("myScreening",num(screen,"actor")==web.actor());
             }
         }
@@ -192,7 +210,7 @@ class PlatformLifecycleIntake {
             VALUES(?,?,?,?,?,?,?,UNHEX(?),UNHEX(?),?,UTC_TIMESTAMP(3))
             """,screen,application,row.get("request_mac"),c.action(),c.clubId(),web.actor(),web.revision(),
             r.revision(),evidence.digest(),evidence.deadline())==1,40907);
-        return Map.of("status","PENDING_FINAL","screeningId",screen);
+        return Map.of("status","PENDING_FINAL","screeningId",Long.toString(screen));
     }
 
     private Map<String,Object> screen(long application,PlatformLifecycleController.Decision c) {
@@ -200,7 +218,7 @@ class PlatformLifecycleIntake {
         return db.one("""
             SELECT actor,actor_revision,LOWER(HEX(evidence_digest)) evidence,expires_at
             FROM plat_lc_screening WHERE application_id=? AND screening_id=? AND purpose=? AND (target_club<=>?)
-              AND snapshot_digest=UNHEX(?) FOR SHARE
+              AND snapshot_digest=UNHEX(?) AND expires_at>UTC_TIMESTAMP(3) AND screened_at<=UTC_TIMESTAMP(3) FOR SHARE
             """,application,c.screeningId(),c.action(),c.clubId(),c.revision());
     }
     void reauthorize(long application,PlatformLifecycleController.Decision c) {
@@ -251,7 +269,7 @@ class PlatformLifecycleIntake {
         receipt(application,c,r,club,evidence,null);
         if(transfer)transfer(club,owner,r);
         finish(application,owner,"OPENED");
-        return Map.of("status",transfer?"TRANSFERRED":"OPENED","clubId",club);
+        return Map.of("status",transfer?"TRANSFERRED":"OPENED","clubId",Long.toString(club));
     }
     private void receipt(long application,PlatformLifecycleController.Decision c,Review r,Long club,Verified evidence,String reason) {
         var row=r.row();

@@ -33,7 +33,7 @@ async function load(){
   const controller=active=new AbortController();busy.value=true
   try{
     const result=await merchant.api.get('/web/closure-ticket',{decode,signal:controller.signal})
-    if(!controller.signal.aborted)data.value=result
+    if(!controller.signal.aborted){data.value=result;notice.value=''}
   }catch(e){if(!controller.signal.aborted)error.value=failureText(e)}
   finally{if(active===controller)busy.value=false}
 }

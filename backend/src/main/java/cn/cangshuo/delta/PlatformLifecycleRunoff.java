@@ -32,9 +32,12 @@ class PlatformLifecycleRunoff {
                 CAST(p.actor AS CHAR) platformActor,
                 CASE WHEN c.club_id IS NOT NULL THEN 'OWNER_REQUEST_RECORDED'
                     WHEN EXISTS(SELECT 1 FROM plat_lc_owner_order_stop h WHERE h.club_id=t.club_id) THEN 'NEW_ORDERS_PAUSED'
-                    WHEN response.ticket_id IS NOT NULL THEN 'RESPONSE_PENDING_VERIFICATION'
                     WHEN p.ticket_id IS NULL THEN NULL
-                    WHEN p.requested_at<UTC_TIMESTAMP(3)-INTERVAL 2 DAY THEN 'EXPIRED'
+                    WHEN response.action='DECLINE' THEN 'DECLINED'
+                    WHEN p.requested_at NOT BETWEEN UTC_TIMESTAMP(3)-INTERVAL 2 DAY AND UTC_TIMESTAMP(3)
+                        OR (response.action='ACCEPT' AND response.decided_at
+                            NOT BETWEEN UTC_TIMESTAMP(3)-INTERVAL 1 MINUTE AND UTC_TIMESTAMP(3)) THEN 'EXPIRED'
+                    WHEN response.ticket_id IS NOT NULL THEN 'RESPONSE_PENDING_VERIFICATION'
                     ELSE 'PENDING_OWNER' END platformStatus,
                 COALESCE((SELECT MAX(w.issued_at) FROM plat_lc_runoff w WHERE w.club_id=c.club_id AND w.purpose='CHECK'),
                     (SELECT MAX(d.decided_at) FROM gov_decision d WHERE d.club_id=c.club_id AND d.operation='CHECK')) checkedAt,
@@ -80,7 +83,7 @@ class PlatformLifecycleRunoff {
     void requireIdle(long club) {
         require(((List<?>)inspect(club).get("blockers")).isEmpty(),40906);
     }
-    private record Snapshot(String digest,String request,Map<String,Object> state,Map<String,Object> check,boolean platformPending,boolean ownerRecorded,boolean newOrdersPaused) {}
+    private record Snapshot(String digest,String request,Map<String,Object> state,Map<String,Object> check,boolean platformPending,boolean ownerRecorded,boolean newOrdersPaused,boolean ticketExpired) {}
     private Snapshot snapshot(long club) {
         var tenant=PlatformLifecycleController.shop(db,club);
         require(club>1 && !flag(tenant,"official"),40302);
@@ -93,7 +96,11 @@ class PlatformLifecycleRunoff {
         if(request!=null)MerchantOwnerRunoff.verifyReceipt(db,secrets,club);
         String key=request==null?"":request.get("digest").toString();
         var ticket=db.find("""
-            SELECT p.ticket_id,COALESCE(a.action,IF(p.requested_at<UTC_TIMESTAMP(3)-INTERVAL 2 DAY,'EXPIRED','PENDING_OWNER')) state
+            SELECT p.ticket_id,CASE WHEN a.action='DECLINE' THEN 'DECLINE'
+              WHEN p.requested_at NOT BETWEEN UTC_TIMESTAMP(3)-INTERVAL 2 DAY AND UTC_TIMESTAMP(3)
+                OR (a.action='ACCEPT' AND a.decided_at
+                    NOT BETWEEN UTC_TIMESTAMP(3)-INTERVAL 1 MINUTE AND UTC_TIMESTAMP(3)) THEN 'EXPIRED'
+              ELSE COALESCE(a.action,'PENDING_OWNER') END state
             FROM plat_lc_runoff_ticket p LEFT JOIN plat_lc_owner_response a USING(club_id,ticket_id)
             WHERE p.club_id=? ORDER BY p.ticket_id DESC LIMIT 1 FOR SHARE
             """,club);
@@ -108,10 +115,11 @@ class PlatformLifecycleRunoff {
               AND request_digest=UNHEX(?) AND snapshot_digest=UNHEX(?) AND issued_at>UTC_TIMESTAMP(3)-INTERVAL 1 DAY
             ORDER BY issued_at DESC,issue_id DESC LIMIT 1 FOR SHARE
             """,club,key,digest);
-        boolean pending=Set.of("PENDING_OWNER","ACCEPT").contains(ticketStatus) && request==null;
+        boolean pending=(stopped || Set.of("PENDING_OWNER","ACCEPT").contains(ticketStatus)) && request==null;
         return new Snapshot(digest,key,state,check,pending,
             pending && !stopped && "ACCEPT".equals(ticketStatus)
-                && MerchantOwnerRunoff.authenticPendingConsent(db,secrets,club,ticketRevision),stopped);
+                && MerchantOwnerRunoff.authenticPendingConsent(db,secrets,club,ticketRevision),stopped,
+            !stopped && request==null && "EXPIRED".equals(ticketStatus));
     }
     @GetMapping("/clubs/{club}/runoff") @PlatformAccess("A3.read")
     Api<?> preview(@PathVariable long club) {
@@ -123,6 +131,7 @@ class PlatformLifecycleRunoff {
             out.put("platformPending",s.platformPending());
             out.put("ownerRecorded",s.ownerRecorded());
             out.put("newOrdersPaused",s.newOrdersPaused());
+            out.put("ticketExpired",s.ticketExpired());
             out.put("effectiveWrites",effectiveWrites());
             out.put("expiringRebateCents",s.state().get("expiringRebateCents"));
             if(s.check()!=null) {
@@ -178,7 +187,7 @@ class PlatformLifecycleRunoff {
                 require(c.revision().equals(s.digest()),40907);
                 String key=s.request();
                 if("START".equals(c.action())) {
-                    require(key.isEmpty() && !s.platformPending() && secrets.configured(),40907);
+                    require(key.isEmpty() && !s.platformPending() && !s.newOrdersPaused() && secrets.configured(),40907);
                     OpsSubjects.publicText(reason);
                     require(db.update("""
                         INSERT INTO plat_lc_runoff_ticket(club_id,actor,actor_revision,reason_cipher,requested_at)

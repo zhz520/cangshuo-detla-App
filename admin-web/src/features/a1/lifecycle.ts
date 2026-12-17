@@ -59,6 +59,9 @@ export const settlement=(x:unknown)=>{
   const o=object(x)
   if(!Array.isArray(o.blockers)||!['ACTIVE','SETTLING'].includes(str(o.state)))return invalid()
   return {revision:rev(o.revision),state:str(o.state),blockers:o.blockers.map(str),rebate:count(o.expiringRebateCents),
-    checkId:o.checkId==null?undefined:adminId(o.checkId),myCheck:o.checkId!=null&&bool(o.myCheck),platformPending:bool(o.platformPending),ownerRecorded:bool(o.ownerRecorded),newOrdersPaused:o.newOrdersPaused===true,effectiveWrites:bool(o.effectiveWrites)}
+    checkId:o.checkId==null?undefined:adminId(o.checkId),myCheck:o.checkId!=null&&bool(o.myCheck),platformPending:bool(o.platformPending),ownerRecorded:bool(o.ownerRecorded),newOrdersPaused:o.newOrdersPaused===true,ticketExpired:o.ticketExpired===true,effectiveWrites:bool(o.effectiveWrites)}
 }
+export const runoffQueueLabel=(source:string,status?:string|null)=>source==='OWNER'?'已有停单申请':
+  status==='NEW_ORDERS_PAUSED'?'已停止新订单（未进入清偿）':status==='RESPONSE_PENDING_VERIFICATION'?'收到响应，待核验':
+  status==='EXPIRED'?'工单超时，可重新登记':status==='DECLINED'?'店主已拒绝':'平台登记（待店主确认）'
 export const hint=(e:unknown)=>e instanceof Error?e.message:'读取失败，请刷新。'

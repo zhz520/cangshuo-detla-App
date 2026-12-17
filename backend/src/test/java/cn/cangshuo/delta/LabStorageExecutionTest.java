@@ -163,6 +163,7 @@ class LabStorageExecutionTest extends HttpSuite {
             var plain=Files.readString(sourceDump,StandardCharsets.UTF_8);
             assertFalse(hasRoutingCommand(plain));
             assertTrue(plain.contains("lab_backup_probe"));
+            assertTrue(plain.contains("lc_owner_stop"));
             assertTrue(plain.contains("TRIGGER"));
             // No external dump is accepted. Occasional qualified view definitions belong to this schema.
             var restoreFile=temp.resolve("restore.sql");
@@ -183,6 +184,7 @@ class LabStorageExecutionTest extends HttpSuite {
                             assertEquals(db.number("SELECT COUNT(*) FROM "+tbl),rows.getLong(1));
                         }
                     }
+                    verifyRestoredOrderStop(c,target,targetUrl);
                     try(var rows=st.executeQuery("CALL lab_backup_probe(1)")) {
                         assertTrue(rows.next());
                         assertEquals(42,rows.getInt(1));
@@ -199,6 +201,41 @@ class LabStorageExecutionTest extends HttpSuite {
             }
         } finally {
             db.update("DROP PROCEDURE lab_backup_probe");
+        }
+    }
+
+    private void verifyRestoredOrderStop(Connection root,String target,String targetUrl) throws Exception {
+        try(var st=root.createStatement(); var proc=st.executeQuery("""
+            SELECT DEFINER,SECURITY_TYPE,ROUTINE_DEFINITION FROM information_schema.routines
+            WHERE ROUTINE_SCHEMA=DATABASE() AND ROUTINE_NAME='lc_owner_stop' AND ROUTINE_TYPE='PROCEDURE'
+            """)) {
+            assertTrue(proc.next());
+            assertEquals("root@localhost",proc.getString("DEFINER"));
+            assertEquals("DEFINER",proc.getString("SECURITY_TYPE"));
+            assertTrue(proc.getString("ROUTINE_DEFINITION").contains("SYSDATE(3)"));
+            assertFalse(proc.next());
+        }
+        assertEquals(0,db.number("""
+            SELECT COUNT(*) FROM mysql.procs_priv WHERE Db=? AND User='delta_runoff_writer' AND Routine_name='lc_owner_stop'
+            """,target));
+        String password=OwnerOrderStopTest.grantFixtureWriter(root,target);
+        try(var writer=DriverManager.getConnection(targetUrl,"delta_runoff_writer",password);var st=writer.createStatement()) {
+            try(var grants=st.executeQuery("SHOW GRANTS")) {
+                boolean exact=false;
+                while(grants.next()) {
+                    var grant=grants.getString(1);
+                    assertTrue(grant.startsWith("GRANT USAGE ON *.* TO ")
+                        || grant.replace("`","").matches("GRANT EXECUTE ON PROCEDURE delta_[a-f0-9]{32}_test[.]lc_owner_stop TO .*"));
+                    if(grant.contains(target))exact=true;
+                }
+                assertTrue(exact);
+            }
+            assertThrows(SQLException.class,()->st.executeQuery("SELECT * FROM usr_account"));
+            assertThrows(SQLException.class,()->st.executeUpdate("UPDATE club_tenant SET club_status='CLOSED' WHERE club_id=2"));
+            st.execute("SET time_zone='+00:00'");
+            writer.setAutoCommit(false);
+            assertEquals("45000",assertThrows(SQLException.class,()->st.execute("CALL lc_owner_stop(2,1,FALSE,NULL)")).getSQLState());
+            writer.rollback();
         }
     }
 

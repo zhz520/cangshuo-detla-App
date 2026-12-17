@@ -1,7 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {allowed} from '../../modules/lifecycle/allowlist.ts'
-import {overview,result,profile,image,settlement,maintenanceDraft} from './lifecycle.ts'
+import {overview,result,profile,image,settlement,maintenanceDraft,runoffQueueLabel} from './lifecycle.ts'
+
+test('runoff queue distinguishes expiry, actual pause, pending confirmation and formal owner request',()=>{
+  assert.equal(runoffQueueLabel('PLATFORM','NEW_ORDERS_PAUSED'),'已停止新订单（未进入清偿）')
+  assert.equal(runoffQueueLabel('PLATFORM','EXPIRED'),'工单超时，可重新登记')
+  assert.equal(runoffQueueLabel('PLATFORM','PENDING_OWNER'),'平台登记（待店主确认）')
+  assert.equal(runoffQueueLabel('OWNER','OWNER_REQUEST_RECORDED'),'已有停单申请')
+})
 test('lifecycle route allowlist separates scope, verbs and exact IDs',()=>{
   assert.deepEqual(allowed('GET','/ops/lifecycle/closures'),['page'])
   assert.deepEqual(allowed('POST','/ops/lifecycle/clubs/23/payments'),[])

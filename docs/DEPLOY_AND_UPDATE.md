@@ -65,6 +65,11 @@
 - 双 PC 分站须先验离线代理等价规则，再逐条审核站点 8/9 自有 `delta-pc.conf`。平台以 `admin-web/src/core/api.ts` 和各模块 `allowlist.ts` 的方法/路径/查询为白名单，拒绝通配 `/ops/`、旧签署写入口、跨站 API、WebSocket、外部签名头及敏感查询。附件大小按 JSON 整包，目录媒体 900000 B、财务证据 1536 KiB，仅精确上传路径。A6 发票 PDF 原文件上限 1 MiB，沿用原登记和受控查看接口，下载为短时本页 Blob、不可内联预览，不调整端点或限额；JPEG 仍可受控预览。登记文件不等于核验税务渠道。私有预览标记 `private, no-store`，CSP 只给 `img-src` 和 `media-src` 保留同源与必要 `blob:`，不允许 `script-src blob:`。商家 WSS 只限原 `/merchant-api/v1/ws/chat` 票据路径，静态及媒体继续与平台后台隔离。商家实际店主清偿同意路由只允许 `GET /merchant-api/v1/web/closure-ticket` 与 `POST /merchant-api/v1/web/closure-ticket/decision`，无查询，后者限 2 KiB JSON，端点另校验私域同店、当前店主与得授权的身份。
 - 通过全量门禁后才在维护窗口停写、对零业务连接状态做可验证备份和受控升级。站点 7、宝塔主结构、Certbot 证书保持原样。任一阶段失败先停止继续放量；一旦新版已有可能写入，先保全此后原生 binlog 和现场快照，未经对账不得覆盖恢复旧库。本小节仅记录准入条件，不声称 V054 已迁移、已启动或已验收。
 
+## V055 候选恢复门禁（仅隔离演练，未上线）
+
+- 新增 `lc_owner_stop` 存储过程。备份须同时保留 `--triggers --routines`；在另一个一次性隔离库恢复后执行 Flyway `validate`，比对 `SHOW CREATE PROCEDURE`、`SQL SECURITY DEFINER`、可用的定义者身份、停单/订单/换主触发器及关键行。目标环境尚未单独获批前，不配置生产写入身份或授权。
+- 备份不携带业务账号授权。隔离恢复后核实 `delta_runoff_writer` 没有继承表读写、额外过程、DDL 或跨库权限；若为演练另行授予，仅允许对隔离库的 `lc_owner_stop` 执行。核验业务账号不能调用、写停单记录或更换已停单店主，且写入例程只接受回环、非 3306 的专用测试库。核验同一 UTC 会话中 `SYSDATE(3)` 不随 `SET timestamp` 改变；启用 `sysdate-is-now` 的实例不得用于演练。
+
 ## 历史部署：V042（2026-12-15 UTC）
 
 制品来自 `6179b834f31e7eb8982afc35f3f4bb624a36464a`，使用已验收的 `delta-v042-local-closeout` 归档。三站共用一套后端，Web 站只部署各自的 `dist/`，不部署源码、运行环境配置或密钥。
@@ -227,7 +232,7 @@ sys.path.insert(0,'class')
 import public
 out=pathlib.Path(sys.argv[1])/'cangshuo_club.sql'
 with out.open('xb') as f:
- subprocess.run(['/www/server/mysql/bin/mysqldump','-uroot','--socket=/tmp/mysql.sock','--single-transaction','--set-gtid-purged=OFF','--no-tablespaces','--hex-blob','--triggers','cangshuo_club'],stdout=f,check=True,env=dict(os.environ,MYSQL_PWD=public.M('config').where('id=?',(1,)).getField('mysql_root')))
+ subprocess.run(['/www/server/mysql/bin/mysqldump','-uroot','--socket=/tmp/mysql.sock','--single-transaction','--set-gtid-purged=OFF','--no-tablespaces','--hex-blob','--triggers','--routines','cangshuo_club'],stdout=f,check=True,env=dict(os.environ,MYSQL_PWD=public.M('config').where('id=?',(1,)).getField('mysql_root')))
 PY
 gzip "$b/cangshuo_club.sql"
 gzip -t "$b/cangshuo_club.sql.gz"

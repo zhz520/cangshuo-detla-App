@@ -98,10 +98,21 @@ final class OfflineOwnerOrderStop {
                 && target.database().equals(rows.getString(3)) && target.port()==rows.getInt(4);
         }
     }
+    private static boolean trustworthyWallClock(Connection connection) throws SQLException {
+        try(var session=connection.createStatement()) {
+            session.execute("SET time_zone='+00:00'");
+            // Refuse a server configured with the legacy option that aliases SYSDATE to NOW.
+            session.execute("SET timestamp=1");
+            try(var rows=session.executeQuery("SELECT SYSDATE(3)>'2000-01-01' AND UTC_TIMESTAMP(3)<'2000-01-01'")) {
+                return rows.next() && rows.getBoolean(1);
+            } finally { session.execute("SET timestamp=DEFAULT"); }
+        }
+    }
     private static Outcome apply(Target target,Input input) {
         boolean commitAttempted=false;
         try(var connection=DriverManager.getConnection(target.url(),DB_USER,new String(input.dbPassword))) {
             if(!expectedContext(connection,target))return Outcome.DENIED;
+            if(!trustworthyWallClock(connection))return Outcome.DENIED;
             connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
             connection.setAutoCommit(false);
             byte[] proof=null;

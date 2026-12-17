@@ -38,7 +38,8 @@ class PlatformLifecycleIntake {
         @Override public String toString(){return "[redacted intake evidence]";}
     }
     private record Verified(long transferClub,LocalDateTime deadline,byte[] thumbnail,String digest) {}
-    private record Review(Map<String,Object> row,MerchantIntake.Draft draft,Verified verified,String revision) {}
+    private record Review(Map<String,Object> row,MerchantIntake.Draft draft,Verified verified,String revision,
+                          boolean transferPaused) {}
     private static final String PURPOSE="LC_INTRUST_V1";
     private Verified verified(long application,String context) {
         if(vault.isBlank() || key.isBlank() || !secrets.configured())return null;
@@ -114,16 +115,20 @@ class PlatformLifecycleIntake {
             && (!draft.declaredDelegate() || draft.mandateSha256().equals(GovernanceIntake.document("mandate")));
         var evidence=ready?verified(application,context):null;
         String target="";
+        boolean transferPaused=false;
         if(evidence!=null && evidence.transferClub()>0) {
             var current=db.one("""
-                SELECT lifecycle_revision,owner_user_id,LOWER(id_card_hash) person
+                SELECT lifecycle_revision,owner_user_id,LOWER(id_card_hash) person,
+                  EXISTS(SELECT 1 FROM plat_lc_owner_order_stop h WHERE h.club_id=t.club_id FOR SHARE) order_stop
                   FROM club_tenant t JOIN usr_account u ON u.user_id=t.owner_user_id
                 WHERE t.club_id=? AND t.is_official_demo=0 FOR SHARE
                 """,evidence.transferClub());
+            transferPaused=flag(current,"order_stop");
             target=String.join(":",Objects.toString(current.get("lifecycle_revision")),
                 Objects.toString(current.get("owner_user_id")),Objects.toString(current.get("person"),""));
+            if(transferPaused)target+=":NEW_ORDERS_PAUSED";
         }
-        return new Review(row,draft,evidence,sha(context+":"+(evidence==null?"PENDING":evidence.digest())+":"+target));
+        return new Review(row,draft,evidence,sha(context+":"+(evidence==null?"PENDING":evidence.digest())+":"+target),transferPaused);
     }
     Object detail(long application) {
         var review=review(application);
@@ -166,6 +171,7 @@ class PlatformLifecycleIntake {
         Verified evidence=r.verified();
         require(evidence!=null,50300);
         require(evidence.transferClub()==("TRANSFER".equals(c.action())?c.clubId():0),40907);
+        require(!r.transferPaused(),40906);
         return evidence;
     }
     Object decide(long application,PlatformLifecycleController.Decision c) {
@@ -288,6 +294,7 @@ class PlatformLifecycleIntake {
               AND old.work_duty_status='OFF_DUTY' AND newstaff.work_duty_status='OFF_DUTY'
               AND NOT EXISTS(SELECT 1 FROM pay_config_version p WHERE p.club_id=t.club_id AND p.state IN ('ACTIVE','DRAFT'))
               AND NOT EXISTS(SELECT 1 FROM gov_close_request q WHERE q.club_id=t.club_id)
+              AND NOT EXISTS(SELECT 1 FROM plat_lc_owner_order_stop h WHERE h.club_id=t.club_id FOR SHARE)
               AND NOT EXISTS(SELECT 1 FROM plat_promoter p WHERE p.linked_club_id=t.club_id)
               AND NOT EXISTS(SELECT 1 FROM club_staff_role_rel x WHERE x.club_id=t.club_id AND x.staff_id=old.staff_id
                   AND x.role_id<>roledef.role_id)

@@ -19,11 +19,11 @@ DELIMITER $$
 CREATE TRIGGER lc_owner_stop_writer BEFORE INSERT ON plat_lc_owner_order_stop FOR EACH ROW
 BEGIN
     IF BINARY SESSION_USER() NOT IN ('delta_runoff_writer@localhost','delta_runoff_writer@127.0.0.1')
-       OR @@session.autocommit<>0 OR @@port=3306
+       OR @@session.autocommit<>0 OR @@session.time_zone<>'+00:00' OR @@port=3306
        OR DATABASE() NOT REGEXP '^(delta|cangshuo_club)_[a-z0-9_]{1,40}_test$' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 independent order-stop writer required';
     END IF;
-    SET NEW.stopped_at=UTC_TIMESTAMP(3);
+    SET NEW.stopped_at=SYSDATE(3);
 END$$
 
 -- Lock the tenant first. Order insertion takes a shared lock on the same row.
@@ -38,8 +38,12 @@ writer: BEGIN
     DECLARE latest_ticket BIGINT UNSIGNED DEFAULT NULL;
     DECLARE existing_ticket BIGINT UNSIGNED DEFAULT NULL;
     DECLARE eligible_ticket BIGINT UNSIGNED DEFAULT NULL;
+    DECLARE ticket_at DATETIME(3) DEFAULT NULL;
+    DECLARE decided_at DATETIME(3) DEFAULT NULL;
+    DECLARE login_expires DATETIME(3) DEFAULT NULL;
+    DECLARE wall_utc DATETIME(3) DEFAULT NULL;
     IF BINARY SESSION_USER() NOT IN ('delta_runoff_writer@localhost','delta_runoff_writer@127.0.0.1')
-       OR @@session.autocommit<>0 OR @@port=3306
+       OR @@session.autocommit<>0 OR @@session.time_zone<>'+00:00' OR @@port=3306
        OR DATABASE() NOT REGEXP '^(delta|cangshuo_club)_[a-z0-9_]{1,40}_test$'
        OR chosen_club IS NULL OR chosen_club<=1
        OR chosen_ticket IS NULL OR chosen_ticket=0 OR do_apply IS NULL OR do_apply NOT IN (0,1)
@@ -68,7 +72,8 @@ writer: BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40907 stale order-stop request';
     END IF;
 
-    SELECT a.ticket_id INTO eligible_ticket
+    SELECT a.ticket_id,q.requested_at,a.decided_at,l.expires_at
+      INTO eligible_ticket,ticket_at,decided_at,login_expires
     FROM plat_lc_owner_response a JOIN plat_lc_runoff_ticket q USING(club_id,ticket_id)
     JOIN usr_account u ON u.user_id=a.owner_user_id
     JOIN club_staff s ON s.club_id=a.club_id AND s.staff_id=a.staff_id AND s.user_id=a.owner_user_id
@@ -77,19 +82,21 @@ writer: BEGIN
     WHERE a.club_id=chosen_club AND a.ticket_id=chosen_ticket AND a.action='ACCEPT'
       AND (do_apply=0 OR a.receipt_mac=verified_mac)
       AND a.owner_user_id=tenant_owner AND a.lifecycle_revision=tenant_rev
-      AND q.requested_at BETWEEN UTC_TIMESTAMP(3)-INTERVAL 2 DAY AND UTC_TIMESTAMP(3)
-      AND a.decided_at BETWEEN UTC_TIMESTAMP(3)-INTERVAL 1 MINUTE AND UTC_TIMESTAMP(3)
       AND u.account_status='ACTIVE' AND u.age_status='ADULT_VERIFIED'
       AND s.staff_status='ACTIVE' AND s.is_super_manager=1 AND m.member_status='JOINED'
       AND l.client_type='MERCHANT_WEB' AND l.login_method='PASSWORD'
-      AND l.revoked_at IS NULL AND l.expires_at>UTC_TIMESTAMP(3)
+      AND l.revoked_at IS NULL
       AND NOT EXISTS(SELECT 1 FROM usr_delete_request d WHERE d.pending_user_id=u.user_id FOR SHARE)
       AND NOT EXISTS(SELECT 1 FROM gov_close_request c WHERE c.club_id=chosen_club FOR SHARE)
       AND EXISTS(SELECT 1 FROM club_staff_role_rel x JOIN club_role r USING(club_id,role_id)
           WHERE x.club_id=s.club_id AND x.staff_id=s.staff_id
             AND JSON_CONTAINS(r.permissions_json,JSON_QUOTE('rbac.manage')) FOR SHARE)
     FOR SHARE;
-    IF eligible_ticket IS NULL THEN
+    -- Session SET timestamp can alter NOW/UTC_TIMESTAMP. With fixed UTC,
+    -- read actual wall time after locking all eligibility records.
+    SET wall_utc=SYSDATE(3);
+    IF eligible_ticket IS NULL OR ticket_at NOT BETWEEN wall_utc-INTERVAL 2 DAY AND wall_utc
+       OR decided_at NOT BETWEEN wall_utc-INTERVAL 1 MINUTE AND wall_utc OR login_expires<=wall_utc THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40302 current owner consent required';
     END IF;
 
@@ -100,6 +107,15 @@ writer: BEGIN
         SELECT 'VERIFY' AS result,owner_user_id,staff_id,session_id,lifecycle_revision,
                LOWER(HEX(revision_digest)) AS revision_digest,LOWER(HEX(key_digest)) AS key_digest
         FROM plat_lc_owner_response WHERE club_id=chosen_club AND ticket_id=chosen_ticket FOR SHARE;
+    END IF;
+END$$
+
+CREATE TRIGGER lc_owner_stop_transfer BEFORE UPDATE ON club_tenant FOR EACH ROW
+PRECEDES lc_owner_transfer_guard
+BEGIN
+    IF NOT(NEW.owner_user_id<=>OLD.owner_user_id)
+       AND EXISTS(SELECT 1 FROM plat_lc_owner_order_stop WHERE club_id=OLD.club_id FOR SHARE) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='40906 paused shop requires separate owner resolution';
     END IF;
 END$$
 

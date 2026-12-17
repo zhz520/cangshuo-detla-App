@@ -86,7 +86,8 @@ class MerchantOwnerRunoff {
         return db.find("""
             SELECT q.ticket_id,q.requested_at,q.reason_cipher,a.action,a.receipt_mac,a.owner_user_id,a.staff_id,
               a.session_id,a.lifecycle_revision,LOWER(HEX(a.revision_digest)) digest,LOWER(HEX(a.key_digest)) write_key,
-              q.requested_at BETWEEN UTC_TIMESTAMP(3)-INTERVAL 2 DAY AND UTC_TIMESTAMP(3) live
+              q.requested_at BETWEEN UTC_TIMESTAMP(3)-INTERVAL 2 DAY AND UTC_TIMESTAMP(3) live,
+              a.decided_at BETWEEN UTC_TIMESTAMP(3)-INTERVAL 1 MINUTE AND UTC_TIMESTAMP(3) consent_live
             FROM plat_lc_runoff_ticket q LEFT JOIN plat_lc_owner_response a USING(club_id,ticket_id)
             WHERE q.club_id=? ORDER BY q.ticket_id DESC LIMIT 1 FOR SHARE
             """,club);
@@ -113,7 +114,9 @@ class MerchantOwnerRunoff {
             if(!Set.of("ACCEPT","DECLINE").contains(action) || num(t,"owner_user_id")!=o.user()
                 || num(t,"lifecycle_revision")!=o.revision() || !matchingReceipt(secrets,o.club(),t))
                 return ok(Map.of("status","NOT_VERIFIABLE"));
-            return ok(Map.of("status","ACCEPT".equals(action)?"PENDING_VERIFIED_OWNER":"DECLINED"));
+            if("ACCEPT".equals(action))return ok(Map.of("status",flag(t,"live") && flag(t,"consent_live")
+                ?"PENDING_VERIFIED_OWNER":"EXPIRED"));
+            return ok(Map.of("status","DECLINED"));
         }
         if(!flag(t,"live"))return ok(Map.of("status","EXPIRED"));
         try {

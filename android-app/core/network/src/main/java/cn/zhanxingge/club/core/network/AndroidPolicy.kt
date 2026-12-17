@@ -35,7 +35,11 @@ enum class ReleaseAction { REQUIRED, OFFER, CURRENT, OUTSIDE_ROLLOUT }
 
 data class AndroidRelease(
     val minimumCode: Int, val latestCode: Int, val latestName: String, val notes: String, val eligible: Boolean,
-    val updateRequired: Boolean = false
+    val updateRequired: Boolean = false,
+    val updateMode: String = if (updateRequired || minimumCode > 0) "MANDATORY" else "OPTIONAL",
+    val downloadUrl: String = "",
+    val apkSha256: String = "",
+    val apkBytes: Long = 0L
 ) {
     fun action(installed: Int): ReleaseAction = when {
         updateRequired || installed < minimumCode -> ReleaseAction.REQUIRED
@@ -43,17 +47,50 @@ data class AndroidRelease(
         installed < latestCode -> ReleaseAction.OFFER
         else -> ReleaseAction.CURRENT
     }
+    val hasDirectPackage: Boolean
+        get() = downloadUrl.startsWith("https://") && apkSha256.matches(Regex("[0-9a-f]{64}"))
 }
 
-data class AndroidPolicy(val agreement: AppAgreement, val release: AndroidRelease)
+data class HotConfig(
+    val patchVersion: Int,
+    val configJson: JsonObject,
+    val notes: String = ""
+)
+
+data class HotPatch(
+    val baseVersionCode: Int,
+    val patchVersion: Int,
+    val downloadUrl: String,
+    val patchSha256: String,
+    val patchSignature: String = "",
+    val patchBytes: Long = 0L,
+    val notes: String = ""
+)
+
+data class HotUpdatePolicy(
+    val config: HotConfig? = null,
+    val patch: HotPatch? = null
+)
+
+data class AndroidPolicy(
+    val agreement: AppAgreement,
+    val release: AndroidRelease,
+    val hotUpdate: HotUpdatePolicy = HotUpdatePolicy()
+)
 
 private fun JsonObject.textValue(key: String): String =
     (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content ?: throw PolicyUnavailable()
 
+private fun JsonObject.optText(key: String): String =
+    (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+
+private fun JsonObject.optLong(key: String): Long =
+    str(key).toLongOrNull()?.takeIf { it >= 0L } ?: 0L
+
 private fun JsonObject.buildNumber(key: String): Int =
     str(key).toIntOrNull()?.takeIf { it >= 0 } ?: throw PolicyUnavailable()
 
-/** Only bootstrap can supply these policies. No remote URL, HTML or client-side rollout calculation. */
+/** Only bootstrap can supply these policies. No arbitrary HTTP URL or client-side rollout calculation. */
 fun JsonElement.androidPolicy(): AndroidPolicy {
     val bootstrap = this as? JsonObject ?: throw PolicyUnavailable()
     val version = bootstrap.textValue("privacyVersion")
@@ -81,9 +118,30 @@ fun JsonElement.androidPolicy(): AndroidPolicy {
         JsonPrimitive(true) -> true
         else -> throw PolicyUnavailable()
     }
-    val visible = if (eligible) AndroidRelease(minimum, latest, name, notes, true, blocked)
-        else AndroidRelease(minimum, minimum, "", "", false, blocked)
-    return AndroidPolicy(agreement, visible)
+    val rawUrl = release.optText("downloadUrl")
+    val rawSha = release.optText("apkSha256").lowercase()
+    val safeUrl = if (rawUrl.startsWith("https://") && rawUrl.length <= 512) rawUrl else ""
+    val safeSha = if (rawSha.matches(Regex("[0-9a-f]{64}"))) rawSha else ""
+    val apkBytes = release.optLong("apkBytes")
+    val mode = release.optText("updateMode").ifBlank { if (blocked || minimum > 0) "MANDATORY" else "OPTIONAL" }
+    val visible = if (eligible) AndroidRelease(minimum, latest, name, notes, true, blocked, mode, safeUrl, safeSha, apkBytes)
+        else AndroidRelease(minimum, minimum, "", "", false, blocked, mode)
+
+    val hotObj = bootstrap["hotUpdate"] as? JsonObject
+    val hotConfig = (hotObj?.get("config") as? JsonObject)?.let { c ->
+        val pv = c.str("patchVersion").toIntOrNull()?.takeIf { it >= 1 } ?: return@let null
+        val cj = c["configJson"] as? JsonObject ?: JsonObject(emptyMap())
+        HotConfig(pv, cj, c.optText("notes"))
+    }
+    val hotPatch = (hotObj?.get("patch") as? JsonObject)?.let { p ->
+        val base = p.str("baseVersionCode").toIntOrNull()?.takeIf { it >= 1 } ?: return@let null
+        val pv = p.str("patchVersion").toIntOrNull()?.takeIf { it >= 1 } ?: return@let null
+        val pUrl = p.optText("downloadUrl")
+        val pSha = p.optText("patchSha256").lowercase()
+        if (!pUrl.startsWith("https://") || !pSha.matches(Regex("[0-9a-f]{64}"))) return@let null
+        HotPatch(base, pv, pUrl, pSha, p.optText("patchSignature"), p.optLong("patchBytes"), p.optText("notes"))
+    }
+    return AndroidPolicy(agreement, visible, HotUpdatePolicy(hotConfig, hotPatch))
 }
 
 /** A pending update is durable before it can be signed. Do not promote old or failed completions. */

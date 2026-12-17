@@ -7,9 +7,9 @@ export interface AdminRoute {id:AdminRouteId;path:string;title:string;navLabel?:
 export interface AdminLocation {id:AdminRouteId;params:Readonly<Record<string,string>>;query:Readonly<Record<string,string>>}
 export interface RouteOptions {params?:Readonly<Record<string,string>>;query?:Readonly<Record<string,string>>;replace?:boolean}
 export const groups:readonly { title:string;icon:number;pages:readonly Page[] }[]=[
-  {title:'平台大盘',icon:1,pages:['a1']},{title:'俱乐部与直营',icon:2,pages:['a2','a3','a3b']},
-  {title:'收佣与账务',icon:3,pages:['a4','a5','a6']},{title:'招商推广',icon:4,pages:['a13','a14','a15']},
-  {title:'合规与风控',icon:5,pages:['a7','a8','a9']},{title:'客户端与协议',icon:6,pages:['a10','a11']},
+  {title:'概览',icon:1,pages:['a1']},{title:'俱乐部管理',icon:2,pages:['a2','a3','a3b']},
+  {title:'财务中心',icon:3,pages:['a4','a5','a6']},{title:'推广中心',icon:4,pages:['a13','a14','a15']},
+  {title:'内容风控',icon:5,pages:['a7','a8','a9']},{title:'应用与协议',icon:6,pages:['a10','a11']},
   {title:'系统管理',icon:7,pages:['a12']},
 ]
 export function allowed(access:RouteAccess,grants:readonly string[]):boolean{

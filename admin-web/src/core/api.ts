@@ -2,6 +2,7 @@ import {allowed as catalogAllowed} from '../modules/catalog/allowlist.ts'
 import {allowed as financeAllowed} from '../modules/finance/allowlist.ts'
 import {allowed as safetyAllowed} from '../modules/safety/allowlist.ts'
 import {allowed as lifecycleAllowed} from '../modules/lifecycle/allowlist.ts'
+import {allowed as manageAllowed} from '../modules/manage/allowlist.ts'
 
 export type AdminPath = `/${string}`
 export type Query = Readonly<Record<string,string|number|boolean|null|undefined>>
@@ -49,6 +50,7 @@ const modules:readonly RouteMatch[]=[
   financeAllowed,
   safetyAllowed,
   lifecycleAllowed,
+  manageAllowed,
 ]
 function allowed(method:'GET'|'POST',path:string):boolean {
   if(method==='GET') {
@@ -102,6 +104,16 @@ function validQuery(key:string,value:string):boolean {
       return value==='CARD'||value==='STORE'
     case 'purpose':
       return value==='MODERATION'
+    case 'q':
+      return /^[0-9A-Za-z_-]{0,32}$/.test(value)
+    case 'status':
+      return value===''||/^[A-Z_]{2,20}$/.test(value)
+    case 'ageStatus':
+      return value===''||['UNKNOWN','MINOR','ADULT_VERIFIED'].includes(value)
+    case 'clientType':
+      return value===''||['APP_ANDROID','APP_IOS','APP_HARMONY'].includes(value)
+    case 'patchKind':
+      return value===''||['CONFIG','NATIVE_PATCH'].includes(value)
     default:return false
   }
 }

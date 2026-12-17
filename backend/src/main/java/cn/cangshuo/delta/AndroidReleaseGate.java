@@ -14,24 +14,38 @@ class AndroidReleaseGate {
     private final Db db;
     AndroidReleaseGate(Db db){this.db=db;}
 
-    record Decision(OpsController.Release policy,boolean blocked,boolean androidTraffic) {}
+    record Decision(OpsController.Release policy,boolean blocked,boolean androidTraffic,int clientBuild) {}
     Decision check(List<String> clients,List<String> builds,Tokens.Auth auth,boolean lock) {
         boolean declared=clients.contains(CLIENT);
         boolean issued=auth!=null && CLIENT.equals(auth.clientType());
-        if(!declared && !issued)return new Decision(null,false,false);
+        if(!declared && !issued)return new Decision(null,false,false,0);
         if(lock)anchor(db,false);
-        // Indexed lookup of the effective published revision, never a pending proposal or legacy recommendation.
-        var row=OpsPolicy.active(db,"A10",CLIENT,lock);
-        if(row==null)return new Decision(null,false,true);
-        var policy=OpsPolicy.parse(row.get("body"),OpsController.Release.class);
+        int clientBuild=build(builds);
+        // Active V056 release package takes precedence when configured; otherwise fall back to signed A10 publication.
+        var pkg=db.find("""
+            SELECT version_code,version_name,minimum_code,rollout_bps,notes
+            FROM app_release_package WHERE client_type=? AND status='ACTIVE'
+            ORDER BY version_code DESC LIMIT 1
+            """+(lock?" FOR SHARE":""),CLIENT);
+        OpsController.Release policy;
+        if(pkg!=null) {
+            policy=new OpsController.Release(OpsController.Client.APP_ANDROID,
+                Math.toIntExact(Db.num(pkg,"version_code")),pkg.get("version_name").toString(),
+                Math.toIntExact(Db.num(pkg,"minimum_code")),Math.toIntExact(Db.num(pkg,"rollout_bps")),
+                pkg.get("notes").toString());
+        } else {
+            var row=OpsPolicy.active(db,"A10",CLIENT,lock);
+            if(row==null)return new Decision(null,false,true,clientBuild);
+            policy=OpsPolicy.parse(row.get("body"),OpsController.Release.class);
+        }
         require(policy!=null && policy.client()==OpsController.Client.APP_ANDROID && policy.minimumCode()!=null
             && policy.latestCode()!=null && policy.rolloutBps()!=null && policy.minimumCode()>=0
             && policy.latestCode()>0 && policy.minimumCode()<=policy.latestCode()
             && policy.rolloutBps()>=0 && policy.rolloutBps()<=10000
             && policy.latestName()!=null && policy.notes()!=null,50300);
-        if(policy.minimumCode()==0)return new Decision(policy,false,true);
+        if(policy.minimumCode()==0)return new Decision(policy,false,true,clientBuild);
         require(clients.size()==1 && declared && (auth==null || issued),40100);
-        return new Decision(policy,build(builds)<policy.minimumCode(),true);
+        return new Decision(policy,clientBuild<policy.minimumCode(),true,clientBuild);
     }
 
     // V010 supplies this stable PK row, including before the first signed A10 publication.

@@ -13,7 +13,7 @@ class Session {
     void access(Access scope){this.scope=scope;}
     private long uid,club,staff,player;
     private String key, client, operation;
-    private AndroidReleaseGate.Decision androidRelease=new AndroidReleaseGate.Decision(null,false,false);
+    private AndroidReleaseGate.Decision androidRelease=new AndroidReleaseGate.Decision(null,false,false,0);
     void androidRelease(AndroidReleaseGate.Decision state){androidRelease=state;}
     AndroidReleaseGate.Decision androidRelease(){return androidRelease;}
     private Set<String> grants=Set.of();

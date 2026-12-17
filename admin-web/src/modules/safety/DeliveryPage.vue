@@ -1,125 +1,345 @@
 <script setup lang="ts">
-import { computed,ref,onMounted } from 'vue'
-import { platforms,versions,domains,health,type Platform,type Release } from './contracts.ts'
+import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
+import { useAdmin } from '../../core/context.ts'
+import { readableError } from '../../core/api.ts'
+import { domains, health, platforms, type Platform } from './contracts.ts'
 import { useDesk } from './useDesk.ts'
 import ConfirmAction from './ConfirmAction.vue'
 
-const {write,error,notice,busy,confirm,prepare,read,load,commit}=useDesk('A10')
-const releases=ref<ReturnType<typeof versions>>(),display=ref<ReturnType<typeof domains>>()
-const client=ref<Platform>('APP_ANDROID'),form=ref<Release>(),force=ref(false),addHost=ref('')
-const board=computed(()=>releases.value?.clients.find(x=>x.key===client.value))
-const pool=computed(()=>display.value?.pool.active?.origins??[])
-const available=computed(()=>display.value?.owned.filter(x=>!pool.value.includes(x.host))??[])
-function status(host:string){return display.value?.owned.find(x=>x.host===host)?.state}
-function edit(row?:Release){
-  force.value=(row?.minimumCode??0)>0
-  form.value=row?{...row}:{client:client.value,latestCode:Math.max(1,board.value?.active?.latestCode??0,client.value==='APP_ANDROID'?releases.value?.androidFloor??0:0),
-    latestName:'',minimumCode:0,rolloutBps:10000,notes:''}
+interface ReleaseRow {
+  releaseId: string; clientType: Platform; versionCode: string; versionName: string
+  updateMode: 'OPTIONAL' | 'MANDATORY'; minimumCode: string; rolloutBps: number
+  downloadUrl: string; apkSha256: string; apkBytes: string; notes: string; status: 'DRAFT' | 'ACTIVE' | 'DISABLED'; updatedAt: string
 }
-function choose(key:Platform){
-  client.value=key
-  edit(board.value?.history[0]?.value??board.value?.active)
+interface PatchRow {
+  patchId: string; clientType: Platform; patchKind: 'CONFIG' | 'NATIVE_PATCH'; baseVersionCode: string
+  patchVersion: string; rolloutBps: number; downloadUrl: string; patchSha256: string
+  patchSignature: string; patchBytes: string; configJson: Record<string, unknown>; notes: string; status: 'DRAFT' | 'ACTIVE' | 'DISABLED'; updatedAt: string
 }
-function refresh(){
-  return load(()=>Promise.all([read('/ops/publishing/versions',versions),read('/ops/publishing/domains',domains)]),
-    ([apps,hosts])=>{releases.value=apps;display.value=hosts;addHost.value='';choose(client.value)})
+
+const { api, session } = useAdmin()
+const superAdmin = computed(() => session.value?.roles.includes('SUPER_ADMIN') === true)
+const { write, error: deskError, notice: deskNotice, busy: deskBusy, confirm, prepare, read, load: deskLoad, commit } = useDesk('A10')
+
+const tab = ref<'releases' | 'patches' | 'domains'>('releases')
+const busy = ref(false), error = ref(''), notice = ref('')
+const releases = shallowRef<ReleaseRow[]>([]), patches = shallowRef<PatchRow[]>([])
+const display = ref<ReturnType<typeof domains>>(), addHost = ref('')
+const pickedRel = ref<string[]>([]), pickedPatch = ref<string[]>([])
+
+const relForm = reactive({
+  releaseId: '', clientType: 'APP_ANDROID' as Platform, versionCode: 2, versionName: '1.0.1',
+  updateMode: 'OPTIONAL' as 'OPTIONAL' | 'MANDATORY', minimumCode: 0, rolloutBps: 10000,
+  downloadUrl: '', apkSha256: '', apkBytes: 0, notes: '', status: 'ACTIVE' as 'DRAFT' | 'ACTIVE' | 'DISABLED',
+})
+const patchForm = reactive({
+  patchId: '', clientType: 'APP_ANDROID' as Platform, patchKind: 'CONFIG' as 'CONFIG' | 'NATIVE_PATCH',
+  baseVersionCode: 1, patchVersion: 1, rolloutBps: 10000, downloadUrl: '', patchSha256: '',
+  patchSignature: '', patchBytes: 0, configText: '{\n  "homeNotice": ""\n}', notes: '', status: 'ACTIVE' as 'DRAFT' | 'ACTIVE' | 'DISABLED',
+})
+const showRelForm = ref(false), showPatchForm = ref(false)
+
+const pool = computed(() => display.value?.pool.active?.origins ?? [])
+const available = computed(() => display.value?.owned.filter(x => !pool.value.includes(x.host)) ?? [])
+function statusOf(host: string) { return display.value?.owned.find(x => x.host === host)?.state }
+
+async function loadAll() {
+  busy.value = true; error.value = ''
+  try {
+    const [r, p] = await Promise.all([
+      api.get('/ops/manage/releases', { decode: v => v as { items: ReleaseRow[] } }),
+      api.get('/ops/manage/patches', { decode: v => v as { items: PatchRow[] } }),
+    ])
+    releases.value = r.items; patches.value = p.items
+    pickedRel.value = []; pickedPatch.value = []
+    await deskLoad(() => read('/ops/publishing/domains', domains), d => { display.value = d; addHost.value = '' })
+  } catch (e) { error.value = readableError(e) }
+  finally { busy.value = false }
 }
-onMounted(refresh)
-function save(draft:boolean){
-  const x=form.value,b=board.value
-  if(!x||!b||x.client!==client.value)return
-  const value={...x,minimumCode:force.value?x.minimumCode:0}
-  if(!x.notes.trim()||!x.latestName||!Number.isInteger(x.latestCode)||x.latestCode<1||
-    !Number.isInteger(x.rolloutBps)||x.rolloutBps<0||x.rolloutBps>10000||
-    (force.value&&(!Number.isInteger(x.minimumCode)||x.minimumCode<1||x.minimumCode>x.latestCode||x.rolloutBps!==10000))){
-    error.value='请核对版本和更新说明。强更需全量发布，最低版本码应在 1 与最新版本码之间。';return
+
+function editRelease(row?: ReleaseRow) {
+  showRelForm.value = true
+  if (row) {
+    Object.assign(relForm, {
+      releaseId: row.releaseId, clientType: row.clientType, versionCode: Number(row.versionCode),
+      versionName: row.versionName, updateMode: row.updateMode, minimumCode: Number(row.minimumCode),
+      rolloutBps: Number(row.rolloutBps), downloadUrl: row.downloadUrl, apkSha256: row.apkSha256,
+      apkBytes: Number(row.apkBytes), notes: row.notes, status: row.status,
+    })
+  } else {
+    Object.assign(relForm, {
+      releaseId: '', clientType: 'APP_ANDROID', versionCode: Math.max(1, ...releases.value.map(x => Number(x.versionCode) + 1)),
+      versionName: '1.0.1', updateMode: 'OPTIONAL', minimumCode: 0, rolloutBps: 10000,
+      downloadUrl: '', apkSha256: '', apkBytes: 0, notes: '', status: 'DRAFT',
+    })
   }
-  const title=platforms[client.value]+' '+x.latestName+'（'+x.latestCode+'）'
-  prepare('/ops/publishing/versions',{expected:b.revision,seq:b.seq,draft,value},draft?'保存 '+title+' 草稿，不改变线上策略':
-    '发布 '+title+'，灰度 '+x.rolloutBps/100+'%，'+(force.value?'开启强制更新，最低版本码 '+x.minimumCode:'关闭强制更新'))
 }
-function changePool(origins:string[],action:string){
-  const b=display.value?.pool
-  if(!b)return
-  prepare('/ops/publishing/domains',{expected:b.revision,seq:b.seq,draft:false,value:{origins}},
-    action+'。'+(origins.length?'主域名：'+origins[0]:'移除末个域名后将停止提供 H5 分享地址。'))
+
+async function saveRelease() {
+  if (!superAdmin.value || busy.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    const body = {
+      ...relForm,
+      releaseId: relForm.releaseId || undefined,
+      minimumCode: relForm.updateMode === 'MANDATORY' ? Math.max(1, relForm.minimumCode || relForm.versionCode) : 0,
+      rolloutBps: relForm.updateMode === 'MANDATORY' ? 10000 : relForm.rolloutBps,
+    }
+    await api.prepareWrite('POST', '/ops/manage/releases/save', { body, decode: v => v }).run()
+    showRelForm.value = false; notice.value = '版本包已保存。'
+    await loadAll()
+  } catch (e) { error.value = readableError(e) }
+  finally { busy.value = false }
 }
+
+async function batchReleases(action: 'ACTIVATE' | 'DISABLE' | 'DELETE', ids = pickedRel.value) {
+  if (!superAdmin.value || !ids.length || busy.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    const res = await api.prepareWrite('POST', '/ops/manage/releases/batch', {
+      body: { releaseIds: ids, action }, decode: v => v as { affected: number | string },
+    }).run()
+    notice.value = `已处理 ${res.affected} 条版本记录。`
+    await loadAll()
+  } catch (e) { error.value = readableError(e) }
+  finally { busy.value = false }
+}
+
+function editPatch(row?: PatchRow) {
+  showPatchForm.value = true
+  if (row) {
+    Object.assign(patchForm, {
+      patchId: row.patchId, clientType: row.clientType, patchKind: row.patchKind,
+      baseVersionCode: Number(row.baseVersionCode), patchVersion: Number(row.patchVersion),
+      rolloutBps: Number(row.rolloutBps), downloadUrl: row.downloadUrl, patchSha256: row.patchSha256,
+      patchSignature: row.patchSignature, patchBytes: Number(row.patchBytes),
+      configText: JSON.stringify(row.configJson ?? {}, null, 2), notes: row.notes, status: row.status,
+    })
+  } else {
+    Object.assign(patchForm, {
+      patchId: '', clientType: 'APP_ANDROID', patchKind: 'CONFIG', baseVersionCode: 1,
+      patchVersion: 1, rolloutBps: 10000, downloadUrl: '', patchSha256: '', patchSignature: '',
+      patchBytes: 0, configText: '{\n  "homeNotice": ""\n}', notes: '', status: 'DRAFT',
+    })
+  }
+}
+
+async function savePatch() {
+  if (!superAdmin.value || busy.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    let configJson: Record<string, unknown> = {}
+    if (patchForm.patchKind === 'CONFIG') configJson = JSON.parse(patchForm.configText || '{}') as Record<string, unknown>
+    await api.prepareWrite('POST', '/ops/manage/patches/save', {
+      body: {
+        patchId: patchForm.patchId || undefined, clientType: patchForm.clientType, patchKind: patchForm.patchKind,
+        baseVersionCode: patchForm.patchKind === 'NATIVE_PATCH' ? patchForm.baseVersionCode : 0,
+        patchVersion: patchForm.patchVersion, rolloutBps: patchForm.rolloutBps,
+        downloadUrl: patchForm.downloadUrl, patchSha256: patchForm.patchSha256,
+        patchSignature: patchForm.patchSignature, patchBytes: patchForm.patchBytes,
+        configJson, notes: patchForm.notes, status: patchForm.status,
+      },
+      decode: v => v,
+    }).run()
+    showPatchForm.value = false; notice.value = '热更新配置已保存。'
+    await loadAll()
+  } catch (e) { error.value = e instanceof SyntaxError ? '远程配置 JSON 格式无效。' : readableError(e) }
+  finally { busy.value = false }
+}
+
+async function batchPatches(action: 'ACTIVATE' | 'DISABLE' | 'DELETE', ids = pickedPatch.value) {
+  if (!superAdmin.value || !ids.length || busy.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    const res = await api.prepareWrite('POST', '/ops/manage/patches/batch', {
+      body: { patchIds: ids, action }, decode: v => v as { affected: number | string },
+    }).run()
+    notice.value = `已处理 ${res.affected} 条热更新记录。`
+    await loadAll()
+  } catch (e) { error.value = readableError(e) }
+  finally { busy.value = false }
+}
+
+function changePool(origins: string[], action: string) {
+  const b = display.value?.pool
+  if (!b) return
+  prepare('/ops/publishing/domains', { expected: b.revision, seq: b.seq, draft: false, value: { origins } }, action)
+}
+
+function toggleRel(id: string) {
+  pickedRel.value = pickedRel.value.includes(id) ? pickedRel.value.filter(x => x !== id) : [...pickedRel.value, id]
+}
+function togglePatch(id: string) {
+  pickedPatch.value = pickedPatch.value.includes(id) ? pickedPatch.value.filter(x => x !== id) : [...pickedPatch.value, id]
+}
+
+onMounted(loadAll)
 </script>
+
 <template>
   <main class="ui-page">
     <header class="ui-page-head">
-      <div><h1>版本与域名</h1><p>独立发布各端更新策略，管理 H5 分享地址。</p></div>
-      <button class="ui-btn" :disabled="busy" @click="refresh">刷新</button>
+      <h1>更新与热修复</h1>
+      <div class="ui-toolbar">
+        <button class="ui-btn" :class="{ 'ui-btn--primary': tab === 'releases' }" @click="tab = 'releases'">普通 / 强制更新</button>
+        <button class="ui-btn" :class="{ 'ui-btn--primary': tab === 'patches' }" @click="tab = 'patches'">热更新 / 热修复</button>
+        <button class="ui-btn" :class="{ 'ui-btn--primary': tab === 'domains' }" @click="tab = 'domains'">分享域名</button>
+        <button class="ui-btn" :disabled="busy || deskBusy" @click="loadAll">刷新</button>
+      </div>
     </header>
-    <p v-if="error" role="alert" class="ui-error">{{error}}</p>
-    <p v-if="notice" role="status" class="ui-status">{{notice}}</p>
-    <div class="ui-grid">
-      <section v-for="(name,key) in platforms" :key="key" class="ui-panel">
-        <dl><dt>{{name}}</dt><dd>{{releases?.clients.find(c=>c.key===key)?.active?.latestName||'尚未发布'}}</dd></dl>
-        <div class="ui-toolbar"><span>{{releases?.clients.find(c=>c.key===key)?.active?.minimumCode?'强更开启':'强更关闭'}}</span>
-          <button class="ui-btn" :class="{'ui-btn--primary':key===client}" :disabled="busy" @click="choose(key)">{{key===client?'当前平台':'查看版本'}}</button>
-        </div>
-      </section>
-    </div>
-    <section v-if="board&&form" class="ui-panel">
-      <h2>{{platforms[client]}} 版本策略</h2>
-      <form @submit.prevent="save(false)">
-        <fieldset :disabled="busy||!write">
+
+    <p v-if="busy || deskBusy" class="ui-skeleton">加载中…</p>
+    <p v-if="error || deskError" role="alert" class="ui-error">{{ error || deskError }}</p>
+    <p v-if="notice || deskNotice" role="status" class="ui-status">{{ notice || deskNotice }}</p>
+
+    <template v-if="tab === 'releases'">
+      <div v-if="superAdmin" class="ui-toolbar">
+        <button class="ui-btn ui-btn--primary" @click="editRelease()">新增版本包</button>
+        <button v-if="pickedRel.length" class="ui-btn" :disabled="busy" @click="batchReleases('DISABLE')">批量停用 ({{ pickedRel.length }})</button>
+        <button v-if="pickedRel.length" class="ui-btn ui-btn--danger" :disabled="busy" @click="batchReleases('DELETE')">批量删除 ({{ pickedRel.length }})</button>
+      </div>
+
+      <section v-if="showRelForm" class="ui-panel">
+        <h2>{{ relForm.releaseId ? '编辑版本包' : '新增版本包' }}</h2>
+        <form class="dv-form" @submit.prevent="saveRelease">
           <div class="ui-grid">
-            <label>版本名称<input v-model.trim="form.latestName" class="ui-input" required maxlength="31" placeholder="如 1.2.0"></label>
-            <label>最新版本码<input v-model.number="form.latestCode" class="ui-input" type="number" min="1" max="2147483647" required></label>
-            <label>发布范围（万分比）<input v-model.number="form.rolloutBps" class="ui-input" type="number" min="0" max="10000" required></label>
-            <label v-if="force">最低版本码<input v-model.number="form.minimumCode" class="ui-input" type="number" min="1" :max="form.latestCode" required></label>
+            <label>平台<select v-model="relForm.clientType" class="ui-input"><option v-for="(n, k) in platforms" :key="k" :value="k">{{ n }}</option></select></label>
+            <label>更新类型<select v-model="relForm.updateMode" class="ui-input"><option value="OPTIONAL">普通更新</option><option value="MANDATORY">强制更新</option></select></label>
+            <label>版本号<input v-model.trim="relForm.versionName" class="ui-input" required maxlength="31" placeholder="1.0.1" /></label>
+            <label>版本码<input v-model.number="relForm.versionCode" type="number" min="1" class="ui-input" required /></label>
+            <label v-if="relForm.updateMode === 'MANDATORY'">最低版本码<input v-model.number="relForm.minimumCode" type="number" min="1" :max="relForm.versionCode" class="ui-input" required /></label>
+            <label v-else>灰度（万分比）<input v-model.number="relForm.rolloutBps" type="number" min="0" max="10000" class="ui-input" required /></label>
+            <label>状态<select v-model="relForm.status" class="ui-input"><option value="DRAFT">草稿</option><option value="ACTIVE">立即生效</option><option value="DISABLED">停用</option></select></label>
           </div>
-          <label>更新说明<textarea v-model.trim="form.notes" class="ui-input" required rows="4" maxlength="600"></textarea></label>
-          <label><input v-model="force" type="checkbox"> 开启强制更新（要求全量发布）</label>
-          <div v-if="write" class="ui-toolbar">
-            <button type="button" class="ui-btn" @click="edit()">新增版本</button>
-            <button type="button" class="ui-btn" @click="save(true)">保存草稿</button>
-            <button class="ui-btn ui-btn--primary" type="submit">发布策略</button>
+          <div class="ui-grid">
+            <label>APK 下载地址（HTTPS）<input v-model.trim="relForm.downloadUrl" class="ui-input" placeholder="https://club.idcgov.cn/releases/android/..." /></label>
+            <label>APK SHA-256<input v-model.trim="relForm.apkSha256" class="ui-input" maxlength="64" placeholder="64 位小写十六进制" /></label>
+            <label>安装包大小（字节）<input v-model.number="relForm.apkBytes" type="number" min="0" class="ui-input" /></label>
           </div>
-        </fieldset>
-      </form>
-      <div v-if="board.history.length" class="ui-table-wrap">
-        <table class="ui-table"><thead><tr><th>记录</th><th>版本</th><th>灰度</th><th>强更</th><th>时间（UTC）</th><th>操作</th></tr></thead>
-          <tbody><tr v-for="h in board.history" :key="h.seq">
-            <td>{{h.revision?'已发布 · '+h.revision:'草稿'}}</td><td>{{h.value.latestName}} · {{h.value.latestCode}}</td>
-            <td>{{h.value.rolloutBps/100}}%</td><td>{{h.value.minimumCode?'最低 '+h.value.minimumCode:'关闭'}}</td>
-            <td>{{h.createdAt.slice(0,16).replace('T',' ')}}</td><td><button class="ui-btn ui-btn--quiet" :disabled="busy" @click="edit(h.value)">{{write?'载入编辑':'查看'}}</button></td>
-          </tr></tbody></table>
+          <label>更新说明<textarea v-model.trim="relForm.notes" class="ui-input" maxlength="600" required /></label>
+          <div class="ui-toolbar">
+            <button type="submit" class="ui-btn ui-btn--primary" :disabled="busy">保存</button>
+            <button type="button" class="ui-btn" @click="showRelForm = false">取消</button>
+          </div>
+        </form>
+      </section>
+
+      <div v-if="releases.length" class="ui-table-wrap">
+        <table class="ui-table">
+          <thead><tr><th v-if="superAdmin" class="dv-chk"></th><th>平台</th><th>版本</th><th>类型</th><th>灰度</th><th>状态</th><th>更新时间</th><th v-if="superAdmin">操作</th></tr></thead>
+          <tbody>
+            <tr v-for="r in releases" :key="r.releaseId">
+              <td v-if="superAdmin" class="dv-chk"><input type="checkbox" :checked="pickedRel.includes(r.releaseId)" @change="toggleRel(r.releaseId)" /></td>
+              <td>{{ platforms[r.clientType] }}</td>
+              <td><strong>{{ r.versionName }}</strong> ({{ r.versionCode }})</td>
+              <td><span class="ui-badge" :class="r.updateMode === 'MANDATORY' ? 'ui-badge--warn' : 'ui-badge--accent'">{{ r.updateMode === 'MANDATORY' ? '强更 ≥ ' + r.minimumCode : '普通更新' }}</span></td>
+              <td>{{ r.rolloutBps / 100 }}%</td>
+              <td><span class="ui-badge" :class="r.status === 'ACTIVE' ? 'ui-badge--ok' : ''">{{ r.status === 'ACTIVE' ? '生效中' : r.status === 'DRAFT' ? '草稿' : '已停用' }}</span></td>
+              <td>{{ r.updatedAt.slice(0, 16).replace('T', ' ') }}</td>
+              <td v-if="superAdmin" class="ui-toolbar">
+                <button class="ui-btn" @click="editRelease(r)">编辑</button>
+                <button v-if="r.status !== 'ACTIVE'" class="ui-btn ui-btn--primary" @click="batchReleases('ACTIVATE', [r.releaseId])">启用</button>
+                <button v-else class="ui-btn" @click="batchReleases('DISABLE', [r.releaseId])">停用</button>
+                <button class="ui-btn ui-btn--danger" @click="batchReleases('DELETE', [r.releaseId])">删除</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
-    </section>
-    <section v-if="display" class="ui-panel">
-      <h2>H5 分享域名</h2>
-      <p>只可从已核验归属的 HTTPS 域名中选择。主域名需有最近 120 秒内的健康记录，异常时按顺序回退。</p>
+      <p v-else-if="!busy" class="ui-empty">暂无版本包记录</p>
+    </template>
+
+    <template v-else-if="tab === 'patches'">
+      <div v-if="superAdmin" class="ui-toolbar">
+        <button class="ui-btn ui-btn--primary" @click="editPatch()">新增热更新</button>
+        <button v-if="pickedPatch.length" class="ui-btn" :disabled="busy" @click="batchPatches('DISABLE')">批量停用 ({{ pickedPatch.length }})</button>
+        <button v-if="pickedPatch.length" class="ui-btn ui-btn--danger" :disabled="busy" @click="batchPatches('DELETE')">批量删除 ({{ pickedPatch.length }})</button>
+      </div>
+
+      <section v-if="showPatchForm" class="ui-panel">
+        <h2>{{ patchForm.patchId ? '编辑热更新' : '新增热更新' }}</h2>
+        <form class="dv-form" @submit.prevent="savePatch">
+          <div class="ui-grid">
+            <label>类型<select v-model="patchForm.patchKind" class="ui-input"><option value="CONFIG">L1 远程配置热更新</option><option value="NATIVE_PATCH">L2 原生热修复补丁</option></select></label>
+            <label v-if="patchForm.patchKind === 'NATIVE_PATCH'">目标基准版本码<input v-model.number="patchForm.baseVersionCode" type="number" min="1" class="ui-input" required /></label>
+            <label>补丁版本号<input v-model.number="patchForm.patchVersion" type="number" min="1" class="ui-input" required /></label>
+            <label>灰度（万分比）<input v-model.number="patchForm.rolloutBps" type="number" min="0" max="10000" class="ui-input" required /></label>
+            <label>状态<select v-model="patchForm.status" class="ui-input"><option value="DRAFT">草稿</option><option value="ACTIVE">立即生效</option><option value="DISABLED">停用</option></select></label>
+          </div>
+          <div v-if="patchForm.patchKind === 'NATIVE_PATCH'" class="ui-grid">
+            <label>补丁包 URL（HTTPS）<input v-model.trim="patchForm.downloadUrl" class="ui-input" required /></label>
+            <label>补丁 SHA-256<input v-model.trim="patchForm.patchSha256" class="ui-input" maxlength="64" required /></label>
+            <label>RSA 签名（可选）<input v-model.trim="patchForm.patchSignature" class="ui-input" maxlength="512" /></label>
+            <label>字节数<input v-model.number="patchForm.patchBytes" type="number" min="0" class="ui-input" /></label>
+          </div>
+          <label v-else>配置 JSON<textarea v-model="patchForm.configText" class="ui-input" rows="5" /></label>
+          <label>说明<input v-model.trim="patchForm.notes" class="ui-input" maxlength="600" required /></label>
+          <div class="ui-toolbar">
+            <button type="submit" class="ui-btn ui-btn--primary" :disabled="busy">保存</button>
+            <button type="button" class="ui-btn" @click="showPatchForm = false">取消</button>
+          </div>
+        </form>
+      </section>
+
+      <div v-if="patches.length" class="ui-table-wrap">
+        <table class="ui-table">
+          <thead><tr><th v-if="superAdmin" class="dv-chk"></th><th>层级</th><th>基准版</th><th>补丁版</th><th>灰度</th><th>状态</th><th>说明</th><th v-if="superAdmin">操作</th></tr></thead>
+          <tbody>
+            <tr v-for="p in patches" :key="p.patchId">
+              <td v-if="superAdmin" class="dv-chk"><input type="checkbox" :checked="pickedPatch.includes(p.patchId)" @change="togglePatch(p.patchId)" /></td>
+              <td><span class="ui-badge ui-badge--accent">{{ p.patchKind === 'CONFIG' ? 'L1 远程配置' : 'L2 原生补丁' }}</span></td>
+              <td>{{ p.patchKind === 'NATIVE_PATCH' ? 'Build ' + p.baseVersionCode : '全局' }}</td>
+              <td><strong>#{{ p.patchVersion }}</strong></td>
+              <td>{{ p.rolloutBps / 100 }}%</td>
+              <td><span class="ui-badge" :class="p.status === 'ACTIVE' ? 'ui-badge--ok' : ''">{{ p.status === 'ACTIVE' ? '生效中' : p.status === 'DRAFT' ? '草稿' : '已停用' }}</span></td>
+              <td>{{ p.notes }}</td>
+              <td v-if="superAdmin" class="ui-toolbar">
+                <button class="ui-btn" @click="editPatch(p)">编辑</button>
+                <button v-if="p.status !== 'ACTIVE'" class="ui-btn ui-btn--primary" @click="batchPatches('ACTIVATE', [p.patchId])">启用</button>
+                <button v-else class="ui-btn" @click="batchPatches('DISABLE', [p.patchId])">停用</button>
+                <button class="ui-btn ui-btn--danger" @click="batchPatches('DELETE', [p.patchId])">删除</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else-if="!busy" class="ui-empty">暂无热更新记录</p>
+    </template>
+
+    <section v-else-if="display" class="ui-panel">
+      <h2>分享域名池</h2>
       <div v-if="write" class="ui-toolbar">
-        <select v-model="addHost" aria-label="可用域名" class="ui-input"><option value="">选择已核验域名</option>
-          <option v-for="h in available" :key="h.host" :value="h.host">{{h.host}} · {{health[h.state]}}</option></select>
-        <button class="ui-btn" :disabled="busy||!addHost||pool.length>=8||status(pool[0]??addHost)!=='HEALTHY'"
-          @click="changePool([...pool,addHost],'添加 '+addHost)">添加域名</button>
+        <select v-model="addHost" aria-label="可用域名" class="ui-input">
+          <option value="">选择已核验域名</option>
+          <option v-for="h in available" :key="h.host" :value="h.host">{{ h.host }} · {{ health[h.state] }}</option>
+        </select>
+        <button class="ui-btn ui-btn--primary" :disabled="deskBusy || !addHost || pool.length >= 8 || statusOf(pool[0] ?? addHost) !== 'HEALTHY'"
+          @click="changePool([...pool, addHost], '添加 ' + addHost)">添加</button>
       </div>
-      <p v-if="!display.owned.length" class="ui-empty">未配置自有分享域名，不能添加外部地址。</p>
-      <div v-if="pool.length" class="ui-table-wrap"><table class="ui-table">
-        <thead><tr><th>用途</th><th>域名</th><th>监测</th><th v-if="write">操作</th></tr></thead>
-        <tbody><tr v-for="(host,i) in pool" :key="host">
-          <td>{{i?'备用 '+i:'主域名'}}</td><td>{{host}}</td><td>{{health[status(host)??'NOT_VERIFIABLE']}}</td>
-          <td v-if="write" class="ui-toolbar">
-            <button v-if="i" class="ui-btn" :disabled="busy||status(host)!=='HEALTHY'" @click="changePool([host,...pool.filter(h=>h!==host)],'切换主域名')">设为主域名</button>
-            <button class="ui-btn ui-btn--danger" :disabled="busy" @click="changePool(pool.filter(h=>h!==host),'移除 '+host)">移除</button>
-          </td>
-        </tr></tbody>
-      </table></div>
-      <button v-if="write&&pool.length" class="ui-btn ui-btn--danger" :disabled="busy" @click="changePool([],'清空域名池')">停用全部分享域名</button>
+      <p v-if="!display.owned.length" class="ui-empty">未配置自有分享域名</p>
+      <div v-if="pool.length" class="ui-table-wrap dv-gap">
+        <table class="ui-table">
+          <thead><tr><th>角色</th><th>域名</th><th>状态</th><th v-if="write">操作</th></tr></thead>
+          <tbody>
+            <tr v-for="(host, i) in pool" :key="host">
+              <td>{{ i ? '备用 ' + i : '主域名' }}</td><td>{{ host }}</td><td>{{ health[statusOf(host) ?? 'NOT_VERIFIABLE'] }}</td>
+              <td v-if="write" class="ui-toolbar">
+                <button v-if="i" class="ui-btn" :disabled="deskBusy || statusOf(host) !== 'HEALTHY'" @click="changePool([host, ...pool.filter(h => h !== host)], '切换主域名')">设为主域名</button>
+                <button class="ui-btn ui-btn--danger" :disabled="deskBusy" @click="changePool(pool.filter(h => h !== host), '移除 ' + host)">移除</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </section>
-    <ConfirmAction v-if="confirm" :label="confirm.label" @cancel="confirm=null" @confirm="commit($event,refresh)"/>
+
+    <ConfirmAction v-if="confirm" :label="confirm.label" @cancel="confirm = null" @confirm="commit($event, loadAll)" />
   </main>
 </template>
+
 <style scoped>
-fieldset{border:0;min-width:0;margin:0;padding:0;display:grid;gap:16px}
-fieldset .ui-input{width:100%;margin-top:6px;display:block}
-.ui-panel p,.ui-grid .ui-toolbar span{color:var(--ui-muted);font-size:13px}
-.ui-toolbar,.ui-table-wrap,.ui-panel>.ui-btn{margin-top:14px}
-.ui-grid .ui-toolbar{justify-content:space-between}
-.ui-table td.ui-toolbar{margin:0}
-textarea{resize:vertical}
+.dv-form{display:grid;gap:14px}
+.dv-form label{display:grid;gap:6px;font-size:13px;font-weight:550;color:var(--ui-text-secondary)}
+.dv-chk{width:38px}
+.dv-gap{margin-top:14px}
 </style>

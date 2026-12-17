@@ -292,7 +292,7 @@ class OwnerOrderStopTest extends HttpSuite {
                         assertTrue(replay.isolated(false));
                         assertEquals(baseline,stopAudit(replay));
                         assertEquals(1,replay.number("SELECT COUNT(*) FROM plat_lc_owner_order_stop"));
-                        assertEquals(55,replay.number("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1"));
+                        assertEquals(OfflinePlatformAdmin.CANDIDATE_VERSION,replay.number("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1"));
                         int loopback=restored.getWebServer().getPort();
                         User restoredBuyer=restoredLogin(loopback,"4893512",2);
                         restoredPost(loopback,restoredBuyer,ORDER+"/quote",ITEM,40906);

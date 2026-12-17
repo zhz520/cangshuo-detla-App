@@ -32,6 +32,7 @@ class PlatformSession {
     private String confirmingPassword; // Lives only for this confirmed mutation, never in a receipt / grant.
     private boolean confirmed;
     private boolean credentialMutation;
+    private boolean superAdminDirect;
 
     PlatformSession(Db db,ObjectMapper json,ObjectProvider<GovernanceKeys> signatures) {
         this.db=db;
@@ -265,7 +266,7 @@ class PlatformSession {
     public Api<?> write(String target,Object input,Runnable reauthorize,Supplier<Object> work) {
         begin(target,true);
         // Independent users must never enter the historical signed path with an inferred gov identity.
-        if(self.independent() && !Set.of("LOGOUT","A10.draft").contains(permission))
+        if(self.independent() && !superAdminDirect && !Set.of("LOGOUT","A10.draft").contains(permission))
             require(confirmingPassword!=null,40302);
         require(input!=null,40000);
         String intent=sha(encode(List.of(permission,operation,request.getMethod(),request.getRequestURI(),target,input)));
@@ -312,6 +313,15 @@ class PlatformSession {
             && self.roles().equals(Set.of("SUPER_ADMIN"));
     }
     void requireSuperAdmin(){require(isSuperAdmin(),40302);}
+
+    @Transactional(isolation=Isolation.SERIALIZABLE)
+    public Api<?> superAdminWrite(String target,Object safeIntent,Supplier<Object> work) {
+        require(write && confirmingPassword==null && !superAdminDirect,40302);
+        require(TransactionSynchronizationManager.isActualTransactionActive(),50300);
+        superAdminDirect=true;
+        try {return write(target,safeIntent,this::requireSuperAdmin,work);}
+        finally {superAdminDirect=false;}
+    }
 
     @Transactional(isolation=Isolation.SERIALIZABLE)
     public Api<?> confirmedWrite(String target,Object safeIntent,String currentPassword,Supplier<Object> work) {

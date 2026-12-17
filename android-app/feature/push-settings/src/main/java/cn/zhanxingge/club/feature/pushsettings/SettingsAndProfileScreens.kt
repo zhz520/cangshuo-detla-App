@@ -902,7 +902,9 @@ fun FeedbackScreen(store: AppLiveStore, onBack: () -> Unit) {
 @Composable
 fun AboutAppScreen(
     store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit, versionName: String,
-    versionCode: Int, agreement: AppAgreement, reloadPolicy: () -> Unit
+    versionCode: Int, agreement: AppAgreement, reloadPolicy: () -> Unit,
+    onOfferUpdate: (cn.zhanxingge.club.core.network.AndroidRelease) -> Unit = {},
+    hotUpdateStatus: String = ""
 ) {
     var busy by remember { mutableStateOf(false) }
     var result by remember(store) { mutableStateOf("") }
@@ -932,8 +934,9 @@ fun AboutAppScreen(
                                     return@launch
                                 }
                                 if (action == ReleaseAction.OFFER) {
-                                    result = "可更新至 " + policy.release.latestName
-                                    notes = "请通过原安装渠道更新。" + policy.release.notes
+                                    result = "可更新至 v" + policy.release.latestName
+                                    notes = policy.release.notes
+                                    onOfferUpdate(policy.release)
                                 } else result = if (action == ReleaseAction.OUTSIDE_ROLLOUT) "暂无可用更新" else "已是最新版本"
                             } catch (e: CancellationException) { throw e }
                             catch (_: PolicyUnavailable) { reloadPolicy() }
@@ -942,6 +945,10 @@ fun AboutAppScreen(
                         }
                     }
                 })
+                if (hotUpdateStatus.isNotBlank()) {
+                    HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
+                    SettingRowItem("热更新状态", trailingText = hotUpdateStatus, showChevron = false)
+                }
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("用户服务协议", onClick = { onNavigate(AppRoutes.P28_AGREE) })
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)

@@ -262,7 +262,9 @@ private fun SessionRoot(
     var clearFailed by remember { mutableStateOf(false) }
     var pendingInvite by remember { mutableStateOf<String?>(null) }
     var fromLogin by remember { mutableStateOf<String?>(null) }
+    var optionalUpdate by remember { mutableStateOf<AndroidRelease?>(null) }
     val revocationScope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { HotUpdateManager.guardStartup(context, BuildConfig.VERSION_CODE) }
     var offerLogin by remember { mutableStateOf(showFirstLogin && token.isBlank()) }
     // Only one account header may own a continuing, user-started listener. No foreground
     // client, store or navigation stack is transferred to another policy generation.
@@ -364,11 +366,18 @@ private fun SessionRoot(
                     if (turn != generation || retired) return@LaunchedEffect
                     if (lease.remaining() == 0L) { recheck(); return@LaunchedEffect }
                     val policy = init.androidPolicy()
+                    policy.hotUpdate.config?.let { HotUpdateManager.applyHotConfig(context, it) }
+                    policy.hotUpdate.patch?.let { p -> scope.launch { HotUpdateManager.syncHotPatch(context, BuildConfig.VERSION_CODE, p) } }
                     if (updateRequested || policy.release.action(BuildConfig.VERSION_CODE) == ReleaseAction.REQUIRED) {
                         dispatch.stop()
                         requiredUpdate = policy.release
                         return@LaunchedEffect
                     }
+                    if (policy.release.action(BuildConfig.VERSION_CODE) == ReleaseAction.OFFER &&
+                        !AppUpdateManager.isDismissed(context, policy.release.latestCode)) {
+                        optionalUpdate = policy.release
+                    }
+                    HotUpdateManager.markStartupHealthy(context)
                     if (policy.agreement.replaces(agreement)) {
                         dispatch.stop()
                         renewConsent(policy.agreement)
@@ -453,7 +462,13 @@ private fun SessionRoot(
                         invite = invitation ?: pendingInvite, consumeInvite = {
                             pendingInvite = null
                             invitation?.let(consumeInvitation)
-                        }, afterLogin = { fromLogin = it })
+                        }, afterLogin = { fromLogin = it }, onOfferUpdate = { optionalUpdate = it })
+                    optionalUpdate?.let { rel ->
+                        OptionalUpdateDialog(rel) { ignore ->
+                            if (ignore) AppUpdateManager.dismiss(context, rel.latestCode)
+                            optionalUpdate = null
+                        }
+                    }
                 }
             }
         } ?: Box(
@@ -503,7 +518,8 @@ private fun EntryRoot(store: AppLiveStore, policy: JsonObject?, agreement: AppAg
 private fun LiveRoot(
     store: AppLiveStore, onUpdateStatusBarLightContent: (Boolean) -> Unit,
     agreement: AppAgreement, oauth: OAuthReturnState, reloadPolicy: () -> Unit,
-    invite: String?, consumeInvite: () -> Unit, afterLogin: (String?) -> Unit
+    invite: String?, consumeInvite: () -> Unit, afterLogin: (String?) -> Unit,
+    onOfferUpdate: (AndroidRelease) -> Unit = {}
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -834,7 +850,12 @@ private fun LiveRoot(
                 composable("account_reset") { LoginScreen(store, goBack, navigateTo, resetOnly = true) }
                 composable(AppRoutes.P28_PERM) { SystemPermsScreen(store, goBack) }
                 composable(AppRoutes.P28_FB) { FeedbackScreen(store, goBack) }
-                composable(AppRoutes.P28_ABOUT) { AboutAppScreen(store, goBack, navigateTo, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, agreement, reloadPolicy) }
+                composable(AppRoutes.P28_ABOUT) {
+                    val ctx = LocalContext.current
+                    AboutAppScreen(store, goBack, navigateTo, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
+                        agreement, reloadPolicy, onOfferUpdate = onOfferUpdate,
+                        hotUpdateStatus = HotUpdateManager.statusSummary(ctx))
+                }
                 composable(AppRoutes.P28_AGREE) { UserAgreementScreen(goBack, agreement) }
                 composable(AppRoutes.P28_PRIV) { PrivacyPolicyScreen(goBack, agreement) }
 

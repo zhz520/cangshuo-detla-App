@@ -81,8 +81,8 @@ function saved(status:string,club?:string){
 </script>
 <template>
 <section class="ui-page">
-  <header class="ui-page-head"><div><h1>俱乐部入驻审查</h1><p>核对营业主体与签约状态，依据授权创建新店或变更归属。</p></div>
-    <div class="ui-toolbar"><button v-if="can('A3.read')" class="ui-btn" @click="navigate('a3.clubs')">管理俱乐部</button>
+  <header class="ui-page-head"><h1>入驻审核</h1>
+    <div class="ui-toolbar"><button v-if="can('A3.read')" class="ui-btn" @click="navigate('a3.clubs')">俱乐部列表</button>
       <button class="ui-btn" :disabled="busy" @click="load()">刷新</button></div></header>
   <p v-if="busy" class="ui-skeleton" role="status">读取申请中…</p>
   <p v-if="error" class="ui-error" role="alert">{{error}}</p>

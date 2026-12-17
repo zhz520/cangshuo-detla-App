@@ -156,8 +156,25 @@ onUnmounted(()=>{
     </section>
   </div>
   <div v-else class="merchant-shell">
+    <nav class="merchant-nav" aria-label="模块">
+      <div class="merchant-nav-head">
+        <span class="merchant-brand">
+          <UiIcon name="building"/>
+          <span>商家工作台</span>
+        </span>
+      </div>
+      <button v-for="group in nav" :key="group.key" type="button" class="merchant-nav-item"
+        :aria-current="activeGroup?.key === group.key ? 'page' : undefined"
+        @click="group.links[0] && navigate(group.links[0].id)">
+        <UiIcon :name="group.icon"/><span>{{ group.name }}</span>
+      </button>
+    </nav>
     <header class="merchant-top">
-      <span class="merchant-brand">商家工作台</span>
+      <div class="merchant-top-crumb">
+        <span v-if="activeGroup">{{ activeGroup.name }}</span>
+        <span v-if="activeGroup && record?.navLabel" aria-hidden="true">/</span>
+        <strong v-if="record?.navLabel">{{ record.navLabel }}</strong>
+      </div>
       <div class="merchant-top-actions">
         <label v-if="clubs.length > 1" class="club-label">
           门店
@@ -170,13 +187,6 @@ onUnmounted(()=>{
         <button class="ui-btn ui-btn--quiet" type="button" @click="signOut">退出</button>
       </div>
     </header>
-    <nav class="merchant-nav" aria-label="模块">
-      <button v-for="group in nav" :key="group.key" type="button" class="merchant-nav-item"
-        :aria-current="activeGroup?.key === group.key ? 'page' : undefined"
-        @click="group.links[0] && navigate(group.links[0].id)">
-        <UiIcon :name="group.icon"/><span>{{ group.name }}</span>
-      </button>
-    </nav>
     <main class="merchant-main">
       <nav v-if="activeGroup && activeGroup.links.length > 1" class="merchant-tabs" aria-label="模块页面">
         <button v-for="link in activeGroup.links" :key="link.id" type="button" class="merchant-tab"
@@ -184,7 +194,9 @@ onUnmounted(()=>{
       </nav>
       <div v-if="error" class="ui-error" role="alert">{{ error }}</div>
       <div v-if="renderError" class="ui-error" role="alert">{{ renderError }}</div>
-      <component :is="pageView" v-else-if="pageView && route" :key="session.epoch + ':' + route.id + ':' + hash"/>
+      <Transition v-else-if="pageView && route" name="ui-view" mode="out-in">
+        <component :is="pageView" :key="session.epoch + ':' + route.id + ':' + hash"/>
+      </Transition>
       <div v-else class="ui-empty">
         {{ hash && hash !== '#/' ? (record ? '无权打开此页面' : '页面不存在') : '当前没有可访问的页面' }}
       </div>

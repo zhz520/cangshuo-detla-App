@@ -13,6 +13,8 @@ const changing=shallowRef(false),enrolling=shallowRef(false),notice=shallowRef('
 watch(()=>session.value?.epoch,()=>{changing.value=false;enrolling.value=false;error.value=''})
 const possible=computed(()=>registry.filter(r=>allowed(r.access,session.value?.permissions??[])))
 const nav=computed(()=>groups.map(group=>({...group,links:possible.value.filter(r=>group.pages.some(page=>r.id.startsWith(page+'.')))})).filter(g=>g.links.length))
+const activeGroup=computed(()=>nav.value.find(g=>g.links.some(l=>l.id===route.value?.id)))
+const activeLink=computed(()=>possible.value.find(r=>r.id===route.value?.id))
 const pages=new Map(registry.map(r=>[r.id,defineAsyncComponent(r.load)]))
 const content=computed(()=>route.value?pages.get(route.value.id):undefined)
 const strokes=[
@@ -159,54 +161,82 @@ async function leave(){
     </section>
   </main>
   <div v-else class="admin-shell">
+    <nav class="admin-nav" aria-label="平台模块">
+      <div class="admin-nav-head">
+        <div class="admin-brand">
+          <svg class="ui-icon admin-brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3l8 4v5c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V7l8-4z" />
+            <path d="M9.5 12l1.8 1.8 3.6-3.8" />
+          </svg>
+          <strong>平台总控后台</strong>
+        </div>
+      </div>
+      <div class="admin-nav-scroll">
+        <section v-for="group in nav" :key="group.title" class="admin-group">
+          <p>
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="strokes[group.icon-1]" /></svg>
+            <span>{{ group.title }}</span>
+          </p>
+          <button v-for="link in group.links.filter(r=>!r.path.includes(':'))" :key="link.id" class="admin-link" type="button"
+            :aria-current="route?.id===link.id?'page':undefined" @click="navigate(link.id)">{{ link.navLabel||link.title }}</button>
+        </section>
+      </div>
+    </nav>
     <header class="admin-top">
-      <div class="admin-brand">
-        <svg class="ui-icon admin-brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12 3l8 4v5c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V7l8-4z" />
-          <path d="M9.5 12l1.8 1.8 3.6-3.8" />
-        </svg>
-        <strong>平台总控后台</strong>
+      <div class="admin-crumb">
+        <span v-if="activeGroup">{{ activeGroup.title }}</span>
+        <span v-if="activeGroup && activeLink" class="admin-crumb-sep" aria-hidden="true">/</span>
+        <strong v-if="activeLink">{{ activeLink.navLabel || activeLink.title }}</strong>
       </div>
       <div class="admin-top-right">
-        <span class="admin-actor">ID {{ session.actorId }}</span>
-        <span v-if="session.financiallyAccredited" class="admin-actor">资金资格已验证</span>
+        <span class="admin-actor"><i class="ui-dot" aria-hidden="true"></i>ID {{ session.actorId }}</span>
+        <span v-if="session.financiallyAccredited" class="ui-badge ui-badge--ok">资金资格已验证</span>
         <button v-else-if="session.financeEnrollmentAllowed" type="button" class="ui-btn ui-btn--quiet" @click="enrolling=true;error=''">资金资格</button>
         <button v-if="session.independent" type="button" class="ui-btn ui-btn--quiet" @click="changing=true;error=''">修改密码</button>
-        <button type="button" class="ui-btn ui-btn--quiet" @click="leave">退出登录</button>
+        <button type="button" class="ui-btn ui-btn--quiet admin-logout" @click="leave">退出登录</button>
       </div>
     </header>
-    <nav class="admin-nav" aria-label="平台模块">
-      <section v-for="group in nav" :key="group.title" class="admin-group">
-        <p>
-          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="strokes[group.icon-1]" /></svg>
-          <span>{{ group.title }}</span>
-        </p>
-        <button v-for="link in group.links.filter(r=>!r.path.includes(':'))" :key="link.id" class="admin-link" type="button"
-          :aria-current="route?.id===link.id?'page':undefined" @click="navigate(link.id)">{{ link.navLabel||link.title }}</button>
-      </section>
-    </nav>
     <main class="admin-main">
-      <component :is="content" v-if="content" :key="session.epoch+'-'+route?.id" />
+      <Transition v-if="content" name="ui-view" mode="out-in">
+        <component :is="content" :key="session.epoch+'-'+route?.id" />
+      </Transition>
       <p v-else class="ui-empty">此账号暂无可访问的后台页面。</p>
     </main>
   </div>
 </template>
 
 <style scoped>
-.admin-shell{min-height:100vh;display:grid;grid-template-columns:232px minmax(0,1fr);grid-template-rows:58px 1fr;background:var(--ui-canvas)}
-.admin-top{grid-column:1/-1;position:sticky;top:0;z-index:20;display:flex;justify-content:space-between;align-items:center;min-height:58px;padding:0 24px;background:rgba(255,255,255,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--ui-line)}
-.admin-brand{display:flex;align-items:center;gap:9px;font-size:16px;font-weight:700;color:var(--ui-text);letter-spacing:-.015em}
-.admin-brand-icon{width:21px;height:21px;color:var(--ui-accent);background:transparent}
-.admin-top-right{display:flex;align-items:center;gap:12px}
-.admin-actor{font-size:12.5px;color:var(--ui-muted);font-variant-numeric:tabular-nums;padding:4px 10px;border-radius:999px;background:var(--ui-surface-subtle);border:1px solid var(--ui-line)}
-.admin-nav{display:grid;align-content:start;gap:16px;padding:18px 12px;background:var(--ui-bg);border-right:1px solid var(--ui-line);overflow-y:auto}
-.admin-group{display:grid;gap:3px}
-.admin-group>p{color:var(--ui-muted);display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;padding:4px 10px 4px;letter-spacing:.02em}
-.admin-group>p .ui-icon{width:15px;height:15px;color:#64748b;background:transparent}
-.admin-link{display:block;width:100%;min-height:36px;color:var(--ui-text-secondary);border:0;border-radius:8px;background:transparent;text-align:left;padding:7px 12px 7px 33px;font-size:13.5px;font-weight:500}
-.admin-link:hover{background:var(--ui-surface-subtle);color:var(--ui-text)}
-.admin-link[aria-current]{background:var(--ui-accent-soft);color:var(--ui-accent);font-weight:600}
-.admin-main{padding:clamp(18px,2.4vw,30px);min-width:0}
-@media(max-width:650px){.admin-actor{display:none}.admin-top{padding-inline:12px}.admin-top-right{gap:2px}.admin-brand{font-size:14px}}
-@media(max-width:780px){.admin-shell{display:flex;flex-direction:column}.admin-nav{display:flex;overflow:auto;border-inline-end:0;border-bottom:1px solid var(--ui-line);padding:10px}.admin-group{min-width:136px}.admin-link{padding-left:12px}}
+.admin-shell{min-height:100vh;display:grid;grid-template-columns:244px minmax(0,1fr);grid-template-rows:60px 1fr;background:transparent}
+.admin-nav{grid-column:1;grid-row:1/-1;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;background:linear-gradient(180deg,var(--ui-nav-bg) 0%,var(--ui-nav-bg-deep) 100%);border-right:1px solid rgba(15,23,42,.9);overflow:hidden}
+.admin-nav-head{min-height:60px;flex:0 0 auto;display:flex;align-items:center;padding:0 18px;border-bottom:1px solid var(--ui-nav-line)}
+.admin-brand{display:flex;align-items:center;gap:10px;font-size:15.5px;font-weight:700;color:#f8fafc;letter-spacing:-.015em;white-space:nowrap}
+.admin-brand-icon{width:21px;height:21px;color:#60a5fa;background:transparent}
+.admin-nav-scroll{flex:1 1 auto;overflow-y:auto;display:grid;align-content:start;gap:14px;padding:16px 12px 24px}
+.admin-group{display:grid;gap:3px;padding-bottom:10px;border-bottom:1px solid rgba(148,163,184,.08)}
+.admin-group:last-child{border-bottom:0;padding-bottom:0}
+.admin-group>p{color:var(--ui-nav-muted);display:flex;align-items:center;gap:8px;font-size:11.5px;font-weight:600;padding:4px 10px 5px;letter-spacing:.04em}
+.admin-group>p .ui-icon{width:15px;height:15px;color:#6d83a8;background:transparent}
+.admin-link{position:relative;display:block;width:100%;min-height:36px;color:var(--ui-nav-text);border:0;border-radius:9px;background:transparent;text-align:left;padding:7px 12px 7px 33px;font-size:13.5px;font-weight:500;transition:background-color 170ms var(--ui-ease),color 170ms var(--ui-ease),padding-left 170ms var(--ui-ease)}
+.admin-link:hover{background:var(--ui-nav-hover);color:#ffffff;padding-left:36px}
+.admin-link[aria-current]{background:linear-gradient(90deg,rgba(59,130,246,.24) 0%,rgba(99,102,241,.09) 100%);color:#ffffff;font-weight:600}
+.admin-link[aria-current]::before{content:'';position:absolute;left:0;top:7px;bottom:7px;width:3px;border-radius:0 4px 4px 0;background:linear-gradient(180deg,#60a5fa 0%,#818cf8 100%);box-shadow:0 0 10px rgba(96,165,250,.65)}
+.admin-top{grid-column:2/-1;grid-row:1;position:sticky;top:0;z-index:20;display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:60px;padding:0 26px;background:rgba(255,255,255,.86);backdrop-filter:blur(14px);border-bottom:1px solid var(--ui-line)}
+.admin-crumb{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--ui-muted);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.admin-crumb strong{color:var(--ui-text);font-weight:650}
+.admin-crumb-sep{color:#cbd5e1}
+.admin-top-right{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.admin-actor{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--ui-text-secondary);font-variant-numeric:tabular-nums;padding:5px 12px;border-radius:999px;background:var(--ui-surface-subtle);border:1px solid var(--ui-line)}
+.admin-logout:not(:disabled):hover{color:var(--ui-danger);background:var(--ui-danger-soft)}
+.admin-main{grid-column:2;grid-row:2;padding:clamp(20px,2.5vw,32px);min-width:0}
+@media(max-width:780px){
+  .admin-shell{display:flex;flex-direction:column}
+  .admin-nav{position:static;height:auto;border-right:0;border-bottom:1px solid rgba(15,23,42,.8)}
+  .admin-nav-head{min-height:52px;padding:0 14px}
+  .admin-nav-scroll{display:flex;overflow-x:auto;padding:10px;gap:10px}
+  .admin-group{min-width:142px;border-bottom:0;padding-bottom:0}
+  .admin-link{padding-left:12px}
+  .admin-link:hover{padding-left:14px}
+  .admin-top{padding:0 14px}
+}
+@media(max-width:650px){.admin-actor,.admin-crumb{display:none}.admin-top-right{gap:4px}}
 </style>

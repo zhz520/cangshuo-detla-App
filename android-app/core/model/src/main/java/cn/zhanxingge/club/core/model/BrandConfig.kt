@@ -6,7 +6,7 @@ package cn.zhanxingge.club.core.model
 object BrandConfig {
     const val APP_NAME = "星阁竞技"
     const val PACKAGE_NAME = "cn.zhanxingge.club"
-    const val VERSION_NAME = "2.0.4"
+    const val VERSION_NAME = "1.0.0"
     const val BUILD_CODE = "20260418"
     const val COMPANY_NAME = "成都星阁互动科技有限公司"
     const val ICP_FILING = "蜀ICP备2026018420号-1A"

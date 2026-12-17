@@ -133,10 +133,10 @@ class PlatformMoney {
     Api<?> list(@PathVariable long club,@RequestParam(defaultValue="1") int page) {
         return web.read("tickets:"+club+":"+page,()->{
             tenant(club,false);
-            return PlatformFinanceDesk.page(db,page,"""
+            var result=new LinkedHashMap<>(PlatformFinanceDesk.page(db,page,"""
                 SELECT CAST(t.ticket_id AS CHAR) ticketId,CAST(t.original_id AS CHAR) originalId,
                   t.finding,t.reason,t.maker=? ownTicket,t.created_at openedAt,v.reason decisionReason,
-                  c.posted_cents postedCents,c.bill_cents billCents,c.business_day businessDay,
+                  CAST(c.posted_cents AS CHAR) postedCents,CAST(c.bill_cents AS CHAR) billCents,c.business_day businessDay,
                   CAST(w.red_id AS CHAR) redId,CAST(w.blue_id AS CHAR) blueId,
                   CASE WHEN w.ticket_id IS NOT NULL THEN 'APPLIED'
                     WHEN v.outcome='REJECTED' THEN 'REJECTED'
@@ -150,7 +150,10 @@ class PlatformMoney {
                 LEFT JOIN gov_finance_case c ON c.club_id=t.club_id AND c.original_id=t.original_id
                   AND c.evidence_digest=t.evidence_digest
                 WHERE t.club_id=? ORDER BY t.created_at DESC,t.ticket_id
-                """,web.actor(),club);
+                """,web.actor(),club));
+            // This names only the executor boundary, never proof readiness, custody or approval authority.
+            result.put("correctionExecutor",verified.isPresent() && db.isolated(false)?"ISOLATED_FIXTURE":"UNAVAILABLE");
+            return result;
         });
     }
 

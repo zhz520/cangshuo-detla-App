@@ -151,11 +151,14 @@ class PlatformFinanceDesk {
             tenant(clubId);
             return Map.of("cases",page(db,page,"""
                 SELECT CAST(c.original_id AS CHAR) actionId,c.business_day businessDay,c.finding,
-                  c.posted_cents postedCents,c.business_cents businessCents,c.bill_cents billCents,
+                  CAST(c.posted_cents AS CHAR) postedCents,CAST(c.business_cents AS CHAR) businessCents,
+                  CAST(c.bill_cents AS CHAR) billCents,
                   CAST(COALESCE(a.red_id,w.red_id) AS CHAR) redId,CAST(COALESCE(a.blue_id,w.blue_id) AS CHAR) blueId,
                     COALESCE(a.correction_day,w.correction_day) correctionDay,
-                  EXISTS(SELECT 1 FROM gov_decision d WHERE d.operation='PROPOSE'
-                    AND d.club_id=c.club_id AND d.target_id=c.original_id) proposed
+                  (EXISTS(SELECT 1 FROM gov_decision d WHERE d.operation='PROPOSE'
+                    AND d.club_id=c.club_id AND d.target_id=c.original_id)
+                   OR EXISTS(SELECT 1 FROM pcf_ticket t WHERE t.club_id=c.club_id AND t.original_id=c.original_id
+                    AND t.finding=c.finding AND t.evidence_digest=c.evidence_digest)) proposed
                 FROM gov_finance_case c LEFT JOIN gov_adjustment a USING(club_id,original_id)
                   LEFT JOIN pcf_adjustment w USING(club_id,original_id)
                 WHERE c.club_id=? ORDER BY c.business_day DESC,c.original_id

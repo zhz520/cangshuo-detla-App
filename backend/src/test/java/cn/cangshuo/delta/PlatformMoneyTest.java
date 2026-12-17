@@ -48,6 +48,9 @@ class PlatformMoneyTest extends WeChatPaySuite {
         var terms=Map.of("originalId",Long.toString(action),"reason","控制分录与渠道凭证差一分");
         var body=Map.of("terms",terms,"currentPassword",maker.password());
         String idem=key();
+        var unopened=api.get(checker.token(),"/exceptions?clubId=2",200).at("/cases/items/0");
+        assertEquals(Long.toString(action),unopened.required("actionId").asText());
+        assertEquals("0",unopened.required("proposed").asText());
         api.post(unbound.token(),path,Map.of("terms",terms,"currentPassword",unbound.password()),key(),40302);
         api.post(maker.token(),"/finance/tickets/3",body,key(),40400);
         api.post(maker.token(),path,body,key(),40302); // no trusted mapping for the original buyer
@@ -63,6 +66,19 @@ class PlatformMoneyTest extends WeChatPaySuite {
         var ticket=api.post(maker.token(),path,body,idem,200);
         assertEquals("PENDING",ticket.get("state").asText());
         assertEquals(ticket,api.post(maker.token(),path,body,idem,200));
+        var listed=api.get(checker.token(),path,200);
+        assertEquals("ISOLATED_FIXTURE",listed.required("correctionExecutor").asText());
+        var row=listed.required("items").get(0);
+        assertEquals(ticket.required("ticketId"),row.required("ticketId"));
+        assertEquals("WRONG_CONTROL_AMOUNT",row.required("finding").asText());
+        assertEquals("1991",row.required("postedCents").textValue());
+        assertEquals("1990",row.required("billCents").textValue());
+        var observed=api.get(checker.token(),"/exceptions?clubId=2",200).at("/cases/items/0");
+        assertEquals(Long.toString(action),observed.required("actionId").asText());
+        assertEquals("1",observed.required("proposed").asText());
+        assertEquals("1991",observed.required("postedCents").textValue());
+        assertEquals("1990",observed.required("businessCents").textValue());
+        assertEquals("1990",observed.required("billCents").textValue());
         String vote=path+"/"+ticket.path("ticketId").asText()+"/review";
         var decision=Map.of("approve",true,"reason","签名账证和原科目一致");
         api.post(maker.token(),vote,Map.of("terms",decision,"currentPassword",maker.password()),key(),40302);
@@ -82,7 +98,9 @@ class PlatformMoneyTest extends WeChatPaySuite {
               AND r.amount_cents=1991 AND b.amount_cents=1990 AND a.state='APPLIED'
             """,action));
         assertEquals(0,db.number("SELECT COUNT(*) FROM gov_decision WHERE operation='RESOLVE' AND target_id=?",action));
-        assertEquals("PASS",audit.inspect(2,fixture.day()).result());
+        var checked=audit.inspect(2,fixture.day());
+        assertEquals("PASS",checked.result());
+        assertEquals(9,checked.checks().stream().filter(check->"PASS".equals(check.result())).count());
         FinanceRecusalFixture.revoke(db,buyerId);
         assertEquals(0,db.number(eligibility,action,checker.actor(),checker.revision()));
         api.post(checker.token(),vote,approval,reviewKey,40302);

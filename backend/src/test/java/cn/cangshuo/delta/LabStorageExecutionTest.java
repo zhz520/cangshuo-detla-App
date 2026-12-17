@@ -239,6 +239,25 @@ class LabStorageExecutionTest extends HttpSuite {
         }
     }
 
+    /** Snapshot and restore a generated fixture into a distinct, already-created disposable schema. */
+    static void replayOwnedSchema(Path temp,String source,String target) throws Exception {
+        assertTrue(ownedSchema(source) && ownedSchema(target) && !source.equals(target));
+        URI local=URI.create(LocalMysql.URL.substring(5));
+        assertEquals("127.0.0.1",local.getHost());
+        assertEquals("/delta_test",local.getPath());
+        assertTrue(local.getPort()>0 && local.getPort()!=3306);
+        var file=dump(temp,local.getPort(),source,"aggregate-before.sql");
+        var digest=LabMediaCleanup.digest(file);
+        var plain=Files.readString(file,StandardCharsets.UTF_8);
+        assertFalse(hasRoutingCommand(plain));
+        assertTrue(plain.contains("lc_owner_stop"));
+        var normalized=rename(plain,source,target);
+        assertFalse(hasRoutingCommand(normalized));
+        var restore=Files.writeString(temp.resolve("aggregate-replay.sql"),normalized,StandardOpenOption.CREATE_NEW);
+        client(local.getPort(),target,false,restore,null);
+        assertEquals(digest,LabMediaCleanup.digest(file));
+    }
+
     private static boolean ownedSchema(String s) { return s.matches("delta_[a-f0-9]{32}_test"); }
 
     private static boolean hasRoutingCommand(String dump) {

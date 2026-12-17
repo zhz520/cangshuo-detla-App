@@ -8,7 +8,13 @@ import java.nio.charset.StandardCharsets;
 import java.sql.*;
 import java.util.*;
 import java.util.concurrent.*;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
+import org.springframework.core.env.MapPropertySource;
+import java.nio.file.Path;
 import org.springframework.dao.DataAccessException;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.*;
@@ -98,6 +104,48 @@ class OwnerOrderStopTest extends HttpSuite {
             assertEquals(OfflineOwnerOrderStop.Outcome.valueOf(result).code,code);
             return result;
         } finally {Arrays.fill(stdin,(byte)0);}
+    }
+    private static Map<String,Object> stopAudit(Db instance) {
+        return instance.one("""
+            SELECT s.club_id,s.ticket_id,DATE_FORMAT(s.stopped_at,'%Y-%m-%d %H:%i:%s.%f') stopped,
+              a.owner_user_id,a.staff_id,a.session_id,a.lifecycle_revision,a.action,
+              DATE_FORMAT(a.decided_at,'%Y-%m-%d %H:%i:%s.%f') decided,
+              HEX(a.receipt_mac) receipt,HEX(a.revision_digest) revision_digest,HEX(a.key_digest) key_digest
+            FROM plat_lc_owner_order_stop s JOIN plat_lc_owner_response a USING(club_id,ticket_id)
+            WHERE s.club_id=2
+            """);
+    }
+    private ServletWebServerApplicationContext restoredServer(String url,String username,String password,String jwt) {
+        Map<String,Object> config=Map.ofEntries(Map.entry("server.address","127.0.0.1"),Map.entry("server.port","0"),
+            Map.entry("spring.datasource.url",url),Map.entry("spring.datasource.username",username),
+            Map.entry("spring.datasource.password",password),Map.entry("spring.datasource.hikari.maximum-pool-size","3"),
+            Map.entry("spring.flyway.enabled","false"),Map.entry("delta.seed-password",LocalMysql.PASSWORD),
+            Map.entry("delta.jwt-key",jwt),Map.entry("delta.account-key",KEY),Map.entry("delta.local-pay","true"),
+            Map.entry("delta.lab-jobs.enabled","false"),Map.entry("delta.lifecycle.owner-runoff-isolated-writes","false"));
+        return (ServletWebServerApplicationContext)new SpringApplicationBuilder(DeltaApplication.class)
+            .profiles("local").registerShutdownHook(false)
+            .initializers(ctx->ctx.getEnvironment().getPropertySources().addFirst(new MapPropertySource("v055-restore-fixture",config)))
+            .run();
+    }
+    private JsonNode restoredPost(int localPort,User user,String path,Object body,int expected) throws Exception {
+        var request=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+localPort+path))
+            .header("X-Client-Type","APP_ANDROID").header("X-App-Version","1.0.0")
+            .header("X-Workspace-Mode","PLAYER_MODE").header("Content-Type","application/json")
+            .header("Idempotency-Key",key());
+        if(user.club()>0)request.header("X-Club-Id",Long.toString(user.club()));
+        if(user.token()!=null)request.header("Authorization","Bearer "+user.token());
+        var reply=http.send(request.POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body))).build(),
+            HttpResponse.BodyHandlers.ofString());
+        var envelope=json.readTree(reply.body());
+        assertEquals(expected,envelope.path("code").asInt(),path+" "+envelope.path("message"));
+        assertEquals(expected==200?200:expected/100,reply.statusCode());
+        return envelope.path("data");
+    }
+    private User restoredLogin(int localPort,String id,long club) throws Exception {
+        var login=restoredPost(localPort,GUEST.at(0),"/api/v1/auth/password-login",
+            Map.of("bossShortId",id,"password",LocalMysql.PASSWORD),200);
+        assertEquals(club,login.required("lastActiveClubId").asLong());
+        return new User(login.required("accessToken").asText(),club,"PLAYER_MODE");
     }
     private void notStopped() {
         assertEquals(0,db.number("SELECT COUNT(*) FROM plat_lc_owner_order_stop"));
@@ -210,6 +258,74 @@ class OwnerOrderStopTest extends HttpSuite {
         assertEquals("DENIED",run(2,c.ticket(),KEY));
         notStopped();
         post(login("4893512"),ORDER+"/quote",ITEM);
+    }
+
+    @Test @DirtiesContext void recoveredPauseSurvivesWriterRevocationAndApplicationRestart(@TempDir Path temp) throws Exception {
+        provision();
+        var buyer=login("4893512");
+        long existing=post(buyer,ORDER,ITEM).required("orderId").asLong();
+        var c=consent();
+        assertEquals("PAUSED",run(2,c.ticket(),KEY));
+        var baseline=stopAudit(db);
+        long originalClub3=db.number("SELECT COUNT(*) FROM trd_order WHERE club_id=3");
+        String suffix=UUID.randomUUID().toString().replace("-","");
+        String source=database(),target="delta_"+suffix+"_test",user="delta_rapp_"+suffix.substring(0,16);
+        String targetUrl=LocalMysql.URL.replace("/delta_test?","/"+target+"?"),password=PlatformAdminFixture.secret();
+        String jwt=PlatformAdminFixture.secret();
+        try(var root=DriverManager.getConnection(LocalMysql.URL,"root",LocalMysql.PASSWORD);var maintenance=root.createStatement()) {
+            maintenance.execute("REVOKE EXECUTE ON PROCEDURE "+source+".lc_owner_stop FROM 'delta_runoff_writer'@'localhost'");
+            maintenance.execute("CREATE DATABASE "+target+" CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci");
+            try {
+                LabStorageExecutionTest.replayOwnedSchema(temp,source,target);
+                Flyway.configure().dataSource(targetUrl,"root",LocalMysql.PASSWORD).load().validate();
+                assertEquals(0,db.number("""
+                    SELECT COUNT(*) FROM mysql.procs_priv WHERE User='delta_runoff_writer' AND Db IN (?,?)
+                    """,source,target));
+                try(var create=root.prepareStatement("CREATE USER '"+user+"'@'localhost' IDENTIFIED BY ? REQUIRE SSL")) {
+                    create.setString(1,password);create.execute();
+                }
+                try {
+                    maintenance.execute("GRANT SELECT,INSERT,UPDATE,DELETE ON "+target+".* TO '"+user+"'@'localhost'");
+                    String cursor;
+                    try(var restored=restoredServer(targetUrl,user,password,jwt)) {
+                        var replay=restored.getBean(Db.class);
+                        assertTrue(replay.isolated(false));
+                        assertEquals(baseline,stopAudit(replay));
+                        assertEquals(1,replay.number("SELECT COUNT(*) FROM plat_lc_owner_order_stop"));
+                        assertEquals(55,replay.number("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1"));
+                        int loopback=restored.getWebServer().getPort();
+                        User restoredBuyer=restoredLogin(loopback,"4893512",2);
+                        restoredPost(loopback,restoredBuyer,ORDER+"/quote",ITEM,40906);
+                        restoredPost(loopback,restoredBuyer,ORDER,ITEM,40906);
+                        cursor=restoredPost(loopback,restoredBuyer,"/api/v1/pay/prepay",Map.of("orderId",existing),200)
+                            .required("paymentAttemptId").asText();
+                        assertFalse(cursor.isBlank());
+                    }
+                    try(var restarted=restoredServer(targetUrl,user,password,jwt)) {
+                        var replay=restarted.getBean(Db.class);
+                        int loopback=restarted.getWebServer().getPort();
+                        User restoredBuyer=restoredLogin(loopback,"4893512",2);
+                        restoredPost(loopback,restoredBuyer,ORDER,ITEM,40906);
+                        var repeated=restoredPost(loopback,restoredBuyer,"/api/v1/pay/prepay",Map.of("orderId",existing),200);
+                        assertEquals(cursor,repeated.required("paymentAttemptId").asText());
+                        User other=restoredLogin(loopback,"7539264",3);
+                        var otherItem=Map.of("skuId",3101,"quantity",1);
+                        restoredPost(loopback,other,ORDER+"/quote",otherItem,200);
+                        long unaffected=restoredPost(loopback,other,ORDER,otherItem,200).required("orderId").asLong();
+                        assertEquals(1,replay.number("SELECT COUNT(*) FROM trd_order WHERE club_id=3 AND order_id=?",unaffected));
+                        assertEquals(originalClub3+1,replay.number("SELECT COUNT(*) FROM trd_order WHERE club_id=3"));
+                        assertEquals(1,replay.number("SELECT COUNT(*) FROM payment_attempt WHERE club_id=2 AND order_id=?",existing));
+                        assertEquals(baseline,stopAudit(replay));
+                        assertEquals(0,replay.number("SELECT COUNT(*) FROM gov_close_request"));
+                        assertEquals(0,replay.number("SELECT COUNT(*) FROM plat_lc_runoff"));
+                        assertEquals(0,replay.number("SELECT COUNT(*) FROM club_fee_rebate_ledger WHERE biz_type='CLOSE_EXPIRE'"));
+                    }
+                    assertEquals(baseline,stopAudit(db));
+                    assertEquals(originalClub3,db.number("SELECT COUNT(*) FROM trd_order WHERE club_id=3"));
+                    assertEquals(0,db.number("SELECT COUNT(*) FROM payment_attempt WHERE club_id=2 AND order_id=?",existing));
+                } finally { maintenance.execute("DROP USER '"+user+"'@'localhost'"); }
+            } finally { maintenance.execute("DROP DATABASE "+target); }
+        }
     }
 
     @Test @DirtiesContext void expiredConsentCanBeReplacedAndCannotAuthorizeOrdersPause() throws Exception {

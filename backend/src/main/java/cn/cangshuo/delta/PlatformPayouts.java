@@ -64,7 +64,11 @@ class PlatformPayouts {
 
     @GetMapping("/periods") @PlatformAccess("A15.read")
     Api<?> periods(@RequestParam(defaultValue="1") int page) {
-        return web.read("periods:"+page,()->PlatformFinanceDesk.page(db,page,PERIODS+GROUP,calendar.current().toString()));
+        return web.read("periods:"+page,()->{
+            var result=new LinkedHashMap<>(PlatformFinanceDesk.page(db,page,PERIODS+GROUP,calendar.current().toString()));
+            result.put("periodExecutor",PlatformPromotion.periodExecutor(db));
+            return result;
+        });
     }
     @PostMapping("/periods/{club}/{pid}") @PlatformAccess("A15.write")
     Api<?> seal(@PathVariable long club,@PathVariable long pid,@RequestBody Confirm<Period> input) {

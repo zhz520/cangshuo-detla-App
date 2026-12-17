@@ -198,7 +198,8 @@ class PlatformFinanceDesk {
     }
     @GetMapping("/settlements") @PlatformAccess("A15.read")
     Api<?> settlements(@RequestParam(defaultValue="1") int page) {
-        return web.read("settlements:"+page,()->Map.of("months",page(db,page,"""
+        return web.read("settlements:"+page,()->Map.of("periodExecutor",PlatformPromotion.periodExecutor(db),
+            "months",page(db,page,"""
             SELECT CAST(club_id AS CHAR) clubId,CAST(promoter_id AS CHAR) promoterId,settle_month period,
               earned_cents earnedCents,refund_cents refundCents,penalty_cents penaltyCents,
               release_cents releaseCents,net_cents netCents
@@ -213,13 +214,19 @@ class PlatformFinanceDesk {
               EXISTS(SELECT 1 FROM pcf_document f WHERE f.claim_id=r.request_id AND f.purpose='TAX') taxAttached,
               EXISTS(SELECT 1 FROM pcf_verified v WHERE v.target_id=r.request_id AND v.operation='REVIEW'
                 AND v.actor=r.reviewed_by AND v.evidence_digest=UNHEX(r.review_ref)) webReviewed,
-              w.decision_id IS NOT NULL offlinePaid
-            FROM merchant_promo_request r LEFT JOIN promo_decision d ON d.target_id=r.request_id
+              w.decision_id IS NOT NULL offlinePaid,
+              m.decision_id IS NOT NULL periodRecorded,r.applicant_user_id<>? distinctApplicant,
+              EXISTS(SELECT 1 FROM pcf_live_claim_review v WHERE v.request_id=r.request_id
+                AND v.club_id=r.club_id AND v.promoter_id=r.promoter_id) liveWebReview,
+              COALESCE(r.reviewed_by=?,FALSE) ownWebReview
+            FROM merchant_promo_request r LEFT JOIN promo_month m ON m.club_id=r.club_id AND m.promoter_id=r.promoter_id
+              AND m.settle_month=r.settle_month
+            LEFT JOIN promo_decision d ON d.target_id=r.request_id
               AND d.promoter_id=r.promoter_id AND d.club_id=r.club_id AND d.operation='PAY'
             LEFT JOIN pcf_verified w ON w.target_id=r.request_id AND w.operation='PAY' AND w.club_id=r.club_id
               AND w.promoter_id=r.promoter_id AND w.settle_month=r.settle_month AND w.amount_cents=r.amount_cents
               AND w.tax_cents=r.tax_cents AND r.state='PAID'
             ORDER BY r.created_at DESC,r.request_id
-            """)));
+            """,web.actor(),web.actor())));
     }
 }

@@ -26,6 +26,17 @@ class PromotionPeriodTest extends WeChatPaySuite {
     static class PeriodConfiguration {
         @Bean MonthEnd calendarAtTestBoundary() {return new MonthEnd();}
         @Bean CashBoundary closedCashDay() {return new CashBoundary();}
+        @Bean @Primary PeriodBoundaryDb periodBoundaryDb(org.springframework.jdbc.core.JdbcTemplate jdbc) {
+            return new PeriodBoundaryDb(jdbc);
+        }
+    }
+    // Simulate only the non-isolated catalog boundary; never enable a real client or loosen the existing guard.
+    static final class PeriodBoundaryDb extends Db {
+        volatile boolean unavailable;
+        PeriodBoundaryDb(org.springframework.jdbc.core.JdbcTemplate jdbc) { super(jdbc); }
+        @Override boolean isolated(boolean transactionRequired) {
+            return !unavailable && super.isolated(transactionRequired);
+        }
     }
     // Move only the isolated ledger period and close cut-off, not the receipt timestamps, operator TTLs or past ledger.
     static final class MonthEnd implements PlatformPromotion.Calendar {
@@ -39,6 +50,7 @@ class PromotionPeriodTest extends WeChatPaySuite {
         public LocalDate today(){return projectedToday;}
     }
     @Autowired CashBoundary cashBoundary;
+    @Autowired PeriodBoundaryDb periodBoundary;
     @Autowired MonthEnd clock;
     @Autowired PlatformTransactionManager manager;
     @Autowired Settlement settlement;
@@ -168,6 +180,17 @@ class PromotionPeriodTest extends WeChatPaySuite {
         assertEquals("FAIL",audit.inspect(2,partnerDay.day()).checks().getLast().result());
     }
 
+    private static JsonNode claimRow(JsonNode projection,long request) {
+        for(var row:projection.at("/claims/items"))
+            if(Long.toString(request).equals(row.path("requestId").asText()))return row;
+        throw new AssertionError("Expected claim missing");
+    }
+    private static boolean marker(JsonNode row,String field) {
+        String value=row.required(field).asText();
+        assertTrue(Set.of("true","false","0","1").contains(value));
+        return Set.of("true","1").contains(value);
+    }
+
     @ParameterizedTest
     @ValueSource(booleans={false,true})
     void independentWebPeriodAndOfflineReceiptsNeverManufactureAnAutomaticPayment(boolean changeSourceAuthorization) throws Exception {
@@ -190,7 +213,9 @@ class PromotionPeriodTest extends WeChatPaySuite {
         call(issue(new Action(risk,"FREEZE",order,2,3,0)),200);
         call(issue(new Action(finance,"PENALTY",order,2,3,0)),200);
         clock.month=clock.month.plusMonths(1);
-        var preview=api.get(applicant.token(),"/finance/periods",200).at("/items/0");
+        var periods=api.get(applicant.token(),"/finance/periods",200);
+        assertEquals("ISOLATED_FIXTURE",periods.required("periodExecutor").asText());
+        var preview=periods.at("/items/0");
         assertEquals("3",preview.path("penaltyCents").textValue());
         assertEquals("9",preview.path("netCents").textValue());
         var closing=new TreeMap<String,String>();
@@ -212,6 +237,21 @@ class PromotionPeriodTest extends WeChatPaySuite {
         closing.put("netCents","8");
         api.post(applicant.token(),"/finance/periods/2/91",closeBody,key(),40907);
         closing.put("netCents","9");
+        var ledgerSql="""
+            SELECT comm_id,club_id,order_id,promoter_id,event_type,commission_delta_cents,settle_month
+            FROM fin_promoter_commission_ledger WHERE club_id=2 AND promoter_id=? ORDER BY comm_id
+            """;
+        var historical=db.list(ledgerSql,pid);
+        if(!changeSourceAuthorization) {
+            periodBoundary.unavailable=true;
+            try {
+                var readOnly=api.get(applicant.token(),"/finance/periods",200);
+                assertEquals("UNAVAILABLE",readOnly.required("periodExecutor").asText());
+                assertEquals(preview,readOnly.at("/items/0"));
+                api.post(applicant.token(),"/finance/periods/2/91",closeBody,key(),50300);
+                assertEquals(0,db.number("SELECT COUNT(*) FROM promo_month WHERE club_id=2 AND promoter_id=?",pid));
+            } finally {periodBoundary.unavailable=false;}
+        }
         api.post(applicant.token(),"/finance/periods/2/91",closeBody,key(),200);
         var promoter=login("7539264").at(3);
         var amount=Map.of("sourceClubId",2,"amountCents",9,"acknowledged",true);
@@ -219,8 +259,34 @@ class PromotionPeriodTest extends WeChatPaySuite {
         String route="/finance/claims/"+request;
         var check=Map.of("approve",true,"amountCents","9","taxCents","1","reason","已核实个人代扣申请","checked",true);
         var reviewBody=Map.of("terms",check,"currentPassword",applicant.password());
+        if(!changeSourceAuthorization) {
+            periodBoundary.unavailable=true;
+            try {
+                var unavailable=api.get(applicant.token(),"/settlements",200);
+                var pending=claimRow(unavailable,request);
+                assertEquals("UNAVAILABLE",unavailable.required("periodExecutor").asText());
+                assertEquals("PENDING_TAX",pending.required("state").asText());
+                assertTrue(marker(pending,"periodRecorded"));
+                assertTrue(marker(pending,"distinctApplicant"));
+                assertFalse(marker(pending,"liveWebReview"));
+                api.post(applicant.token(),route+"/review",reviewBody,key(),50300);
+                var denial=Map.of("approve",false,"amountCents","9","taxCents","0","reason","本次凭证尚未到齐","checked",false);
+                assertEquals("REJECTED",api.post(applicant.token(),route+"/review",
+                    Map.of("terms",denial,"currentPassword",applicant.password()),key(),200).required("state").asText());
+                assertEquals(1,db.number("SELECT COUNT(*) FROM pcf_promotion WHERE target_id=? AND operation='DENY'",request));
+                assertEquals(0,db.number("SELECT COUNT(*) FROM pcf_promotion WHERE target_id=? AND operation IN ('REVIEW','PAY')",request));
+                assertEquals(historical,db.list(ledgerSql,pid));
+            } finally {periodBoundary.unavailable=false;}
+            request=call(promoter,"POST",PR+"settlements",amount,key(),200).path("requestId").asLong();
+            route="/finance/claims/"+request;
+        }
         String reviewKey=key();
         var originalReview=api.post(applicant.token(),route+"/review",reviewBody,reviewKey,200);
+        var reviewed=api.get(applicant.token(),"/settlements",200);
+        assertEquals("ISOLATED_FIXTURE",reviewed.required("periodExecutor").asText());
+        assertTrue(marker(claimRow(reviewed,request),"liveWebReview"));
+        assertTrue(marker(claimRow(reviewed,request),"ownWebReview"));
+        assertFalse(marker(claimRow(api.get(reviewer.token(),"/settlements",200),request),"ownWebReview"));
         var settlementTerms=new HashMap<String,Object>();
         settlementTerms.put("transferRef","RCPT102468");
         settlementTerms.put("taxRef","TAX765432");
@@ -247,6 +313,8 @@ class PromotionPeriodTest extends WeChatPaySuite {
             api.post(applicant.token(),route+"/proof",attachment,key(),200);
             if(payout)api.post(reviewer.token(),route+"/settle",settleBody,key(),40400);
             assertEquals("REVIEWED",db.one("SELECT state FROM merchant_promo_request WHERE request_id=?",request).get("state"));
+            assertEquals(0,db.number("SELECT COUNT(*) FROM pcf_promotion WHERE target_id=? AND operation='PAY'",request));
+            assertEquals(historical,db.list(ledgerSql,pid));
         }
         api.post(unbound.token(),route+"/settle",Map.of("terms",settlementTerms,"currentPassword",unbound.password()),key(),40302);
         api.post(applicant.token(),route+"/settle",Map.of("terms",settlementTerms,"currentPassword",applicant.password()),key(),40302);
@@ -259,6 +327,7 @@ class PromotionPeriodTest extends WeChatPaySuite {
             assertEquals(1,db.number(eligibility,pid,applicant.actor(),applicant.revision()));
             assertEquals(1,db.number(eligibility,pid,reviewer.actor(),reviewer.revision()));
             assertEquals(0,db.number("SELECT COUNT(*) FROM pcf_live_claim_review WHERE request_id=?",request));
+            assertFalse(marker(claimRow(api.get(reviewer.token(),"/settlements",200),request),"liveWebReview"));
             api.post(applicant.token(),route+"/review",reviewBody,reviewKey,40302);
             var evidence=Map.of("mime","image/png","file",PlatformWebInvoiceTest.testCopy(0xc091ab),
                 "amountCents","8","reference","RCPT102468","checked",true);
@@ -282,6 +351,19 @@ class PromotionPeriodTest extends WeChatPaySuite {
         var paid=api.post(reviewer.token(),route+"/settle",settleBody,idem,200);
         assertEquals("OFFLINE_SETTLED",paid.path("state").asText());
         assertEquals(paid,api.post(reviewer.token(),route+"/settle",settleBody,idem,200));
+        assertEquals(historical,db.list(ledgerSql,pid));
+        assertEquals(1,db.number("SELECT COUNT(*) FROM pcf_promotion WHERE target_id=? AND operation='PAY'",request));
+        periodBoundary.unavailable=true;
+        try {
+            var unavailable=api.get(reviewer.token(),"/settlements",200);
+            var recorded=claimRow(unavailable,request);
+            assertEquals("UNAVAILABLE",unavailable.required("periodExecutor").asText());
+            assertEquals("PAID",recorded.required("state").asText());
+            assertTrue(marker(recorded,"offlinePaid"));
+            assertTrue(marker(recorded,"bankAttached"));
+            assertTrue(marker(recorded,"taxAttached"));
+            assertEquals("image/jpeg",api.get(reviewer.token(),route+"/files/TRANSFER",200).required("mime").asText());
+        } finally {periodBoundary.unavailable=false;}
         var report=audit.inspect(2,partnerDay.day());
         assertEquals("PASS",report.result());
         assertEquals(9,report.checks().stream().filter(c->"PASS".equals(c.result())).count());

@@ -345,6 +345,11 @@ class PlatformPromotion {
                 totals.get("refunded"),totals.get("penalty"),totals.get("released"),totals.get("net")));
     }
 
+    // Read-only execution boundary; this does not attest any period, actor or source.
+    static String periodExecutor(Db db) {
+        return db.isolated(false)?"ISOLATED_FIXTURE":"UNAVAILABLE";
+    }
+
     // Check each contributing business day against signed bills, original order and independent postings.
     // Recheck before paying: a conflicting late receipt defeats a historical PASS.
     static void verifyPeriod(Db db,FinanceAudit audit,long club,long pid,String month) {

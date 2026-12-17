@@ -103,6 +103,8 @@ class MerchantOwnerRunoff {
         var o=owner(req,false);
         if(db.find("SELECT 1 FROM gov_close_request WHERE club_id=? FOR SHARE",o.club())!=null)
             return ok(Map.of("status","SETTLING"));
+        if(db.find("SELECT 1 FROM plat_lc_owner_order_stop WHERE club_id=? FOR SHARE",o.club())!=null)
+            return ok(Map.of("status","NEW_ORDERS_PAUSED"));
         var t=latest(o.club());
         if(t==null)return ok(Map.of("status","NONE"));
         if(!secrets.configured())return ok(Map.of("status","NOT_VERIFIABLE"));
@@ -127,13 +129,13 @@ class MerchantOwnerRunoff {
         @Override public String toString(){return "[owner runoff consent]";}
     }
 
-    private static byte[] mac(AccountSecrets secrets,long club,long ticket,long user,long staff,long session,long revision,
+    static byte[] receiptMac(AccountSecrets secrets,long club,long ticket,long user,long staff,long session,long revision,
                               String action,String inspected,String keyDigest) {
         return secrets.mac("merchant-runoff-receipt-v1",club+":"+ticket+":"+user+":"+staff+":"+session+
             ":"+revision+":"+action+":"+inspected+":"+keyDigest);
     }
     private static boolean matchingReceipt(AccountSecrets secrets,long club,Map<String,Object> receipt) {
-        var expected=mac(secrets,club,num(receipt,"ticket_id"),num(receipt,"owner_user_id"),num(receipt,"staff_id"),
+        var expected=receiptMac(secrets,club,num(receipt,"ticket_id"),num(receipt,"owner_user_id"),num(receipt,"staff_id"),
             num(receipt,"session_id"),num(receipt,"lifecycle_revision"),receipt.get("action").toString(),
             receipt.get("digest").toString(),receipt.get("write_key").toString());
         return MessageDigest.isEqual(expected,(byte[])receipt.get("receipt_mac"));
@@ -177,11 +179,12 @@ class MerchantOwnerRunoff {
         // Never serialize the credential to an idempotency record. Recheck the live owner, session
         // and password before Writes can return an existing response, even on a retry.
         return writes.run(List.of(c.action(),c.revision(),c.stopNewOrders(),o.session(),o.revision()),()->{
+            require(db.find("SELECT 1 FROM plat_lc_owner_order_stop WHERE club_id=? FOR SHARE",o.club())==null,40907);
             var t=latest(o.club());
             require(t!=null && t.get("action")==null && flag(t,"live") && revision(o,t).equals(c.revision()),40907);
             require(db.find("SELECT 1 FROM gov_close_request WHERE club_id=? FOR SHARE",o.club())==null,40907);
             long ticketId=num(t,"ticket_id");
-            byte[] receipt=mac(secrets,o.club(),ticketId,o.user(),o.staff(),o.session(),o.revision(),
+            byte[] receipt=receiptMac(secrets,o.club(),ticketId,o.user(),o.staff(),o.session(),o.revision(),
                 c.action(),c.revision(),sha(session.key()));
             require(db.update("""
                 INSERT INTO plat_lc_owner_response(club_id,ticket_id,owner_user_id,staff_id,session_id,

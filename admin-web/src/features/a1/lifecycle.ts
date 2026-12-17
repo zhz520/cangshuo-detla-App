@@ -59,6 +59,6 @@ export const settlement=(x:unknown)=>{
   const o=object(x)
   if(!Array.isArray(o.blockers)||!['ACTIVE','SETTLING'].includes(str(o.state)))return invalid()
   return {revision:rev(o.revision),state:str(o.state),blockers:o.blockers.map(str),rebate:count(o.expiringRebateCents),
-    checkId:o.checkId==null?undefined:adminId(o.checkId),myCheck:o.checkId!=null&&bool(o.myCheck),platformPending:bool(o.platformPending),ownerRecorded:bool(o.ownerRecorded),effectiveWrites:bool(o.effectiveWrites)}
+    checkId:o.checkId==null?undefined:adminId(o.checkId),myCheck:o.checkId!=null&&bool(o.myCheck),platformPending:bool(o.platformPending),ownerRecorded:bool(o.ownerRecorded),newOrdersPaused:o.newOrdersPaused===true,effectiveWrites:bool(o.effectiveWrites)}
 }
 export const hint=(e:unknown)=>e instanceof Error?e.message:'读取失败，请刷新。'

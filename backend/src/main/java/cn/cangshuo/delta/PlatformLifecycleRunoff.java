@@ -31,6 +31,7 @@ class PlatformLifecycleRunoff {
                 IF(c.club_id IS NULL,'PLATFORM','OWNER') source,p.requested_at platformRequestedAt,
                 CAST(p.actor AS CHAR) platformActor,
                 CASE WHEN c.club_id IS NOT NULL THEN 'OWNER_REQUEST_RECORDED'
+                    WHEN EXISTS(SELECT 1 FROM plat_lc_owner_order_stop h WHERE h.club_id=t.club_id) THEN 'NEW_ORDERS_PAUSED'
                     WHEN response.ticket_id IS NOT NULL THEN 'RESPONSE_PENDING_VERIFICATION'
                     WHEN p.ticket_id IS NULL THEN NULL
                     WHEN p.requested_at<UTC_TIMESTAMP(3)-INTERVAL 2 DAY THEN 'EXPIRED'
@@ -79,7 +80,7 @@ class PlatformLifecycleRunoff {
     void requireIdle(long club) {
         require(((List<?>)inspect(club).get("blockers")).isEmpty(),40906);
     }
-    private record Snapshot(String digest,String request,Map<String,Object> state,Map<String,Object> check,boolean platformPending,boolean ownerRecorded) {}
+    private record Snapshot(String digest,String request,Map<String,Object> state,Map<String,Object> check,boolean platformPending,boolean ownerRecorded,boolean newOrdersPaused) {}
     private Snapshot snapshot(long club) {
         var tenant=PlatformLifecycleController.shop(db,club);
         require(club>1 && !flag(tenant,"official"),40302);
@@ -98,7 +99,10 @@ class PlatformLifecycleRunoff {
             """,club);
         long ticketRevision=ticket==null?0:num(ticket,"ticket_id");
         String ticketStatus=ticket==null?"NONE":ticket.get("state").toString();
-        String digest=sha(web.encode(List.of("LC-CLOSE",tenant,state,key,ticketRevision,ticketStatus)));
+        boolean stopped=db.find("SELECT 1 FROM plat_lc_owner_order_stop WHERE club_id=? FOR SHARE",club)!=null;
+        var basis=new ArrayList<Object>(List.of("LC-CLOSE",tenant,state,key,ticketRevision,ticketStatus));
+        if(stopped)basis.add("NEW_ORDERS_PAUSED");
+        String digest=sha(web.encode(basis));
         var check=db.find("""
             SELECT issue_id,actor,actor_revision FROM plat_lc_runoff WHERE club_id=? AND purpose='CHECK'
               AND request_digest=UNHEX(?) AND snapshot_digest=UNHEX(?) AND issued_at>UTC_TIMESTAMP(3)-INTERVAL 1 DAY
@@ -106,7 +110,8 @@ class PlatformLifecycleRunoff {
             """,club,key,digest);
         boolean pending=Set.of("PENDING_OWNER","ACCEPT").contains(ticketStatus) && request==null;
         return new Snapshot(digest,key,state,check,pending,
-            pending && "ACCEPT".equals(ticketStatus) && MerchantOwnerRunoff.authenticPendingConsent(db,secrets,club,ticketRevision));
+            pending && !stopped && "ACCEPT".equals(ticketStatus)
+                && MerchantOwnerRunoff.authenticPendingConsent(db,secrets,club,ticketRevision),stopped);
     }
     @GetMapping("/clubs/{club}/runoff") @PlatformAccess("A3.read")
     Api<?> preview(@PathVariable long club) {
@@ -117,6 +122,7 @@ class PlatformLifecycleRunoff {
             out.put("blockers",s.state().get("blockers"));
             out.put("platformPending",s.platformPending());
             out.put("ownerRecorded",s.ownerRecorded());
+            out.put("newOrdersPaused",s.newOrdersPaused());
             out.put("effectiveWrites",effectiveWrites());
             out.put("expiringRebateCents",s.state().get("expiringRebateCents"));
             if(s.check()!=null) {

@@ -5,12 +5,13 @@ import { failureText } from './useM5'
 const merchant=useMerchant(),busy=ref(false),error=ref(''),notice=ref('')
 const password=ref(''),confirm=ref(false),choice=ref<'ACCEPT'|'DECLINE'|null>(null)
 let active:AbortController|undefined
-const statuses=['NONE','PENDING_OWNER','PENDING_VERIFIED_OWNER','DECLINED','EXPIRED','NOT_VERIFIABLE','SETTLING'] as const
+const statuses=['NONE','PENDING_OWNER','PENDING_VERIFIED_OWNER','DECLINED','EXPIRED','NOT_VERIFIABLE','SETTLING','NEW_ORDERS_PAUSED'] as const
 type Status=typeof statuses[number]
 const statusText:Record<Status,string>={
   NONE:'暂无平台清偿工单。',PENDING_OWNER:'平台已登记，等待本人决定。门店仍可正常营业。',
   PENDING_VERIFIED_OWNER:'已记录店主同意，待可信后端确认。门店仍正常接单，尚未进入清偿。',
   DECLINED:'您已拒绝本次工单。未停止下单。',EXPIRED:'工单已失效，未停止下单。',
+  NEW_ORDERS_PAUSED:'已停止新订单。历史订单及售后仍可处理，尚未进入正式清偿或关店。',
   NOT_VERIFIABLE:'工单当前无法安全核验，未开放确认。',SETTLING:'已停止新增交易，正在清偿。历史订单和售后仍保留，尚未关店。',
 }
 function decode(value:unknown){
@@ -78,11 +79,11 @@ async function send(){
       <p>工单 {{data.ticketId}} · {{data.reason}}</p>
       <div v-if="!choice" class="ui-toolbar">
         <button class="ui-btn" type="button" :disabled="busy" @click="choose('DECLINE')">拒绝本次工单</button>
-        <button class="ui-btn ui-btn--primary" type="button" :disabled="busy" @click="choose('ACCEPT')">同意停止新增交易</button>
+        <button class="ui-btn ui-btn--primary" type="button" :disabled="busy" @click="choose('ACCEPT')">同意停止新订单</button>
       </div>
       <form v-else class="closure-confirm" @submit.prevent="send">
         <p>{{choice==='ACCEPT'
-          ?'确认会登记本人同意，只有可信后端核准后才会停止新增交易。旧订单、退款和售后仍可处理，关店另需平台异人复核。'
+          ?'确认会登记本人同意，只有可信后端核准后才会停止新订单。旧订单、退款和售后仍可处理，关店另需平台异人复核。'
           :'拒绝只处理本次工单，不会停止下单或变更资金。'}}</p>
         <label>当前店主账号密码 <input class="ui-input" v-model="password" type="password" autocomplete="current-password"
           required maxlength="72"/></label>

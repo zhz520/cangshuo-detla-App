@@ -7,6 +7,14 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 @SpringBootApplication
 public class DeltaApplication {
     public static void main(String[] args) {
+        if(args.length>0 && OfflineOwnerOrderStop.COMMAND.equals(args[0])) {
+            if(System.console()!=null) {
+                System.out.println("OWNER_ORDER_STOP INVALID");
+                System.exit(OfflineOwnerOrderStop.Outcome.INVALID.code);
+            }
+            System.exit(OfflineOwnerOrderStop.run(args,System.in,System.out));
+            return;
+        }
         if(args.length>0 && (OfflinePlatformAdmin.COMMAND.equals(args[0]) || OfflinePlatformAdmin.PROMOTE.equals(args[0])
                 || OfflinePlatformAdmin.CUSTODY.equals(args[0]))) {
             if(System.console()!=null) {

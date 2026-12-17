@@ -21,9 +21,14 @@ class Trade {
         require(db.find("SELECT 1 FROM usr_account WHERE user_id=? AND age_status='MINOR'",uid)==null,40319);
     }
     @Transactional
-    public Quote quote(Item item) { return quoteFor(s.user(),item,s.client()); }
-    private Quote quoteFor(long buyer,Item item,String buyerClient) {
+    public Quote quote(Item item) { return quoteFor(s.user(),item,s.client(),true); }
+    private Quote quoteFor(long buyer,Item item,String buyerClient,boolean newOrder) {
         checkAge(buyer);
+        if(newOrder) {
+            // Same lock order as the independent writer; the INSERT trigger is authoritative.
+            db.find("SELECT 1 FROM club_tenant WHERE club_id=? FOR SHARE",s.club());
+            require(db.find("SELECT 1 FROM plat_lc_owner_order_stop WHERE club_id=? FOR SHARE",s.club())==null,40906);
+        }
         var row=db.find("""
             SELECT sk.product_id,sk.name,sk.price_cents,p.title,p.game
             FROM product_sku sk JOIN product p USING(club_id,product_id)
@@ -87,7 +92,7 @@ class Trade {
                 && "MerchantOperations.proxy".equals(s.operation()),40302);
             client="APP_ANDROID";
         }
-        return createLine(buyerUid,item,quoteFor(buyerUid,item,client),null,0,client);
+        return createLine(buyerUid,item,quoteFor(buyerUid,item,client,true),null,0,client);
     }
     Map<String,Object> createLine(long buyer,Item item,Quote q,Long batch,long discount) {
         return createLine(buyer,item,q,batch,discount,s.client());
@@ -197,8 +202,10 @@ class Trade {
         } else {
             require(db.find("SELECT 1 FROM trd_order o WHERE o.club_id=? AND o.order_id=? "+
                 NO_OPEN_PAY_SQL+" FOR UPDATE",s.club(),oid)!=null,40907);
-            Quote q=quote(new Item(num(o,"sku_id"),Math.toIntExact(num(o,"quantity")),
-                o.get("primary_player_profile_id")==null?null:num(o,"primary_player_profile_id"),false,null,false,Checkout.parseIds(o.get("addons")),null));
+            // Reprice an already-created order without treating it as new business.
+            Quote q=quoteFor(s.user(),new Item(num(o,"sku_id"),Math.toIntExact(num(o,"quantity")),
+                o.get("primary_player_profile_id")==null?null:num(o,"primary_player_profile_id"),false,null,false,
+                Checkout.parseIds(o.get("addons")),null),s.client(),false);
             require(q.configVersion()==num(o,"config_version") && q.receiver().equals(o.get("receiver_ref"))
                 && db.number("SELECT max_profit_sharing_bps FROM club_payment_sub_merchant WHERE club_id=?",s.club())
                   >=num(o,"platform_fee_rate_bps"),40203);

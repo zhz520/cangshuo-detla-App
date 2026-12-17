@@ -169,7 +169,8 @@ function saved(result:string){
         <label>平台工单原因 <input v-model="runoffReason" class="ui-input" maxlength="180" required/></label>
         <button class="ui-btn" :disabled="busy||!runoffReason.trim()" @click="advance('START')">登记平台清偿工单</button>
       </template>
-      <span v-if="runoff.ownerRecorded">已记录店主同意，待可信后端确认。门店仍正常接单，不能发起正式清偿核查。</span>
+      <span v-if="runoff.newOrdersPaused">已停止新订单；历史订单、售后仍可处理，尚未进入正式清偿或关店。</span>
+      <span v-else-if="runoff.ownerRecorded">已记录店主同意，待可信后端确认。门店仍正常接单，不能发起正式清偿核查。</span>
       <span v-else-if="runoff.platformPending">平台登记，待门店经营人确认。门店仍正常营业。</span>
       <span v-if="runoff.state==='SETTLING'&&!runoff.effectiveWrites">可信清偿写入服务未配置，当前只读核对，不能确认闭店或核销抵扣金。</span>
       <button v-if="runoff.effectiveWrites&&runoff.state==='SETTLING'&&can('A3.write')" class="ui-btn" :disabled="!!runoff.blockers.length" @click="advance('CHECK')">提交核查</button>

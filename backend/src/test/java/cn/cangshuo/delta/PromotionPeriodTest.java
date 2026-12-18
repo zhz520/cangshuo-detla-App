@@ -181,9 +181,12 @@ class PromotionPeriodTest extends WeChatPaySuite {
     }
 
     private static JsonNode claimRow(JsonNode projection,long request) {
-        for(var row:projection.at("/claims/items"))
+        return requestRow(projection.at("/claims/items"),request);
+    }
+    private static JsonNode requestRow(JsonNode items,long request) {
+        for(var row:items)
             if(Long.toString(request).equals(row.path("requestId").asText()))return row;
-        throw new AssertionError("Expected claim missing");
+        throw new AssertionError("Expected exact claim missing");
     }
     private static boolean marker(JsonNode row,String field) {
         String value=row.required(field).asText();
@@ -256,6 +259,7 @@ class PromotionPeriodTest extends WeChatPaySuite {
         var promoter=login("7539264").at(3);
         var amount=Map.of("sourceClubId",2,"amountCents",9,"acknowledged",true);
         var request=call(promoter,"POST",PR+"settlements",amount,key(),200).path("requestId").asLong();
+        long firstRequest=request;
         String route="/finance/claims/"+request;
         var check=Map.of("approve",true,"amountCents","9","taxCents","1","reason","已核实个人代扣申请","checked",true);
         var reviewBody=Map.of("terms",check,"currentPassword",applicant.password());
@@ -372,8 +376,16 @@ class PromotionPeriodTest extends WeChatPaySuite {
         var history=get(promoter,HISTORY);
         assertEquals("NOT_VERIFIABLE",history.at("/statements/items/0/verificationState").asText());
         assertEquals("WEB_VERIFIED_SEAL",history.at("/statements/items/0/webVerification/state").asText());
-        assertEquals("WEB_OFFLINE_SETTLED",history.at("/requests/items/0/webVerification/state").asText());
-        assertEquals("8",history.at("/requests/items/0/webVerification/paidNetCents").asText());
+        // Same-month claims sort by random IDs, not insertion order. Identify both
+        // the paid replacement and the rejected original by their actual IDs.
+        var paidHistory=requestRow(history.at("/requests/items"),request);
+        assertEquals("PAID",paidHistory.required("state").asText());
+        assertEquals("WEB_OFFLINE_SETTLED",paidHistory.at("/webVerification/state").asText());
+        assertEquals("8",paidHistory.at("/webVerification/paidNetCents").asText());
+        assertNotEquals(firstRequest,request);
+        var rejectedHistory=requestRow(history.at("/requests/items"),firstRequest);
+        assertEquals("REJECTED",rejectedHistory.required("state").asText());
+        assertFalse(rejectedHistory.has("webVerification"));
         FinanceRecusalFixture.revoke(db,beneficiaryId);
         assertEquals(0,db.number(eligibility,pid,reviewer.actor(),reviewer.revision()));
         api.post(reviewer.token(),route+"/settle",settleBody,idem,40302);

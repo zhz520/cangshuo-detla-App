@@ -13,7 +13,9 @@ CREATE TABLE plat_channel_setting (
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     PRIMARY KEY (channel_key),
     CHECK (enabled IN (0,1)),
-    CHECK (secret_configured IN (0,1))
+    CHECK (secret_configured IN (0,1)),
+    CHECK ((secret_configured=0 AND secret_cipher IS NULL) OR (secret_configured=1 AND secret_cipher IS NOT NULL)),
+    CHECK (channel_key<>'PAY_WECHAT_ISV' OR (enabled=0 AND secret_configured=0))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='平台外部通道与三方接入配置';
 
 INSERT INTO plat_channel_setting(channel_key,display_name,category,enabled,config_json,remark) VALUES
@@ -46,7 +48,10 @@ CREATE TABLE app_release_package (
     CHECK (version_code >= 1),
     CHECK (minimum_code <= version_code),
     CHECK (rollout_bps <= 10000),
-    CHECK (update_mode <> 'MANDATORY' OR (minimum_code >= 1 AND rollout_bps = 10000))
+    CHECK (update_mode <> 'MANDATORY' OR (minimum_code >= 1 AND rollout_bps = 10000)),
+    CHECK (update_mode <> 'OPTIONAL' OR minimum_code=0),
+    CHECK (status<>'ACTIVE' OR (client_type='APP_ANDROID' AND download_url<>'' AND CHAR_LENGTH(apk_sha256)=64
+        AND apk_bytes BETWEEN 1 AND 209715200))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='客户端整包发布（普通更新/强制更新）';
 
 CREATE TABLE app_hot_patch (
@@ -71,5 +76,7 @@ CREATE TABLE app_hot_patch (
     KEY ix_patch_active (client_type, patch_kind, status, base_version_code, patch_version DESC),
     CHECK (patch_version >= 1),
     CHECK (rollout_bps <= 10000),
-    CHECK (patch_kind <> 'NATIVE_PATCH' OR base_version_code >= 1)
+    CHECK (patch_kind <> 'NATIVE_PATCH' OR base_version_code >= 1),
+    CHECK (status<>'ACTIVE' OR (patch_kind='CONFIG' AND client_type='APP_ANDROID' AND base_version_code=0
+        AND config_json IS NOT NULL AND JSON_TYPE(config_json)='OBJECT'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='客户端热更新（L1 远程配置 / L2 原生热修复补丁）';

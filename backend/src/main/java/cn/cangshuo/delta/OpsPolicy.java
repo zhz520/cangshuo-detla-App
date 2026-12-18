@@ -94,28 +94,23 @@ class OpsPolicy {
             // Before consent no advertising identifier or device is read for phased rollout.
             int slot=s.viewer()==0 || android && s.androidRelease().blocked()
                 ?10000:Integer.parseInt(sha(s.client()+":"+s.viewer()).substring(0,7),16)%10000;
-            boolean eligible=v.rolloutBps()==10000 || slot<v.rolloutBps();
+            var artifact=android?s.androidRelease().artifact():null;
+            boolean eligible=artifact!=null && s.androidRelease().blocked() || v.rolloutBps()==10000 || slot<v.rolloutBps();
             var versions=new LinkedHashMap<String,Object>();
             versions.put("latestCode",eligible?v.latestCode():v.minimumCode());
             versions.put("latestName",eligible?v.latestName():"");
             versions.put("minimumCode",v.minimumCode());versions.put("eligible",eligible);
             versions.put("notes",eligible?v.notes():"");
             if(android)versions.put("updateRequired",s.androidRelease().blocked());
-            if(eligible) {
-                var pkg=db.find("""
-                    SELECT update_mode,download_url,apk_sha256,apk_bytes
-                    FROM app_release_package WHERE client_type=? AND status='ACTIVE' AND version_code=? LIMIT 1
-                    """,s.client(),v.latestCode());
-                if(pkg!=null) {
-                    versions.put("updateMode",pkg.get("update_mode").toString());
-                    versions.put("downloadUrl",pkg.get("download_url").toString());
-                    versions.put("apkSha256",pkg.get("apk_sha256").toString());
-                    versions.put("apkBytes",Db.num(pkg,"apk_bytes"));
-                }
+            if(eligible && artifact!=null) {
+                versions.put("updateMode",artifact.mode());
+                versions.put("downloadUrl",artifact.url());
+                versions.put("apkSha256",artifact.sha());
+                versions.put("apkBytes",artifact.bytes());
             }
             data.put("version",versions);
         }
-        // L1 remote hot-config & L2 native hot-patch projection (only emitted when active rows exist).
+        // Only the typed L1 configuration is public. Native patch drafts are never projected.
         if(android) {
             int slot=s.viewer()==0?10000:Integer.parseInt(sha(s.client()+":patch:"+s.viewer()).substring(0,7),16)%10000;
             var hot=new LinkedHashMap<String,Object>();
@@ -127,27 +122,9 @@ class OpsPolicy {
             if(cfg!=null && (Db.num(cfg,"rollout_bps")==10000 || slot<Db.num(cfg,"rollout_bps"))) {
                 hot.put("config",Map.of(
                     "patchVersion",Math.toIntExact(Db.num(cfg,"patch_version")),
-                    "configJson",cfg.get("config_json")==null?Map.of():parse(cfg.get("config_json"),Map.class),
+                    "configJson",cfg.get("config_json")==null?Map.of()
+                        :PlatformConsoleController.hotConfig(parse(cfg.get("config_json"),Map.class),false),
                     "notes",cfg.get("notes").toString()));
-            }
-            int build=s.androidRelease().clientBuild();
-            if(build>0) {
-                var patch=db.find("""
-                    SELECT base_version_code,patch_version,rollout_bps,download_url,patch_sha256,patch_signature,patch_bytes,notes
-                    FROM app_hot_patch
-                    WHERE client_type=? AND patch_kind='NATIVE_PATCH' AND status='ACTIVE' AND base_version_code=?
-                    ORDER BY patch_version DESC LIMIT 1
-                    """,s.client(),build);
-                if(patch!=null && (Db.num(patch,"rollout_bps")==10000 || slot<Db.num(patch,"rollout_bps"))) {
-                    hot.put("patch",Map.of(
-                        "baseVersionCode",Math.toIntExact(Db.num(patch,"base_version_code")),
-                        "patchVersion",Math.toIntExact(Db.num(patch,"patch_version")),
-                        "downloadUrl",patch.get("download_url").toString(),
-                        "patchSha256",patch.get("patch_sha256").toString(),
-                        "patchSignature",patch.get("patch_signature").toString(),
-                        "patchBytes",Db.num(patch,"patch_bytes"),
-                        "notes",patch.get("notes").toString()));
-                }
             }
             if(!hot.isEmpty())data.put("hotUpdate",hot);
         }

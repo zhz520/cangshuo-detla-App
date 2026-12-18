@@ -17,6 +17,21 @@ class PlatformConsoleController {
     private static final Set<String> CHANNEL_KEYS=Set.of(
         "SMS_ALIYUN","PUSH_JPUSH","OAUTH_WECHAT","OAUTH_QQ","OAUTH_APPLE","PAY_WECHAT_ISV");
     private static final Set<String> CLIENTS=Set.of("APP_ANDROID","APP_IOS","APP_HARMONY");
+    private static final String PAYMENT="PAY_WECHAT_ISV";
+    private static final Map<String,Set<String>> CHANNEL_CONFIG=Map.of(
+        "SMS_ALIYUN",Set.of("provider","signName","templateLogin","templateReset","templateDelete","templateOauthBind"),
+        "PUSH_JPUSH",Set.of("provider","appKey","huaweiAppId","xiaomiAppId","oppoAppId","vivoAppId","honorAppId"),
+        "OAUTH_WECHAT",Set.of("provider","appId","callbackOrigin"),
+        "OAUTH_QQ",Set.of("provider","appId","callbackOrigin"),
+        "OAUTH_APPLE",Set.of("provider","servicesId","teamId","keyId","callbackOrigin"),
+        PAYMENT,Set.of("provider","spMchid","spAppid","certSerialNo","notifyOrigin"));
+    private static final Map<String,String> CHANNEL_PROVIDER=Map.of(
+        "SMS_ALIYUN","aliyun","PUSH_JPUSH","jpush","OAUTH_WECHAT","wechat","OAUTH_QQ","qq","OAUTH_APPLE","apple",
+        PAYMENT,"WECHAT_ISV_PS");
+    private static final Map<String,Set<String>> CHANNEL_SECRETS=Map.of(
+        "SMS_ALIYUN",Set.of("accessKeyId","accessKeySecret"),"PUSH_JPUSH",Set.of("masterSecret"),
+        "OAUTH_WECHAT",Set.of("appSecret"),"OAUTH_QQ",Set.of("appKey"),"OAUTH_APPLE",Set.of("clientSecret"),
+        PAYMENT,Set.of());
     private static final Set<String> RELEASE_MODES=Set.of("OPTIONAL","MANDATORY");
     private static final Set<String> ITEM_STATUSES=Set.of("DRAFT","ACTIVE","DISABLED");
     private static final Set<String> PATCH_KINDS=Set.of("CONFIG","NATIVE_PATCH");
@@ -43,7 +58,7 @@ class PlatformConsoleController {
                  @RequestParam(defaultValue="1") int page,
                  @RequestParam(defaultValue="20") int size) {
         require(page>=1 && page<=100000 && size>=1 && size<=100,40000);
-        require(q.length()<=32,40000);
+        require(q.matches("[0-9]{0,19}"),40000);
         require(status.isEmpty() || Set.of("ACTIVE","FROZEN","DELETED").contains(status),40000);
         require(ageStatus.isEmpty() || Set.of("UNKNOWN","MINOR","ADULT_VERIFIED").contains(ageStatus),40000);
         return web.read("manage.users",()->{
@@ -92,10 +107,10 @@ class PlatformConsoleController {
 
     @PostMapping("/users/batch") @PlatformAccess("A1.write")
     Api<?> batchUsers(@Valid @RequestBody UserBatch req) {
-        require(Set.of("FREEZE","UNFREEZE","REVOKE_SESSIONS","SET_AGE_STATUS").contains(req.action()),40000);
-        if("SET_AGE_STATUS".equals(req.action()))
-            require(req.ageStatus()!=null && Set.of("UNKNOWN","MINOR","ADULT_VERIFIED").contains(req.ageStatus()),40000);
-        var ids=req.userIds().stream().map(Long::parseLong).distinct().toList();
+        // Age and identity evidence remain exclusively under GovernanceIntake.
+        require(!"SET_AGE_STATUS".equals(req.action()),40302);
+        require(Set.of("FREEZE","UNFREEZE","REVOKE_SESSIONS").contains(req.action()) && req.ageStatus()==null,40000);
+        var ids=req.userIds().stream().map(PlatformConsoleController::identifier).distinct().sorted().toList();
         require(ids.size()==req.userIds().size(),40000);
         return web.superAdminWrite("manage.users.batch",req,()->{
             int affected=0;
@@ -111,8 +126,6 @@ class PlatformConsoleController {
                         affected+=db.update("UPDATE usr_account SET account_status='ACTIVE' WHERE user_id=? AND account_status='FROZEN'",uid);
                     case "REVOKE_SESSIONS" ->
                         affected+=db.update("UPDATE usr_login_session SET revoked_at=UTC_TIMESTAMP(3) WHERE user_id=? AND revoked_at IS NULL",uid);
-                    case "SET_AGE_STATUS" ->
-                        affected+=db.update("UPDATE usr_account SET age_status=? WHERE user_id=?",req.ageStatus(),uid);
                 }
             }
             return Map.of("action",req.action(),"requested",ids.size(),"affected",affected);
@@ -127,7 +140,7 @@ class PlatformConsoleController {
                   @RequestParam(defaultValue="0") long clubId,
                   @RequestParam(defaultValue="1") int page,
                   @RequestParam(defaultValue="20") int size) {
-        require(page>=1 && page<=100000 && size>=1 && size<=100 && clubId>=0 && q.length()<=32,40000);
+        require(page>=1 && page<=100000 && size>=1 && size<=100 && clubId>=0 && q.matches("[A-Za-z0-9_-]{0,32}"),40000);
         require(status.isEmpty() || Set.of("WAIT_PAY","CANCELLED","WAIT_GRAB","SERVING","WAIT_CONFIRM","COMPLETED","REFUNDED").contains(status),40000);
         return web.read("manage.orders",()->{
             var sql=new StringBuilder("""
@@ -143,8 +156,8 @@ class PlatformConsoleController {
                 """);
             var args=new ArrayList<Object>();
             if(!q.isBlank()) {
-                sql.append(" AND (o.order_no LIKE ? OR u.boss_short_id=?)");
-                args.add(q.trim()+"%");args.add(q.trim());
+                sql.append(" AND (o.order_no LIKE ? ESCAPE '!' OR u.boss_short_id=?)");
+                args.add(q.replace("_","!_")+"%");args.add(q);
             }
             if(!status.isEmpty()) { sql.append(" AND o.order_status=?"); args.add(status); }
             if(clubId>0) { sql.append(" AND o.club_id=?"); args.add(clubId); }
@@ -164,23 +177,17 @@ class PlatformConsoleController {
 
     @PostMapping("/clubs/batch") @PlatformAccess("A3.write")
     Api<?> batchClubs(@Valid @RequestBody ClubBatch req) {
-        require(Set.of("PAUSE","RESUME","UPDATE_NOTICE").contains(req.action()),40000);
-        if("UPDATE_NOTICE".equals(req.action())) require(req.noticeText()!=null,40000);
-        var ids=req.clubIds().stream().map(Long::parseLong).distinct().toList();
+        // Whole-store lifecycle suspension must not bypass the V055 trusted-writer boundary.
+        require(!Set.of("PAUSE","RESUME").contains(req.action()),40302);
+        require("UPDATE_NOTICE".equals(req.action()) && req.noticeText()!=null,40000);
+        var ids=req.clubIds().stream().map(PlatformConsoleController::identifier).distinct().sorted().toList();
         require(ids.size()==req.clubIds().size(),40000);
         return web.superAdminWrite("manage.clubs.batch",req,()->{
             int affected=0;
             for(long cid:ids) {
                 var c=db.find("SELECT is_official_demo,club_status FROM club_tenant WHERE club_id=? FOR UPDATE",cid);
                 if(c==null || flag(c,"is_official_demo") || "CLOSED".equals(c.get("club_status")))continue;
-                switch(req.action()) {
-                    case "PAUSE" ->
-                        affected+=db.update("UPDATE club_tenant SET club_status='PAUSED' WHERE club_id=? AND club_status='ACTIVE'",cid);
-                    case "RESUME" ->
-                        affected+=db.update("UPDATE club_tenant SET club_status='ACTIVE' WHERE club_id=? AND club_status='PAUSED'",cid);
-                    case "UPDATE_NOTICE" ->
-                        affected+=db.update("UPDATE club_tenant SET notice_text=? WHERE club_id=?",req.noticeText().trim(),cid);
-                }
+                affected+=db.update("UPDATE club_tenant SET notice_text=? WHERE club_id=?",req.noticeText().trim(),cid);
             }
             return Map.of("action",req.action(),"requested",ids.size(),"affected",affected);
         });
@@ -229,7 +236,8 @@ class PlatformConsoleController {
                 item.put("enabled",flag(r,"enabled"));
                 item.put("secretConfigured",flag(r,"secretConfigured"));
                 item.put("envReady",envReady(k));
-                item.put("config",OpsPolicy.parse(r.get("configJson"),Map.class));
+                item.put("config",publicConfig(k,OpsPolicy.parse(r.get("configJson"),Map.class),false));
+                item.put("runtimeActivation",false);
                 item.put("remark",r.get("remark").toString());
                 item.put("updatedAt",r.get("updatedAt").toString());
                 items.add(item);
@@ -255,54 +263,57 @@ class PlatformConsoleController {
 
     @PostMapping("/channels/save") @PlatformAccess("A12.write")
     Api<?> saveChannel(@Valid @RequestBody ChannelSave req) {
-        require(CHANNEL_KEYS.contains(req.channelKey()),40000);
-        require(req.config().size()<=16,40000);
-        for(var e:req.config().entrySet()) {
-            require(e.getKey()!=null && e.getKey().matches("[a-zA-Z0-9_]{1,40}")
-                && e.getValue()!=null && e.getValue().length()<=256,40000);
+        String channel=req.channelKey();
+        require(CHANNEL_KEYS.contains(channel),40000);
+        require(!PAYMENT.equals(channel) || !req.enabled() && (req.secrets()==null || req.secrets().isEmpty()),40302);
+        var config=publicConfig(channel,req.config(),true);
+        var clean=new TreeMap<String,String>();
+        if(req.secrets()!=null && !req.secrets().isEmpty()) {
+            var keys=CHANNEL_SECRETS.get(channel);
+            require(!keys.isEmpty() && req.secrets().keySet().equals(keys),40000);
+            for(var e:req.secrets().entrySet()) {
+                String value=e.getValue();
+                require(value!=null && !value.isBlank() && value.length()<=512,40000);
+                clean.put(e.getKey(),value.strip());
+            }
         }
-        var safeIntent=Map.of("channelKey",req.channelKey(),"enabled",req.enabled(),
-            "config",req.config(),"hasSecrets",req.secrets()!=null && !req.secrets().isEmpty(),
-            "remark",req.remark()==null?"":req.remark());
-        return web.superAdminWrite("manage.channels."+req.channelKey(),safeIntent,()->{
-            var cur=db.find("SELECT secret_configured,secret_cipher FROM plat_channel_setting WHERE channel_key=? FOR UPDATE",req.channelKey());
+        String remark=req.remark()==null?"":req.remark().strip();
+        // Do not echo or persist the same secret through an otherwise public field.
+        require(clean.values().stream().noneMatch(v->remark.contains(v) || config.containsValue(v)),40000);
+        String secretJson=clean.isEmpty()?null:encodeJson(clean);
+        String commitment=secretJson==null?"":HexFormat.of().formatHex(secrets.mac("channel-intent:"+channel,secretJson));
+        var safeIntent=Map.of("channelKey",channel,"enabled",req.enabled(),"config",config,
+            "secretCommitment",commitment,"remark",remark);
+        return web.superAdminWrite("manage.channels."+channel,safeIntent,()->{
+            var cur=db.find("SELECT secret_configured,secret_cipher FROM plat_channel_setting WHERE channel_key=? FOR UPDATE",channel);
             require(cur!=null,40400);
             boolean hasSecret=flag(cur,"secret_configured");
             String cipher=cur.get("secret_cipher")==null?null:cur.get("secret_cipher").toString();
-            if(req.secrets()!=null && !req.secrets().isEmpty()) {
-                var clean=new LinkedHashMap<String,String>();
-                for(var e:req.secrets().entrySet()) {
-                    require(e.getKey()!=null && e.getKey().matches("[a-zA-Z0-9_]{1,40}")
-                        && e.getValue()!=null && e.getValue().length()<=512,40000);
-                    if(!e.getValue().isBlank())clean.put(e.getKey(),e.getValue().trim());
-                }
-                if(!clean.isEmpty()) {
-                    require(secrets.configured(),50300);
-                    cipher=secrets.encrypt("channel:"+req.channelKey(),encodeJson(clean));
-                    hasSecret=true;
-                }
+            if(secretJson!=null) {
+                cipher=secrets.encrypt("channel:"+channel,secretJson);
+                hasSecret=true;
             }
             db.update("""
                 UPDATE plat_channel_setting
                    SET enabled=?,config_json=?,secret_configured=?,secret_cipher=?,remark=?,updated_by=?
                  WHERE channel_key=?
-                """,req.enabled(),encodeJson(req.config()),hasSecret,cipher,
-                req.remark()==null?"":req.remark().trim(),web.actor(),req.channelKey());
-            return Map.of("channelKey",req.channelKey(),"enabled",req.enabled(),"secretConfigured",hasSecret);
+                """,req.enabled(),encodeJson(config),hasSecret,cipher,remark,web.actor(),channel);
+            return Map.of("channelKey",channel,"enabled",req.enabled(),"secretConfigured",hasSecret,"runtimeActivation",false);
         });
     }
 
     @PostMapping("/channels/batch") @PlatformAccess("A12.write")
     Api<?> batchChannels(@Valid @RequestBody ChannelBatch req) {
-        var keys=req.channelKeys().stream().distinct().toList();
+        var keys=req.channelKeys().stream().distinct().sorted().toList();
         require(keys.size()==req.channelKeys().size() && CHANNEL_KEYS.containsAll(keys),40000);
+        require(!req.enabled() || !keys.contains(PAYMENT),40302);
         return web.superAdminWrite("manage.channels.batch",req,()->{
             int affected=0;
             for(String k:keys) {
                 affected+=db.update("UPDATE plat_channel_setting SET enabled=?,updated_by=? WHERE channel_key=?",
                     req.enabled(),web.actor(),k);
             }
-            return Map.of("enabled",req.enabled(),"affected",affected);
+            return Map.of("enabled",req.enabled(),"affected",affected,"runtimeActivation",false);
         });
     }
 
@@ -340,19 +351,21 @@ class PlatformConsoleController {
     Api<?> saveRelease(@Valid @RequestBody ReleaseSave req) {
         require(CLIENTS.contains(req.clientType()) && RELEASE_MODES.contains(req.updateMode())
             && ITEM_STATUSES.contains(req.status()),40000);
-        int minCode="MANDATORY".equals(req.updateMode())?Math.max(1,req.minimumCode()):0;
-        int rollout="MANDATORY".equals(req.updateMode())?10000:req.rolloutBps();
-        require(minCode<=req.versionCode(),40000);
+        int minCode=req.minimumCode(), rollout=req.rolloutBps();
+        require("MANDATORY".equals(req.updateMode())
+            ? minCode>=1 && minCode<=req.versionCode() && rollout==10000 : minCode==0,40000);
         String url=req.downloadUrl()==null?"":req.downloadUrl().trim();
         String sha=req.apkSha256()==null?"":req.apkSha256().trim().toLowerCase(Locale.ROOT);
         if(!url.isEmpty()) require(url.startsWith("https://") && url.length()<=512,40000);
         if(!sha.isEmpty()) require(sha.matches("[0-9a-f]{64}"),40000);
         return web.superAdminWrite("manage.releases.save",req,()->{
             if(AndroidReleaseGate.CLIENT.equals(req.clientType())) AndroidReleaseGate.anchor(db,true);
-            long rid=req.releaseId()!=null && req.releaseId().matches("[1-9][0-9]{0,18}")
-                ?Long.parseLong(req.releaseId()):id();
-            boolean exists=req.releaseId()!=null && db.find("SELECT 1 FROM app_release_package WHERE release_id=? FOR UPDATE",rid)!=null;
+            boolean exists=req.releaseId()!=null;
+            long rid=exists?identifier(req.releaseId()):id();
+            if(exists) require(db.find("SELECT 1 FROM app_release_package WHERE release_id=? AND client_type=? FOR UPDATE",
+                rid,req.clientType())!=null,40400);
             if("ACTIVE".equals(req.status())) {
+                allowRelease(req.clientType(),req.updateMode(),url,sha,req.apkBytes());
                 db.update("UPDATE app_release_package SET status='DISABLED' WHERE client_type=? AND status='ACTIVE' AND release_id<>?",
                     req.clientType(),rid);
             }
@@ -379,18 +392,27 @@ class PlatformConsoleController {
     @PostMapping("/releases/batch") @PlatformAccess("A10.write")
     Api<?> batchReleases(@Valid @RequestBody ReleaseBatch req) {
         require(Set.of("ACTIVATE","DISABLE","DELETE").contains(req.action()),40000);
-        var ids=req.releaseIds().stream().map(Long::parseLong).distinct().toList();
+        var ids=req.releaseIds().stream().map(PlatformConsoleController::identifier).distinct().sorted().toList();
         require(ids.size()==req.releaseIds().size(),40000);
         if("ACTIVATE".equals(req.action())) require(ids.size()==1,40000);
         return web.superAdminWrite("manage.releases.batch",req,()->{
             AndroidReleaseGate.anchor(db,true);
             int affected=0;
             for(long rid:ids) {
-                var row=db.find("SELECT client_type FROM app_release_package WHERE release_id=? FOR UPDATE",rid);
-                if(row==null)continue;
+                var row=db.find("""
+                    SELECT client_type, update_mode, download_url, apk_sha256, apk_bytes
+                      FROM app_release_package WHERE release_id=? FOR UPDATE
+                    """,rid);
+                if(row==null) {
+                    require(!"ACTIVATE".equals(req.action()),40400);
+                    continue;
+                }
                 switch(req.action()) {
                     case "ACTIVATE" -> {
-                        db.update("UPDATE app_release_package SET status='DISABLED' WHERE client_type=? AND status='ACTIVE'",row.get("client_type"));
+                        allowRelease(row.get("client_type").toString(),row.get("update_mode").toString(),
+                            row.get("download_url").toString(),row.get("apk_sha256").toString(),num(row,"apk_bytes"));
+                        db.update("UPDATE app_release_package SET status='DISABLED' WHERE client_type=? AND status='ACTIVE' AND release_id<>?",
+                            row.get("client_type"),rid);
                         affected+=db.update("UPDATE app_release_package SET status='ACTIVE' WHERE release_id=?",rid);
                     }
                     case "DISABLE" ->
@@ -448,23 +470,26 @@ class PlatformConsoleController {
         int base="NATIVE_PATCH".equals(req.patchKind())?req.baseVersionCode():0;
         if("NATIVE_PATCH".equals(req.patchKind())) {
             require(base>=1,40000);
-            String u=req.downloadUrl()==null?"":req.downloadUrl().trim();
-            String s=req.patchSha256()==null?"":req.patchSha256().trim().toLowerCase(Locale.ROOT);
-            if("ACTIVE".equals(req.status())) {
-                require(u.startsWith("https://") && s.matches("[0-9a-f]{64}"),40000);
-            }
+            // There is no trusted native patch verification/application contract.
+            require(!"ACTIVE".equals(req.status()),40302);
         }
         String url=req.downloadUrl()==null?"":req.downloadUrl().trim();
         String sha=req.patchSha256()==null?"":req.patchSha256().trim().toLowerCase(Locale.ROOT);
         String sig=req.patchSignature()==null?"":req.patchSignature().trim();
         if(!url.isEmpty()) require(url.startsWith("https://"),40000);
         if(!sha.isEmpty()) require(sha.matches("[0-9a-f]{64}"),40000);
-        String cfgJson="CONFIG".equals(req.patchKind())?encodeJson(req.configJson()==null?Map.of():req.configJson()):null;
+        boolean config="CONFIG".equals(req.patchKind());
+        if(config) require(url.isEmpty() && sha.isEmpty() && sig.isEmpty() && req.patchBytes()==0,40000);
+        String cfgJson=config?encodeJson(hotConfig(req.configJson()==null?Map.of():req.configJson(),true)):null;
         return web.superAdminWrite("manage.patches.save",req,()->{
-            long pid=req.patchId()!=null && req.patchId().matches("[1-9][0-9]{0,18}")
-                ?Long.parseLong(req.patchId()):id();
-            boolean exists=req.patchId()!=null && db.find("SELECT 1 FROM app_hot_patch WHERE patch_id=? FOR UPDATE",pid)!=null;
+            AndroidReleaseGate.anchor(db,true);
+            boolean exists=req.patchId()!=null;
+            long pid=exists?identifier(req.patchId()):id();
+            if(exists) require(db.find("""
+                SELECT 1 FROM app_hot_patch WHERE patch_id=? AND client_type=? AND patch_kind=? FOR UPDATE
+                """,pid,req.clientType(),req.patchKind())!=null,40400);
             if("ACTIVE".equals(req.status())) {
+                require(AndroidReleaseGate.CLIENT.equals(req.clientType()),40302);
                 db.update("""
                     UPDATE app_hot_patch SET status='DISABLED'
                      WHERE client_type=? AND patch_kind=? AND base_version_code=? AND status='ACTIVE' AND patch_id<>?
@@ -493,19 +518,29 @@ class PlatformConsoleController {
     @PostMapping("/patches/batch") @PlatformAccess("A10.write")
     Api<?> batchPatches(@Valid @RequestBody PatchBatch req) {
         require(Set.of("ACTIVATE","DISABLE","DELETE").contains(req.action()),40000);
-        var ids=req.patchIds().stream().map(Long::parseLong).distinct().toList();
+        var ids=req.patchIds().stream().map(PlatformConsoleController::identifier).distinct().sorted().toList();
         require(ids.size()==req.patchIds().size(),40000);
         return web.superAdminWrite("manage.patches.batch",req,()->{
+            AndroidReleaseGate.anchor(db,true);
             int affected=0;
             for(long pid:ids) {
-                var row=db.find("SELECT client_type,patch_kind,base_version_code FROM app_hot_patch WHERE patch_id=? FOR UPDATE",pid);
-                if(row==null)continue;
+                var row=db.find("""
+                    SELECT client_type,patch_kind,base_version_code,config_json
+                    FROM app_hot_patch WHERE patch_id=? FOR UPDATE
+                    """,pid);
+                if(row==null) {
+                    require(!"ACTIVATE".equals(req.action()),40400);
+                    continue;
+                }
                 switch(req.action()) {
                     case "ACTIVATE" -> {
+                        require("CONFIG".equals(row.get("patch_kind")) && AndroidReleaseGate.CLIENT.equals(row.get("client_type")),40302);
+                        require(row.get("config_json")!=null,40000);
+                        hotConfig(OpsPolicy.parse(row.get("config_json"),Map.class),true);
                         db.update("""
                             UPDATE app_hot_patch SET status='DISABLED'
-                             WHERE client_type=? AND patch_kind=? AND base_version_code=? AND status='ACTIVE'
-                            """,row.get("client_type"),row.get("patch_kind"),num(row,"base_version_code"));
+                             WHERE client_type=? AND patch_kind=? AND base_version_code=? AND status='ACTIVE' AND patch_id<>?
+                            """,row.get("client_type"),row.get("patch_kind"),num(row,"base_version_code"),pid);
                         affected+=db.update("UPDATE app_hot_patch SET status='ACTIVE' WHERE patch_id=?",pid);
                     }
                     case "DISABLE" ->
@@ -516,6 +551,50 @@ class PlatformConsoleController {
             }
             return Map.of("action",req.action(),"affected",affected);
         });
+    }
+
+    private void allowRelease(String client,String mode,String url,String sha,long bytes) {
+        require(AndroidReleaseGate.CLIENT.equals(client),40302);
+        require(AndroidReleaseGate.validPackage(url,sha,bytes),40000);
+        // An actual mandatory production publication continues through independent A10 authorization.
+        require(!"MANDATORY".equals(mode) || db.isolated(true),40302);
+    }
+
+    private static long identifier(String value) {
+        require(value!=null && value.matches("[1-9][0-9]{0,18}"),40000);
+        try {return Long.parseLong(value);}
+        catch(NumberFormatException invalid){throw fail(40000);}
+    }
+
+    private static Map<String,String> publicConfig(String channel,Map<?,?> input,boolean strict) {
+        var allow=CHANNEL_CONFIG.getOrDefault(channel,Set.of());
+        var values=new TreeMap<String,String>();
+        for(var e:input.entrySet()) {
+            if(e.getKey() instanceof String key && allow.contains(key) && e.getValue() instanceof String val
+                && validPublicField(channel,key,val)) values.put(key,val);
+            else require(!strict,40000);
+        }
+        return values;
+    }
+
+    private static boolean validPublicField(String channel,String key,String value) {
+        if("provider".equals(key)) return value.equals(CHANNEL_PROVIDER.get(channel));
+        if(Set.of("callbackOrigin","notifyOrigin").contains(key))
+            return value.isEmpty() || "https://club.idcgov.cn".equals(value);
+        if("signName".equals(key)) return value.matches("[\\p{L}\\p{N}._ ()（）-]{0,32}");
+        return value.matches("[A-Za-z0-9._-]{0,128}");
+    }
+
+    static Map<String,Object> hotConfig(Map<?,?> input,boolean strict) {
+        var data=new TreeMap<String,Object>();
+        for(var e:input.entrySet()) {
+            if("showPromoBanner".equals(e.getKey()) && e.getValue() instanceof Boolean flag)
+                data.put("showPromoBanner",flag);
+            else if("homeAnnouncement".equals(e.getKey()) && e.getValue() instanceof String value && value.length()<=140
+                && !value.matches("(?is).*[\\x00-\\x1F<>].*")) data.put("homeAnnouncement",value);
+            else require(!strict,40000);
+        }
+        return data;
     }
 
     private String encodeJson(Object value) {

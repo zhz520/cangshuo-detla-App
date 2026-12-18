@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { useAdmin } from '../../core/context.ts'
 import { paymentMetadataKeys, readableError } from '../../core/api.ts'
+import { channelCredentialDraft } from './drafts.ts'
 
 interface ChannelItem {
   channelKey: string
@@ -87,13 +88,13 @@ async function save() {
   if (!editing.value || !superAdmin.value || busy.value) return
   busy.value = true; error.value = ''; notice.value = ''
   try {
-    const cleanSecrets = Object.fromEntries(Object.entries(form.secrets).filter(([, v]) => v.trim().length > 0))
+    const cleanSecrets = channelCredentialDraft(editing.value.channelKey, form.secrets)
     const task = api.prepareWrite('POST', '/ops/manage/channels/save', {
       body: {
         channelKey: editing.value.channelKey,
         enabled: editing.value.channelKey === 'PAY_WECHAT_ISV' ? false : form.enabled,
         config: form.config,
-        secrets: Object.keys(cleanSecrets).length ? cleanSecrets : undefined,
+        secrets: cleanSecrets,
         remark: form.remark,
       },
       decode: v => v,
@@ -102,7 +103,7 @@ async function save() {
     notice.value = `${editing.value.displayName} 已保存。`
     closeEditor()
     await load()
-  } catch (e) { error.value = readableError(e) }
+  } catch (e) { error.value = e instanceof TypeError ? e.message : readableError(e) }
   finally { busy.value = false }
 }
 
@@ -172,6 +173,7 @@ onBeforeUnmount(() => { closeEditor(); ctrl?.abort() })
           </div>
           <p v-if="editing.channelKey === 'PAY_WECHAT_ISV'" class="ui-empty">这里只登记支付公开配置。支付密钥不通过网页录入，保存不会启用真实支付。</p>
           <div v-else-if="(secretFields[editing.channelKey] ?? []).length" class="ui-grid">
+            <p v-if="editing.channelKey === 'SMS_ALIYUN'">短信凭据须同时填写两项；同时留空不变。</p>
             <label v-for="[sk, label] in secretFields[editing.channelKey]" :key="sk" class="ch-field">
               <span>{{ label }} {{ editing.secretConfigured ? '（已加密存储，留空不变）' : '' }}</span>
               <input v-model="form.secrets[sk]" type="password" class="ui-input" autocomplete="off" placeholder="留空保持不变" />

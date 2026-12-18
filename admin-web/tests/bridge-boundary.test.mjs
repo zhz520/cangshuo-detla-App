@@ -142,7 +142,7 @@ test('the larger encoded request limits apply only to media and evidence registr
 test('V056 manage browser route contract is exact across paths, methods and query values',()=>{
   const write={...login,authorization:bearer}
   const paths=[
-    ['users','?q=98765432&status=FROZEN&ageStatus=MINOR&page=100000&size=100'],
+    ['users','?q=9223372036854775807&status=FROZEN&ageStatus=MINOR&page=100000&size=100'],
     ['orders','?clubId=9223372036854775807&q=ORDER-2&status=WAIT_CONFIRM&page=100000&size=100'],
     ['channels',''],['releases','?clientType=APP_ANDROID'],['patches','?patchKind=CONFIG'],
   ]
@@ -161,7 +161,7 @@ test('V056 manage browser route contract is exact across paths, methods and quer
     assert.equal(permit('POST',r+'?page=1',write),false,path)
   }
   for(const bad of ['unknown','users/status','orders/2','users?ageStatus=VERIFIED','users?status=WAIT_PAY',
-    'users?page=100001','users?size=101','users?page=1&page=2','users?q=%61','users?phone=1',
+    'users?page=100001','users?size=101','users?page=1&page=2','users?q=%61','users?q=ID_A','users?q=12345678901234567890','users?phone=1',
     'orders?status=FROZEN','orders?clubId=0','orders?clubId=9223372036854775808','orders?page=100001',
     'orders?ageStatus=MINOR','channels?page=1','releases?clientType=android',
     'releases?status=ACTIVE','patches?patchKind=EXECUTABLE','patches?clientType=APP_ANDROID'])

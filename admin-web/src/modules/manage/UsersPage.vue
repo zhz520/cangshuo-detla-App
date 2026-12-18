@@ -78,7 +78,7 @@ onBeforeUnmount(() => ctrl?.abort())
     <header class="ui-page-head">
       <h1>用户管理</h1>
       <div class="ui-toolbar">
-        <input v-model="filters.q" class="ui-input" placeholder="短 ID / 用户 ID" maxlength="32" @keyup.enter="page = 1; load()" />
+        <input v-model="filters.q" class="ui-input" placeholder="数字短 ID / 用户 ID" inputmode="numeric" maxlength="19" @keyup.enter="page = 1; load()" />
         <select v-model="filters.status" class="ui-input" @change="page = 1; load()">
           <option value="">全部状态</option>
           <option value="ACTIVE">正常</option>

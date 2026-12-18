@@ -105,7 +105,7 @@ function validQuery(path:AdminPath,key:string,value:string):boolean {
     case 'purpose':
       return value==='MODERATION'
     case 'q':
-      return /^[0-9A-Za-z_-]{0,32}$/.test(value)
+      return path==='/ops/manage/users'?/^[0-9]{0,19}$/.test(value):/^[0-9A-Za-z_-]{0,32}$/.test(value)
     case 'status':
       if(path==='/ops/manage/users')return value===''||['ACTIVE','FROZEN','DELETED'].includes(value)
       if(path==='/ops/manage/orders')return value===''||['WAIT_PAY','CANCELLED','WAIT_GRAB','SERVING','WAIT_CONFIRM','COMPLETED','REFUNDED'].includes(value)

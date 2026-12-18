@@ -161,12 +161,21 @@ test('V056 manage browser route contract is exact across paths, methods and quer
     assert.equal(permit('POST',r+'?page=1',write),false,path)
   }
   for(const bad of ['unknown','users/status','orders/2','users?ageStatus=VERIFIED','users?status=WAIT_PAY',
-    'users?page=100001','users?size=101','users?page=1&page=2','users?q=%61','users?q=ID_A','users?q=12345678901234567890','users?phone=1',
+    'users?page=100001','users?size=101','users?page=1&page=2','users?q=%61','users?q=ID_A','users?q=12345678901234567890','users?q=13800000000','users?phone=1',
     'orders?status=FROZEN','orders?clubId=0','orders?clubId=9223372036854775808','orders?page=100001',
     'orders?ageStatus=MINOR','channels?page=1','releases?clientType=android',
     'releases?status=ACTIVE','patches?patchKind=EXECUTABLE','patches?clientType=APP_ANDROID'])
     assert.equal(permit('GET','ops/manage/'+bad,read),false,bad)
   assert.equal(permit('GET','ops/manage/users?status=&q=&ageStatus=',read),true)
+  assert.equal(permit('GET','ops/manage/users?q=13800000',read),true)
+  for(const route of ['users/save','users/delete','orders/batch','clubs/save']){
+    const path='ops/manage/'+route
+    assert.equal(permit('POST',path,{...write,'content-type':undefined,'content-length':'0'}),false,path)
+    assert.equal(permit('POST',path,{...write,'content-length':'131073'}),false,path)
+    assert.equal(permit('POST',path,{...write,'content-length':'131072'}),true,path)
+    assert.equal(permit('POST',path,{...write,'content-type':'text/plain'}),false,path)
+    assert.equal(permit('POST',path,{...write,'x-promotion-proof':'fixture'}),false,path)
+  }
   assert.equal(permit('GET','ops/manage/orders?status=&q=&size=1',read),true)
   assert.equal(permit('GET','ops/manage/releases?clientType=',read),true)
   assert.equal(permit('GET','ops/manage/patches?patchKind=',read),true)
@@ -189,4 +198,39 @@ test('payment channel records accept public metadata but cannot send credentials
   assert.equal(sent.length,0)
   assert.equal(await prepare(pay).run(),true)
   assert.deepEqual(sent,[{url:prefix+'ops/manage/channels/save',body:pay}])
+})
+
+test('only exact user save carries the target password and independent current-password check in the protected body',async()=>{
+  const calls=[],scope={token:bearer.slice(7),epoch:1,signal:new AbortController().signal}
+  const api=createAdminApi({capture:()=>scope,current:()=>true,reject(){},fetcher:async(url,init)=>{
+    const wire=new Headers(init.headers)
+    assert.equal(bridgeRequestAllowed(init.method,url,{...read,origin,authorization:wire.get('Authorization'),
+      'idempotency-key':wire.get('Idempotency-Key'),'content-length':String(Buffer.byteLength(init.body)),
+      'content-type':wire.get('Content-Type')},4178),true)
+    assert.equal(init.credentials,'omit')
+    assert.equal(init.cache,'no-store')
+    assert.equal(url,'/platform-api/v1/ops/manage/users/save')
+    calls.push(JSON.parse(init.body))
+    return Response.json({code:200,data:{created:true}})
+  }})
+  const route='/ops/manage/users/save'
+  const create={phone:'13800000000',shortId:'1380000',status:'ACTIVE',password:'synthetic target password'}
+  const id='9223372036854775807'
+  const operator='synthetic operator password'
+  const prepare=body=>api.prepareWrite('POST',route,{body,decode:x=>x})
+  for(const body of [{...create,currentPassword:operator},{...create,proof:'fixture'},
+    {...create,credentials:'fixture'},{...create,password:'短短'},{...create,password:{value:'fixture'}},
+    {...create,password:'密'.repeat(25)},{userId:id,phone:create.phone},{userId:id,shortId:create.shortId},
+    {userId:'9223372036854775808',status:'ACTIVE'},{phone:create.phone}])
+    assert.throws(()=>prepare(body),{kind:'protocol'})
+  assert.throws(()=>api.prepareWrite('POST','/ops/manage/users/batch',{body:{password:create.password},decode:x=>x}),{kind:'protocol'})
+  assert.throws(()=>api.get('/ops/manage/users',{query:{q:create.phone},decode:x=>x}),{kind:'protocol'})
+  assert.throws(()=>prepare(create).run(),{kind:'protocol'})
+  assert.throws(()=>prepare({userId:id,status:'FROZEN'}).run(undefined,operator),{kind:'protocol'})
+  assert.equal(calls.length,0)
+  await prepare(create).run(undefined,operator)
+  await prepare({userId:id,password:create.password}).run(undefined,operator)
+  await prepare({userId:id,status:'FROZEN'}).run()
+  assert.deepEqual(calls,[{...create,currentPassword:operator},
+    {userId:id,password:create.password,currentPassword:operator},{userId:id,status:'FROZEN'}])
 })

@@ -8,9 +8,10 @@ import {modules,actions,statusText,route,decodePage,decodeOne,decisions,accepted
 import CatalogPicker from './CatalogPicker.vue'
 
 const {api,can,session}=useAdmin()
-const mode=ref<Module>('talents'),shopPage=ref(1),shops=ref<Page>(),club=ref(''),all=ref(true),page=ref(1)
+const props=defineProps<{initialMode?:Module}>()
+const mode=ref<Module>(props.initialMode??'talents'),shopPage=ref(1),shops=ref<Page>(),club=ref(''),all=ref(true),page=ref(1)
 const rows=ref<Entry[]>([]),more=ref(false),busy=ref(false),saving=ref(false),error=ref(''),notice=ref(''),fault=ref('')
-const typing=ref('SHORT_ID'),term=ref(''),refCode=ref(''),lookupPage=ref(1),filtered=ref(false)
+const typing=ref(props.initialMode==='users'?'PHONE':'SHORT_ID'),term=ref(''),refCode=ref(''),lookupPage=ref(1),filtered=ref(false)
 const selected=ref<Entry>(),action=ref<Action>(),password=ref(''),reason=ref(''),note=ref(''),card=ref(defaultCard())
 const dialog=ref<HTMLDialogElement>(),opened=ref(false),lookup=ref(false),attempt=shallowRef<Mutation<string>>()
 const shop=computed(()=>shops.value?.items.find(i=>i.id===club.value))

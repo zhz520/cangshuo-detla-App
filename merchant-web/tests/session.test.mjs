@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {resolveObjectURL} from 'node:buffer'
 import {test} from 'node:test'
 import {createSession} from '../src/core/session.ts'
+import {merchantRequestAllowed} from '../src/core/bridge.ts'
 import {merchantId} from '../src/core/decimal.ts'
 
 const first='9007199254740993', second='9223372036854775807'
@@ -68,4 +69,28 @@ test('authorization refresh makes removed grants unavailable and invalidates pre
     await assert.rejects(store.openChat(),e=>e.code===40302)
     assert.equal(writes,0)
   } finally {await store.logout()}
+})
+
+test('employee phone and short ID reuse the same credential-free merchant login request path',async()=>{
+  const calls=[]
+  const host='127.0.0.1:4179'
+  const store=createSession(async(url,init)=>{
+    if(url.endsWith('/logout'))return ok({revoked:true})
+    assert.equal(url,'/merchant-api/v1/auth/password-login')
+    const headers=new Headers(init.headers)
+    assert.equal(headers.has('Authorization'),false)
+    assert.equal(headers.has('X-Club-Id'),false)
+    assert.equal(init.credentials,'omit')
+    assert.equal(merchantRequestAllowed(init.method,url,{...Object.fromEntries(headers),host,origin:'http://'+host,
+      'content-length':String(Buffer.byteLength(init.body))},4179),true)
+    calls.push(JSON.parse(init.body))
+    return login()
+  })
+  try {
+    await assert.rejects(store.login('00000000000','test password'),e=>e.code===40000)
+    await store.login(' 13800000000 ','test password')
+    await store.logout()
+    await store.login('1380000','test password')
+    assert.deepEqual(calls,[{phone:'13800000000',password:'test password'},{shortId:'1380000',password:'test password'}])
+  }finally{await store.logout()}
 })

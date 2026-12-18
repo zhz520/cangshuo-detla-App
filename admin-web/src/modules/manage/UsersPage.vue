@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { useAdmin } from '../../core/context.ts'
-import { readableError } from '../../core/api.ts'
+import { mainlandPhone, readableError } from '../../core/api.ts'
 import UiDrawer from '../../ui/UiDrawer.vue'
 import UiModal from '../../ui/UiModal.vue'
 import { toast } from '../../ui/toast.ts'
@@ -19,7 +19,7 @@ interface UserRow {
   createdAt: string
 }
 
-const { api, session, can } = useAdmin()
+const { api, session, can, navigate } = useAdmin()
 const superAdmin = computed(() => session.value?.roles.includes('SUPER_ADMIN') === true)
 const filters = reactive({ q: '', status: '', ageStatus: '' })
 const page = ref(1), total = ref('0'), busy = ref(false), error = ref('')
@@ -28,7 +28,9 @@ const picked = ref<string[]>([])
 let ctrl: AbortController | undefined
 
 const drawerOpen = ref(false)
-const form = reactive({ userId: '', phone: '', shortId: '', password: '', status: 'ACTIVE' })
+const form = reactive({ userId: '', phone: '', shortId: '', password: '', currentPassword: '', status: 'ACTIVE' })
+const canPhoneLookup = computed(() => superAdmin.value && can('A3-B.read') && can('A3-B.write'))
+const showClosureLink = ref(false)
 const confirmBox = ref<{ title: string; message: string; danger?: boolean; run: () => Promise<void> } | null>(null)
 
 const statusLabel: Record<string, string> = { ACTIVE: '正常', FROZEN: '已冻结', DELETED: '已注销' }
@@ -51,8 +53,14 @@ async function load(delta = 0) {
   picked.value = []; busy.value = true; error.value = ''
   try {
     if (!session.value || !can('A1.read')) return
+    const q = filters.q.trim()
+    if (mainlandPhone.test(q)) {
+      filters.q = ''; items.value = []; hasMore.value = false; total.value = '0'
+      error.value = canPhoneLookup.value ? '本页仅查询短 ID 或用户 ID。查手机号请使用安全查询。' : '本页仅查询短 ID 或用户 ID。'
+      return
+    }
     const res = await api.get('/ops/manage/users', {
-      query: { q: filters.q.trim(), status: filters.status, ageStatus: filters.ageStatus, page: page.value, size: 20 },
+      query: { q, status: filters.status, ageStatus: filters.ageStatus, page: page.value, size: 20 },
       decode: v => v as { items: UserRow[]; total?: string | number; hasMore: boolean },
       signal,
     })
@@ -68,35 +76,48 @@ function resetFilters() {
   filters.q = ''; filters.status = ''; filters.ageStatus = ''; page.value = 1; void load()
 }
 
+function clearDrawer() {
+  drawerOpen.value = false
+  Object.assign(form, { userId: '', phone: '', shortId: '', password: '', currentPassword: '', status: 'ACTIVE' })
+}
+function closeDrawer() {
+  if (!busy.value) clearDrawer()
+}
 function openCreate() {
-  Object.assign(form, { userId: '', phone: '', shortId: '', password: '', status: 'ACTIVE' })
+  clearDrawer()
   drawerOpen.value = true
 }
 
 function openEdit(u: UserRow) {
-  Object.assign(form, { userId: u.userId, phone: '', shortId: u.shortId, password: '', status: u.status === 'FROZEN' ? 'FROZEN' : 'ACTIVE' })
+  clearDrawer()
+  Object.assign(form, { userId: u.userId, shortId: u.shortId, status: u.status === 'FROZEN' ? 'FROZEN' : 'ACTIVE' })
   drawerOpen.value = true
 }
 
 async function submitUser() {
   if (!superAdmin.value || busy.value) return
   const editing = !!form.userId
-  if (!editing && !/^1[3-9][0-9]{9}$/.test(form.phone.trim())) { toast.error('请输入 11 位手机号'); return }
-  if (form.phone.trim() && !/^1[3-9][0-9]{9}$/.test(form.phone.trim())) { toast.error('手机号格式不正确'); return }
-  if (!editing && form.password.length < 8) { toast.error('初始密码至少 8 位'); return }
-  if (form.password && form.password.length < 8) { toast.error('新密码至少 8 位'); return }
+  if (!editing && !mainlandPhone.test(form.phone.trim())) { toast.error('请输入 11 位手机号'); return }
+  const bytes = new TextEncoder().encode(form.password).length
+  const protectedChange = !editing || bytes > 0
+  if (protectedChange && (bytes < 8 || bytes > 72)) { toast.error('目标账号密码须为 8–72 字节'); return }
+  if (protectedChange && !form.currentPassword) { toast.error('请输入当前管理员密码以确认'); return }
   if (!editing && form.shortId.trim() && !/^[0-9]{7,8}$/.test(form.shortId.trim())) { toast.error('短 ID 须为 7~8 位数字'); return }
   busy.value = true
+  const currentPassword = protectedChange ? form.currentPassword : undefined
   try {
     const body: Record<string, string> = { status: form.status }
     if (editing) body.userId = form.userId
-    if (form.phone.trim()) body.phone = form.phone.trim()
-    if (!editing && form.shortId.trim()) body.shortId = form.shortId.trim()
+    else {
+      body.phone = form.phone.trim()
+      if (form.shortId.trim()) body.shortId = form.shortId.trim()
+    }
     if (form.password) body.password = form.password
+    form.password = ''; form.currentPassword = ''
     const res = await api.prepareWrite('POST', '/ops/manage/users/save', {
       body, decode: v => v as { shortId: string; created: boolean },
-    }).run()
-    drawerOpen.value = false
+    }).run(undefined, currentPassword)
+    clearDrawer()
     toast.success(res.created ? `已新增用户（短 ID ${res.shortId}）` : '用户信息已更新')
     await load()
   } catch (e) { toast.error(readableError(e)) }
@@ -120,19 +141,19 @@ function askBatch(action: 'FREEZE' | 'UNFREEZE' | 'REVOKE_SESSIONS', ids = picke
   }
 }
 
-function askDelete(ids = picked.value) {
+function askClosure(ids = picked.value) {
   if (!superAdmin.value || !ids.length) return
+  const selected = [...ids]
   confirmBox.value = {
-    title: '删除用户',
-    message: `确认删除已选的 ${ids.length} 位用户？无历史交易记录将彻底删除；有历史订单记录将自动注销归档；店主与在职员工受保护不会被误删。`,
-    danger: true,
+    title: '核查注销资格',
+    message: '仅检查已选的 ' + selected.length + ' 位用户，不会修改账号或删除数据。注销仍须在账号注销流程中处理。',
     run: async () => {
       const res = await api.prepareWrite('POST', '/ops/manage/users/delete', {
-        body: { userIds: ids },
-        decode: v => v as { deleted: number | string; archived: number | string; protected: number | string },
+        body: { userIds: selected },
+        decode: v => v as { closureRequired: number | string; alreadyClosed: number | string; protected: number | string; missing: number | string },
       }).run()
-      toast.success(`删除 ${res.deleted} · 归档 ${res.archived} · 保护跳过 ${res.protected}`)
-      await load()
+      showClosureLink.value = Number(res.closureRequired) > 0
+      toast.success('需走注销流程 ' + res.closureRequired + ' · 已关闭 ' + res.alreadyClosed + ' · 受保护 ' + res.protected + ' · 未找到 ' + res.missing)
     },
   }
 }
@@ -146,8 +167,11 @@ async function runConfirm() {
   finally { busy.value = false }
 }
 
-watch(() => session.value?.epoch, () => { page.value = 1; void load() }, { immediate: true })
-onBeforeUnmount(() => ctrl?.abort())
+watch(() => session.value?.epoch, () => {
+  clearDrawer(); confirmBox.value = null; showClosureLink.value = false
+  items.value = []; page.value = 1; void load()
+}, { immediate: true })
+onBeforeUnmount(() => { ctrl?.abort(); clearDrawer(); confirmBox.value = null })
 </script>
 
 <template>
@@ -159,7 +183,7 @@ onBeforeUnmount(() => ctrl?.abort())
 
     <div class="ui-filter-bar">
       <div class="ui-toolbar">
-        <input v-model="filters.q" class="ui-input" placeholder="手机号 / 短 ID / 用户 ID" inputmode="numeric" maxlength="19" @keyup.enter="page = 1; load()" />
+        <input v-model="filters.q" class="ui-input" placeholder="短 ID / 用户 ID" inputmode="numeric" maxlength="19" @keyup.enter="page = 1; load()" />
         <select v-model="filters.status" class="ui-input" @change="page = 1; load()">
           <option value="">全部状态</option>
           <option value="ACTIVE">正常</option>
@@ -174,13 +198,15 @@ onBeforeUnmount(() => ctrl?.abort())
         </select>
         <button class="ui-btn ui-btn--primary" :disabled="busy" @click="page = 1; load()">查询</button>
         <button class="ui-btn" :disabled="busy" @click="resetFilters">重置</button>
+        <button v-if="canPhoneLookup" class="ui-btn" :disabled="busy" @click="navigate('a3b.storefront', { query: { mode: 'users' } })">手机号安全查询</button>
+        <button v-if="showClosureLink && can('A11.read')" class="ui-btn" :disabled="busy" @click="navigate('a11.closures')">前往账号注销</button>
       </div>
       <div v-if="superAdmin && picked.length" class="ui-toolbar">
         <span class="ui-badge ui-badge--accent">已选 {{ picked.length }}</span>
         <button class="ui-btn" :disabled="busy" @click="askBatch('FREEZE')">批量冻结</button>
         <button class="ui-btn" :disabled="busy" @click="askBatch('UNFREEZE')">批量解冻</button>
         <button class="ui-btn" :disabled="busy" @click="askBatch('REVOKE_SESSIONS')">踢下线</button>
-        <button class="ui-btn ui-btn--danger" :disabled="busy" @click="askDelete()">批量删除</button>
+        <button class="ui-btn" :disabled="busy" @click="askClosure()">批量核查注销资格</button>
       </div>
     </div>
 
@@ -224,7 +250,7 @@ onBeforeUnmount(() => ctrl?.abort())
               <button v-if="u.status !== 'DELETED'" class="ui-btn--link" :disabled="busy" @click="openEdit(u)">编辑</button>
               <button v-if="u.status === 'ACTIVE'" class="ui-btn--link" :disabled="busy" @click="askBatch('FREEZE', [u.userId])">冻结</button>
               <button v-else-if="u.status === 'FROZEN'" class="ui-btn--link" :disabled="busy" @click="askBatch('UNFREEZE', [u.userId])">解冻</button>
-              <button v-if="u.status !== 'DELETED'" class="ui-btn--link-danger" :disabled="busy" @click="askDelete([u.userId])">删除</button>
+              <button v-if="u.status !== 'DELETED'" class="ui-btn--link" :disabled="busy" @click="askClosure([u.userId])">核查注销资格</button>
             </td>
           </tr>
         </tbody>
@@ -241,11 +267,11 @@ onBeforeUnmount(() => ctrl?.abort())
       </div>
     </div>
 
-    <UiDrawer :open="drawerOpen" :title="form.userId ? '编辑用户 · ' + form.shortId : '新增用户'" @close="drawerOpen = false">
+    <UiDrawer :open="drawerOpen" :title="form.userId ? '编辑用户 · ' + form.shortId : '新增用户'" @close="closeDrawer">
       <form id="user-form" class="um-form" @submit.prevent="submitUser">
-        <label class="um-field">
-          <span>{{ form.userId ? '新手机号（留空不修改）' : '手机号 *' }}</span>
-          <input v-model.trim="form.phone" class="ui-input" inputmode="numeric" maxlength="11" :required="!form.userId" placeholder="11 位中国大陆手机号" />
+        <label v-if="!form.userId" class="um-field">
+          <span>手机号 *</span>
+          <input v-model.trim="form.phone" class="ui-input" inputmode="numeric" maxlength="11" autocomplete="off" required placeholder="11 位中国大陆手机号" />
         </label>
         <label v-if="!form.userId" class="um-field">
           <span>用户短 ID（留空自动生成）</span>
@@ -254,6 +280,10 @@ onBeforeUnmount(() => ctrl?.abort())
         <label class="um-field">
           <span>{{ form.userId ? '重置密码（留空不修改）' : '初始密码 *' }}</span>
           <input v-model="form.password" type="password" class="ui-input" autocomplete="new-password" :required="!form.userId" minlength="8" maxlength="72" placeholder="至少 8 位字符" />
+        </label>
+        <label v-if="!form.userId || form.password" class="um-field">
+          <span>当前管理员密码 *</span>
+          <input v-model="form.currentPassword" type="password" class="ui-input" autocomplete="current-password" maxlength="72" required />
         </label>
         <label class="um-field">
           <span>账号状态</span>
@@ -264,7 +294,7 @@ onBeforeUnmount(() => ctrl?.abort())
         </label>
       </form>
       <template #footer>
-        <button type="button" class="ui-btn" :disabled="busy" @click="drawerOpen = false">取消</button>
+        <button type="button" class="ui-btn" :disabled="busy" @click="closeDrawer">取消</button>
         <button type="submit" form="user-form" class="ui-btn ui-btn--primary" :disabled="busy">{{ busy ? '保存中…' : '保存' }}</button>
       </template>
     </UiDrawer>

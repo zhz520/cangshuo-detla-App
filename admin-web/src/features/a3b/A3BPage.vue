@@ -3,8 +3,8 @@ import {ref} from 'vue'
 import {useAdmin} from '../../core/context'
 import PlatformCatalog from './PlatformCatalog.vue'
 import OperationsDesk from './OperationsDesk.vue'
-const {can,session}=useAdmin()
-const desk=ref(false)
+const {can,session,route}=useAdmin()
+const desk=ref(route.value?.query.mode==='users')
 </script>
 <template>
   <div class="ui-page">
@@ -12,7 +12,8 @@ const desk=ref(false)
       <button class="ui-btn" :class="{'ui-btn--primary':!desk}" :aria-pressed="!desk" @click="desk=false">店铺内容</button>
       <button class="ui-btn" :class="{'ui-btn--primary':desk}" :aria-pressed="desk" @click="desk=true">达人、用户与订单</button>
     </nav>
-    <OperationsDesk v-if="desk&&can('A3-B.write')&&session?.roles.includes('SUPER_ADMIN')" />
+    <OperationsDesk v-if="desk&&can('A3-B.write')&&session?.roles.includes('SUPER_ADMIN')"
+      :initial-mode="route?.query.mode==='users'?'users':undefined" />
     <PlatformCatalog v-else />
   </div>
 </template>

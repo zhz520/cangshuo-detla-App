@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { useAdmin } from '../../core/context.ts'
 import { mainlandPhone, readableError } from '../../core/api.ts'
+import { isOrdinaryStatus, combinesStatusAndReset } from './accountEdit.ts'
 import UiDrawer from '../../ui/UiDrawer.vue'
 import UiModal from '../../ui/UiModal.vue'
 import { toast } from '../../ui/toast.ts'
@@ -28,12 +29,13 @@ const picked = ref<string[]>([])
 let ctrl: AbortController | undefined
 
 const drawerOpen = ref(false)
-const form = reactive({ userId: '', phone: '', shortId: '', password: '', currentPassword: '', status: 'ACTIVE' })
+const form = reactive({ userId: '', phone: '', shortId: '', password: '', currentPassword: '', status: 'ACTIVE', originalStatus: 'ACTIVE' })
+const combinedChange = computed(() => combinesStatusAndReset(!!form.userId, form.originalStatus, form.status, !!form.password))
 const canPhoneLookup = computed(() => superAdmin.value && can('A3-B.read') && can('A3-B.write'))
 const showClosureLink = ref(false)
 const confirmBox = ref<{ title: string; message: string; danger?: boolean; run: () => Promise<void> } | null>(null)
 
-const statusLabel: Record<string, string> = { ACTIVE: '正常', FROZEN: '已冻结', DELETED: '已注销' }
+const statusLabel: Record<string, string> = { ACTIVE: '正常', FROZEN: '已冻结', PLAT_PAUSED: '平台限制', PLAT_BANNED: '平台封禁', DELETED: '已注销' }
 const ageLabel: Record<string, string> = { UNKNOWN: '未认证', MINOR: '未成年', ADULT_VERIFIED: '已成年' }
 
 const selectable = computed(() => items.value.filter(u => u.status !== 'DELETED').map(u => u.userId))
@@ -78,7 +80,7 @@ function resetFilters() {
 
 function clearDrawer() {
   drawerOpen.value = false
-  Object.assign(form, { userId: '', phone: '', shortId: '', password: '', currentPassword: '', status: 'ACTIVE' })
+  Object.assign(form, { userId: '', phone: '', shortId: '', password: '', currentPassword: '', status: 'ACTIVE', originalStatus: 'ACTIVE' })
 }
 function closeDrawer() {
   if (!busy.value) clearDrawer()
@@ -89,13 +91,15 @@ function openCreate() {
 }
 
 function openEdit(u: UserRow) {
+  if (!isOrdinaryStatus(u.status)) return
   clearDrawer()
-  Object.assign(form, { userId: u.userId, shortId: u.shortId, status: u.status === 'FROZEN' ? 'FROZEN' : 'ACTIVE' })
+  Object.assign(form, { userId: u.userId, shortId: u.shortId, status: u.status, originalStatus: u.status })
   drawerOpen.value = true
 }
 
 async function submitUser() {
   if (!superAdmin.value || busy.value) return
+  if (combinedChange.value) { toast.error('请分别提交状态修改和密码重置。'); return }
   const editing = !!form.userId
   if (!editing && !mainlandPhone.test(form.phone.trim())) { toast.error('请输入 11 位手机号'); return }
   const bytes = new TextEncoder().encode(form.password).length
@@ -247,7 +251,8 @@ onBeforeUnmount(() => { ctrl?.abort(); clearDrawer(); confirmBox.value = null })
             <td>{{ u.oauthProviders || '-' }}</td>
             <td>{{ u.createdAt.slice(0, 16).replace('T', ' ') }}</td>
             <td v-if="superAdmin" class="um-ops">
-              <button v-if="u.status !== 'DELETED'" class="ui-btn--link" :disabled="busy" @click="openEdit(u)">编辑</button>
+              <button v-if="isOrdinaryStatus(u.status)" class="ui-btn--link" :disabled="busy" @click="openEdit(u)">编辑</button>
+              <span v-else-if="u.status === 'PLAT_PAUSED' || u.status === 'PLAT_BANNED'" class="ui-muted">由平台风控处理</span>
               <button v-if="u.status === 'ACTIVE'" class="ui-btn--link" :disabled="busy" @click="askBatch('FREEZE', [u.userId])">冻结</button>
               <button v-else-if="u.status === 'FROZEN'" class="ui-btn--link" :disabled="busy" @click="askBatch('UNFREEZE', [u.userId])">解冻</button>
               <button v-if="u.status !== 'DELETED'" class="ui-btn--link" :disabled="busy" @click="askClosure([u.userId])">核查注销资格</button>
@@ -292,10 +297,11 @@ onBeforeUnmount(() => { ctrl?.abort(); clearDrawer(); confirmBox.value = null })
             <option value="FROZEN">已冻结</option>
           </select>
         </label>
+        <p v-if="combinedChange" class="ui-error" role="alert">请分别提交状态修改和密码重置。恢复原状态或清空新密码后再保存。</p>
       </form>
       <template #footer>
         <button type="button" class="ui-btn" :disabled="busy" @click="closeDrawer">取消</button>
-        <button type="submit" form="user-form" class="ui-btn ui-btn--primary" :disabled="busy">{{ busy ? '保存中…' : '保存' }}</button>
+        <button type="submit" form="user-form" class="ui-btn ui-btn--primary" :disabled="busy || combinedChange">{{ busy ? '保存中…' : '保存' }}</button>
       </template>
     </UiDrawer>
 

@@ -47,6 +47,16 @@ class AndroidPolicyTest {
         assertEquals(ReleaseAction.OUTSIDE_ROLLOUT, bootstrap(limited).androidPolicy().release.action(1))
     }
 
+    @Test fun archiveVersionMustEqualTheAdvertisedBuildWithoutTruncation() {
+        val update = bootstrap(governed(5, true)).androidPolicy().release
+        assertTrue(update.matchesArchiveVersion(5L))
+        listOf(4L, 6L, 0L, -1L, (1L shl 32) + 5L, Long.MAX_VALUE).forEach {
+            assertFalse(update.matchesArchiveVersion(it))
+        }
+        val noOffer = bootstrap(governed(5, true)).androidPolicy().release.copy(latestCode = 0)
+        assertFalse(noOffer.matchesArchiveVersion(0L))
+    }
+
     @Test fun partialPolicyMalformedMinimumAndStringEligibilityAreNotTrusted() {
         val blank = body("version" to revision, "terms" to " ", "privacy" to "正文")
         listOf(bootstrap(version = revision), bootstrap(agreement = published),

@@ -23,6 +23,7 @@ import cn.zhanxingge.club.core.network.AgreementWrites
 import cn.zhanxingge.club.core.network.AndroidRelease
 import cn.zhanxingge.club.core.network.AppAgreement
 import cn.zhanxingge.club.core.network.PolicyUnavailable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,6 +58,7 @@ internal fun MandatoryReleaseScreen(release: AndroidRelease, retry: () -> Unit, 
     val scope = rememberCoroutineScope()
     var state by remember(release) { mutableStateOf<ApkDownloadState>(ApkDownloadState.Idle) }
     var permHint by remember { mutableStateOf(false) }
+    var checkingReady by remember(release) { mutableStateOf(false) }
 
     fun startDownload() {
         if (!release.hasDirectPackage) return
@@ -67,11 +69,29 @@ internal fun MandatoryReleaseScreen(release: AndroidRelease, retry: () -> Unit, 
                 val apk = AppUpdateManager.downloadAndVerifyApk(context, release) { cur, tot ->
                     state = ApkDownloadState.Downloading(cur, tot)
                 }
-                val launched = AppUpdateManager.installApk(context, apk)
+                val launched = AppUpdateManager.installApk(context, apk, release)
                 permHint = !launched
                 ApkDownloadState.Ready(apk)
-            } catch (e: Throwable) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 ApkDownloadState.Failed(e.message ?: "下载失败，请重试")
+            }
+        }
+    }
+
+    fun installReady(file: java.io.File) {
+        if (checkingReady) return
+        checkingReady = true
+        scope.launch {
+            try {
+                permHint = !AppUpdateManager.installApk(context, file, release)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                state = ApkDownloadState.Failed(e.message ?: "安装包校验失败")
+            } finally {
+                checkingReady = false
             }
         }
     }
@@ -98,7 +118,7 @@ internal fun MandatoryReleaseScreen(release: AndroidRelease, retry: () -> Unit, 
                 }
                 is ApkDownloadState.Ready -> {
                     if (permHint) Text("请先在系统设置允许本应用安装未知应用，然后点击立即安装。", fontSize = 13.sp, color = AppColors.InkSecondary)
-                    PrimaryButton("立即安装", { permHint = !AppUpdateManager.installApk(context, s.file) }, modifier = Modifier.fillMaxWidth())
+                    PrimaryButton(if (checkingReady) "正在校验" else "立即安装", { installReady(s.file) }, modifier = Modifier.fillMaxWidth())
                 }
                 is ApkDownloadState.Failed -> {
                     Text(s.message, fontSize = 13.sp, color = AppColors.Crimson)
@@ -127,6 +147,7 @@ internal fun OptionalUpdateDialog(release: AndroidRelease, onDismiss: (ignoreVer
     val scope = rememberCoroutineScope()
     var state by remember(release) { mutableStateOf<ApkDownloadState>(ApkDownloadState.Idle) }
     var permHint by remember { mutableStateOf(false) }
+    var checkingReady by remember(release) { mutableStateOf(false) }
 
     fun startDownload() {
         if (!release.hasDirectPackage) {
@@ -140,11 +161,29 @@ internal fun OptionalUpdateDialog(release: AndroidRelease, onDismiss: (ignoreVer
                 val apk = AppUpdateManager.downloadAndVerifyApk(context, release) { cur, tot ->
                     state = ApkDownloadState.Downloading(cur, tot)
                 }
-                val launched = AppUpdateManager.installApk(context, apk)
+                val launched = AppUpdateManager.installApk(context, apk, release)
                 permHint = !launched
                 ApkDownloadState.Ready(apk)
-            } catch (e: Throwable) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 ApkDownloadState.Failed(e.message ?: "下载失败")
+            }
+        }
+    }
+
+    fun installReady(file: java.io.File) {
+        if (checkingReady) return
+        checkingReady = true
+        scope.launch {
+            try {
+                permHint = !AppUpdateManager.installApk(context, file, release)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                state = ApkDownloadState.Failed(e.message ?: "安装包校验失败")
+            } finally {
+                checkingReady = false
             }
         }
     }
@@ -175,7 +214,7 @@ internal fun OptionalUpdateDialog(release: AndroidRelease, onDismiss: (ignoreVer
         confirmButton = {
             when (val s = state) {
                 is ApkDownloadState.Downloading -> {}
-                is ApkDownloadState.Ready -> PrimaryButton("立即安装", { permHint = !AppUpdateManager.installApk(context, s.file) })
+                is ApkDownloadState.Ready -> PrimaryButton(if (checkingReady) "正在校验" else "立即安装", { installReady(s.file) })
                 is ApkDownloadState.Failed -> PrimaryButton("重试", { startDownload() })
                 ApkDownloadState.Idle -> PrimaryButton("立即更新", { startDownload() })
             }

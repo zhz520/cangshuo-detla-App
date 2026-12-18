@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import cn.zhanxingge.club.core.network.AndroidRelease
 import cn.zhanxingge.club.core.network.HotConfig
 import cn.zhanxingge.club.core.network.HotPatch
@@ -63,7 +64,7 @@ object AppUpdateManager {
         val part = File(dir, "${release.apkSha256}.part")
 
         if (target.isFile && sha256(target) == release.apkSha256) {
-            verifyApkIdentity(context, target)
+            verifyApkIdentity(context, target, release)
             return@withContext target
         }
 
@@ -102,7 +103,7 @@ object AppUpdateManager {
                 part.delete()
                 throw IOException("安装包大小不匹配，请重试")
             }
-            verifyApkIdentity(context, part)
+            verifyApkIdentity(context, part, release)
             if (target.exists()) target.delete()
             if (!part.renameTo(target)) throw IOException("保存安装包失败")
             // Clean up older cached APKs
@@ -116,7 +117,7 @@ object AppUpdateManager {
         }
     }
 
-    private fun verifyApkIdentity(context: Context, apk: File) {
+    private fun verifyApkIdentity(context: Context, apk: File, release: AndroidRelease) {
         val pm = context.applicationContext.packageManager
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else 0
         @Suppress("DEPRECATION")
@@ -124,6 +125,9 @@ object AppUpdateManager {
             ?: throw SecurityException("无法解析安装包信息")
         if (archive.packageName != context.packageName) {
             throw SecurityException("安装包应用标识不匹配")
+        }
+        if (!release.matchesArchiveVersion(PackageInfoCompat.getLongVersionCode(archive))) {
+            throw SecurityException("安装包版本码与已发布版本不一致，已终止安装")
         }
         if (Build.VERSION.SDK_INT >= 28) {
             val installed = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
@@ -136,7 +140,9 @@ object AppUpdateManager {
     }
 
     /** Returns true if system installer was launched, false if user was redirected to unknown-source permission settings. */
-    fun installApk(context: Context, apk: File): Boolean {
+    suspend fun installApk(context: Context, apk: File, release: AndroidRelease): Boolean {
+        // Recheck the immutable advertised version even on retry after an installer permission prompt.
+        withContext(Dispatchers.IO) { verifyApkIdentity(context, apk, release) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
             val perm = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

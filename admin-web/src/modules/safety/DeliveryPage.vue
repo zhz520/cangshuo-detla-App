@@ -257,8 +257,9 @@ onMounted(loadAll)
     </template>
 
     <template v-else-if="tab === 'patches'">
+      <p class="ui-empty">L1 配置可在 Android 启动时下发并缓存；当前不会修改 App 首页。停止下发不会清除设备已缓存的配置。</p>
       <div v-if="superAdmin" class="ui-toolbar">
-        <button class="ui-btn ui-btn--primary" @click="editPatch()">新增热更新</button>
+        <button class="ui-btn ui-btn--primary" @click="editPatch()">新增热更新记录</button>
         <button v-if="pickedPatch.length" class="ui-btn" :disabled="busy" @click="batchPatches('DISABLE')">批量停用 ({{ pickedPatch.length }})</button>
         <button v-if="pickedPatch.length" class="ui-btn ui-btn--danger" :disabled="busy" @click="batchPatches('DELETE')">批量删除 ({{ pickedPatch.length }})</button>
       </div>
@@ -267,11 +268,11 @@ onMounted(loadAll)
         <h2>{{ patchForm.patchId ? '编辑热更新' : '新增热更新' }}</h2>
         <form class="dv-form" @submit.prevent="savePatch">
           <div class="ui-grid">
-            <label>类型<select v-model="patchForm.patchKind" class="ui-input" :disabled="!!patchForm.patchId" @change="constrainPatch"><option value="CONFIG">L1 远程配置热更新</option><option value="NATIVE_PATCH">L2 原生补丁（仅草稿或停用）</option></select></label>
+            <label>类型<select v-model="patchForm.patchKind" class="ui-input" :disabled="!!patchForm.patchId" @change="constrainPatch"><option value="CONFIG">L1 远程配置（仅下发与缓存）</option><option value="NATIVE_PATCH">L2 原生补丁（仅草稿或停用）</option></select></label>
             <label v-if="patchForm.patchKind === 'NATIVE_PATCH'">目标基准版本码<input v-model.number="patchForm.baseVersionCode" type="number" min="1" class="ui-input" required /></label>
             <label>补丁版本号<input v-model.number="patchForm.patchVersion" type="number" min="1" class="ui-input" required /></label>
             <label>灰度（万分比）<input v-model.number="patchForm.rolloutBps" type="number" min="0" max="10000" class="ui-input" required /></label>
-            <label>状态<select v-model="patchForm.status" class="ui-input"><option value="DRAFT">草稿</option><option v-if="patchCanActivate(patchForm.clientType,patchForm.patchKind)" value="ACTIVE">生效</option><option value="DISABLED">停用</option></select></label>
+            <label>状态<select v-model="patchForm.status" class="ui-input"><option value="DRAFT">草稿</option><option v-if="patchCanActivate(patchForm.clientType,patchForm.patchKind)" value="ACTIVE">允许下发</option><option value="DISABLED">{{ patchForm.patchKind === 'CONFIG' ? '停止下发' : '停用' }}</option></select></label>
           </div>
           <div v-if="patchForm.patchKind === 'NATIVE_PATCH'" class="ui-grid">
             <label>补丁包 URL（HTTPS）<input v-model.trim="patchForm.downloadUrl" class="ui-input" required /></label>
@@ -298,12 +299,12 @@ onMounted(loadAll)
               <td>{{ p.patchKind === 'NATIVE_PATCH' ? 'Build ' + p.baseVersionCode : '全局' }}</td>
               <td><strong>#{{ p.patchVersion }}</strong></td>
               <td>{{ p.rolloutBps / 100 }}%</td>
-              <td><span class="ui-badge" :class="p.status === 'ACTIVE' ? 'ui-badge--ok' : ''">{{ p.status === 'ACTIVE' ? (p.patchKind === 'NATIVE_PATCH' ? '仅记录，未投放' : '生效中') : p.status === 'DRAFT' ? '草稿' : '已停用' }}</span></td>
+              <td><span class="ui-badge" :class="p.status === 'ACTIVE' ? 'ui-badge--ok' : ''">{{ p.status === 'ACTIVE' ? (p.patchKind === 'NATIVE_PATCH' ? '仅记录，未投放' : '已配置下发') : p.status === 'DRAFT' ? '草稿' : p.patchKind === 'CONFIG' ? '已停止下发' : '已停用' }}</span></td>
               <td>{{ p.notes }}</td>
               <td v-if="superAdmin" class="ui-toolbar">
                 <button class="ui-btn" @click="editPatch(p)">编辑</button>
-                <button v-if="p.status !== 'ACTIVE' && patchCanActivate(p.clientType,p.patchKind)" class="ui-btn ui-btn--primary" @click="batchPatches('ACTIVATE', [p.patchId])">启用</button>
-                <button v-else-if="p.status === 'ACTIVE'" class="ui-btn" @click="batchPatches('DISABLE', [p.patchId])">停用</button>
+                <button v-if="p.status !== 'ACTIVE' && patchCanActivate(p.clientType,p.patchKind)" class="ui-btn ui-btn--primary" @click="batchPatches('ACTIVATE', [p.patchId])">允许下发</button>
+                <button v-else-if="p.status === 'ACTIVE'" class="ui-btn" @click="batchPatches('DISABLE', [p.patchId])">{{ p.patchKind === 'CONFIG' ? '停止下发' : '停用' }}</button>
                 <button class="ui-btn ui-btn--danger" @click="batchPatches('DELETE', [p.patchId])">删除</button>
               </td>
             </tr>

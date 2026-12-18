@@ -47,6 +47,9 @@ data class AndroidRelease(
         installed < latestCode -> ReleaseAction.OFFER
         else -> ReleaseAction.CURRENT
     }
+    fun matchesArchiveVersion(archiveVersionCode: Long): Boolean =
+        latestCode > 0 && archiveVersionCode == latestCode.toLong()
+
     val hasDirectPackage: Boolean
         get() = downloadUrl.startsWith("https://") && apkSha256.matches(Regex("[0-9a-f]{64}"))
 }

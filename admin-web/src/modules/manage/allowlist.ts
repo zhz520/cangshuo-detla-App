@@ -5,12 +5,16 @@ const manageGets: Readonly<Record<string, readonly string[]>> = {
   '/ops/manage/releases': ['clientType'],
   '/ops/manage/patches': ['patchKind'],
 }
-const managePosts = new Set([
+const exactCrudPosts: ReadonlySet<string> = new Set([
   '/ops/manage/users/save',
   '/ops/manage/users/delete',
-  '/ops/manage/users/batch',
   '/ops/manage/orders/batch',
   '/ops/manage/clubs/save',
+])
+export function isExactCrudPost(path: string): boolean { return exactCrudPosts.has(path) }
+const managePosts = new Set([
+  ...exactCrudPosts,
+  '/ops/manage/users/batch',
   '/ops/manage/clubs/batch',
   '/ops/manage/channels/save',
   '/ops/manage/channels/batch',

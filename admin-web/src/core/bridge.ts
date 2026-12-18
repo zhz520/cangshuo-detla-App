@@ -1,5 +1,6 @@
 import type {IncomingHttpHeaders} from 'node:http'
 import {pathFor,type AdminPath} from './api.ts'
+import {isExactCrudPost} from '../modules/manage/allowlist.ts'
 const prefix='/platform-api/v1/'
 export function bridgeAllowed(method:string|undefined,url:string|undefined):boolean {
   if((method!=='GET'&&method!=='POST')||!url?.startsWith(prefix)||url.length>1024)return false
@@ -41,12 +42,14 @@ export function bridgeRequestAllowed(method:string|undefined,url:string|undefine
   if(url===prefix+'auth/login') {
     if(h.authorization!==undefined)return false
   }else if(h.authorization!==undefined&&!/^Bearer paw_[A-Za-z0-9_-]{43}$/.test(h.authorization))return false
+  const exactCrud=isExactCrudPost(url.slice(prefix.length-1))
+  if(exactCrud&&h['x-promotion-proof']!==undefined)return false
   const length=h['content-length']??'0'
   if(!/^(?:0|[1-9][0-9]{0,6})$/.test(length))return false
   if(method==='GET')return length==='0'&&h['idempotency-key']===undefined
   const key=h['idempotency-key']
   if(typeof key!=='string'||!/^[A-Za-z0-9_.:-]{1,128}$/.test(key)||Number(length)>bodyLimit(url))return false
   if(url!==prefix+'auth/login'&&!h.authorization)return false
-  if(length==='0')return url!==prefix+'auth/login'&&h['content-type']===undefined
+  if(length==='0')return url!==prefix+'auth/login'&&!exactCrud&&h['content-type']===undefined
   return /^application\/json(?:;\s*charset=utf-8)?$/i.test(h['content-type']??'')
 }

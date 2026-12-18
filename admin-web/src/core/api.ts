@@ -4,6 +4,7 @@ import {allowed as safetyAllowed} from '../modules/safety/allowlist.ts'
 import {allowed as lifecycleAllowed} from '../modules/lifecycle/allowlist.ts'
 import {allowed as manageAllowed} from '../modules/manage/allowlist.ts'
 
+export const mainlandPhone = /^1[3-9][0-9]{9}$/
 export type AdminPath = `/${string}`
 export type Query = Readonly<Record<string,string|number|boolean|null|undefined>>
 export type Decode<T> = (value: unknown) => T
@@ -105,7 +106,7 @@ function validQuery(path:AdminPath,key:string,value:string):boolean {
     case 'purpose':
       return value==='MODERATION'
     case 'q':
-      return path==='/ops/manage/users'?/^[0-9]{0,19}$/.test(value):/^[0-9A-Za-z_-]{0,32}$/.test(value)
+      return path==='/ops/manage/users'?/^[0-9]{0,19}$/.test(value)&&!mainlandPhone.test(value):/^[0-9A-Za-z_-]{0,32}$/.test(value)
     case 'status':
       if(path==='/ops/manage/users')return value===''||['ACTIVE','FROZEN','DELETED'].includes(value)
       if(path==='/ops/manage/orders')return value===''||['WAIT_PAY','CANCELLED','WAIT_GRAB','SERVING','WAIT_CONFIRM','COMPLETED','REFUNDED'].includes(value)
@@ -186,7 +187,27 @@ function bodyOf(value:unknown,identity=false):string|undefined {
 }
 // The browser records payment metadata, not payment-provider credentials.
 export const paymentMetadataKeys = ['provider','spMchid','spAppid','certSerialNo','notifyOrigin'] as const
+function userSaveBody(value:unknown):string {
+  if(!value||typeof value!=='object'||Array.isArray(value))throw new AdminApiError('protocol')
+  // Only the exact account fields and target password are allowed here.
+  // Operator verification stays separate, in Mutation.run().
+  const fields:Record<string,(v:string)=>boolean>={
+    userId:v=>boundedInteger(v,1n,9223372036854775807n),
+    phone:v=>mainlandPhone.test(v),
+    shortId:v=>/^[0-9]{7,8}$/.test(v),
+    password:v=>{const bytes=new TextEncoder().encode(v).length;return bytes>=8&&bytes<=72},
+    status:v=>v==='ACTIVE'||v==='FROZEN',
+  }
+  const entries=Object.entries(value)
+  if(entries.some(([k,v])=>!Object.hasOwn(fields,k)||typeof v!=='string'||!fields[k]?.(v)))
+    throw new AdminApiError('protocol')
+  const clean=Object.fromEntries(entries) as Record<string,string>
+  if(clean.userId ? !!(clean.phone||clean.shortId) : !clean.phone||!clean.password)
+    throw new AdminApiError('protocol')
+  return bodyOf(clean,true)!
+}
 function businessBody(path:AdminPath,value:unknown):string|undefined {
+  if(path==='/ops/manage/users/save')return userSaveBody(value)
   const body=bodyOf(value)
   if((path!=='/ops/manage/channels/save'&&path!=='/ops/manage/channels/batch')||body===undefined)return body
   const request:unknown=JSON.parse(body)
@@ -245,12 +266,15 @@ export function createAdminApi(deps:ApiDeps):AdminApi {
     prepareWrite<T>(method:'POST',path:AdminPath,o:WriteOptions<T>){
       if(path==='/auth/logout')throw new AdminApiError('protocol')
       const scope=deps.capture(),url=pathFor(method,path,o.query),body=businessBody(path,o.body),key=crypto.randomUUID(),decode=o.decode
+      const userSave=path==='/ops/manage/users/save'
+      const userStepUp=userSave&&Object.hasOwn(JSON.parse(body!),'password')
       const enrolling=path==='/auth/finance-enrollment'
       const rotates=enrolling||path==='/admins'||path==='/auth/change-password'||inPath('/admins/'+id+'/reset',path)
       const protectedRoute=rotates||inPath('/admins/'+id+'/(?:access|retire)',path)
       return {
         key,
         run:(signal,currentPassword,newPassword,enrollmentCode)=>{
+          if(userSave&&userStepUp!==(currentPassword!==undefined))throw new AdminApiError('protocol')
           if(enrolling!==(enrollmentCode!==undefined))throw new AdminApiError('protocol')
           if(rotates!==(newPassword!==undefined)||((protectedRoute||newPassword!==undefined)&&!currentPassword))
             throw new AdminApiError('protocol')

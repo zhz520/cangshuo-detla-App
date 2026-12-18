@@ -330,7 +330,13 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         listOf(api,booster,merchant).forEach { it.close() }
     }
     fun login(password:String) = run("login") {
-        reset(api.write(API+"auth/password-login",body("bossShortId" to loginPhone.trim(),"password" to password)).str("accessToken"))
+        val account = loginPhone.trim()
+        val payload = if (account.matches(Regex("1[3-9][0-9]{9}"))) {
+            body("phone" to account, "password" to password)
+        } else {
+            body("bossShortId" to account, "password" to password)
+        }
+        reset(api.write(API+"auth/password-login", payload).str("accessToken"))
     }
     fun acceptLogin(accessToken: String) {
         require(accessToken.isNotBlank())

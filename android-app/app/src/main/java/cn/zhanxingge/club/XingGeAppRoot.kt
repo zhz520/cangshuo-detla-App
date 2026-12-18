@@ -472,7 +472,7 @@ private fun SessionRoot(
                 }
             }
         } ?: Box(
-            Modifier.fillMaxSize().background(AppColors.BgCanvas),
+            Modifier.fillMaxSize().background(Color(0xFFF8F9FB)),
             contentAlignment = Alignment.Center
         ) {
             val err = errorMsg
@@ -482,7 +482,10 @@ private fun SessionRoot(
                     androidx.compose.material3.TextButton(onClick = { generation++ }) { Text("重新连接") }
                 }
             } else {
-                androidx.compose.material3.CircularProgressIndicator()
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { ctx -> android.view.View(ctx).apply { setBackgroundResource(R.drawable.splash_launch_bg) } },
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
     }

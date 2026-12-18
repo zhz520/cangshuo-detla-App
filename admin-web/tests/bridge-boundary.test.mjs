@@ -151,7 +151,7 @@ test('V056 manage browser route contract is exact across paths, methods and quer
     assert.equal(permit('POST','ops/manage/'+path,write),false,path)
     assert.equal(permit('HEAD','ops/manage/'+path,read),false,path)
   }
-  const posts=['users/batch','clubs/batch','channels/save','channels/batch',
+  const posts=['users/batch','users/save','users/delete','orders/batch','clubs/batch','clubs/save','channels/save','channels/batch',
     'releases/save','releases/batch','patches/save','patches/batch']
   for(const path of posts){
     const r='ops/manage/'+path

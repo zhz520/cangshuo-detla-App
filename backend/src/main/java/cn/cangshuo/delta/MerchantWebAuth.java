@@ -19,12 +19,13 @@ class MerchantWebAuth {
     private final Db db;
     private final Session session;
     private final Tokens tokens;
+    private final AccountSecrets secrets;
     private final HttpServletRequest request;
     private final BCryptPasswordEncoder passwords=new BCryptPasswordEncoder();
     private final String dummy=passwords.encode(UUID.randomUUID().toString());
-    MerchantWebAuth(Db db,Tokens tokens,HttpServletRequest request,Session session) {
+    MerchantWebAuth(Db db,Tokens tokens,AccountSecrets secrets,HttpServletRequest request,Session session) {
         this.session=session;
-        this.db=db;this.tokens=tokens;this.request=request;
+        this.db=db;this.tokens=tokens;this.secrets=secrets;this.request=request;
     }
 
     // Vite/nginx preserve Host. Do not trust client-provided forwarding headers.
@@ -38,15 +39,27 @@ class MerchantWebAuth {
         require(site==null || "same-origin".equals(site) || "none".equals(site),40302);
     }
 
-    // This is the employee's own universal account. No customer/buyer ID or store password is accepted.
-    record Login(@NotNull @Pattern(regexp="[0-9]{7,8}") String shortId,@NotBlank @Size(max=72) String password,
-                 @Size(max=64) String deviceName) {}
+    // This is the employee's own universal account (mobile phone or 7-8 digit short ID).
+    record Login(@Pattern(regexp="1[3-9][0-9]{9}") String phone,
+                 @Pattern(regexp="[0-9]{7,8}") String shortId,
+                 @NotBlank @Size(max=72) String password,
+                 @Size(max=64) String deviceName) {
+        @Override public String toString(){return "[REDACTED]";}
+    }
     @PostMapping("/password-login") @Access(value=PUBLIC,write=true)
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public Api<?> login(@Valid @RequestBody Login body) {
-        var user=db.find("""
-            SELECT user_id,password_hash FROM usr_account WHERE boss_short_id=? AND account_status='ACTIVE' FOR UPDATE
-            """,body.shortId());
+        boolean byPhone=body.phone()!=null && !body.phone().isBlank();
+        boolean byShort=body.shortId()!=null && !body.shortId().isBlank();
+        require(byPhone ^ byShort,40000);
+        if(byPhone) require(secrets.configured(),50300);
+        var user=byPhone
+            ? db.find("""
+                SELECT user_id,password_hash FROM usr_account WHERE phone_hash=? AND account_status='ACTIVE' FOR UPDATE
+                """,secrets.phoneHash(body.phone()))
+            : db.find("""
+                SELECT user_id,password_hash FROM usr_account WHERE boss_short_id=? AND account_status='ACTIVE' FOR UPDATE
+                """,body.shortId());
         String hash=user==null?"":Objects.toString(user.get("password_hash"),"");
         require(body.password().getBytes(StandardCharsets.UTF_8).length<=72 &&
             passwords.matches(body.password(),hash.isEmpty()?dummy:hash) && !hash.isEmpty(),40100);

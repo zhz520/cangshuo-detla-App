@@ -6,7 +6,11 @@ const manageGets: Readonly<Record<string, readonly string[]>> = {
   '/ops/manage/patches': ['patchKind'],
 }
 const managePosts = new Set([
+  '/ops/manage/users/save',
+  '/ops/manage/users/delete',
   '/ops/manage/users/batch',
+  '/ops/manage/orders/batch',
+  '/ops/manage/clubs/save',
   '/ops/manage/clubs/batch',
   '/ops/manage/channels/save',
   '/ops/manage/channels/batch',

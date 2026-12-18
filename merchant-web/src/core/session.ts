@@ -110,14 +110,18 @@ export function createSession(fetcher?:typeof fetch) {
     selected=null;view.value=null
     invalidateScope()
   }
-  async function login(shortId:string,password:string):Promise<void> {
-    if(!/^[0-9]{7,8}$/.test(shortId)||!password||password.length>256) throw new ApiError('business',40000)
+  async function login(account:string,password:string):Promise<void> {
+    const clean=account.trim()
+    const isPhone=/^1[3-9][0-9]{9}$/.test(clean)
+    const isShort=/^[0-9]{7,8}$/.test(clean)
+    if((!isPhone&&!isShort)||!password||password.length>256) throw new ApiError('business',40000)
     clearAccount()
     sessionMessage.value=''
     const serial=accountSerial
     busy.value=true
     try {
-      const result=await accountWire('/auth/password-login',{method:'POST',key:crypto.randomUUID(),body:{shortId,password},
+      const result=await accountWire('/auth/password-login',{method:'POST',key:crypto.randomUUID(),
+        body:isPhone?{phone:clean,password}:{shortId:clean,password},
         binding:{signal:lifetime.signal},decode:decodeLogin,fetcher})
       if(serial!==accountSerial) throw new ApiError('scope')
       token=result.token

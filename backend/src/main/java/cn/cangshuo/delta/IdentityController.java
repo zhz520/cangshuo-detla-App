@@ -90,19 +90,33 @@ class IdentityController {
         return ok(data);
     }
 
-    record Login(@NotNull @Pattern(regexp="[0-9]{7,8}") String bossShortId,@NotBlank @Size(max=72) String password,
-                 @Size(max=64) String deviceName) {}
+    record Login(@Pattern(regexp="1[3-9][0-9]{9}") String phone,
+                 @Pattern(regexp="[0-9]{7,8}") String bossShortId,
+                 @NotBlank @Size(max=72) String password,
+                 @Size(max=64) String deviceName) {
+        @Override public String toString(){return "[REDACTED]";}
+    }
     @PostMapping("/api/v1/auth/password-login") @Access(PUBLIC)
     @Transactional(isolation=Isolation.READ_COMMITTED)
     Api<?> login(@Valid @RequestBody Login input) {
-        var user=db.find("""
-            SELECT user_id,password_hash FROM usr_account WHERE boss_short_id=? AND account_status='ACTIVE' FOR UPDATE
-            """,input.bossShortId());
-        String hash=user==null?"":user.get("password_hash").toString();
+        boolean byPhone=input.phone()!=null && !input.phone().isBlank();
+        boolean byShort=input.bossShortId()!=null && !input.bossShortId().isBlank();
+        require(byPhone ^ byShort,40000);
+        if(byPhone) require(secrets.configured(),50300);
+        Map<String,Object> user=byPhone
+            ? db.find("""
+                SELECT user_id,boss_short_id,password_hash FROM usr_account
+                WHERE phone_hash=? AND account_status='ACTIVE' FOR UPDATE
+                """,secrets.phoneHash(input.phone()))
+            : db.find("""
+                SELECT user_id,boss_short_id,password_hash FROM usr_account
+                WHERE boss_short_id=? AND account_status='ACTIVE' FOR UPDATE
+                """,input.bossShortId());
+        String hash=user==null?"":Objects.toString(user.get("password_hash"),"");
         require(input.password().getBytes(StandardCharsets.UTF_8).length<=72 &&
             passwords.matches(input.password(),hash.isEmpty()?dummy:hash) && !hash.isEmpty(),40100);
         gateway.recheckAndroidMutation();
-        return signedIn(num(user,"user_id"),input.bossShortId(),"PASSWORD",input.deviceName());
+        return signedIn(num(user,"user_id"),user.get("boss_short_id").toString(),"PASSWORD",input.deviceName());
     }
 
     private Api<?> signedIn(long uid,String shortId,String method,String device) {

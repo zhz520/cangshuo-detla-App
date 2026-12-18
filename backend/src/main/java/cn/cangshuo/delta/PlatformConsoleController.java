@@ -3,8 +3,12 @@ package cn.cangshuo.delta;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.util.*;
 import org.springframework.core.env.Environment;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
 import static cn.cangshuo.delta.Api.*;
@@ -41,6 +45,8 @@ class PlatformConsoleController {
     private final AccountSecrets secrets;
     private final Environment env;
     private final ObjectMapper json;
+    private final BCryptPasswordEncoder passwords=new BCryptPasswordEncoder();
+    private final SecureRandom random=new SecureRandom();
 
     PlatformConsoleController(PlatformSession web,Db db,AccountSecrets secrets,Environment env,ObjectMapper json) {
         this.web=web;this.db=db;this.secrets=secrets;this.env=env;this.json=json;
@@ -50,6 +56,14 @@ class PlatformConsoleController {
 
     record UserBatch(@NotEmpty @Size(max=50) List<@NotBlank @Pattern(regexp="[1-9][0-9]{0,18}") String> userIds,
                      @NotBlank String action,String ageStatus) {}
+    record UserSave(String userId,
+                    @Pattern(regexp="1[3-9][0-9]{9}") String phone,
+                    @Pattern(regexp="[0-9]{7,8}") String shortId,
+                    @Size(max=72) String password,
+                    String status) {
+        @Override public String toString(){return "[REDACTED]";}
+    }
+    record UserDelete(@NotEmpty @Size(max=50) List<@NotBlank @Pattern(regexp="[1-9][0-9]{0,18}") String> userIds) {}
 
     @GetMapping("/users") @PlatformAccess("A1.read")
     Api<?> users(@RequestParam(defaultValue="") String q,
@@ -62,6 +76,21 @@ class PlatformConsoleController {
         require(status.isEmpty() || Set.of("ACTIVE","FROZEN","DELETED").contains(status),40000);
         require(ageStatus.isEmpty() || Set.of("UNKNOWN","MINOR","ADULT_VERIFIED").contains(ageStatus),40000);
         return web.read("manage.users",()->{
+            var where=new StringBuilder(" WHERE 1=1");
+            var args=new ArrayList<Object>();
+            if(!q.isBlank()) {
+                String term=q.trim();
+                if(term.matches("1[3-9][0-9]{9}") && secrets.configured()) {
+                    where.append(" AND (u.phone_hash=? OR u.boss_short_id LIKE ? OR CAST(u.user_id AS CHAR)=?)");
+                    args.add(secrets.phoneHash(term));args.add(term+"%");args.add(term);
+                } else {
+                    where.append(" AND (u.boss_short_id LIKE ? OR CAST(u.user_id AS CHAR)=?)");
+                    args.add(term+"%");args.add(term);
+                }
+            }
+            if(!status.isEmpty()) { where.append(" AND u.account_status=?"); args.add(status); }
+            if(!ageStatus.isEmpty()) { where.append(" AND u.age_status=?"); args.add(ageStatus); }
+            long total=db.number("SELECT COUNT(*) FROM usr_account u"+where,args.toArray());
             var sql=new StringBuilder("""
                 SELECT u.user_id userId,u.boss_short_id shortId,u.account_status status,u.age_status ageStatus,
                        u.phone_cipher phoneCipher,u.phone_hash phoneHash,u.last_active_club_id lastClubId,
@@ -69,18 +98,11 @@ class PlatformConsoleController {
                        (SELECT COUNT(*) FROM club_member_binding m WHERE m.user_id=u.user_id AND m.member_status='JOINED') clubCount,
                        (SELECT COUNT(*) FROM usr_login_session s WHERE s.user_id=u.user_id AND s.revoked_at IS NULL AND s.expires_at>UTC_TIMESTAMP(3)) activeSessions,
                        (SELECT GROUP_CONCAT(o.provider ORDER BY o.provider SEPARATOR ',') FROM auth_oauth_binding o WHERE o.user_id=u.user_id) oauthProviders
-                  FROM usr_account u WHERE 1=1
-                """);
-            var args=new ArrayList<Object>();
-            if(!q.isBlank()) {
-                sql.append(" AND (u.boss_short_id LIKE ? OR CAST(u.user_id AS CHAR)=?)");
-                args.add(q.trim()+"%");args.add(q.trim());
-            }
-            if(!status.isEmpty()) { sql.append(" AND u.account_status=?"); args.add(status); }
-            if(!ageStatus.isEmpty()) { sql.append(" AND u.age_status=?"); args.add(ageStatus); }
-            sql.append(" ORDER BY u.created_at DESC,u.user_id DESC LIMIT ? OFFSET ?");
-            args.add(size+1);args.add((page-1)*size);
-            var rows=db.list(sql.toString(),args.toArray());
+                  FROM usr_account u
+                """).append(where).append(" ORDER BY u.created_at DESC,u.user_id DESC LIMIT ? OFFSET ?");
+            var listArgs=new ArrayList<Object>(args);
+            listArgs.add(size+1);listArgs.add((page-1)*size);
+            var rows=db.list(sql.toString(),listArgs.toArray());
             boolean hasMore=rows.size()>size;
             if(hasMore)rows.removeLast();
             var items=new ArrayList<Map<String,Object>>();
@@ -101,8 +123,139 @@ class PlatformConsoleController {
                 item.put("createdAt",r.get("createdAt").toString());
                 items.add(item);
             }
-            return Map.of("items",items,"page",page,"hasMore",hasMore);
+            return Map.of("items",items,"total",total,"page",page,"hasMore",hasMore);
         });
+    }
+
+    @PostMapping("/users/save") @PlatformAccess("A1.write")
+    Api<?> saveUser(@Valid @RequestBody UserSave req) {
+        boolean editing=req.userId()!=null && !req.userId().isBlank();
+        long targetId=editing?identifier(req.userId()):0L;
+        String nextStatus=req.status()==null || req.status().isBlank()?"ACTIVE":req.status();
+        require(Set.of("ACTIVE","FROZEN").contains(nextStatus),40000);
+        boolean hasPhone=req.phone()!=null && !req.phone().isBlank();
+        boolean hasPassword=req.password()!=null && !req.password().isEmpty();
+        if(!editing) {
+            require(hasPhone && hasPassword && secrets.configured(),40000);
+        }
+        if(hasPhone || hasPassword) require(secrets.configured(),50300);
+        if(hasPassword) {
+            int len=req.password().getBytes(StandardCharsets.UTF_8).length;
+            require(len>=8 && len<=72,40000);
+        }
+        String phoneMac=hasPhone?HexFormat.of().formatHex(secrets.mac("user-intent-phone",req.phone())):"";
+        String passMac=hasPassword?HexFormat.of().formatHex(secrets.mac("user-intent-pass",req.password())):"";
+        var safeIntent=Map.of("editing",editing,"userId",Long.toString(targetId),
+            "shortId",req.shortId()==null?"":req.shortId(),"status",nextStatus,
+            "phoneMac",phoneMac,"passMac",passMac);
+        return web.superAdminWrite(editing?"manage.users."+targetId:"manage.users.create",safeIntent,()->{
+            if(!editing) {
+                String phoneHash=secrets.phoneHash(req.phone());
+                require(db.find("SELECT 1 FROM usr_account WHERE phone_hash=? FOR SHARE",phoneHash)==null,40907);
+                String shortId=req.shortId()!=null && !req.shortId().isBlank()?req.shortId():generateShortId();
+                require(db.find("SELECT 1 FROM usr_account WHERE boss_short_id=? FOR SHARE",shortId)==null,40907);
+                long uid=id();
+                String cipher=secrets.encrypt("phone:"+phoneHash,req.phone());
+                String pwHash=passwords.encode(req.password());
+                db.update("""
+                    INSERT INTO usr_account(user_id,boss_short_id,phone_cipher,phone_hash,password_hash,age_status,account_status)
+                    VALUES(?,?,?,?,?,'UNKNOWN',?)
+                    """,uid,shortId,cipher,phoneHash,pwHash,nextStatus);
+                return Map.of("userId",uid,"shortId",shortId,"status",nextStatus,"created",true);
+            }
+            var cur=db.find("SELECT boss_short_id,account_status,phone_hash FROM usr_account WHERE user_id=? FOR UPDATE",targetId);
+            require(cur!=null,40400);
+            require(!"DELETED".equals(cur.get("account_status")),40907);
+            if(hasPhone) {
+                String phoneHash=secrets.phoneHash(req.phone());
+                var dup=db.find("SELECT user_id FROM usr_account WHERE phone_hash=? AND user_id<>? FOR SHARE",phoneHash,targetId);
+                require(dup==null,40907);
+                String cipher=secrets.encrypt("phone:"+phoneHash,req.phone());
+                db.update("UPDATE usr_account SET phone_cipher=?,phone_hash=? WHERE user_id=?",cipher,phoneHash,targetId);
+            }
+            if(hasPassword) {
+                db.update("UPDATE usr_account SET password_hash=? WHERE user_id=?",passwords.encode(req.password()),targetId);
+                db.update("UPDATE usr_login_session SET revoked_at=UTC_TIMESTAMP(3) WHERE user_id=? AND revoked_at IS NULL",targetId);
+            }
+            if(req.status()!=null && !req.status().isBlank()) {
+                db.update("UPDATE usr_account SET account_status=? WHERE user_id=?",nextStatus,targetId);
+                if("FROZEN".equals(nextStatus)) {
+                    db.update("UPDATE usr_login_session SET revoked_at=UTC_TIMESTAMP(3) WHERE user_id=? AND revoked_at IS NULL",targetId);
+                }
+            }
+            return Map.of("userId",targetId,"shortId",cur.get("boss_short_id").toString(),"status",nextStatus,"created",false);
+        });
+    }
+
+    @PostMapping("/users/delete") @PlatformAccess("A1.write")
+    Api<?> deleteUsers(@Valid @RequestBody UserDelete req) {
+        var ids=req.userIds().stream().map(PlatformConsoleController::identifier).distinct().sorted().toList();
+        require(ids.size()==req.userIds().size(),40000);
+        return web.superAdminWrite("manage.users.delete",req,()->{
+            int deleted=0,archived=0,protectedCount=0;
+            for(long uid:ids) {
+                var u=db.find("SELECT account_status FROM usr_account WHERE user_id=? FOR UPDATE",uid);
+                if(u==null)continue;
+                boolean isProtected=db.number("SELECT COUNT(*) FROM club_tenant WHERE owner_user_id=?",uid)>0
+                    || db.number("SELECT COUNT(*) FROM club_staff WHERE user_id=? AND staff_status='ACTIVE'",uid)>0
+                    || db.number("SELECT COUNT(*) FROM gov_operator WHERE actor=? AND revoked_at IS NULL",uid)>0;
+                if(isProtected) { protectedCount++; continue; }
+                boolean hasHistory=db.number("SELECT COUNT(*) FROM trd_order WHERE customer_user_id=?",uid)>0
+                    || db.number("SELECT COUNT(*) FROM demo_order WHERE buyer=? OR worker=?",uid,uid)>0
+                    || db.number("SELECT COUNT(*) FROM club_staff WHERE user_id=?",uid)>0
+                    || db.number("SELECT COUNT(*) FROM club_player_profile WHERE user_id=?",uid)>0
+                    || db.number("SELECT COUNT(*) FROM media_file WHERE owner_user_id=?",uid)>0
+                    || db.number("SELECT COUNT(*) FROM usr_merchant_intake WHERE user_id=?",uid)>0
+                    || db.number("SELECT COUNT(*) FROM wx_pay_group WHERE buyer_id=?",uid)>0
+                    || db.number("SELECT COUNT(*) FROM usr_delete_request WHERE user_id=?",uid)>0;
+                if(hasHistory) {
+                    db.update("UPDATE usr_login_session SET revoked_at=UTC_TIMESTAMP(3) WHERE user_id=? AND revoked_at IS NULL",uid);
+                    archived+=db.update("""
+                        UPDATE usr_account
+                           SET account_status='DELETED',password_hash='',phone_cipher=NULL,phone_hash=NULL,last_active_club_id=0
+                         WHERE user_id=? AND account_status<>'DELETED'
+                        """,uid);
+                    continue;
+                }
+                db.update("SAVEPOINT sp_del_user");
+                try {
+                    db.update("DELETE d FROM push_delivery d JOIN push_device p ON p.club_id=d.club_id AND p.device_id=d.device_id WHERE p.user_id=?",uid);
+                    db.update("DELETE FROM push_device WHERE user_id=?",uid);
+                    db.update("DELETE FROM auth_oauth_binding WHERE user_id=?",uid);
+                    db.update("DELETE FROM usr_login_session WHERE user_id=?",uid);
+                    db.update("DELETE FROM usr_push_preference WHERE user_id=?",uid);
+                    db.update("DELETE FROM cart_item WHERE user_id=?",uid);
+                    db.update("DELETE FROM game_card WHERE user_id=?",uid);
+                    db.update("DELETE FROM player_favorite WHERE user_id=?",uid);
+                    db.update("DELETE FROM product_favorite WHERE user_id=?",uid);
+                    db.update("DELETE FROM usr_feedback WHERE user_id=?",uid);
+                    db.update("DELETE FROM api_idempotency WHERE user_id=?",uid);
+                    db.update("DELETE FROM club_member_binding WHERE user_id=?",uid);
+                    deleted+=db.update("DELETE FROM usr_account WHERE user_id=?",uid);
+                    db.update("RELEASE SAVEPOINT sp_del_user");
+                } catch(DataIntegrityViolationException fk) {
+                    db.update("ROLLBACK TO SAVEPOINT sp_del_user");
+                    db.update("RELEASE SAVEPOINT sp_del_user");
+                    db.update("UPDATE usr_login_session SET revoked_at=UTC_TIMESTAMP(3) WHERE user_id=? AND revoked_at IS NULL",uid);
+                    archived+=db.update("""
+                        UPDATE usr_account
+                           SET account_status='DELETED',password_hash='',phone_cipher=NULL,phone_hash=NULL,last_active_club_id=0
+                         WHERE user_id=? AND account_status<>'DELETED'
+                        """,uid);
+                }
+            }
+            return Map.of("requested",ids.size(),"deleted",deleted,"archived",archived,"protected",protectedCount);
+        });
+    }
+
+    private String generateShortId() {
+        for(int i=0;i<40;i++) {
+            String candidate=String.valueOf(1_000_000+random.nextInt(9_000_000));
+            if("1234567890".contains(candidate) || "9876543210".contains(candidate)
+                || candidate.chars().distinct().count()==1) continue;
+            if(db.find("SELECT 1 FROM usr_account WHERE boss_short_id=?",candidate)==null) return candidate;
+        }
+        throw fail(50300);
     }
 
     @PostMapping("/users/batch") @PlatformAccess("A1.write")
@@ -134,6 +287,9 @@ class PlatformConsoleController {
 
     // ==================== 2. Global Orders & Refunds Overview ====================
 
+    record OrderBatch(@NotEmpty @Size(max=50) List<@NotBlank @Pattern(regexp="[1-9][0-9]{0,18}") String> orderIds,
+                      @NotBlank String action) {}
+
     @GetMapping("/orders") @PlatformAccess("A1.read")
     Api<?> orders(@RequestParam(defaultValue="") String q,
                   @RequestParam(defaultValue="") String status,
@@ -143,12 +299,7 @@ class PlatformConsoleController {
         require(page>=1 && page<=100000 && size>=1 && size<=100 && clubId>=0 && q.matches("[A-Za-z0-9_-]{0,32}"),40000);
         require(status.isEmpty() || Set.of("WAIT_PAY","CANCELLED","WAIT_GRAB","SERVING","WAIT_CONFIRM","COMPLETED","REFUNDED").contains(status),40000);
         return web.read("manage.orders",()->{
-            var sql=new StringBuilder("""
-                SELECT o.order_id orderId,o.order_no orderNo,o.club_id clubId,c.club_name clubName,
-                       u.boss_short_id buyerShortId,o.order_mode orderMode,o.pay_amount_cents payAmountCents,
-                       o.refunded_online_cents refundedCents,o.platform_fee_expected_cents feeCents,
-                       o.order_status status,o.settled_status settledStatus,
-                       DATE_FORMAT(o.created_at,'%Y-%m-%dT%H:%i:%sZ') createdAt
+            var where=new StringBuilder("""
                   FROM trd_order o
                   JOIN club_tenant c ON c.club_id=o.club_id
                   JOIN usr_account u ON u.user_id=o.customer_user_id
@@ -156,24 +307,95 @@ class PlatformConsoleController {
                 """);
             var args=new ArrayList<Object>();
             if(!q.isBlank()) {
-                sql.append(" AND (o.order_no LIKE ? ESCAPE '!' OR u.boss_short_id=?)");
+                where.append(" AND (o.order_no LIKE ? ESCAPE '!' OR u.boss_short_id=?)");
                 args.add(q.replace("_","!_")+"%");args.add(q);
             }
-            if(!status.isEmpty()) { sql.append(" AND o.order_status=?"); args.add(status); }
-            if(clubId>0) { sql.append(" AND o.club_id=?"); args.add(clubId); }
-            sql.append(" ORDER BY o.created_at DESC,o.order_id DESC LIMIT ? OFFSET ?");
-            args.add(size+1);args.add((page-1)*size);
-            var rows=db.list(sql.toString(),args.toArray());
+            if(!status.isEmpty()) { where.append(" AND o.order_status=?"); args.add(status); }
+            if(clubId>0) { where.append(" AND o.club_id=?"); args.add(clubId); }
+            long total=db.number("SELECT COUNT(*) "+where,args.toArray());
+            var sql=new StringBuilder("""
+                SELECT o.order_id orderId,o.order_no orderNo,o.club_id clubId,c.club_name clubName,
+                       u.boss_short_id buyerShortId,o.order_mode orderMode,
+                       COALESCE(JSON_UNQUOTE(JSON_EXTRACT(o.product_snapshot_json,'$.title')),
+                                JSON_UNQUOTE(JSON_EXTRACT(o.product_snapshot_json,'$.productName')),'') productTitle,
+                       o.total_amount_cents totalAmountCents,o.vip_discount_cents vipDiscountCents,
+                       o.coupon_discount_cents couponDiscountCents,o.pay_amount_cents payAmountCents,
+                       o.refunded_online_cents refundedCents,o.platform_fee_expected_cents feeCents,
+                       o.order_status status,o.settled_status settledStatus,
+                       DATE_FORMAT(o.created_at,'%Y-%m-%dT%H:%i:%sZ') createdAt
+                """).append(where).append(" ORDER BY o.created_at DESC,o.order_id DESC LIMIT ? OFFSET ?");
+            var listArgs=new ArrayList<Object>(args);
+            listArgs.add(size+1);listArgs.add((page-1)*size);
+            var rows=db.list(sql.toString(),listArgs.toArray());
             boolean hasMore=rows.size()>size;
             if(hasMore)rows.removeLast();
-            return Map.of("items",rows,"page",page,"hasMore",hasMore);
+            return Map.of("items",rows,"total",total,"page",page,"hasMore",hasMore);
         });
     }
 
-    // ==================== 3. Clubs Batch Operations ====================
+    @PostMapping("/orders/batch") @PlatformAccess("A1.write")
+    Api<?> batchOrders(@Valid @RequestBody OrderBatch req) {
+        require("CANCEL".equals(req.action()),40000);
+        var ids=req.orderIds().stream().map(PlatformConsoleController::identifier).distinct().sorted().toList();
+        require(ids.size()==req.orderIds().size(),40000);
+        return web.superAdminWrite("manage.orders.batch",req,()->{
+            int affected=0;
+            for(long oid:ids) {
+                var o=db.find("SELECT club_id FROM trd_order WHERE order_id=? FOR UPDATE",oid);
+                if(o==null)continue;
+                long clubId=num(o,"club_id");
+                if(db.find("SELECT 1 FROM payment_attempt WHERE club_id=? AND order_id=? AND occupied=1 FOR UPDATE",clubId,oid)!=null)continue;
+                int changed=db.update("""
+                    UPDATE trd_order o SET order_status='CANCELLED'
+                     WHERE o.club_id=? AND o.order_id=? AND o.order_status='WAIT_PAY'
+                       AND o.paid_at IS NULL AND o.paid_attempt_no IS NULL AND o.paid_config_version IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM payment_attempt p WHERE p.club_id=o.club_id
+                                       AND p.order_id=o.order_id AND p.occupied=1)
+                    """+Trade.NO_OPEN_PAY_SQL,clubId,oid);
+                if(changed==1) {
+                    Trade.releaseCoupon(db,clubId,oid,false);
+                    affected++;
+                }
+            }
+            return Map.of("action",req.action(),"requested",ids.size(),"affected",affected);
+        });
+    }
 
+    // ==================== 3. Clubs Quick Edit & Batch Operations ====================
+
+    record ClubSave(@NotBlank @Pattern(regexp="[1-9][0-9]{0,18}") String clubId,
+                    @NotBlank @Size(max=64) String clubName,
+                    @Size(max=500) String noticeText) {}
     record ClubBatch(@NotEmpty @Size(max=50) List<@NotBlank @Pattern(regexp="[1-9][0-9]{0,18}") String> clubIds,
                      @NotBlank String action,@Size(max=500) String noticeText) {}
+
+    @PostMapping("/clubs/save") @PlatformAccess("A3.write")
+    Api<?> saveClub(@Valid @RequestBody ClubSave req) {
+        long cid=identifier(req.clubId());
+        String name=req.clubName().strip();
+        require(!name.isEmpty() && name.length()<=64 && !name.contains("\n"),40000);
+        OpsSubjects.publicText(name);
+        String notice=req.noticeText()==null?null:req.noticeText().strip();
+        if(notice!=null) OpsSubjects.publicText(notice);
+        return web.superAdminWrite("manage.clubs."+cid,req,()->{
+            var c=db.find("SELECT is_official_demo,club_status FROM club_tenant WHERE club_id=? FOR UPDATE",cid);
+            require(c!=null,40400);
+            require(!flag(c,"is_official_demo"),40302);
+            require(!"CLOSED".equals(c.get("club_status")),40907);
+            if(notice!=null) {
+                db.update("""
+                    UPDATE club_tenant SET club_name=?,notice_text=?,lifecycle_revision=lifecycle_revision+1
+                     WHERE club_id=?
+                    """,name,notice,cid);
+            } else {
+                db.update("""
+                    UPDATE club_tenant SET club_name=?,lifecycle_revision=lifecycle_revision+1
+                     WHERE club_id=?
+                    """,name,cid);
+            }
+            return Map.of("clubId",cid,"clubName",name,"noticeUpdated",notice!=null);
+        });
+    }
 
     @PostMapping("/clubs/batch") @PlatformAccess("A3.write")
     Api<?> batchClubs(@Valid @RequestBody ClubBatch req) {

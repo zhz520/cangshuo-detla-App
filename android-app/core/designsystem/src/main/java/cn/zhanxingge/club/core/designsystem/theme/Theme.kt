@@ -26,9 +26,9 @@ object AppColors {
     var darkMode by mutableStateOf(false)
 
     val BgSurface: Color get() = if (darkMode) Color(0xFF171A21) else Color(0xFFFFFFFF)
-    val BgCanvas: Color get() = if (darkMode) Color(0xFF0D0F14) else Color(0xFFFFFFFF)
-    val BgInput: Color get() = if (darkMode) Color(0xFF20242E) else Color(0xFFF5F6F8)
-    val BgSoftField: Color get() = if (darkMode) Color(0xFF1D212B) else Color(0xFFF6F7F9)
+    val BgCanvas: Color get() = if (darkMode) Color(0xFF0D0F14) else Color(0xFFF5F6F8)
+    val BgInput: Color get() = if (darkMode) Color(0xFF20242E) else Color(0xFFF2F3F5)
+    val BgSoftField: Color get() = if (darkMode) Color(0xFF1D212B) else Color(0xFFF2F3F5)
     val CardRimTop: Color get() = if (darkMode) Color(0x28FFFFFF) else Color(0xFFFFFFFF)
     val CardRimBottom: Color get() = if (darkMode) Color(0x0AFFFFFF) else Color(0x1418223A)
     val CardShadow: Color get() = if (darkMode) Color(0x66000000) else Color(0x1C1C274C)
@@ -60,8 +60,8 @@ object AppColors {
     val TintAmber: Color get() = if (darkMode) Color(0x2AF59E0B) else Color(0xFFFFF7E6)
     val TintGold = Color(0x30E5C07B)
 
-    val BorderHairline: Color get() = if (darkMode) Color(0x1FFFFFFF) else Color(0xFFEEEEEE)
-    val DividerSubtle: Color get() = if (darkMode) Color(0x16FFFFFF) else Color(0xFFF0F2F5)
+    val BorderHairline: Color get() = if (darkMode) Color(0x1FFFFFFF) else Color(0xFFEBECEF)
+    val DividerSubtle: Color get() = if (darkMode) Color(0x16FFFFFF) else Color(0xFFF0F1F4)
 }
 
 private val LightColors = lightColorScheme(
@@ -69,15 +69,15 @@ private val LightColors = lightColorScheme(
     onPrimary = Color.White,
     secondary = Color(0xFF4C84FF),
     onSecondary = Color.White,
-    background = Color.White,
+    background = Color(0xFFF5F6F8),
     onBackground = Color(0xFF14161A),
     surface = Color.White,
     onSurface = Color(0xFF14161A),
-    surfaceVariant = Color(0xFFF6F7F9),
+    surfaceVariant = Color(0xFFF2F3F5),
     onSurfaceVariant = Color(0xFF555C69),
     error = Color(0xFFE53935),
     onError = Color.White,
-    outline = Color(0xFFECEFF4)
+    outline = Color(0xFFEBECEF)
 )
 
 private val DarkColors = darkColorScheme(

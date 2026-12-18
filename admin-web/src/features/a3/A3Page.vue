@@ -7,6 +7,8 @@ import {hint,profile,settlement,runoffQueueLabel,type Action} from '../a1/lifecy
 import ConfirmAction from '../a1/ConfirmAction.vue'
 import CatalogPicker from '../a3b/CatalogPicker.vue'
 import PaymentActivation from '../../modules/finance/PaymentActivation.vue'
+import UiDrawer from '../../ui/UiDrawer.vue'
+import {toast} from '../../ui/toast'
 
 const {api,session,route,can,navigate}=useAdmin()
 const mode=computed(()=>route.value?.id??'a3.clubs')
@@ -25,6 +27,60 @@ const runoff=shallowRef<ReturnType<typeof settlement>>(),selected=ref(''),runoff
 const latest=computed(()=>versions.value?.items[0]?.version??'0')
 const next=computed(()=>String(BigInt(latest.value)+1n))
 const payment=reactive({receiver:'',app:'',evidence:''})
+const pickedClubs=ref<string[]>([])
+const quickOpen=ref(false)
+const quickSaving=ref(false)
+const quickForm=reactive({clubId:'',clubName:'',noticeText:''})
+const batchNoticeOpen=ref(false)
+const batchNoticeText=ref('')
+const batchSaving=ref(false)
+const selectableClubs=computed(()=>(tenants.value?.items??[]).filter(c=>!c.officialDemo&&c.status!=='CLOSED').map(c=>c.clubId))
+const allClubsPicked=computed(()=>selectableClubs.value.length>0&&selectableClubs.value.every(cid=>pickedClubs.value.includes(cid)))
+function toggleAllClubs(e:Event){
+  const checked=(e.target as HTMLInputElement).checked
+  pickedClubs.value=checked?[...selectableClubs.value]:[]
+}
+function toggleClub(clubId:string,e:Event){
+  const checked=(e.target as HTMLInputElement).checked
+  pickedClubs.value=checked?[...new Set([...pickedClubs.value,clubId])]:pickedClubs.value.filter(x=>x!==clubId)
+}
+function openQuickEdit(c:{clubId:string;clubName:string}){
+  quickForm.clubId=c.clubId
+  quickForm.clubName=c.clubName
+  quickForm.noticeText=''
+  quickOpen.value=true
+}
+async function submitQuickEdit(){
+  if(!quickForm.clubName.trim()){toast.error('请填写俱乐部名称');return}
+  quickSaving.value=true
+  try{
+    const body:Record<string,unknown>={clubId:quickForm.clubId,clubName:quickForm.clubName.trim()}
+    if(quickForm.noticeText.trim())body.noticeText=quickForm.noticeText.trim()
+    await api.prepareWrite('POST','/ops/manage/clubs/save',{body,decode:x=>x}).run()
+    quickOpen.value=false
+    toast.success('俱乐部资料已更新')
+    read()
+  }catch(e){toast.error(hint(e))}
+  finally{quickSaving.value=false}
+}
+async function submitBatchNotice(){
+  if(!pickedClubs.value.length){toast.error('请先勾选俱乐部');return}
+  if(!batchNoticeText.value.trim()){toast.error('请输入公告内容');return}
+  batchSaving.value=true
+  try{
+    await api.prepareWrite('POST','/ops/manage/clubs/batch',{
+      body:{clubIds:pickedClubs.value,action:'UPDATE_NOTICE',noticeText:batchNoticeText.value.trim()},
+      decode:x=>x,
+    }).run()
+    const count=pickedClubs.value.length
+    batchNoticeOpen.value=false
+    batchNoticeText.value=''
+    pickedClubs.value=[]
+    toast.success(`已为 ${count} 家俱乐部更新公告`)
+    read()
+  }catch(e){toast.error(hint(e))}
+  finally{batchSaving.value=false}
+}
 let ctrl:AbortController|undefined
 function clear(){
   ctrl?.abort();busy.value=false;error.value='';action.value=undefined
@@ -38,7 +94,7 @@ async function perform(work:(signal:AbortSignal)=>Promise<void>){
   finally{if(!signal.aborted)busy.value=false}
 }
 function read(change=0){
-  clear();page.value=Math.max(1,page.value+change)
+  clear();pickedClubs.value=[];page.value=Math.max(1,page.value+change)
   tenants.value=undefined;versions.value=undefined;closing.value=undefined;inbox.value=undefined
   if(!session.value||!can('A3.read'))return
   void perform(async signal=>{
@@ -131,8 +187,8 @@ function saved(result:string){
       <button class="ui-btn" :disabled="busy" @click="read()">刷新</button>
     </div>
   </header>
-  <nav class="ui-toolbar" aria-label="俱乐部治理">
-    <button v-for="[r,name] in tabs" :key="r" class="ui-btn" :aria-current="mode===r?'page':undefined" @click="navigate(r)">{{name}}</button>
+  <nav class="ui-segmented" aria-label="俱乐部治理">
+    <button v-for="[r,name] in tabs" :key="r" type="button" :aria-pressed="mode===r" @click="navigate(r)">{{name}}</button>
   </nav>
   <p v-if="busy" class="ui-skeleton" role="status">读取中…</p>
   <p v-if="error" class="ui-error" role="alert">{{error}}</p>
@@ -179,23 +235,52 @@ function saved(result:string){
       <span v-if="runoff.myCheck">已核查，请另一人终审。</span>
     </div>
   </section>
+  <div v-if="mode==='a3.clubs'&&superAdmin&&pickedClubs.length" class="ui-batch-bar">
+    <span>已选 <strong>{{pickedClubs.length}}</strong> 家俱乐部</span>
+    <button class="ui-btn ui-btn--primary" type="button" @click="batchNoticeOpen=true">批量更新公告</button>
+    <button class="ui-btn ui-btn--ghost" type="button" @click="pickedClubs=[]">取消选择</button>
+  </div>
   <div v-if="tenants?.items.length" class="ui-table-wrap"><table class="ui-table">
-    <thead><tr><th>俱乐部</th><th>状态</th><th>收款配置</th><th>授权巡检</th><th>操作</th></tr></thead>
+    <thead><tr>
+      <th v-if="superAdmin" style="width:2.4rem"><input type="checkbox" :checked="allClubsPicked" :disabled="!selectableClubs.length" aria-label="全选俱乐部" @change="toggleAllClubs"/></th>
+      <th>俱乐部</th><th>状态</th><th>收款配置</th><th>授权巡检</th><th>操作</th>
+    </tr></thead>
     <tbody><tr v-for="c in tenants.items" :key="c.clubId">
-      <td>{{c.clubName}}<br><small>{{c.clubId}}</small></td>
-      <td>{{c.officialDemo?'官方体验':c.closingSince&&c.status!=='CLOSED'?'清偿中':display(c.status)}}</td>
+      <td v-if="superAdmin"><input type="checkbox" :checked="pickedClubs.includes(c.clubId)" :disabled="c.officialDemo||c.status==='CLOSED'" :aria-label="'选择 '+c.clubName" @change="toggleClub(c.clubId,$event)"/></td>
+      <td><strong>{{c.clubName}}</strong><br><small class="ui-muted">{{c.clubId}}</small></td>
+      <td><span class="ui-badge" :class="c.status==='ACTIVE'?'ui-badge--ok':c.status==='CLOSED'?'ui-badge--danger':'ui-badge--warn'">{{c.officialDemo?'官方体验':c.closingSince&&c.status!=='CLOSED'?'清偿中':display(c.status)}}</span></td>
       <td>{{c.officialDemo?'不适用':c.paymentEnabled?'版本 '+c.activeVersion:'关闭'}}</td>
-      <td>{{display(c.lastInspection)}}<br><small v-if="c.validUntil">{{timestamp(c.validUntil)}}</small></td>
+      <td>{{display(c.lastInspection)}}<br><small v-if="c.validUntil" class="ui-muted">{{timestamp(c.validUntil)}}</small></td>
       <td><div class="ui-toolbar">
-        <button v-if="superAdmin&&c.status!=='CLOSED'&&!c.closingSince" class="ui-btn" @click="inspect(c.clubId)">编辑</button>
+        <button v-if="superAdmin&&!c.officialDemo&&c.status!=='CLOSED'" class="ui-btn ui-btn--sm" @click="openQuickEdit(c)">快捷编辑</button>
+        <button v-if="superAdmin&&c.status!=='CLOSED'&&!c.closingSince" class="ui-btn ui-btn--sm" @click="inspect(c.clubId)">资料与状态</button>
         <template v-if="!c.officialDemo">
-          <button class="ui-btn" @click="navigate('a3.payments',{params:{clubId:c.clubId}})">支付版本</button>
-          <button class="ui-btn" @click="navigate('a3.referrals',{query:{clubId:c.clubId}})">变更请求</button>
-          <button v-if="c.status==='ACTIVE'" class="ui-btn" @click="inspect(c.clubId,true)">清偿</button>
+          <button class="ui-btn ui-btn--sm" @click="navigate('a3.payments',{params:{clubId:c.clubId}})">支付版本</button>
+          <button class="ui-btn ui-btn--sm" @click="navigate('a3.referrals',{query:{clubId:c.clubId}})">变更请求</button>
+          <button v-if="c.status==='ACTIVE'" class="ui-btn ui-btn--sm" @click="inspect(c.clubId,true)">清偿</button>
         </template>
       </div></td>
     </tr></tbody>
   </table></div>
+  <UiDrawer :open="quickOpen" title="快捷编辑俱乐部" :subtitle="'俱乐部 ID：'+quickForm.clubId" @close="quickOpen=false">
+    <form class="ui-form-grid" @submit.prevent="submitQuickEdit">
+      <label class="ui-field"><span>俱乐部名称</span><input v-model.trim="quickForm.clubName" class="ui-input" required maxlength="64"/></label>
+      <label class="ui-field"><span>俱乐部公告（留空保持不变）</span><textarea v-model="quickForm.noticeText" class="ui-input" rows="4" maxlength="500" placeholder="输入新的门店公告内容"/></label>
+    </form>
+    <template #footer>
+      <button class="ui-btn" type="button" :disabled="quickSaving" @click="quickOpen=false">取消</button>
+      <button class="ui-btn ui-btn--primary" type="button" :disabled="quickSaving" @click="submitQuickEdit">{{quickSaving?'保存中…':'保存修改'}}</button>
+    </template>
+  </UiDrawer>
+  <UiDrawer :open="batchNoticeOpen" title="批量更新俱乐部公告" :subtitle="'已选中 '+pickedClubs.length+' 家俱乐部'" @close="batchNoticeOpen=false">
+    <form class="ui-form-grid" @submit.prevent="submitBatchNotice">
+      <label class="ui-field"><span>统一公告内容</span><textarea v-model="batchNoticeText" class="ui-input" rows="5" maxlength="500" required placeholder="输入将同步下发至已选俱乐部的公告内容"/></label>
+    </form>
+    <template #footer>
+      <button class="ui-btn" type="button" :disabled="batchSaving" @click="batchNoticeOpen=false">取消</button>
+      <button class="ui-btn ui-btn--primary" type="button" :disabled="batchSaving" @click="submitBatchNotice">{{batchSaving?'提交中…':'确认下发'}}</button>
+    </template>
+  </UiDrawer>
   <template v-if="versions">
     <section v-if="can('A3.write')&&page===1" class="ui-panel"><h2>录入版本 {{next}}</h2>
       <p v-if="!finance" class="ui-status">当前身份尚未核验资金经办资质。</p>

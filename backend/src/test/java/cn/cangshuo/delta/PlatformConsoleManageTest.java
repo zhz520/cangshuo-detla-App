@@ -183,4 +183,64 @@ class PlatformConsoleManageTest extends HttpSuite {
         assertTrue(policy.path("updateRequired").asBoolean());
         assertFalse(policy.has("downloadUrl"));
     }
+
+    @Test void userFullCrudPhonePasswordLoginAndClubOrderManage() throws Exception {
+        var root=fx.first();
+        String token=root.token();
+        String phone="13800138899";
+        String initialPwd="DeltaPass1234";
+
+        // 1. Create user with phone + password
+        var created=fx.api(token,"/ops/manage/users/save",Map.of(
+            "phone",phone,"password",initialPwd,"status","ACTIVE"),key(),200);
+        String newUid=created.path("userId").asText();
+        assertTrue(created.path("created").asBoolean());
+        assertFalse(created.path("shortId").asText().isBlank());
+
+        // 2. Login via App API using phone + password (no short ID required)
+        var loginRes=post(GUEST.at(0),"/api/v1/auth/password-login",Map.of(
+            "phone",phone,"password",initialPwd,"deviceName","TestPhone"));
+        assertFalse(loginRes.path("accessToken").asText().isBlank());
+        assertEquals(created.path("shortId").asText(),loginRes.path("bossShortId").asText());
+
+        // 3. Search by 11-digit phone & confirm total returned
+        var found=fx.api(token,"/ops/manage/users?q="+phone+"&page=1&size=20",null,null,200);
+        assertEquals(1,found.path("items").size());
+        assertEquals(newUid,found.path("items").get(0).path("userId").asText());
+        assertTrue(found.path("total").asLong()>=1);
+
+        // 4. Update user phone + reset password
+        String nextPhone="13900139988";
+        String nextPwd="NewDeltaPass5678";
+        fx.api(token,"/ops/manage/users/save",Map.of(
+            "userId",newUid,"phone",nextPhone,"password",nextPwd,"status","ACTIVE"),key(),200);
+        call(GUEST.at(0),"POST","/api/v1/auth/password-login",
+            Map.of("phone",phone,"password",initialPwd),key(),40100);
+        var relogin=post(GUEST.at(0),"/api/v1/auth/password-login",Map.of(
+            "phone",nextPhone,"password",nextPwd,"deviceName","TestPhone"));
+        assertFalse(relogin.path("accessToken").asText().isBlank());
+
+        // 5. Delete clean user physically & verify login rejected
+        var del=fx.api(token,"/ops/manage/users/delete",Map.of("userIds",List.of(newUid)),key(),200);
+        assertEquals(1,del.path("deleted").asInt());
+        call(GUEST.at(0),"POST","/api/v1/auth/password-login",
+            Map.of("phone",nextPhone,"password",nextPwd),key(),40100);
+
+        // 6. Club quick save (private club 2 allowed, official demo 1 rejected; non-financial fields only)
+        fx.api(token,"/ops/manage/clubs/save",Map.of(
+            "clubId","1","clubName","官方","noticeText","测试"),key(),40302);
+        var savedClub=fx.api(token,"/ops/manage/clubs/save",Map.of(
+            "clubId","2","clubName","潮汐电竞馆","noticeText","晚间营业至 02:00"),key(),200);
+        assertEquals("潮汐电竞馆",savedClub.path("clubName").asText());
+        assertTrue(savedClub.path("noticeUpdated").asBoolean());
+        var nameOnly=fx.api(token,"/ops/manage/clubs/save",Map.of(
+            "clubId","2","clubName","潮汐电竞主馆"),key(),200);
+        assertEquals("潮汐电竞主馆",nameOnly.path("clubName").asText());
+        assertFalse(nameOnly.path("noticeUpdated").asBoolean());
+
+        // 7. Orders batch cancel endpoint validation
+        var cancelNone=fx.api(token,"/ops/manage/orders/batch",
+            Map.of("orderIds",List.of("999999999"),"action","CANCEL"),key(),200);
+        assertEquals(0,cancelNone.path("affected").asInt());
+    }
 }

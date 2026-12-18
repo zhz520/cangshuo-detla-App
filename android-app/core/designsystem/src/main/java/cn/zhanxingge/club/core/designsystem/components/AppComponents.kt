@@ -120,22 +120,21 @@ fun AppTopBar(
     title: String,
     onBack: (() -> Unit)? = null,
     grayBg: Boolean = false,
-    bordered: Boolean = false,
+    bordered: Boolean = true,
     largeTitle: Boolean = false,
     trailing: @Composable RowScope.() -> Unit = {}
 ) {
-    val bg = AppColors.BgCanvas
+    val bg = if (grayBg) AppColors.BgCanvas else AppColors.BgSurface
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(bg)
             .statusBarsPadding()
-            .padding(top = 6.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
+                .height(50.dp)
                 .padding(horizontal = 12.dp)
         ) {
             if (onBack != null) {
@@ -143,7 +142,12 @@ fun AppTopBar(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .size(40.dp)
-                        .tactileClickable(shape = CircleShape, pressedScale = 0.92f, onClick = onBack),
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = ripple(bounded = true),
+                            onClick = onBack
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -158,10 +162,10 @@ fun AppTopBar(
             if (largeTitle || onBack == null) {
                 Text(
                     text = title,
-                    fontSize = if (largeTitle) 21.sp else 18.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = if (largeTitle) 20.sp else 18.sp,
+                    fontWeight = FontWeight.Bold,
                     color = AppColors.InkPrimary,
-                    letterSpacing = (-0.4).sp,
+                    letterSpacing = (-0.3).sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
@@ -172,7 +176,7 @@ fun AppTopBar(
                 Text(
                     text = title,
                     fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = AppColors.InkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -193,13 +197,13 @@ fun AppTopBar(
             )
         }
         if (bordered) {
-            HorizontalDivider(thickness = 0.6.dp, color = AppColors.BorderHairline)
+            HorizontalDivider(thickness = 0.5.dp, color = AppColors.BorderHairline)
         }
     }
 }
 
 /* ============================================================================
-   2. Native Tactile Buttons (Thumb-Friendly Sizes + Haptics + Crisp Ripple)
+   2. Native Buttons (Clean Ripple, Zero Scale Distortion)
    ============================================================================ */
 
 @Composable
@@ -214,18 +218,15 @@ fun PrimaryButton(
 ) {
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, MotionSpecs.MorphPress, label = "btnScale")
-    val shape = if (pill || compact) IosShapes.Pill else IosShapes.Control
+    val shape = if (pill || compact) CircleShape else androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
     Box(
         modifier = modifier
-            .scale(scale)
             .height(if (compact) 34.dp else 48.dp)
             .clip(shape)
             .background(bgColor)
             .clickable(
                 interactionSource = interactionSource,
-                indication = ripple(color = Color.White.copy(alpha = 0.2f)),
+                indication = ripple(color = Color.White.copy(alpha = 0.18f)),
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onClick()
@@ -254,15 +255,12 @@ fun OutlineButton(
     modifier: Modifier = Modifier,
     compact: Boolean = false,
     textColor: Color = AppColors.InkPrimary,
-    borderColor: Color = Color(0x1C14161A)
+    borderColor: Color = Color(0xFFDCDFE6)
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, tween(110), label = "outScale")
-    val shape = if (compact) IosShapes.Pill else IosShapes.Control
+    val shape = if (compact) CircleShape else androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
     Box(
         modifier = modifier
-            .scale(scale)
             .height(if (compact) 34.dp else 46.dp)
             .clip(shape)
             .background(AppColors.BgSurface)
@@ -292,23 +290,16 @@ fun HotActionButton(
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.95f else 1f, tween(110), label = "hotScale")
-    val shape = IosShapes.Pill
-    val bgBrush = if (AppColors.darkMode) {
-        Brush.horizontalGradient(listOf(Color(0xFFE5C07B), Color(0xFFD4A44D)))
-    } else {
-        Brush.horizontalGradient(listOf(Color(0xFF232734), Color(0xFF11141C)))
-    }
+    val shape = CircleShape
+    val bgColor = if (AppColors.darkMode) Color(0xFFE5C07B) else Color(0xFF14161A)
     Box(
         modifier = modifier
-            .scale(scale)
             .height(32.dp)
             .clip(shape)
-            .background(bgBrush)
+            .background(bgColor)
             .clickable(
                 interactionSource = interactionSource,
-                indication = ripple(color = Color.White.copy(alpha = 0.2f)),
+                indication = ripple(color = Color.White.copy(alpha = 0.18f)),
                 onClick = onClick
             )
             .padding(horizontal = 14.dp),
@@ -331,17 +322,14 @@ fun CompactOrderButton(
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, MotionSpecs.MorphPress, label = "ordScale")
     Box(
         modifier = modifier
-            .scale(scale)
             .height(31.dp)
-            .clip(IosShapes.Pill)
+            .clip(CircleShape)
             .background(AppColors.Obsidian)
             .clickable(
                 interactionSource = interactionSource,
-                indication = ripple(color = Color.White.copy(alpha = 0.2f)),
+                indication = ripple(color = Color.White.copy(alpha = 0.18f)),
                 onClick = onClick
             )
             .padding(horizontal = 13.dp),
@@ -361,7 +349,7 @@ fun CompactOrderButton(
 }
 
 /* ============================================================================
-   3. Borderless Native Tonal Surface Cards (Eliminates "Web Border Box" Feel!)
+   3. Crisp White-on-Gray Surface Cards (WeUI / TDesign Mobile Layering)
    ============================================================================ */
 
 @Composable
@@ -372,7 +360,9 @@ fun SurfaceCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = IosShapes.Card
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+    @Suppress("UNUSED_VARIABLE")
+    val unusedTint = accentTint
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -386,21 +376,10 @@ fun SurfaceCard(
             ),
         shape = shape,
         color = AppColors.BgSurface,
+        border = BorderStroke(0.5.dp, AppColors.BorderHairline),
         shadowElevation = 0.dp
     ) {
-        Box(
-            modifier = if (accentTint != null) {
-                Modifier.background(
-                    Brush.linearGradient(
-                        0f to AppColors.BgSurface,
-                        0.62f to AppColors.BgSurface,
-                        1f to accentTint.copy(alpha = if (AppColors.darkMode) 0.12f else 0.10f)
-                    )
-                )
-            } else Modifier
-        ) {
-            Column(modifier = Modifier.padding(padding), content = content)
-        }
+        Column(modifier = Modifier.padding(padding), content = content)
     }
 }
 
@@ -421,9 +400,9 @@ fun SettingRowItem(
             .fillMaxWidth()
             .heightIn(min = 52.dp)
             .then(
-                if (onClick != null) Modifier.tactileClickable(
-                    shape = IosRoundedShape(10.dp),
-                    pressedScale = 0.985f,
+                if (onClick != null) Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = ripple(),
                     onClick = onClick
                 ) else Modifier
             )
@@ -679,7 +658,7 @@ fun PrecisionSwitch(
                 .size(20.dp)
                 .shadow(2.dp, CircleShape)
                 .clip(CircleShape)
-                .background(AppColors.BgCanvas)
+                .background(Color.White)
         )
     }
 }

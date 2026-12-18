@@ -7,7 +7,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.*;
 import org.springframework.core.env.Environment;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
@@ -60,7 +59,8 @@ class PlatformConsoleController {
                     @Pattern(regexp="1[3-9][0-9]{9}") String phone,
                     @Pattern(regexp="[0-9]{7,8}") String shortId,
                     @Size(max=72) String password,
-                    String status) {
+                    String status,
+                    @Size(max=128) String currentPassword) {
         @Override public String toString(){return "[REDACTED]";}
     }
     record UserDelete(@NotEmpty @Size(max=50) List<@NotBlank @Pattern(regexp="[1-9][0-9]{0,18}") String> userIds) {}
@@ -79,14 +79,10 @@ class PlatformConsoleController {
             var where=new StringBuilder(" WHERE 1=1");
             var args=new ArrayList<Object>();
             if(!q.isBlank()) {
-                String term=q.trim();
-                if(term.matches("1[3-9][0-9]{9}") && secrets.configured()) {
-                    where.append(" AND (u.phone_hash=? OR u.boss_short_id LIKE ? OR CAST(u.user_id AS CHAR)=?)");
-                    args.add(secrets.phoneHash(term));args.add(term+"%");args.add(term);
-                } else {
-                    where.append(" AND (u.boss_short_id LIKE ? OR CAST(u.user_id AS CHAR)=?)");
-                    args.add(term+"%");args.add(term);
-                }
+                // Public proxy access logs may include the URI. Real phone search stays in the
+                // authenticated catalog POST body; this legacy GET matches only numeric IDs.
+                where.append(" AND (u.boss_short_id LIKE ? OR CAST(u.user_id AS CHAR)=?)");
+                args.add(q+"%");args.add(q);
             }
             if(!status.isEmpty()) { where.append(" AND u.account_status=?"); args.add(status); }
             if(!ageStatus.isEmpty()) { where.append(" AND u.age_status=?"); args.add(ageStatus); }
@@ -129,122 +125,113 @@ class PlatformConsoleController {
 
     @PostMapping("/users/save") @PlatformAccess("A1.write")
     Api<?> saveUser(@Valid @RequestBody UserSave req) {
-        boolean editing=req.userId()!=null && !req.userId().isBlank();
+        web.requireSuperAdmin();
+        boolean editing=req.userId()!=null;
         long targetId=editing?identifier(req.userId()):0L;
-        String nextStatus=req.status()==null || req.status().isBlank()?"ACTIVE":req.status();
-        require(Set.of("ACTIVE","FROZEN").contains(nextStatus),40000);
-        boolean hasPhone=req.phone()!=null && !req.phone().isBlank();
-        boolean hasPassword=req.password()!=null && !req.password().isEmpty();
-        if(!editing) {
-            require(hasPhone && hasPassword && secrets.configured(),40000);
-        }
-        if(hasPhone || hasPassword) require(secrets.configured(),50300);
-        if(hasPassword) {
+        require(req.status()==null || Set.of("ACTIVE","FROZEN").contains(req.status()),40000);
+        boolean hasPassword=req.password()!=null;
+        boolean hasPhone=req.phone()!=null;
+        boolean credential=!editing || hasPassword;
+        if(editing) {
+            // Initial provisioning is not authority to change a real account's recovery factor.
+            require(!hasPhone && req.shortId()==null,40302);
+            require(hasPassword || req.status()!=null,40000);
+        } else require(hasPhone && hasPassword,40000);
+        if(credential) {
+            require(req.currentPassword()!=null && !req.currentPassword().isBlank(),40302);
+            require(secrets.configured(),50300);
             int len=req.password().getBytes(StandardCharsets.UTF_8).length;
-            require(len>=8 && len<=72,40000);
-        }
+            require(!req.password().isBlank() && len>=8 && len<=72
+                && StandardCharsets.UTF_8.newEncoder().canEncode(req.password())
+                && req.password().chars().noneMatch(Character::isISOControl)
+                && !req.password().equals(req.currentPassword()),40000);
+        } else require(req.currentPassword()==null,40000);
+
+        // Only keyed digests bind sensitive input to the receipt. Never keep the operator
+        // confirmation, a clear login identifier or either password in the intent or result.
         String phoneMac=hasPhone?HexFormat.of().formatHex(secrets.mac("user-intent-phone",req.phone())):"";
         String passMac=hasPassword?HexFormat.of().formatHex(secrets.mac("user-intent-pass",req.password())):"";
         var safeIntent=Map.of("editing",editing,"userId",Long.toString(targetId),
-            "shortId",req.shortId()==null?"":req.shortId(),"status",nextStatus,
+            "shortId",Objects.toString(req.shortId(),""),"status",Objects.toString(req.status(),""),
             "phoneMac",phoneMac,"passMac",passMac);
-        return web.superAdminWrite(editing?"manage.users."+targetId:"manage.users.create",safeIntent,()->{
+        java.util.function.Supplier<Object> work=()->{
             if(!editing) {
                 String phoneHash=secrets.phoneHash(req.phone());
                 require(db.find("SELECT 1 FROM usr_account WHERE phone_hash=? FOR SHARE",phoneHash)==null,40907);
-                String shortId=req.shortId()!=null && !req.shortId().isBlank()?req.shortId():generateShortId();
+                String shortId=req.shortId()!=null?req.shortId():generateShortId();
                 require(db.find("SELECT 1 FROM usr_account WHERE boss_short_id=? FOR SHARE",shortId)==null,40907);
                 long uid=id();
-                String cipher=secrets.encrypt("phone:"+phoneHash,req.phone());
-                String pwHash=passwords.encode(req.password());
+                String nextStatus=Objects.toString(req.status(),"ACTIVE");
                 db.update("""
                     INSERT INTO usr_account(user_id,boss_short_id,phone_cipher,phone_hash,password_hash,age_status,account_status)
                     VALUES(?,?,?,?,?,'UNKNOWN',?)
-                    """,uid,shortId,cipher,phoneHash,pwHash,nextStatus);
+                    """,uid,shortId,secrets.encrypt("phone:"+phoneHash,req.phone()),phoneHash,passwords.encode(req.password()),nextStatus);
                 return Map.of("userId",uid,"shortId",shortId,"status",nextStatus,"created",true);
             }
-            var cur=db.find("SELECT boss_short_id,account_status,phone_hash FROM usr_account WHERE user_id=? FOR UPDATE",targetId);
+            var cur=db.find("""
+                SELECT boss_short_id,account_status,age_status,id_card_hash,real_name_cipher,verified_wechat_cipher
+                FROM usr_account WHERE user_id=? FOR UPDATE
+                """,targetId);
             require(cur!=null,40400);
-            require(!"DELETED".equals(cur.get("account_status")),40907);
-            if(hasPhone) {
-                String phoneHash=secrets.phoneHash(req.phone());
-                var dup=db.find("SELECT user_id FROM usr_account WHERE phone_hash=? AND user_id<>? FOR SHARE",phoneHash,targetId);
-                require(dup==null,40907);
-                String cipher=secrets.encrypt("phone:"+phoneHash,req.phone());
-                db.update("UPDATE usr_account SET phone_cipher=?,phone_hash=? WHERE user_id=?",cipher,phoneHash,targetId);
-            }
+            String oldStatus=cur.get("account_status").toString();
+            require(Set.of("ACTIVE","FROZEN").contains(oldStatus) && !closurePending(targetId),40907);
+            String nextStatus=Objects.toString(req.status(),oldStatus);
             if(hasPassword) {
+                require("UNKNOWN".equals(cur.get("age_status")) && "".equals(cur.get("id_card_hash"))
+                    && "".equals(cur.get("real_name_cipher")) && "".equals(cur.get("verified_wechat_cipher"))
+                    && !protectedIdentity(targetId),40302);
+                // A password reset is not a way to restore a suspended account.
+                require(oldStatus.equals(nextStatus),40907);
                 db.update("UPDATE usr_account SET password_hash=? WHERE user_id=?",passwords.encode(req.password()),targetId);
-                db.update("UPDATE usr_login_session SET revoked_at=UTC_TIMESTAMP(3) WHERE user_id=? AND revoked_at IS NULL",targetId);
             }
-            if(req.status()!=null && !req.status().isBlank()) {
+            if(!oldStatus.equals(nextStatus))
                 db.update("UPDATE usr_account SET account_status=? WHERE user_id=?",nextStatus,targetId);
-                if("FROZEN".equals(nextStatus)) {
-                    db.update("UPDATE usr_login_session SET revoked_at=UTC_TIMESTAMP(3) WHERE user_id=? AND revoked_at IS NULL",targetId);
-                }
-            }
+            if(hasPassword || "FROZEN".equals(nextStatus)) revokeSessions(targetId);
             return Map.of("userId",targetId,"shortId",cur.get("boss_short_id").toString(),"status",nextStatus,"created",false);
-        });
+        };
+        String resource=editing?"manage.users."+targetId:"manage.users.create";
+        return credential?web.confirmedWrite(resource,safeIntent,req.currentPassword(),web::requireSuperAdmin,work)
+            :web.superAdminWrite(resource,safeIntent,work);
+    }
+
+    // Account locks are already held by callers. SERIALIZABLE shared locks keep identity
+    // assignment and A11 request creation from racing a credential decision.
+    private boolean protectedIdentity(long uid) {
+        return db.find("SELECT 1 FROM club_tenant WHERE owner_user_id=? LIMIT 1 FOR SHARE",uid)!=null
+            || db.find("SELECT 1 FROM club_staff WHERE user_id=? LIMIT 1 FOR SHARE",uid)!=null
+            || db.find("SELECT 1 FROM club_player_profile WHERE user_id=? LIMIT 1 FOR SHARE",uid)!=null
+            || db.find("SELECT 1 FROM gov_operator WHERE actor=? FOR SHARE",uid)!=null
+            || db.find("SELECT 1 FROM plat_closure_operator WHERE operator_user_id=? FOR SHARE",uid)!=null
+            || db.find("SELECT 1 FROM plat_web_admin WHERE legacy_governance_actor=? FOR SHARE",uid)!=null
+            || db.find("SELECT 1 FROM auth_oauth_binding WHERE user_id=? LIMIT 1 FOR SHARE",uid)!=null
+            || db.find("SELECT 1 FROM usr_merchant_intake WHERE user_id=? LIMIT 1 FOR SHARE",uid)!=null;
+    }
+
+    private boolean closurePending(long uid) {
+        return db.find("SELECT 1 FROM usr_delete_request WHERE pending_user_id=? FOR SHARE",uid)!=null;
+    }
+
+    private void revokeSessions(long uid) {
+        db.update("UPDATE usr_login_session SET revoked_at=UTC_TIMESTAMP(3) WHERE user_id=? AND revoked_at IS NULL",uid);
     }
 
     @PostMapping("/users/delete") @PlatformAccess("A1.write")
     Api<?> deleteUsers(@Valid @RequestBody UserDelete req) {
         var ids=req.userIds().stream().map(PlatformConsoleController::identifier).distinct().sorted().toList();
         require(ids.size()==req.userIds().size(),40000);
-        return web.superAdminWrite("manage.users.delete",req,()->{
-            int deleted=0,archived=0,protectedCount=0;
+        // This is a referral, not a lifecycle transition. A11 owns consent, disposition,
+        // historical evidence, phone tombstones and retired OAuth subjects.
+        return web.superAdminWrite("manage.users.closure-referral",Map.of("userIds",ids),()->{
+            int closureRequired=0,alreadyClosed=0,protectedCount=0,missing=0;
             for(long uid:ids) {
-                var u=db.find("SELECT account_status FROM usr_account WHERE user_id=? FOR UPDATE",uid);
-                if(u==null)continue;
-                boolean isProtected=db.number("SELECT COUNT(*) FROM club_tenant WHERE owner_user_id=?",uid)>0
-                    || db.number("SELECT COUNT(*) FROM club_staff WHERE user_id=? AND staff_status='ACTIVE'",uid)>0
-                    || db.number("SELECT COUNT(*) FROM gov_operator WHERE actor=? AND revoked_at IS NULL",uid)>0;
-                if(isProtected) { protectedCount++; continue; }
-                boolean hasHistory=db.number("SELECT COUNT(*) FROM trd_order WHERE customer_user_id=?",uid)>0
-                    || db.number("SELECT COUNT(*) FROM demo_order WHERE buyer=? OR worker=?",uid,uid)>0
-                    || db.number("SELECT COUNT(*) FROM club_staff WHERE user_id=?",uid)>0
-                    || db.number("SELECT COUNT(*) FROM club_player_profile WHERE user_id=?",uid)>0
-                    || db.number("SELECT COUNT(*) FROM media_file WHERE owner_user_id=?",uid)>0
-                    || db.number("SELECT COUNT(*) FROM usr_merchant_intake WHERE user_id=?",uid)>0
-                    || db.number("SELECT COUNT(*) FROM wx_pay_group WHERE buyer_id=?",uid)>0
-                    || db.number("SELECT COUNT(*) FROM usr_delete_request WHERE user_id=?",uid)>0;
-                if(hasHistory) {
-                    db.update("UPDATE usr_login_session SET revoked_at=UTC_TIMESTAMP(3) WHERE user_id=? AND revoked_at IS NULL",uid);
-                    archived+=db.update("""
-                        UPDATE usr_account
-                           SET account_status='DELETED',password_hash='',phone_cipher=NULL,phone_hash=NULL,last_active_club_id=0
-                         WHERE user_id=? AND account_status<>'DELETED'
-                        """,uid);
-                    continue;
-                }
-                db.update("SAVEPOINT sp_del_user");
-                try {
-                    db.update("DELETE d FROM push_delivery d JOIN push_device p ON p.club_id=d.club_id AND p.device_id=d.device_id WHERE p.user_id=?",uid);
-                    db.update("DELETE FROM push_device WHERE user_id=?",uid);
-                    db.update("DELETE FROM auth_oauth_binding WHERE user_id=?",uid);
-                    db.update("DELETE FROM usr_login_session WHERE user_id=?",uid);
-                    db.update("DELETE FROM usr_push_preference WHERE user_id=?",uid);
-                    db.update("DELETE FROM cart_item WHERE user_id=?",uid);
-                    db.update("DELETE FROM game_card WHERE user_id=?",uid);
-                    db.update("DELETE FROM player_favorite WHERE user_id=?",uid);
-                    db.update("DELETE FROM product_favorite WHERE user_id=?",uid);
-                    db.update("DELETE FROM usr_feedback WHERE user_id=?",uid);
-                    db.update("DELETE FROM api_idempotency WHERE user_id=?",uid);
-                    db.update("DELETE FROM club_member_binding WHERE user_id=?",uid);
-                    deleted+=db.update("DELETE FROM usr_account WHERE user_id=?",uid);
-                    db.update("RELEASE SAVEPOINT sp_del_user");
-                } catch(DataIntegrityViolationException fk) {
-                    db.update("ROLLBACK TO SAVEPOINT sp_del_user");
-                    db.update("RELEASE SAVEPOINT sp_del_user");
-                    db.update("UPDATE usr_login_session SET revoked_at=UTC_TIMESTAMP(3) WHERE user_id=? AND revoked_at IS NULL",uid);
-                    archived+=db.update("""
-                        UPDATE usr_account
-                           SET account_status='DELETED',password_hash='',phone_cipher=NULL,phone_hash=NULL,last_active_club_id=0
-                         WHERE user_id=? AND account_status<>'DELETED'
-                        """,uid);
-                }
+                var u=db.find("SELECT account_status FROM usr_account WHERE user_id=? FOR SHARE",uid);
+                if(u==null) missing++;
+                else if("DELETED".equals(u.get("account_status"))) alreadyClosed++;
+                else if(protectedIdentity(uid)) protectedCount++;
+                else closureRequired++;
             }
-            return Map.of("requested",ids.size(),"deleted",deleted,"archived",archived,"protected",protectedCount);
+            return Map.of("action","REFER_TO_A11","requested",ids.size(),"closureRequired",closureRequired,
+                "alreadyClosed",alreadyClosed,"protected",protectedCount,"missing",missing);
         });
     }
 
@@ -269,11 +256,14 @@ class PlatformConsoleController {
             int affected=0;
             for(long uid:ids) {
                 var u=db.find("SELECT account_status FROM usr_account WHERE user_id=? FOR UPDATE",uid);
-                if(u==null || "DELETED".equals(u.get("account_status")))continue;
+                if(u==null || "DELETED".equals(u.get("account_status")) || closurePending(uid))continue;
                 switch(req.action()) {
+                    // A3-B PAUSE/BAN are separate, versioned holds. Never replace them with
+                    // a generic FROZEN state that this A1 endpoint could subsequently lift.
                     case "FREEZE" -> {
-                        affected+=db.update("UPDATE usr_account SET account_status='FROZEN' WHERE user_id=? AND account_status<>'FROZEN'",uid);
-                        db.update("UPDATE usr_login_session SET revoked_at=UTC_TIMESTAMP(3) WHERE user_id=? AND revoked_at IS NULL",uid);
+                        int changed=db.update("UPDATE usr_account SET account_status='FROZEN' WHERE user_id=? AND account_status='ACTIVE'",uid);
+                        if(changed==1) revokeSessions(uid);
+                        affected+=changed;
                     }
                     case "UNFREEZE" ->
                         affected+=db.update("UPDATE usr_account SET account_status='ACTIVE' WHERE user_id=? AND account_status='FROZEN'",uid);

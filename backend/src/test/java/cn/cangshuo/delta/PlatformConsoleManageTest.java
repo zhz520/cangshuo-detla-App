@@ -13,6 +13,12 @@ class PlatformConsoleManageTest extends HttpSuite {
     }
     private final PlatformAdminFixture fx=new PlatformAdminFixture(this);
 
+    // This class publishes an isolated minimum build of 2. Ordinary test traffic is
+    // explicitly eligible; A10 tests still build separate requests with build 1.
+    @Override HttpRequest.Builder request(User user,String path) {
+        return super.request(user,path).header("X-App-Build","3");
+    }
+
     @Test void superAdminDirectCrudBatchAndAndroidThreeModeUpdates() throws Exception {
         var root=fx.first();
         String token=root.token();
@@ -33,6 +39,16 @@ class PlatformConsoleManageTest extends HttpSuite {
         assertEquals(1,unfrozen.path("affected").asInt());
 
         long uid=Long.parseLong(targetUserId);
+        for(String hold:List.of("PLAT_PAUSED","PLAT_BANNED")) {
+            db.update("UPDATE usr_account SET account_status=? WHERE user_id=?",hold,uid);
+            try {
+                fx.api(token,"/ops/manage/users/save",Map.of("userId",targetUserId,"status","ACTIVE"),key(),40907);
+                for(String action:List.of("FREEZE","UNFREEZE"))
+                    assertEquals(0,fx.api(token,"/ops/manage/users/batch",Map.of("userIds",List.of(targetUserId),
+                        "action",action),key(),200).path("affected").asInt());
+                assertEquals(hold,db.one("SELECT account_status FROM usr_account WHERE user_id=?",uid).get("account_status"));
+            } finally {db.update("UPDATE usr_account SET account_status='ACTIVE' WHERE user_id=?",uid);}
+        }
         String originalAge=db.one("SELECT age_status FROM usr_account WHERE user_id=?",uid).get("age_status").toString();
         db.update("UPDATE usr_account SET age_status='MINOR' WHERE user_id=?",uid);
         try {
@@ -184,63 +200,159 @@ class PlatformConsoleManageTest extends HttpSuite {
         assertFalse(policy.has("downloadUrl"));
     }
 
-    @Test void userFullCrudPhonePasswordLoginAndClubOrderManage() throws Exception {
+    @Test void userProvisioningKeepsPhoneRecoveryA11AndPrivilegedIdentitiesSeparate() throws Exception {
         var root=fx.first();
-        String token=root.token();
-        String phone="13800138899";
-        String initialPwd="DeltaPass1234";
-
-        // 1. Create user with phone + password
-        var created=fx.api(token,"/ops/manage/users/save",Map.of(
-            "phone",phone,"password",initialPwd,"status","ACTIVE"),key(),200);
-        String newUid=created.path("userId").asText();
+        String actorToken=root.token(), phone="13800138899", initial=PlatformAdminFixture.secret();
+        String reset=PlatformAdminFixture.secret();
+        String newPhone="13900139988";
+        var auth=GUEST.at(0);
+        String route="/api/v1/auth/password-login";
+        var draft=Map.of("phone",phone,"password",initial,"status","ACTIVE");
+        fx.api(actorToken,"/ops/manage/users/save",draft,key(),40302);
+        var invalid=new HashMap<String,Object>(draft);
+        invalid.put("currentPassword",PlatformAdminFixture.secret());
+        fx.api(actorToken,"/ops/manage/users/save",invalid,key(),40302);
+        var create=new HashMap<String,Object>(draft);
+        create.put("currentPassword",root.password());
+        String once=key();
+        var created=fx.api(actorToken,"/ops/manage/users/save",create,once,200);
+        assertEquals(created,fx.api(actorToken,"/ops/manage/users/save",create,once,200));
+        String uid=created.path("userId").asText(), shortId=created.path("shortId").asText();
         assertTrue(created.path("created").asBoolean());
-        assertFalse(created.path("shortId").asText().isBlank());
+        assertTrue(uid.matches("[1-9][0-9]{0,18}"));
+        call(auth,"POST",route,Map.of("phone",phone,"bossShortId",shortId,"password",initial),null,40000);
+        var signed=post(auth,route,Map.of("phone",phone,"password",initial,"deviceName","Fixture phone"));
+        var session=new User(signed.path("accessToken").asText(),0,"PLAYER_MODE");
+        assertFalse(session.token().isBlank());
+        assertEquals(shortId,signed.path("bossShortId").asText());
+        assertEquals(0,fx.api(actorToken,"/ops/manage/users?q="+phone,null,null,200).path("items").size());
+        var byId=fx.api(actorToken,"/ops/manage/users?q="+uid,null,null,200).path("items").get(0);
+        assertEquals(uid,byId.path("userId").asText());
+        assertEquals("138****8899",byId.path("phone").asText());
+        for(String value:List.of(phone,initial,root.password())) {
+            assertEquals(0,db.number(
+                "SELECT COUNT(*) FROM plat_web_receipt WHERE CAST(result_json AS CHAR) LIKE ?","%"+value+"%"));
+        }
 
-        // 2. Login via App API using phone + password (no short ID required)
-        var loginRes=post(GUEST.at(0),"/api/v1/auth/password-login",Map.of(
-            "phone",phone,"password",initialPwd,"deviceName","TestPhone"));
-        assertFalse(loginRes.path("accessToken").asText().isBlank());
-        assertEquals(created.path("shortId").asText(),loginRes.path("bossShortId").asText());
+        fx.api(actorToken,"/ops/manage/users/save",Map.of("userId",uid,"phone",newPhone,
+            "currentPassword",root.password()),key(),40302);
+        fx.api(actorToken,"/ops/manage/users/save",Map.of("userId",uid,"shortId",shortId,
+            "currentPassword",root.password()),key(),40302);
+        fx.api(actorToken,"/ops/manage/users/save",Map.of("userId",uid,"password",reset),key(),40302);
+        String owner=db.one("SELECT owner_user_id FROM club_tenant WHERE club_id=2").get("owner_user_id").toString();
+        fx.api(actorToken,"/ops/manage/users/save",Map.of("userId",owner,"password",reset,
+            "currentPassword",root.password()),key(),40302);
+        fx.api(actorToken,"/ops/manage/users/save",Map.of("userId",uid,"password",reset,
+            "currentPassword",root.password()),key(),200);
+        call(session,"GET","/api/v1/my-clubs",null,null,40100);
+        call(auth,"POST",route,Map.of("phone",phone,"password",initial),null,40100);
+        var relogin=post(auth,route,Map.of("phone",phone,"password",reset));
+        call(auth,"POST",route,Map.of("phone",newPhone,"password",reset),null,40100);
+        var referral=fx.api(actorToken,"/ops/manage/users/delete",Map.of("userIds",List.of(uid,owner)),key(),200);
+        assertEquals("REFER_TO_A11",referral.path("action").asText());
+        assertEquals(1,referral.path("closureRequired").asInt());
+        assertEquals(1,referral.path("protected").asInt());
+        assertFalse(referral.has("deleted"));
+        assertFalse(referral.has("archived"));
+        assertEquals("ACTIVE",db.one("SELECT account_status FROM usr_account WHERE user_id=?",Long.parseLong(uid)).get("account_status"));
 
-        // 3. Search by 11-digit phone & confirm total returned
-        var found=fx.api(token,"/ops/manage/users?q="+phone+"&page=1&size=20",null,null,200);
-        assertEquals(1,found.path("items").size());
-        assertEquals(newUid,found.path("items").get(0).path("userId").asText());
-        assertTrue(found.path("total").asLong()>=1);
+        var renewed=new User(relogin.path("accessToken").asText(),0,"PLAYER_MODE");
+        var closure=post(renewed,"/api/v1/account/delete-request",Map.of("password",reset));
+        assertFalse(closure.path("requestId").asText().isBlank());
+        fx.api(actorToken,"/ops/manage/users/save",Map.of("userId",uid,"status","FROZEN"),key(),40907);
+        fx.api(actorToken,"/ops/manage/users/save",Map.of("userId",uid,"password",initial,
+            "currentPassword",root.password()),key(),40907);
+        assertEquals(0,fx.api(actorToken,"/ops/manage/users/batch",Map.of("userIds",List.of(uid),
+            "action","FREEZE"),key(),200).path("affected").asInt());
+        assertEquals("ACTIVE",db.one("SELECT account_status FROM usr_account WHERE user_id=?",Long.parseLong(uid)).get("account_status"));
+    }
 
-        // 4. Update user phone + reset password
-        String nextPhone="13900139988";
-        String nextPwd="NewDeltaPass5678";
-        fx.api(token,"/ops/manage/users/save",Map.of(
-            "userId",newUid,"phone",nextPhone,"password",nextPwd,"status","ACTIVE"),key(),200);
-        call(GUEST.at(0),"POST","/api/v1/auth/password-login",
-            Map.of("phone",phone,"password",initialPwd),key(),40100);
-        var relogin=post(GUEST.at(0),"/api/v1/auth/password-login",Map.of(
-            "phone",nextPhone,"password",nextPwd,"deviceName","TestPhone"));
-        assertFalse(relogin.path("accessToken").asText().isBlank());
+    @Test void merchantPhoneAliasUsesTheSameAccountButStillRequiresLiveStaff() throws Exception {
+        var row=db.one("SELECT user_id,phone_hash,phone_cipher FROM usr_account WHERE boss_short_id='3902785'");
+        long uid=Db.num(row,"user_id");
+        String phone="19900000365";
+        var fixtureSecrets=new AccountSecrets("11".repeat(32));
+        String hash=fixtureSecrets.phoneHash(phone);
+        db.update("UPDATE usr_account SET phone_hash=?,phone_cipher=? WHERE user_id=?",
+            hash,fixtureSecrets.encrypt("phone:"+hash,phone),uid);
+        try {
+            var login=Map.of("phone",phone,"password",LocalMysql.PASSWORD);
+            String once=key();
+            var data=merchantLogin(login,once,200);
+            assertFalse(data.path("token").asText().isBlank());
+            assertTrue(data.path("clubs").isArray());
+            assertFalse(data.has("phone"));
+            merchantLogin(login,once,40900);
+            merchantLogin(Map.of("phone",phone,"shortId","3902785","password",LocalMysql.PASSWORD),key(),40000);
+            merchantLogin(Map.of("phone","19900000364","password",LocalMysql.PASSWORD),key(),40100);
+            var app=post(GUEST.at(0),"/api/v1/auth/password-login",login);
+            assertEquals("3902785",app.path("bossShortId").asText());
+            db.update("UPDATE usr_account SET account_status='FROZEN' WHERE user_id=?",uid);
+            merchantLogin(login,key(),40100);
+            call(GUEST.at(0),"POST","/api/v1/auth/password-login",login,null,40100);
+        } finally {
+            db.update("UPDATE usr_account SET account_status='ACTIVE',phone_hash=?,phone_cipher=? WHERE user_id=?",
+                row.get("phone_hash"),row.get("phone_cipher"),uid);
+        }
+    }
 
-        // 5. Delete clean user physically & verify login rejected
-        var del=fx.api(token,"/ops/manage/users/delete",Map.of("userIds",List.of(newUid)),key(),200);
-        assertEquals(1,del.path("deleted").asInt());
-        call(GUEST.at(0),"POST","/api/v1/auth/password-login",
-            Map.of("phone",nextPhone,"password",nextPwd),key(),40100);
+    private com.fasterxml.jackson.databind.JsonNode merchantLogin(Object body,String key,int expected) throws Exception {
+        var request=HttpRequest.newBuilder(URI.create(base()+"/merchant-api/v1/auth/password-login"))
+            .header("X-Client-Type","MERCHANT_WEB").header("X-Workspace-Mode","MERCHANT_MODE")
+            .header("X-App-Version","1.0.0").header("Origin",base()).header("Idempotency-Key",key)
+            .header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body)));
+        var result=http.send(request.build(),HttpResponse.BodyHandlers.ofString());
+        var envelope=json.readTree(result.body());
+        assertEquals(expected,envelope.path("code").asInt());
+        assertEquals(expected==200?200:expected/100,result.statusCode());
+        return envelope.path("data");
+    }
 
-        // 6. Club quick save (private club 2 allowed, official demo 1 rejected; non-financial fields only)
+    @Test void ordinaryClubEditAndUnpaidOrderBatchDoNotTouchMoney() throws Exception {
+        String token=fx.first().token();
         fx.api(token,"/ops/manage/clubs/save",Map.of(
-            "clubId","1","clubName","官方","noticeText","测试"),key(),40302);
+            "clubId","1","clubName","Official","noticeText","Fixture"),key(),40302);
         var savedClub=fx.api(token,"/ops/manage/clubs/save",Map.of(
-            "clubId","2","clubName","潮汐电竞馆","noticeText","晚间营业至 02:00"),key(),200);
-        assertEquals("潮汐电竞馆",savedClub.path("clubName").asText());
+            "clubId","2","clubName","Local fixture club","noticeText","Fixture hours"),key(),200);
+        assertEquals("Local fixture club",savedClub.path("clubName").asText());
         assertTrue(savedClub.path("noticeUpdated").asBoolean());
         var nameOnly=fx.api(token,"/ops/manage/clubs/save",Map.of(
-            "clubId","2","clubName","潮汐电竞主馆"),key(),200);
-        assertEquals("潮汐电竞主馆",nameOnly.path("clubName").asText());
+            "clubId","2","clubName","Local fixture storefront"),key(),200);
         assertFalse(nameOnly.path("noticeUpdated").asBoolean());
+        assertEquals("Fixture hours",db.one("SELECT notice_text FROM club_tenant WHERE club_id=2").get("notice_text"));
 
-        // 7. Orders batch cancel endpoint validation
-        var cancelNone=fx.api(token,"/ops/manage/orders/batch",
-            Map.of("orderIds",List.of("999999999"),"action","CANCEL"),key(),200);
-        assertEquals(0,cancelNone.path("affected").asInt());
+        var buyer=login("4893512").at(2);
+        long coupon=Db.id(), blockedCoupon=Db.id();
+        for(long c:List.of(coupon,blockedCoupon)) {
+            db.update("""
+                INSERT INTO store_coupon(club_id,coupon_id,title,threshold_cents,discount_cents,expires_at)
+                VALUES(2,?,'isolated fixture',1500,100,UTC_TIMESTAMP(3)+INTERVAL 1 DAY)
+                """,c);
+            post(buyer,"/api/v1/coupons/"+c+"/claim",null);
+        }
+        var line=Map.of("skuId",2101,"quantity",1,"expectedCents",1990);
+        long eligible=post(buyer,"/api/v1/checkout/batch",Map.of("items",List.of(line),
+            "couponId",coupon,"expectedCents",1890)).at("/orderIds/0").asLong();
+        long occupied=post(buyer,"/api/v1/checkout/batch",Map.of("items",List.of(line),
+            "couponId",blockedCoupon,"expectedCents",1890)).at("/orderIds/0").asLong();
+        String attempt=post(buyer,"/api/v1/pay/prepay",Map.of("orderId",occupied)).path("paymentAttemptId").asText();
+        assertFalse(attempt.isBlank());
+        long actions=db.number("SELECT COUNT(*) FROM fin_action");
+        var command=Map.of("orderIds",List.of(Long.toString(eligible),Long.toString(occupied)),"action","CANCEL");
+        String receipt=key();
+        var cancelled=fx.api(token,"/ops/manage/orders/batch",command,receipt,200);
+        assertEquals(1,cancelled.path("affected").asInt());
+        assertEquals(cancelled,fx.api(token,"/ops/manage/orders/batch",command,receipt,200));
+        assertEquals("CANCELLED",db.one("SELECT order_status FROM trd_order WHERE order_id=?",eligible).get("order_status"));
+        assertEquals("WAIT_PAY",db.one("SELECT order_status FROM trd_order WHERE order_id=?",occupied).get("order_status"));
+        assertEquals(1,db.number("SELECT COUNT(*) FROM coupon_claim WHERE club_id=2 AND coupon_id=? AND order_id IS NULL",coupon));
+        assertEquals(occupied,db.number("SELECT order_id FROM coupon_claim WHERE club_id=2 AND coupon_id=?",blockedCoupon));
+
+        post(buyer,"/api/v1/local/pay/"+attempt+"/confirm",Map.of("state","CLOSED_UNPAID","amountCents",1890));
+        db.update("UPDATE fin_action SET state='UNKNOWN' WHERE club_id=2 AND order_id=? AND kind='PAY'",occupied);
+        assertEquals(0,fx.api(token,"/ops/manage/orders/batch",command,key(),200).path("affected").asInt());
+        assertEquals("WAIT_PAY",db.one("SELECT order_status FROM trd_order WHERE order_id=?",occupied).get("order_status"));
+        assertEquals(occupied,db.number("SELECT order_id FROM coupon_claim WHERE club_id=2 AND coupon_id=?",blockedCoupon));
+        assertEquals(actions,db.number("SELECT COUNT(*) FROM fin_action"));
     }
 }

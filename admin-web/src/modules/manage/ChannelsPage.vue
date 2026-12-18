@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { useAdmin } from '../../core/context.ts'
-import { readableError } from '../../core/api.ts'
+import { paymentMetadataKeys, readableError } from '../../core/api.ts'
 
 interface ChannelItem {
   channelKey: string
@@ -45,7 +45,6 @@ const secretFields: Record<string, Array<[string, string]>> = {
   OAUTH_WECHAT: [['appSecret', 'AppSecret']],
   OAUTH_QQ: [['appKey', 'AppKey']],
   OAUTH_APPLE: [['clientSecret', 'Client Secret / 私钥']],
-  PAY_WECHAT_ISV: [['apiV3Key', 'APIv3 密钥'], ['privateKeyPem', '商户私钥']],
 }
 const catLabel: Record<string, string> = { SMS: '短信', PUSH: '推送', OAUTH: '第三方登录', PAYMENT: '支付' }
 
@@ -73,12 +72,16 @@ async function load() {
 
 function openEdit(item: ChannelItem) {
   editing.value = item
-  form.enabled = item.enabled
+  form.enabled = item.channelKey !== 'PAY_WECHAT_ISV' && item.enabled
   form.remark = item.remark
-  form.config = { ...item.config }
+  form.config = item.channelKey === 'PAY_WECHAT_ISV'
+    ? Object.fromEntries(paymentMetadataKeys.filter(k => Object.hasOwn(item.config, k)).map(k => [k, item.config[k] ?? '']))
+    : { ...item.config }
   form.secrets = Object.fromEntries((secretFields[item.channelKey] ?? []).map(([k]) => [k, '']))
   error.value = ''; notice.value = ''
 }
+
+function closeEditor() { editing.value = null; form.secrets = {} }
 
 async function save() {
   if (!editing.value || !superAdmin.value || busy.value) return
@@ -88,7 +91,7 @@ async function save() {
     const task = api.prepareWrite('POST', '/ops/manage/channels/save', {
       body: {
         channelKey: editing.value.channelKey,
-        enabled: form.enabled,
+        enabled: editing.value.channelKey === 'PAY_WECHAT_ISV' ? false : form.enabled,
         config: form.config,
         secrets: Object.keys(cleanSecrets).length ? cleanSecrets : undefined,
         remark: form.remark,
@@ -97,22 +100,23 @@ async function save() {
     })
     await task.run()
     notice.value = `${editing.value.displayName} 已保存。`
-    editing.value = null
+    closeEditor()
     await load()
   } catch (e) { error.value = readableError(e) }
   finally { busy.value = false }
 }
 
 async function batchToggle(enabled: boolean) {
-  if (!superAdmin.value || !picked.value.length || busy.value) return
+  const channelKeys = enabled ? picked.value.filter(k => k !== 'PAY_WECHAT_ISV') : picked.value
+  if (!superAdmin.value || !channelKeys.length || busy.value) return
   busy.value = true; error.value = ''; notice.value = ''
   try {
     const task = api.prepareWrite('POST', '/ops/manage/channels/batch', {
-      body: { channelKeys: picked.value, enabled },
+      body: { channelKeys, enabled },
       decode: v => v as { affected: number | string },
     })
     const res = await task.run()
-    notice.value = `已${enabled ? '启用' : '停用'} ${res.affected} 个通道。`
+    notice.value = `已更新 ${res.affected} 个通道的配置状态。`
     picked.value = []
     await load()
   } catch (e) { error.value = readableError(e) }
@@ -123,8 +127,8 @@ function togglePick(key: string) {
   picked.value = picked.value.includes(key) ? picked.value.filter(k => k !== key) : [...picked.value, key]
 }
 
-watch(() => session.value?.epoch, () => { editing.value = null; picked.value = []; void load() }, { immediate: true })
-onBeforeUnmount(() => ctrl?.abort())
+watch(() => session.value?.epoch, () => { closeEditor(); picked.value = []; void load() }, { immediate: true })
+onBeforeUnmount(() => { closeEditor(); ctrl?.abort() })
 </script>
 
 <template>
@@ -148,7 +152,7 @@ onBeforeUnmount(() => ctrl?.abort())
         <span class="ui-badge">在线推送设备 {{ activePushDevices }}</span>
         <span v-for="o in oauthStats" :key="o.provider" class="ui-badge">{{ o.provider.toUpperCase() }} 绑定 {{ o.total }}</span>
         <template v-if="superAdmin && picked.length">
-          <button class="ui-btn ui-btn--primary" :disabled="busy" @click="batchToggle(true)">批量启用 ({{ picked.length }})</button>
+          <button v-if="picked.some(k => k !== 'PAY_WECHAT_ISV')" class="ui-btn ui-btn--primary" :disabled="busy" @click="batchToggle(true)">批量标记启用</button>
           <button class="ui-btn ui-btn--danger" :disabled="busy" @click="batchToggle(false)">批量停用 ({{ picked.length }})</button>
         </template>
       </div>
@@ -156,17 +160,18 @@ onBeforeUnmount(() => ctrl?.abort())
       <section v-if="editing" class="ui-panel ch-editor">
         <div class="ui-page-head">
           <h2>{{ editing.displayName }}</h2>
-          <button class="ui-btn ui-btn--quiet" @click="editing = null">关闭</button>
+          <button class="ui-btn ui-btn--quiet" @click="closeEditor">关闭</button>
         </div>
         <form class="ch-form" @submit.prevent="save">
-          <label class="ch-switch"><input v-model="form.enabled" type="checkbox" role="switch" /><span>启用该通道</span></label>
+          <label class="ch-switch"><input v-model="form.enabled" type="checkbox" role="switch" :disabled="editing.channelKey === 'PAY_WECHAT_ISV'" /><span>记录通道启用状态</span></label>
           <div class="ui-grid">
             <label v-for="(_, k) in form.config" :key="k" class="ch-field">
               <span>{{ fieldLabels[k] ?? k }}</span>
               <input v-model="form.config[k]" class="ui-input" maxlength="256" />
             </label>
           </div>
-          <div v-if="(secretFields[editing.channelKey] ?? []).length" class="ui-grid">
+          <p v-if="editing.channelKey === 'PAY_WECHAT_ISV'" class="ui-empty">这里只登记支付公开配置。支付密钥不通过网页录入，保存不会启用真实支付。</p>
+          <div v-else-if="(secretFields[editing.channelKey] ?? []).length" class="ui-grid">
             <label v-for="[sk, label] in secretFields[editing.channelKey]" :key="sk" class="ch-field">
               <span>{{ label }} {{ editing.secretConfigured ? '（已加密存储，留空不变）' : '' }}</span>
               <input v-model="form.secrets[sk]" type="password" class="ui-input" autocomplete="off" placeholder="留空保持不变" />
@@ -178,7 +183,7 @@ onBeforeUnmount(() => ctrl?.abort())
           </label>
           <div class="ui-toolbar">
             <button type="submit" class="ui-btn ui-btn--primary" :disabled="busy">保存配置</button>
-            <button type="button" class="ui-btn" @click="editing = null">取消</button>
+            <button type="button" class="ui-btn" @click="closeEditor">取消</button>
           </div>
         </form>
       </section>
@@ -190,12 +195,12 @@ onBeforeUnmount(() => ctrl?.abort())
               <input v-if="superAdmin" type="checkbox" :checked="picked.includes(item.channelKey)" @change="togglePick(item.channelKey)" />
               <strong>{{ item.displayName }}</strong>
             </label>
-            <span class="ui-badge" :class="item.enabled ? 'ui-badge--ok' : ''">{{ item.enabled ? '已启用' : '未启用' }}</span>
+            <span class="ui-badge" :class="item.enabled ? 'ui-badge--ok' : ''">{{ item.enabled ? '配置标记启用' : '配置标记停用' }}</span>
           </div>
           <div class="ch-meta">
             <span class="ui-badge">{{ catLabel[item.category] ?? item.category }}</span>
             <span class="ui-badge" :class="item.secretConfigured ? 'ui-badge--accent' : ''">{{ item.secretConfigured ? '密钥已配置' : '无密钥' }}</span>
-            <span class="ui-badge" :class="item.envReady ? 'ui-badge--ok' : ''">{{ item.envReady ? '进程已生效' : '待环境启用' }}</span>
+            <span class="ui-badge" :class="item.envReady ? 'ui-badge--ok' : ''">{{ item.envReady ? '检测到环境配置' : '环境未配置' }}</span>
           </div>
           <div class="ch-foot">
             <span class="ch-time">{{ item.updatedAt.slice(0, 16).replace('T', ' ') }}</span>

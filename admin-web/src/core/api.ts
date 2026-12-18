@@ -73,7 +73,7 @@ function boundedInteger(value:string,min:bigint,max:bigint):boolean {
   const n=BigInt(value)
   return n>=min&&n<=max
 }
-function validQuery(key:string,value:string):boolean {
+function validQuery(path:AdminPath,key:string,value:string):boolean {
   switch(key){
     case 'clubId':case 'revision':case 'itemId':case 'signalId':case 'requestId':
       return boundedInteger(value,1n,9223372036854775807n)
@@ -82,7 +82,7 @@ function validQuery(key:string,value:string):boolean {
     case 'from':case 'until':
       return boundedInteger(value,0n,253402300799n)
     case 'page':
-      return boundedInteger(value,1n,1000000n)
+      return boundedInteger(value,1n,path==='/ops/manage/users'||path==='/ops/manage/orders'?100000n:1000000n)
     case 'limit':case 'size':
       return boundedInteger(value,1n,100n)
     case 'chunk':
@@ -107,7 +107,9 @@ function validQuery(key:string,value:string):boolean {
     case 'q':
       return /^[0-9A-Za-z_-]{0,32}$/.test(value)
     case 'status':
-      return value===''||/^[A-Z_]{2,20}$/.test(value)
+      if(path==='/ops/manage/users')return value===''||['ACTIVE','FROZEN','DELETED'].includes(value)
+      if(path==='/ops/manage/orders')return value===''||['WAIT_PAY','CANCELLED','WAIT_GRAB','SERVING','WAIT_CONFIRM','COMPLETED','REFUNDED'].includes(value)
+      return false
     case 'ageStatus':
       return value===''||['UNKNOWN','MINOR','ADULT_VERIFIED'].includes(value)
     case 'clientType':
@@ -130,7 +132,7 @@ export function pathFor(method:'GET'|'POST',path:AdminPath,query?:Query):string 
   for(const [k,v] of Object.entries(query||{})) {
     if(v==null)continue
     if(method!=='GET'||!fields.includes(k)||!['string','number','boolean'].includes(typeof v)||
-      (typeof v==='number'&&!Number.isSafeInteger(v))||!validQuery(k,String(v)))throw new AdminApiError('protocol')
+      (typeof v==='number'&&!Number.isSafeInteger(v))||!validQuery(path,k,String(v)))throw new AdminApiError('protocol')
     q.append(k,String(v))
   }
   return prefix+path+(q.size?'?'+q.toString():'')
@@ -182,6 +184,24 @@ function bodyOf(value:unknown,identity=false):string|undefined {
     return v
   })}catch{throw new AdminApiError('protocol')}
 }
+// The browser records payment metadata, not payment-provider credentials.
+export const paymentMetadataKeys = ['provider','spMchid','spAppid','certSerialNo','notifyOrigin'] as const
+function businessBody(path:AdminPath,value:unknown):string|undefined {
+  const body=bodyOf(value)
+  if((path!=='/ops/manage/channels/save'&&path!=='/ops/manage/channels/batch')||body===undefined)return body
+  const request:unknown=JSON.parse(body)
+  if(!request||typeof request!=='object'||Array.isArray(request))throw new AdminApiError('protocol')
+  const channel=request as Record<string,unknown>
+  if(path==='/ops/manage/channels/batch'){
+    if(channel.enabled===true&&Array.isArray(channel.channelKeys)&&channel.channelKeys.includes('PAY_WECHAT_ISV'))throw new AdminApiError('protocol')
+    return body
+  }
+  if(channel.channelKey!=='PAY_WECHAT_ISV')return body
+  const config=channel.config
+  if(channel.enabled!==false||Object.hasOwn(channel,'secrets')||!config||typeof config!=='object'||Array.isArray(config)||
+    Object.keys(config).some(k=>!paymentMetadataKeys.some(publicKey=>k===publicKey)))throw new AdminApiError('protocol')
+  return body
+}
 async function send<T>(fetcher:typeof fetch,url:string,method:'GET'|'POST',decode:Decode<T>,o:{
   token?:string; key?:string; body?:string; signal?:AbortSignal
 }):Promise<T>{
@@ -224,7 +244,7 @@ export function createAdminApi(deps:ApiDeps):AdminApi {
       return request(deps.capture(),'GET',pathFor('GET',path,o.query),o.decode,{signal:o.signal})},
     prepareWrite<T>(method:'POST',path:AdminPath,o:WriteOptions<T>){
       if(path==='/auth/logout')throw new AdminApiError('protocol')
-      const scope=deps.capture(),url=pathFor(method,path,o.query),body=bodyOf(o.body),key=crypto.randomUUID(),decode=o.decode
+      const scope=deps.capture(),url=pathFor(method,path,o.query),body=businessBody(path,o.body),key=crypto.randomUUID(),decode=o.decode
       const enrolling=path==='/auth/finance-enrollment'
       const rotates=enrolling||path==='/admins'||path==='/auth/change-password'||inPath('/admins/'+id+'/reset',path)
       const protectedRoute=rotates||inPath('/admins/'+id+'/(?:access|retire)',path)

@@ -64,7 +64,8 @@ function editRelease(row?: ReleaseRow) {
       releaseId: row.releaseId, clientType: row.clientType, versionCode: Number(row.versionCode),
       versionName: row.versionName, updateMode: row.updateMode, minimumCode: Number(row.minimumCode),
       rolloutBps: Number(row.rolloutBps), downloadUrl: row.downloadUrl, apkSha256: row.apkSha256,
-      apkBytes: Number(row.apkBytes), notes: row.notes, status: row.status,
+      apkBytes: Number(row.apkBytes), notes: row.notes,
+      status: row.updateMode === 'MANDATORY' && row.status === 'ACTIVE' ? 'DRAFT' : row.status,
     })
   } else {
     Object.assign(relForm, {
@@ -76,7 +77,7 @@ function editRelease(row?: ReleaseRow) {
 }
 
 async function saveRelease() {
-  if (!superAdmin.value || busy.value) return
+  if (!superAdmin.value || busy.value || relForm.updateMode === 'MANDATORY' && relForm.status === 'ACTIVE') return
   busy.value = true; error.value = ''; notice.value = ''
   try {
     const body = {
@@ -93,7 +94,8 @@ async function saveRelease() {
 }
 
 async function batchReleases(action: 'ACTIVATE' | 'DISABLE' | 'DELETE', ids = pickedRel.value) {
-  if (!superAdmin.value || !ids.length || busy.value) return
+  if (!superAdmin.value || !ids.length || busy.value || action === 'ACTIVATE' &&
+    !ids.every(id => releases.value.some(row => row.releaseId === id && row.updateMode === 'OPTIONAL'))) return
   busy.value = true; error.value = ''; notice.value = ''
   try {
     const res = await api.prepareWrite('POST', '/ops/manage/releases/batch', {
@@ -113,7 +115,8 @@ function editPatch(row?: PatchRow) {
       baseVersionCode: Number(row.baseVersionCode), patchVersion: Number(row.patchVersion),
       rolloutBps: Number(row.rolloutBps), downloadUrl: row.downloadUrl, patchSha256: row.patchSha256,
       patchSignature: row.patchSignature, patchBytes: Number(row.patchBytes),
-      configText: JSON.stringify(row.configJson ?? {}, null, 2), notes: row.notes, status: row.status,
+      configText: JSON.stringify(row.configJson ?? {}, null, 2), notes: row.notes,
+      status: row.patchKind === 'NATIVE_PATCH' && row.status === 'ACTIVE' ? 'DRAFT' : row.status,
     })
   } else {
     Object.assign(patchForm, {
@@ -125,7 +128,7 @@ function editPatch(row?: PatchRow) {
 }
 
 async function savePatch() {
-  if (!superAdmin.value || busy.value) return
+  if (!superAdmin.value || busy.value || patchForm.patchKind === 'NATIVE_PATCH' && patchForm.status === 'ACTIVE') return
   busy.value = true; error.value = ''; notice.value = ''
   try {
     let configJson: Record<string, unknown> = {}
@@ -148,7 +151,8 @@ async function savePatch() {
 }
 
 async function batchPatches(action: 'ACTIVATE' | 'DISABLE' | 'DELETE', ids = pickedPatch.value) {
-  if (!superAdmin.value || !ids.length || busy.value) return
+  if (!superAdmin.value || !ids.length || busy.value || action === 'ACTIVATE' &&
+    !ids.every(id => patches.value.some(row => row.patchId === id && row.patchKind === 'CONFIG'))) return
   busy.value = true; error.value = ''; notice.value = ''
   try {
     const res = await api.prepareWrite('POST', '/ops/manage/patches/batch', {
@@ -204,12 +208,12 @@ onMounted(loadAll)
         <form class="dv-form" @submit.prevent="saveRelease">
           <div class="ui-grid">
             <label>平台<select v-model="relForm.clientType" class="ui-input"><option v-for="(n, k) in platforms" :key="k" :value="k">{{ n }}</option></select></label>
-            <label>更新类型<select v-model="relForm.updateMode" class="ui-input"><option value="OPTIONAL">普通更新</option><option value="MANDATORY">强制更新</option></select></label>
+            <label>更新类型<select v-model="relForm.updateMode" class="ui-input" @change="relForm.updateMode === 'MANDATORY' && relForm.status === 'ACTIVE' && (relForm.status = 'DRAFT')"><option value="OPTIONAL">普通更新</option><option value="MANDATORY">强制更新（仅草稿或停用）</option></select></label>
             <label>版本号<input v-model.trim="relForm.versionName" class="ui-input" required maxlength="31" placeholder="1.0.1" /></label>
             <label>版本码<input v-model.number="relForm.versionCode" type="number" min="1" class="ui-input" required /></label>
             <label v-if="relForm.updateMode === 'MANDATORY'">最低版本码<input v-model.number="relForm.minimumCode" type="number" min="1" :max="relForm.versionCode" class="ui-input" required /></label>
             <label v-else>灰度（万分比）<input v-model.number="relForm.rolloutBps" type="number" min="0" max="10000" class="ui-input" required /></label>
-            <label>状态<select v-model="relForm.status" class="ui-input"><option value="DRAFT">草稿</option><option value="ACTIVE">立即生效</option><option value="DISABLED">停用</option></select></label>
+            <label>状态<select v-model="relForm.status" class="ui-input"><option value="DRAFT">草稿</option><option v-if="relForm.updateMode === 'OPTIONAL'" value="ACTIVE">生效</option><option value="DISABLED">停用</option></select></label>
           </div>
           <div class="ui-grid">
             <label>APK 下载地址（HTTPS）<input v-model.trim="relForm.downloadUrl" class="ui-input" placeholder="https://club.idcgov.cn/releases/android/..." /></label>
@@ -238,8 +242,8 @@ onMounted(loadAll)
               <td>{{ r.updatedAt.slice(0, 16).replace('T', ' ') }}</td>
               <td v-if="superAdmin" class="ui-toolbar">
                 <button class="ui-btn" @click="editRelease(r)">编辑</button>
-                <button v-if="r.status !== 'ACTIVE'" class="ui-btn ui-btn--primary" @click="batchReleases('ACTIVATE', [r.releaseId])">启用</button>
-                <button v-else class="ui-btn" @click="batchReleases('DISABLE', [r.releaseId])">停用</button>
+                <button v-if="r.status !== 'ACTIVE' && r.updateMode === 'OPTIONAL'" class="ui-btn ui-btn--primary" @click="batchReleases('ACTIVATE', [r.releaseId])">启用</button>
+                <button v-else-if="r.status === 'ACTIVE'" class="ui-btn" @click="batchReleases('DISABLE', [r.releaseId])">停用</button>
                 <button class="ui-btn ui-btn--danger" @click="batchReleases('DELETE', [r.releaseId])">删除</button>
               </td>
             </tr>
@@ -260,16 +264,16 @@ onMounted(loadAll)
         <h2>{{ patchForm.patchId ? '编辑热更新' : '新增热更新' }}</h2>
         <form class="dv-form" @submit.prevent="savePatch">
           <div class="ui-grid">
-            <label>类型<select v-model="patchForm.patchKind" class="ui-input"><option value="CONFIG">L1 远程配置热更新</option><option value="NATIVE_PATCH">L2 原生热修复补丁</option></select></label>
+            <label>类型<select v-model="patchForm.patchKind" class="ui-input" @change="patchForm.patchKind === 'NATIVE_PATCH' && patchForm.status === 'ACTIVE' && (patchForm.status = 'DRAFT')"><option value="CONFIG">L1 远程配置热更新</option><option value="NATIVE_PATCH">L2 原生补丁（仅草稿或停用）</option></select></label>
             <label v-if="patchForm.patchKind === 'NATIVE_PATCH'">目标基准版本码<input v-model.number="patchForm.baseVersionCode" type="number" min="1" class="ui-input" required /></label>
             <label>补丁版本号<input v-model.number="patchForm.patchVersion" type="number" min="1" class="ui-input" required /></label>
             <label>灰度（万分比）<input v-model.number="patchForm.rolloutBps" type="number" min="0" max="10000" class="ui-input" required /></label>
-            <label>状态<select v-model="patchForm.status" class="ui-input"><option value="DRAFT">草稿</option><option value="ACTIVE">立即生效</option><option value="DISABLED">停用</option></select></label>
+            <label>状态<select v-model="patchForm.status" class="ui-input"><option value="DRAFT">草稿</option><option v-if="patchForm.patchKind === 'CONFIG'" value="ACTIVE">生效</option><option value="DISABLED">停用</option></select></label>
           </div>
           <div v-if="patchForm.patchKind === 'NATIVE_PATCH'" class="ui-grid">
             <label>补丁包 URL（HTTPS）<input v-model.trim="patchForm.downloadUrl" class="ui-input" required /></label>
             <label>补丁 SHA-256<input v-model.trim="patchForm.patchSha256" class="ui-input" maxlength="64" required /></label>
-            <label>RSA 签名（可选）<input v-model.trim="patchForm.patchSignature" class="ui-input" maxlength="512" /></label>
+            <label>签名记录（不执行补丁）<input v-model.trim="patchForm.patchSignature" class="ui-input" maxlength="512" /></label>
             <label>字节数<input v-model.number="patchForm.patchBytes" type="number" min="0" class="ui-input" /></label>
           </div>
           <label v-else>配置 JSON<textarea v-model="patchForm.configText" class="ui-input" rows="5" /></label>
@@ -291,12 +295,12 @@ onMounted(loadAll)
               <td>{{ p.patchKind === 'NATIVE_PATCH' ? 'Build ' + p.baseVersionCode : '全局' }}</td>
               <td><strong>#{{ p.patchVersion }}</strong></td>
               <td>{{ p.rolloutBps / 100 }}%</td>
-              <td><span class="ui-badge" :class="p.status === 'ACTIVE' ? 'ui-badge--ok' : ''">{{ p.status === 'ACTIVE' ? '生效中' : p.status === 'DRAFT' ? '草稿' : '已停用' }}</span></td>
+              <td><span class="ui-badge" :class="p.status === 'ACTIVE' ? 'ui-badge--ok' : ''">{{ p.status === 'ACTIVE' ? (p.patchKind === 'NATIVE_PATCH' ? '仅记录，未投放' : '生效中') : p.status === 'DRAFT' ? '草稿' : '已停用' }}</span></td>
               <td>{{ p.notes }}</td>
               <td v-if="superAdmin" class="ui-toolbar">
                 <button class="ui-btn" @click="editPatch(p)">编辑</button>
-                <button v-if="p.status !== 'ACTIVE'" class="ui-btn ui-btn--primary" @click="batchPatches('ACTIVATE', [p.patchId])">启用</button>
-                <button v-else class="ui-btn" @click="batchPatches('DISABLE', [p.patchId])">停用</button>
+                <button v-if="p.status !== 'ACTIVE' && p.patchKind === 'CONFIG'" class="ui-btn ui-btn--primary" @click="batchPatches('ACTIVATE', [p.patchId])">启用</button>
+                <button v-else-if="p.status === 'ACTIVE'" class="ui-btn" @click="batchPatches('DISABLE', [p.patchId])">停用</button>
                 <button class="ui-btn ui-btn--danger" @click="batchPatches('DELETE', [p.patchId])">删除</button>
               </td>
             </tr>

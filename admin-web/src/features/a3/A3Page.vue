@@ -22,23 +22,6 @@ const closing=shallowRef<ReturnType<typeof closures>>(),inbox=shallowRef<ReturnT
 const activeData=computed(()=>tenants.value??versions.value??closing.value??inbox.value)
 const action=shallowRef<Action>(),editor=ref<ReturnType<ReturnType<typeof profile>>>()
 const runoff=shallowRef<ReturnType<typeof settlement>>(),selected=ref(''),runoffReason=ref('')
-const pickedClubs=ref<string[]>([])
-function toggleClub(cid:string){
-  pickedClubs.value=pickedClubs.value.includes(cid)?pickedClubs.value.filter(x=>x!==cid):[...pickedClubs.value,cid]
-}
-async function batchClubStatus(op:'PAUSE'|'RESUME'){
-  if(!superAdmin.value||!pickedClubs.value.length||busy.value)return
-  busy.value=true;error.value='';notice.value=''
-  try{
-    const res=await api.prepareWrite('POST','/ops/manage/clubs/batch',{
-      body:{clubIds:pickedClubs.value,action:op},decode:v=>v as {affected:number|string}
-    }).run()
-    pickedClubs.value=[]
-    notice.value=`已${op==='PAUSE'?'暂停':'恢复'} ${res.affected} 家俱乐部。`
-    read()
-  }catch(e){error.value=hint(e)}
-  finally{busy.value=false}
-}
 const latest=computed(()=>versions.value?.items[0]?.version??'0')
 const next=computed(()=>String(BigInt(latest.value)+1n))
 const payment=reactive({receiver:'',app:'',evidence:''})
@@ -196,16 +179,9 @@ function saved(result:string){
       <span v-if="runoff.myCheck">已核查，请另一人终审。</span>
     </div>
   </section>
-  <div v-if="superAdmin&&mode==='a3.clubs'&&pickedClubs.length" class="ui-panel ui-toolbar">
-    <span class="ui-badge ui-badge--accent">已选 {{pickedClubs.length}} 家</span>
-    <button class="ui-btn ui-btn--danger" :disabled="busy" @click="batchClubStatus('PAUSE')">批量暂停营业</button>
-    <button class="ui-btn" :disabled="busy" @click="batchClubStatus('RESUME')">批量恢复营业</button>
-    <button class="ui-btn ui-btn--quiet" :disabled="busy" @click="pickedClubs=[]">清空</button>
-  </div>
   <div v-if="tenants?.items.length" class="ui-table-wrap"><table class="ui-table">
-    <thead><tr><th v-if="superAdmin" style="width:40px"></th><th>俱乐部</th><th>状态</th><th>收款配置</th><th>授权巡检</th><th>操作</th></tr></thead>
+    <thead><tr><th>俱乐部</th><th>状态</th><th>收款配置</th><th>授权巡检</th><th>操作</th></tr></thead>
     <tbody><tr v-for="c in tenants.items" :key="c.clubId">
-      <td v-if="superAdmin"><input type="checkbox" :disabled="c.officialDemo||c.status==='CLOSED'" :checked="pickedClubs.includes(c.clubId)" @change="toggleClub(c.clubId)"/></td>
       <td>{{c.clubName}}<br><small>{{c.clubId}}</small></td>
       <td>{{c.officialDemo?'官方体验':c.closingSince&&c.status!=='CLOSED'?'清偿中':display(c.status)}}</td>
       <td>{{c.officialDemo?'不适用':c.paymentEnabled?'版本 '+c.activeVersion:'关闭'}}</td>

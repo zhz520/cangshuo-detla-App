@@ -138,3 +138,55 @@ test('the larger encoded request limits apply only to media and evidence registr
   for(const endpoint of ['catalog/2/storefront','catalog/2/assets/4','finance/invoices/3/proof','finance/claims/42/register'])
     assert.equal(bodyLimit(prefix+'ops/'+endpoint),131072)
 })
+
+test('V056 manage browser route contract is exact across paths, methods and query values',()=>{
+  const write={...login,authorization:bearer}
+  const paths=[
+    ['users','?q=98765432&status=FROZEN&ageStatus=MINOR&page=100000&size=100'],
+    ['orders','?clubId=9223372036854775807&q=ORDER-2&status=WAIT_CONFIRM&page=100000&size=100'],
+    ['channels',''],['releases','?clientType=APP_ANDROID'],['patches','?patchKind=CONFIG'],
+  ]
+  for(const [path,query] of paths){
+    assert.equal(permit('GET','ops/manage/'+path+query,read),true,path)
+    assert.equal(permit('POST','ops/manage/'+path,write),false,path)
+    assert.equal(permit('HEAD','ops/manage/'+path,read),false,path)
+  }
+  const posts=['users/batch','clubs/batch','channels/save','channels/batch',
+    'releases/save','releases/batch','patches/save','patches/batch']
+  for(const path of posts){
+    const r='ops/manage/'+path
+    assert.equal(permit('POST',r,write),true,path)
+    assert.equal(permit('POST',r,login),false,path)
+    assert.equal(permit('GET',r,read),false,path)
+    assert.equal(permit('POST',r+'?page=1',write),false,path)
+  }
+  for(const bad of ['unknown','users/status','orders/2','users?ageStatus=VERIFIED','users?status=WAIT_PAY',
+    'users?page=100001','users?size=101','users?page=1&page=2','users?q=%61','users?phone=1',
+    'orders?status=FROZEN','orders?clubId=0','orders?clubId=9223372036854775808','orders?page=100001',
+    'orders?ageStatus=MINOR','channels?page=1','releases?clientType=android',
+    'releases?status=ACTIVE','patches?patchKind=EXECUTABLE','patches?clientType=APP_ANDROID'])
+    assert.equal(permit('GET','ops/manage/'+bad,read),false,bad)
+  assert.equal(permit('GET','ops/manage/users?status=&q=&ageStatus=',read),true)
+  assert.equal(permit('GET','ops/manage/orders?status=&q=&size=1',read),true)
+  assert.equal(permit('GET','ops/manage/releases?clientType=',read),true)
+  assert.equal(permit('GET','ops/manage/patches?patchKind=',read),true)
+})
+
+test('payment channel records accept public metadata but cannot send credentials from the browser',async()=>{
+  const sent=[],scope={token:bearer.slice(7),epoch:1,signal:new AbortController().signal}
+  const api=createAdminApi({capture:()=>scope,current:()=>true,reject(){},fetcher:async(url,init)=>{
+    sent.push({url,body:JSON.parse(init.body)})
+    return Response.json({code:200,data:true})
+  }})
+  const pay={channelKey:'PAY_WECHAT_ISV',enabled:false,config:{provider:'WECHAT_ISV_PS',spMchid:'1234'}}
+  const prepare=body=>api.prepareWrite('POST','/ops/manage/channels/save',{body,decode:x=>x})
+  for(const body of [{...pay,secrets:{privateKeyPem:'fixture'}},{...pay,secrets:{apiV3Key:'fixture'}},
+    {...pay,config:{...pay.config,apiV3Key:'fixture'}},{...pay,secrets:{}},{...pay,enabled:true}])
+    assert.throws(()=>prepare(body),{kind:'protocol'})
+  assert.throws(()=>api.prepareWrite('POST','/ops/manage/channels/batch',{
+    body:{channelKeys:['PAY_WECHAT_ISV','SMS_ALIYUN'],enabled:true},decode:x=>x,
+  }),{kind:'protocol'})
+  assert.equal(sent.length,0)
+  assert.equal(await prepare(pay).run(),true)
+  assert.deepEqual(sent,[{url:prefix+'ops/manage/channels/save',body:pay}])
+})

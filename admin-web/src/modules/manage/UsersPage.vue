@@ -54,12 +54,12 @@ async function load(delta = 0) {
   finally { if (!signal.aborted) busy.value = false }
 }
 
-async function batch(action: 'FREEZE' | 'UNFREEZE' | 'REVOKE_SESSIONS' | 'SET_AGE_STATUS', ids = picked.value, ageStatus?: string) {
+async function batch(action: 'FREEZE' | 'UNFREEZE' | 'REVOKE_SESSIONS', ids = picked.value) {
   if (!superAdmin.value || !ids.length || busy.value) return
   busy.value = true; error.value = ''; notice.value = ''
   try {
     const task = api.prepareWrite('POST', '/ops/manage/users/batch', {
-      body: { userIds: ids, action, ...(ageStatus ? { ageStatus } : {}) },
+      body: { userIds: ids, action },
       decode: v => v as { affected: number | string },
     })
     const res = await task.run()
@@ -101,7 +101,6 @@ onBeforeUnmount(() => ctrl?.abort())
         <button class="ui-btn ui-btn--danger" :disabled="busy" @click="batch('FREEZE')">批量冻结</button>
         <button class="ui-btn" :disabled="busy" @click="batch('UNFREEZE')">批量解冻</button>
         <button class="ui-btn" :disabled="busy" @click="batch('REVOKE_SESSIONS')">批量踢下线</button>
-        <button class="ui-btn" :disabled="busy" @click="batch('SET_AGE_STATUS', picked, 'ADULT_VERIFIED')">设为已成年</button>
         <button class="ui-btn ui-btn--quiet" :disabled="busy" @click="picked = []">清空</button>
       </div>
     </div>

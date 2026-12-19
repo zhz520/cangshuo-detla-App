@@ -14,6 +14,8 @@ export function adminId(v: unknown): AdminId {
   return id as AdminId
 }
 export function cursor(v: unknown): string { return canonical(v, false) }
+// A10 uses 0 for the platform-wide scope; a club ID must not become a JS number.
+export function platformClubScope(v: unknown): string { return canonical(v, false) }
 export function cents(v: unknown): string { return canonical(v, true) }
 export function centsInput(v: unknown): string { return canonical(v, false) }
 export function formatCents(v: string): string {

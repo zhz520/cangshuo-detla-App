@@ -140,7 +140,7 @@ async function wire<T>(url:string,method:string,o:WireOptions, bodyRead:(res:Res
   try {
     const res=await (o.fetcher||fetch)(url,{method,
       headers:headers(url.startsWith('/media/public/')?{}:o.binding,o.key,o.body,o.accept),
-      body:o.body,signal,mode:'same-origin',redirect:'error',credentials:'same-origin',cache:'no-store',referrerPolicy:'strict-origin',
+      body:o.body,signal,mode:'same-origin',redirect:'error',credentials:url.startsWith('/media/public/')?'omit':'same-origin',cache:'no-store',referrerPolicy:'strict-origin',
     })
     if(signal?.aborted) {discard(res);throw new ApiError('scope')}
     const result=await bodyRead(res)

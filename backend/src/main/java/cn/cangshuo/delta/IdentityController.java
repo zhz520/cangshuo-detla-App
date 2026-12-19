@@ -129,27 +129,26 @@ class IdentityController {
         boolean byShort=input.bossShortId()!=null && !input.bossShortId().isBlank();
         require(byPhone ^ byShort,40000);
         if(byPhone) require(secrets.configured(),50300);
-        String bucket="a:"+(byPhone?input.phone():input.bossShortId());
-        MerchantWebAuth.checkBruteForce(bucket);
+        String lookup=byPhone?secrets.phoneHash(input.phone()):input.bossShortId();
+        String bucket=MerchantWebAuth.aliasBucket(byPhone,lookup);
         Map<String,Object> user=byPhone
             ? db.find("""
                 SELECT user_id,boss_short_id,password_hash FROM usr_account
                 WHERE phone_hash=? AND account_status='ACTIVE' FOR UPDATE
-                """,secrets.phoneHash(input.phone()))
+                """,lookup)
             : db.find("""
                 SELECT user_id,boss_short_id,password_hash FROM usr_account
                 WHERE boss_short_id=? AND account_status='ACTIVE' FOR UPDATE
-                """,input.bossShortId());
+                """,lookup);
+        Long known=user==null?null:num(user,"user_id");
+        MerchantWebAuth.reservePasswordAttempt(bucket,known);
         String hash=user==null?"":Objects.toString(user.get("password_hash"),"");
         boolean matched=input.password().getBytes(StandardCharsets.UTF_8).length<=72 &&
             passwords.matches(input.password(),hash.isEmpty()?dummy:hash) && !hash.isEmpty();
-        if(!matched) {
-            MerchantWebAuth.recordFailure(bucket);
-            throw fail(40100);
-        }
-        MerchantWebAuth.clearFailures(bucket);
+        require(matched,40100);
         gateway.recheckAndroidMutation();
-        return signedIn(num(user,"user_id"),user.get("boss_short_id").toString(),"PASSWORD",input.deviceName());
+        MerchantWebAuth.clearPasswordAttempts(bucket,known);
+        return signedIn(known,user.get("boss_short_id").toString(),"PASSWORD",input.deviceName());
     }
 
     private String issueRefreshToken() {
@@ -182,38 +181,72 @@ class IdentityController {
     record RefreshReq(@NotBlank @Pattern(regexp="drt_[A-Za-z0-9_-]{43}") String refreshToken) {
         @Override public String toString(){return "[REDACTED]";}
     }
+    private record RefreshIdentity(long userId,long sessionId,String shortId) {}
+    private RefreshIdentity lockRefresh(String digest) {
+        var candidate=db.find("""
+            SELECT user_id FROM usr_login_session
+            WHERE refresh_token_digest=UNHEX(?) AND client_type=? AND revoked_at IS NULL
+              AND absolute_expires_at>UTC_TIMESTAMP(3)
+            """,digest,s.client());
+        if(candidate==null)return null;
+        long uid=num(candidate,"user_id");
+        // Match logout, credential rotation and account closure: account first,
+        // then the exact refresh row; do not trust the unlocked look-up.
+        var owner=db.find("SELECT boss_short_id FROM usr_account WHERE user_id=? AND account_status='ACTIVE' FOR UPDATE",uid);
+        if(owner==null)return null;
+        var row=db.find("""
+            SELECT session_id FROM usr_login_session
+            WHERE user_id=? AND refresh_token_digest=UNHEX(?) AND client_type=? AND revoked_at IS NULL
+              AND absolute_expires_at>UTC_TIMESTAMP(3) FOR UPDATE
+            """,uid,digest,s.client());
+        return row==null?null:new RefreshIdentity(uid,num(row,"session_id"),owner.get("boss_short_id").toString());
+    }
     @PostMapping("/api/v1/auth/refresh") @Access(PUBLIC)
     @Transactional(isolation=Isolation.READ_COMMITTED)
     Api<?> refresh(@Valid @RequestBody RefreshReq input) {
+        require(request.getHeader("Authorization")==null,40100);
         String digest=GovernanceKeys.sha(input.refreshToken());
-        var row=db.find("""
-            SELECT t.session_id,t.user_id,u.boss_short_id
-              FROM usr_login_session t JOIN usr_account u USING(user_id)
-             WHERE t.refresh_token_digest=UNHEX(?) AND t.client_type<>'MERCHANT_WEB'
-               AND t.revoked_at IS NULL AND t.absolute_expires_at>UTC_TIMESTAMP(3)
-               AND u.account_status='ACTIVE'
-             FOR UPDATE
-            """,digest);
-        require(row!=null,40100);
-        long sid=num(row,"session_id"),uid=num(row,"user_id");
-        String shortId=row.get("boss_short_id").toString();
+        var original=lockRefresh(digest);
+        require(original!=null,40100);
+        long sid=original.sessionId(),uid=original.userId();
+        gateway.recheckAndroidRefresh(new Tokens.Auth(uid,sid,s.client()));
+        String shortId=original.shortId();
         String nextRefresh=issueRefreshToken();
         require(db.update("""
             UPDATE usr_login_session
                SET refresh_token_digest=UNHEX(?),
                    expires_at=LEAST(absolute_expires_at,UTC_TIMESTAMP(3)+INTERVAL 2 HOUR),
                    last_active_at=UTC_TIMESTAMP(3)
-             WHERE session_id=? AND user_id=? AND refresh_token_digest=UNHEX(?) AND revoked_at IS NULL
-            """,GovernanceKeys.sha(nextRefresh),sid,uid,digest)==1,40100);
+             WHERE session_id=? AND user_id=? AND client_type=? AND refresh_token_digest=UNHEX(?)
+               AND revoked_at IS NULL AND absolute_expires_at>UTC_TIMESTAMP(3)
+            """,GovernanceKeys.sha(nextRefresh),sid,uid,s.client(),digest)==1,40100);
+        var remaining=db.one("""
+            SELECT GREATEST(1,TIMESTAMPDIFF(SECOND,UTC_TIMESTAMP(3),expires_at)) accessSeconds,
+                   GREATEST(1,TIMESTAMPDIFF(SECOND,UTC_TIMESTAMP(3),absolute_expires_at)) refreshSeconds
+              FROM usr_login_session WHERE session_id=? AND user_id=?
+            """,sid,uid);
         var data=memberships(uid);
         var identities=identities(uid);
         data.put("accessToken",tokens.issue(uid,shortId,identities,sid));
         data.put("refreshToken",nextRefresh);
-        data.put("expiresIn",7200);
-        data.put("refreshExpiresIn",2592000);
+        data.put("expiresIn",num(remaining,"accessSeconds"));
+        data.put("refreshExpiresIn",num(remaining,"refreshSeconds"));
         data.put("identities",identities);
         data.put("bossShortId",shortId);
         return ok(data);
+    }
+    @PostMapping("/api/v1/auth/refresh/logout") @Access(PUBLIC)
+    @Transactional(isolation=Isolation.READ_COMMITTED)
+    Api<?> revokeRefresh(@Valid @RequestBody RefreshReq input) {
+        require(request.getHeader("Authorization")==null,40100);
+        String digest=GovernanceKeys.sha(input.refreshToken());
+        var original=lockRefresh(digest);
+        if(original!=null)db.update("""
+            UPDATE usr_login_session SET revoked_at=UTC_TIMESTAMP(3),refresh_token_digest=NULL
+            WHERE session_id=? AND user_id=? AND client_type=? AND refresh_token_digest=UNHEX(?)
+              AND revoked_at IS NULL
+            """,original.sessionId(),original.userId(),s.client(),digest);
+        return ok(Map.of("revoked",true));
     }
 
     record SmsRequest(@NotNull @Pattern(regexp="1[3-9][0-9]{9}") String phone,

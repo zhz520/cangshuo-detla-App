@@ -236,8 +236,26 @@ class ClubApi private constructor(
         if (club > 0) b.header("X-Club-Id",club.toString())
         return b.build()
     }
-    private val service by lazy { Retrofit.Builder().baseUrl(origin).callFactory { http.newCall(signed(it)) }
-        .addConverterFactory(Json.asConverterFactory("application/json".toMediaType())).build().create(Endpoints::class.java) }
+    private fun endpoints(client: OkHttpClient) = Retrofit.Builder().baseUrl(origin).callFactory { client.newCall(signed(it)) }
+        .addConverterFactory(Json.asConverterFactory("application/json".toMediaType())).build().create(Endpoints::class.java)
+    private val service by lazy { endpoints(http) }
+    private val rotationService by lazy { endpoints(http.newBuilder()
+        .retryOnConnectionFailure(false).callTimeout(12, TimeUnit.SECONDS).build()) }
+
+    private fun refreshContext(refresh: String) =
+        !signedIn && club == 0L && mode == Mode.PLAYER_MODE && refresh.matches(mobileRefreshFormat)
+
+    suspend fun rotateSession(refresh: String): MobileCredentials {
+        require(refreshContext(refresh))
+        val value = unpack(rotationService.post(API + "auth/refresh", UUID.randomUUID().toString(), body("refreshToken" to refresh)))
+        return MobileCredentials(value.str("accessToken"), value.str("refreshToken"))
+    }
+
+    suspend fun revokeRefresh(refresh: String) {
+        require(refreshContext(refresh))
+        val result = write(API + "auth/refresh/logout", body("refreshToken" to refresh))
+        if (!result.flag("revoked")) throw IOException("无法验证会话撤销状态")
+    }
 
     private fun revokeAuthenticatedSocket(code: Int?) {
         when (code) {
@@ -256,7 +274,16 @@ class ClubApi private constructor(
         if (!result.isSuccessful || code != 200) throw Rejected(code)
         return envelope.getValue("data")
     }
-    suspend fun get(path: String) = withContext(Dispatchers.IO) { unpack(service.get(path)) }
+    suspend fun get(path: String) = withContext(Dispatchers.IO) {
+        try { unpack(service.get(path)) }
+        catch (e: Rejected) {
+            // An authenticated private read can request a fresh bootstrap. Never replay a read or
+            // write in this client, and never treat a wrong password or order error as session expiry.
+            if (e.code == 40100 && signedIn && listOf(API + "account/", STORE, BOOSTER, MERCHANT)
+                    .any(path::startsWith)) lease?.revoke()
+            throw e
+        }
+    }
 
     suspend fun boosterAnnouncements(): JsonElement {
         require(signedIn && mode == Mode.BOOSTER_MODE && club > 0)

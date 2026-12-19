@@ -145,7 +145,7 @@ class PlatformLifecycleTest extends HttpSuite {
             HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body))).build(),HttpResponse.BodyHandlers.ofString());
         var result=json.readTree(response.body());
         assertEquals(code,result.path("code").asInt(),method+" "+path+" "+result.path("message"));
-        return result.path("data");
+        return WebFixtureCookies.merchantBody(result.path("data"),path,response);
     }
     private User merchant(String id,long club) throws Exception {
         var login=ownerWeb(GUEST.merchant(0),"POST","auth/password-login",

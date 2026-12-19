@@ -38,12 +38,20 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
     static String clientIp(HttpServletRequest req) {
         String remote=req.getRemoteAddr();
         if(!isLoopback(remote)) return remote;
-        String real=req.getHeader("X-Real-IP");
-        if(real!=null && real.matches("[0-9a-fA-F.:]{3,45}")) return real;
-        String xff=req.getHeader("X-Forwarded-For");
-        if(xff!=null && !xff.isBlank()) {
-            String first=xff.split(",")[0].trim();
-            if(first.matches("[0-9a-fA-F.:]{3,45}")) return first;
+        // Only the immediate local reverse proxy's single overwritten X-Real-IP
+        // can shape the throttle key. An inbound forwarding chain is not identity.
+        var values=Collections.list(req.getHeaders("X-Real-IP"));
+        if(values.size()!=1) return remote;
+        String real=values.getFirst();
+        if(real==null || real.length()>45) return remote;
+        if(real.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")) {
+            String[] octets=real.split("\\.");
+            if(Arrays.stream(octets).allMatch(x->Integer.parseInt(x)<=255))
+                return String.join(".",Arrays.stream(octets).map(x->Integer.toString(Integer.parseInt(x))).toList());
+        }
+        if(real.contains(":") && real.matches("[0-9a-fA-F:.]+")) {
+            try {return java.net.InetAddress.getByName(real).getHostAddress();}
+            catch(java.net.UnknownHostException ignore){}
         }
         return remote;
     }
@@ -120,11 +128,8 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
             (a.value()==ACCOUNT && Set.of("changePassword","requestDeletion","feedback").contains(method.getMethod().getName())))
             limit(clientIp(req));
         String header=req.getHeader("Authorization");
-        String effectiveAuth=header;
-        if(merchantWeb && effectiveAuth==null && !(webAuth && a.value()==PUBLIC)) {
-            String ck=PlatformSession.cookieValue(req,MerchantWebAuth.COOKIE_NAME);
-            if(ck!=null && !ck.isBlank()) effectiveAuth="Bearer "+ck;
-        }
+        String effectiveAuth=merchantWeb && !(webAuth && a.value()==PUBLIC)
+            ? MerchantWebAuth.authorization(req) : header;
         var auth=effectiveAuth==null?null:tokens.verified(effectiveAuth,merchantWeb);
         long uid=auth==null?0:auth.userId();
         if(webAuth) {
@@ -199,6 +204,10 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
         require(auth==null || auth.userId()==session.viewer(),40100);
         checkAndroid(request,auth,true);
     }
+    void recheckAndroidRefresh(Tokens.Auth proof) {
+        require(proof!=null && proof.clientType().equals(session.client()),40100);
+        checkAndroid(request,proof,true);
+    }
     void recheckSearch() {
         var auth=session.viewer()==0?null:tokens.verified(request.getHeader("Authorization"));
         require(auth==null || auth.userId()==session.viewer(),40100);
@@ -230,11 +239,19 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
     void recheckWrite(long uid) {
         // 与撤销令牌、提交注销的账号行锁相同；旧会话即使已通过网关也不能排队穿透。
         boolean merchantWeb="MERCHANT_WEB".equals(session.client());
-        var auth=tokens.verified(request.getHeader("Authorization"),merchantWeb);
+        var proof=merchantWeb?MerchantWebAuth.authorization(request):request.getHeader("Authorization");
+        var auth=tokens.verified(proof,merchantWeb);
         require(auth.userId()==uid,40100);
         if(!merchantWeb)checkAndroid(request,auth,true);
-        if(merchantWeb)require(db.find("SELECT 1 FROM club_tenant WHERE club_id=? AND club_status='ACTIVE' FOR UPDATE",
-            session.club())!=null,40301);
+        if(merchantWeb) {
+            require(db.find("""
+                SELECT 1 FROM usr_login_session
+                WHERE session_id=? AND user_id=? AND client_type='MERCHANT_WEB' AND revoked_at IS NULL
+                  AND expires_at>UTC_TIMESTAMP(3) AND COALESCE(absolute_expires_at,expires_at)>UTC_TIMESTAMP(3) FOR SHARE
+                """,auth.sessionId(),uid)!=null,40100);
+            require(db.find("SELECT 1 FROM club_tenant WHERE club_id=? AND club_status='ACTIVE' FOR UPDATE",
+                session.club())!=null,40301);
+        }
         checkAvailability(uid,request);
     }
     void authorize(Access a,long club,long uid) throws Exception {

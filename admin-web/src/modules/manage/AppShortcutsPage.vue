@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Check, Refresh } from '@element-plus/icons-vue'
 import { useAdmin } from '../../core/context.ts'
+import { platformClubScope } from '../../core/decimal.ts'
 import { readableError } from '../../core/api.ts'
 
 interface ClubOpt { clubId: string; clubName: string }
@@ -98,7 +99,7 @@ async function save() {
   saving.value = true
   try {
     await api.prepareWrite('POST', '/ops/manage/app/shortcuts/save', {
-      body: { clubId: Number(clubId.value), items: slots.value.map(s => ({ ...s, title: s.title.trim(), actionTarget: s.actionTarget.trim() })) },
+      body: { clubId: platformClubScope(clubId.value), items: slots.value.map(s => ({ ...s, title: s.title.trim(), actionTarget: s.actionTarget.trim() })) },
       decode: v => v,
     }).run()
     ElMessage.success('首页五宫格配置已保存并生效')

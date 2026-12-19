@@ -30,6 +30,6 @@ final class PlatformFixture {
         var data=suite.json.readTree(reply.body()).path("data");
         assertEquals("PLATFORM_ADMIN_TOKEN",data.path("tokenType").asText());
         assertEquals(Long.toString(actor),data.path("actorId").textValue());
-        return data.path("accessToken").textValue();
+        return WebFixtureCookies.platformCredential(reply,data);
     }
 }

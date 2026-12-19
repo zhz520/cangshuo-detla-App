@@ -3,8 +3,10 @@ import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, Refresh, Search } from '@element-plus/icons-vue'
 import { useAdmin } from '../../core/context.ts'
+import { adminId, platformClubScope } from '../../core/decimal.ts'
 import { readableError } from '../../core/api.ts'
 import CrudToolbar from '../../components/eladmin/CrudToolbar.vue'
+import CatalogPicker from '../../features/a3b/CatalogPicker.vue'
 
 interface ClubOpt { clubId: string; clubName: string }
 interface BannerRow {
@@ -23,11 +25,24 @@ const picked = ref<BannerRow[]>([])
 const filterClubId = ref('-1')
 const dialogOpen = ref(false)
 const form = reactive({
-  bannerId: '', clubId: '0', title: '', imageUrl: '', targetType: 'NONE', targetValue: '', sortOrder: 0, enabled: true,
+  bannerId: '', clubId: '0', title: '', imageUrl: '', mediaId: '', targetType: 'NONE', targetValue: '', sortOrder: 0, enabled: true,
 })
 let ctrl: AbortController | undefined
 
 const targetLabels: Record<string, string> = { NONE: '仅展示', PRODUCT: '商品详情', NOTICE: '公告详情', ROUTE: '页面路由', INVITE: '邀请码页' }
+const destinations = { CATEGORY: '分类', RANKING: '排行', TALENTS: '达人', CLUB_HOME: '俱乐部首页' }
+function bannerImage(club: string): string {
+  if (form.mediaId && club !== '0') return '/api/v1/club/media/' + club + '/' + adminId(form.mediaId)
+  const raw = form.imageUrl.trim()
+  const publicOrigin = 'https://club.idcgov.cn'
+  const relative = raw.startsWith(publicOrigin + '/') ? raw.slice(publicOrigin.length) : raw
+  if ((club === '0' || club === '1') && /^\/media\/public\/[a-f0-9]{64}\.(jpg|png)$/.test(relative)) return relative
+  const owned = /^\/api\/v1\/club\/media\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18})$/.exec(relative)
+  if (club !== '0' && owned?.[1] === club && owned[2]) {
+    adminId(owned[2]); return relative
+  }
+  return ''
+}
 
 async function loadClubs() {
   if (!session.value) return
@@ -58,14 +73,14 @@ async function load() {
 function openCreate() {
   Object.assign(form, {
     bannerId: '', clubId: filterClubId.value === '-1' ? '0' : filterClubId.value,
-    title: '', imageUrl: '', targetType: 'NONE', targetValue: '', sortOrder: 0, enabled: true,
+    title: '', imageUrl: '', mediaId: '', targetType: 'NONE', targetValue: '', sortOrder: 0, enabled: true,
   })
   dialogOpen.value = true
 }
 
 function openEdit(row: BannerRow) {
   Object.assign(form, {
-    bannerId: row.bannerId, clubId: row.clubId, title: row.title, imageUrl: row.imageUrl,
+    bannerId: row.bannerId, clubId: row.clubId, title: row.title, imageUrl: row.imageUrl, mediaId: '',
     targetType: row.targetType || 'NONE', targetValue: row.targetValue || '',
     sortOrder: Number(row.sortOrder || 0), enabled: Boolean(Number(row.enabled)),
   })
@@ -74,12 +89,23 @@ function openEdit(row: BannerRow) {
 
 async function submitBanner() {
   if (!superAdmin.value || saving.value) return
-  if (!form.title.trim() || !form.imageUrl.trim()) { ElMessage.warning('请填写标题与图片地址'); return }
+  if (!form.title.trim()) { ElMessage.warning('请填写轮播标题'); return }
   saving.value = true
   try {
-    const body: Record<string, unknown> = {
-      clubId: Number(form.clubId), title: form.title.trim(), imageUrl: form.imageUrl.trim(),
-      targetType: form.targetType, targetValue: form.targetValue.trim(),
+      const clubId = platformClubScope(form.clubId)
+      const imageUrl = bannerImage(clubId)
+      if (!imageUrl) { ElMessage.warning('请选择本俱乐部已审核图片；全局只支持官方公开图片'); return }
+      let targetValue = ''
+      if (form.targetType === 'ROUTE') {
+        if (!Object.hasOwn(destinations,form.targetValue)) { ElMessage.warning('请选择合规的 App 页面'); return }
+        targetValue = form.targetValue
+      } else if (form.targetType === 'PRODUCT' || form.targetType === 'NOTICE') {
+        if (!/^[1-9][0-9]{0,18}$/.test(form.targetValue.trim())) { ElMessage.warning('请输入对应范围的有效记录 ID'); return }
+        targetValue = adminId(form.targetValue.trim())
+      }
+      const body: Record<string, unknown> = {
+        clubId, title: form.title.trim(), imageUrl,
+        targetType: form.targetType, targetValue,
       sortOrder: form.sortOrder, enabled: form.enabled,
     }
     if (form.bannerId) body.bannerId = form.bannerId
@@ -169,7 +195,7 @@ onBeforeUnmount(() => ctrl?.abort())
     <el-dialog v-model="dialogOpen" :title="form.bannerId ? '编辑轮播图' : '新增轮播图'" width="540px" destroy-on-close>
       <el-form label-width="96px">
         <el-form-item label="生效范围" required>
-          <el-select v-model="form.clubId" style="width:100%">
+          <el-select v-model="form.clubId" :disabled="!!form.bannerId" style="width:100%" @change="form.imageUrl = ''; form.mediaId = ''; form.targetType = 'NONE'; form.targetValue = ''">
             <el-option label="全局生效（clubId = 0）" value="0" />
             <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
           </el-select>
@@ -178,13 +204,22 @@ onBeforeUnmount(() => ctrl?.abort())
           <el-input v-model="form.title" maxlength="80" />
         </el-form-item>
         <el-form-item label="图片地址" required>
-          <el-input v-model="form.imageUrl" maxlength="512" placeholder="如 /media/public/... 或完整图片地址" />
+          <el-input v-if="form.clubId === '0' || form.clubId === '1'" v-model="form.imageUrl" maxlength="512"
+            placeholder="官方公开图片：/media/public/<SHA-256>.jpg 或 .png" />
+          <CatalogPicker v-if="form.clubId !== '0'" :key="form.clubId" v-model="form.mediaId" :club="form.clubId"
+            kind="assets" :label="form.bannerId ? '选择替换图片（留空保留合规原图）' : '选择本俱乐部图片'"
+            platform-only raster-only optional />
         </el-form-item>
         <el-form-item label="点击跳转">
-          <el-select v-model="form.targetType" style="width:160px">
-            <el-option v-for="(label, val) in targetLabels" :key="val" :label="label" :value="val" />
+          <el-select v-model="form.targetType" style="width:160px" @change="form.targetValue = ''">
+            <el-option v-for="(label, val) in targetLabels" :key="val" :label="label" :value="val"
+              :disabled="val === 'PRODUCT' && form.clubId === '0'" />
           </el-select>
-          <el-input v-if="form.targetType !== 'NONE'" v-model="form.targetValue" placeholder="商品 ID / 路由标识" style="width:220px;margin-left:10px" />
+          <el-select v-if="form.targetType === 'ROUTE'" v-model="form.targetValue" placeholder="选择 App 页面" style="width:220px;margin-left:10px">
+            <el-option v-for="(label, val) in destinations" :key="val" :label="label" :value="val" />
+          </el-select>
+          <el-input v-if="form.targetType === 'PRODUCT' || form.targetType === 'NOTICE'" v-model="form.targetValue"
+            placeholder="同范围记录 ID" maxlength="19" style="width:220px;margin-left:10px" />
         </el-form-item>
         <el-form-item label="排序与开关">
           <el-input-number v-model="form.sortOrder" :min="0" :max="9999" />

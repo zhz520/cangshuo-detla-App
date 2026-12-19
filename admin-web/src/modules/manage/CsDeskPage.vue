@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { useAdmin } from '../../core/context.ts'
 import { readableError } from '../../core/api.ts'
@@ -27,8 +27,6 @@ const loading = ref(false)
 const convs = shallowRef<ConvRow[]>([])
 const active = shallowRef<ConvRow | null>(null)
 const messages = shallowRef<MsgRow[]>([])
-const replyText = ref('')
-const sending = ref(false)
 
 const locks = shallowRef<LockRow[]>([])
 const lockPage = ref(1)
@@ -36,13 +34,14 @@ const lockTotal = ref(0)
 const convPage = ref(1)
 const convTotal = ref(0)
 let ctrl: AbortController | undefined
+let messageCtrl: AbortController | undefined
 
 async function loadConvs() {
   ctrl?.abort(); ctrl = new AbortController()
   const signal = ctrl.signal
   loading.value = true
   try {
-    if (!session.value || !can('A1.read')) return
+    if (!superAdmin.value || !can('A1.read')) return
     const res = await api.get('/ops/manage/cs/conversations', {
       query: { mode: mode.value, status: status.value, page: convPage.value, size: 20 },
       decode: v => v as { items: ConvRow[]; total: number | string },
@@ -52,8 +51,9 @@ async function loadConvs() {
       convs.value = res.items.map(r => ({ ...r, clubId: String(r.clubId), conversationId: String(r.conversationId) }))
       convTotal.value = Number(res.total ?? res.items.length)
       if (active.value) {
-        const still = convs.value.find(c => c.conversationId === active.value?.conversationId)
-        if (still) { active.value = still; void loadMessages(still) }
+        const still = convs.value.find(c => c.clubId === active.value?.clubId && c.conversationId === active.value?.conversationId)
+        if (still) void loadMessages(still)
+        else { messageCtrl?.abort(); active.value = null; messages.value = [] }
       }
     }
   } catch (e) { if (!signal.aborted) ElMessage.error(readableError(e)) }
@@ -61,48 +61,24 @@ async function loadConvs() {
 }
 
 async function loadMessages(conv: ConvRow) {
-  active.value = conv
+  if (!superAdmin.value || !can('A1.read')) return
+  messageCtrl?.abort()
+  const signal = (messageCtrl = new AbortController()).signal
+  active.value = conv; messages.value = []
   try {
     const res = await api.get('/ops/manage/cs/messages', {
       query: { clubId: conv.clubId, conversationId: conv.conversationId },
-      decode: v => v as { items: MsgRow[] },
+      decode: v => v as { items: MsgRow[] }, signal,
     })
-    messages.value = res.items
-  } catch (e) { ElMessage.error(readableError(e)) }
-}
-
-async function sendReply() {
-  if (!superAdmin.value || !active.value || !replyText.value.trim() || sending.value) return
-  sending.value = true
-  try {
-    await api.prepareWrite('POST', '/ops/manage/cs/reply', {
-      body: { clubId: active.value.clubId, conversationId: active.value.conversationId, body: replyText.value.trim() },
-      decode: v => v,
-    }).run()
-    replyText.value = ''
-    await loadMessages(active.value)
-    ElMessage.success('回复已发送')
-  } catch (e) { ElMessage.error(readableError(e)) }
-  finally { sending.value = false }
-}
-
-async function closeConv() {
-  if (!superAdmin.value || !active.value) return
-  try {
-    await ElMessageBox.confirm('确认关闭当前客服会话？', '关闭会话', { type: 'warning' })
-    await api.prepareWrite('POST', '/ops/manage/cs/close', {
-      body: { clubId: active.value.clubId, conversationId: active.value.conversationId },
-      decode: v => v,
-    }).run()
-    ElMessage.success('会话已关闭')
-    await loadConvs()
-  } catch (e) { if (e !== 'cancel') ElMessage.error(readableError(e)) }
+    if (!signal.aborted && active.value?.clubId === conv.clubId && active.value?.conversationId === conv.conversationId)
+      messages.value = res.items
+  } catch (e) { if (!signal.aborted) ElMessage.error(readableError(e)) }
 }
 
 async function loadLocks() {
   loading.value = true
   try {
-    if (!session.value || !can('A1.read')) return
+    if (!superAdmin.value || !can('A1.read')) return
     const res = await api.get('/ops/manage/cs/locks', {
       query: { page: lockPage.value, size: 20 },
       decode: v => v as { items: LockRow[]; total: number | string },
@@ -114,16 +90,21 @@ async function loadLocks() {
 }
 
 watch(() => session.value?.epoch, () => {
-  active.value = null; messages.value = []; convPage.value = 1; lockPage.value = 1
+  messageCtrl?.abort()
+  active.value = null; messages.value = []; convs.value = []; locks.value = []; convPage.value = 1; lockPage.value = 1
   if (tab.value === 'desk') void loadConvs(); else void loadLocks()
 }, { immediate: true })
-watch(tab, v => { if (v === 'desk') void loadConvs(); else void loadLocks() })
-onBeforeUnmount(() => ctrl?.abort())
+watch(tab, v => {
+  if (v === 'desk') void loadConvs()
+  else { messageCtrl?.abort(); active.value = null; messages.value = []; void loadLocks() }
+})
+onBeforeUnmount(() => { ctrl?.abort(); messageCtrl?.abort() })
 </script>
 
 <template>
   <div class="eladmin-page">
-    <el-tabs v-model="tab" type="border-card">
+    <el-alert v-if="!superAdmin" type="info" :closable="false" title="客服记录仅供获准的平台超级管理员查看" />
+    <el-tabs v-else v-model="tab" type="border-card">
       <el-tab-pane label="客服会话工作台" name="desk">
         <div class="cs-toolbar">
           <el-radio-group v-model="mode" size="small" @change="convPage = 1; loadConvs()">
@@ -177,7 +158,6 @@ onBeforeUnmount(() => ctrl?.abort())
                   <strong>{{ active.clubName }}</strong>
                   <span class="cs-meta">会话 #{{ active.conversationId }} · 老板 {{ active.customerShortId }}</span>
                 </div>
-                <el-button v-if="superAdmin && active.status === 'OPEN'" type="danger" plain size="small" @click="closeConv">关闭会话</el-button>
               </div>
               <div class="cs-msgs">
                 <div v-for="m in messages" :key="m.messageId" class="cs-msg" :class="{ mine: m.senderId !== active.customerId }">
@@ -185,12 +165,9 @@ onBeforeUnmount(() => ctrl?.abort())
                   <div class="cs-msg-body">{{ m.body }}</div>
                 </div>
               </div>
-              <div v-if="superAdmin && active.status === 'OPEN'" class="cs-reply">
-                <el-input v-model="replyText" placeholder="输入回复内容，按 Enter 发送" @keyup.enter="sendReply" />
-                <el-button type="primary" :loading="sending" @click="sendReply">发送</el-button>
-              </div>
+              <el-alert type="info" :closable="false" title="平台仅查看。回复或关闭会话请使用经授权的商家客服工作台。" />
             </template>
-            <el-empty v-else description="请选择左侧会话查看记录或回复" :image-size="72" />
+            <el-empty v-else description="请选择左侧会话查看记录" :image-size="72" />
           </div>
         </div>
       </el-tab-pane>

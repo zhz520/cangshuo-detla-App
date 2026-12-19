@@ -97,7 +97,7 @@ class PaymentGovernanceTest extends HttpSuite {
         var jsonBody=json.readTree(result.body());
         assertEquals(expected,jsonBody.path("code").asInt(),path);
         assertEquals(expected==200?200:expected/100,result.statusCode());
-        return jsonBody.path("data");
+        return WebFixtureCookies.merchantBody(jsonBody.path("data"),path,result);
     }
     private String employee(String id) throws Exception {
         return merchantRequest(null,"auth/password-login",Map.of("shortId",id,"password",LocalMysql.PASSWORD),200)

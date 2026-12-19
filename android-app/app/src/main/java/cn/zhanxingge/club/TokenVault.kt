@@ -5,12 +5,11 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import cn.zhanxingge.club.core.network.MobileCredentials
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-
-internal data class StoredSession(val accessToken: String = "", val refreshToken: String = "")
 
 internal class TokenVault(context: Context) {
     private val alias = "club.session"
@@ -23,15 +22,15 @@ internal class TokenVault(context: Context) {
             generateKey()
         }
     }
-    fun loadSession(): StoredSession = runCatching {
-        val raw = prefs.getString("session", null) ?: return StoredSession()
+    fun loadSession(): MobileCredentials = runCatching {
+        val raw = prefs.getString("session", null) ?: return MobileCredentials()
         val bytes = Base64.decode(raw, Base64.NO_WRAP)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
         val plain = cipher.doFinal(bytes, 12, bytes.size - 12).decodeToString()
         val parts = plain.split('\n', limit = 2)
-        StoredSession(parts.getOrElse(0) { "" }.trim(), parts.getOrElse(1) { "" }.trim())
-    }.getOrDefault(StoredSession())
+        MobileCredentials(parts.getOrElse(0) { "" }.trim(), parts.getOrElse(1) { "" }.trim())
+    }.getOrDefault(MobileCredentials())
 
     fun load(): String = loadSession().accessToken
 

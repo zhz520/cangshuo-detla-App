@@ -279,6 +279,7 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     var banners by mutableStateOf<List<LiveBanner>>(emptyList())
     var entryConfig by mutableStateOf(AppEntryConfig())
     var homeShortcuts by mutableStateOf<List<HomeShortcutItem>>(emptyList())
+        private set
     var detail by mutableStateOf<Detail?>(null)
     var rankings by mutableStateOf<List<Triple<String,ImageKey,String>>>(emptyList())
     var myRank by mutableStateOf("")
@@ -387,13 +388,14 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         externalPromoter = init.canRefer(api.club, api.signedIn)
         val ec = init.child("entryConfig")
         if (ec.str("entryMode").isNotBlank()) {
+            val card = ec.child("officialDemoCard")
             entryConfig = AppEntryConfig(
                 entryMode = ec.str("entryMode"),
                 inviteGateTitle = ec.str("inviteGateTitle").ifBlank { "欢迎进入专属俱乐部空间" },
                 inviteGateSubtitle = ec.str("inviteGateSubtitle").ifBlank { "输入俱乐部邀请码直达门店，或先浏览官方直营体验站" },
                 officialDemoEnabled = if (ec.str("officialDemoEnabled").isBlank()) true else ec.flag("officialDemoEnabled"),
-                officialDemoCardTitle = ec.str("officialDemoCardTitle").ifBlank { "官方直营体验空间" },
-                officialDemoCardDesc = ec.str("officialDemoCardDesc").ifBlank { "官方示范价目、9秒声线与完整下单流程体验" }
+                officialDemoCardTitle = card.str("name").ifBlank { "官方直营体验空间" },
+                officialDemoCardDesc = card.str("desc")
             )
         }
         joinedClubs.replaceAllWith(init.rows("clubs").filter { it.num("clubId") > 0 }.map {
@@ -443,19 +445,17 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
             val c=h.child("club")
             company=c.str("company"); credit=c.str("creditCode")
             clubProfile=clubProfile.copy(name=c.str("clubName"),intro=c.str("notice"),notice=c.str("notice"),score=c.str("rating"))
-            banners=h.rows("banners").map { LiveBanner(it.str("title"),it.str("imageUrl"),it.str("productId")) }
-            val parsedShortcuts = h.rows("shortcuts").mapNotNull { sc ->
-                val title = sc.str("title").trim()
-                if (title.isBlank()) null
-                else HomeShortcutItem(
-                    slotNo = sc.num("slotNo").toInt(),
-                    title = title,
-                    iconKey = sc.str("iconKey").ifBlank { "PRICE" },
-                    actionType = sc.str("actionType").ifBlank { "PRICE_SHEET" },
-                    actionTarget = sc.str("actionTarget")
-                )
-            }
-            if (parsedShortcuts.isNotEmpty()) homeShortcuts = parsedShortcuts
+            banners=h.rows("banners").map { LiveBanner(it.str("title"),it.str("imageUrl"),it.storeBannerProduct().orEmpty()) }
+            homeShortcuts = h.storeShortcutRows()?.map { sc ->
+                HomeShortcutItem(sc.num("slotNo").toInt(), sc.str("title").trim(),
+                    sc.str("iconKey").ifBlank { "PRICE" }, sc.str("actionType"), sc.str("actionTarget"))
+            } ?: listOf(
+                HomeShortcutItem(1, "价目表", "PRICE", "PRICE_SHEET"),
+                HomeShortcutItem(2, "自助下单", "ORDER", "CATEGORY"),
+                HomeShortcutItem(3, "排行榜", "RANK", "RANKING"),
+                HomeShortcutItem(4, "售前客服", "PRESALE", "PRESALE_CS"),
+                HomeShortcutItem(5, "售后客服", "AFTERSALE", "AFTERSALE_CS")
+            )
             if (announcements.isEmpty()) announcements.replaceAllWith(h.rows("announcements").map(::announcement))
             val cats=h.rows("categories").associate { it.str("categoryId") to it.str("name") }
             fun products(rows:List<JsonObject>) {
@@ -614,13 +614,17 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     // 收藏和搜索均可能命中目录首屏之外的商品。进入详情前重新读取本店商品与实际规格。
     suspend fun openSavedProduct(id: String, open: () -> Unit) = openStoreProduct(id, true, open)
     suspend fun openSearchProduct(id: String, open: () -> Unit) = openStoreProduct(id, false, open)
-    private suspend fun openStoreProduct(id: String, savedOnly: Boolean, open: () -> Unit, notice: StoreNotice? = null) {
-        require(id.toLong() > 0)
-        if ((savedOnly && id !in likedServices) || !running.add("open-store-product")) return
+    suspend fun openHomeProduct(id: String, stillVisible: () -> Boolean, open: () -> Unit) =
+        openStoreProduct(id, false, open, stillVisible = stillVisible)
+
+    private suspend fun openStoreProduct(id: String, savedOnly: Boolean, open: () -> Unit,
+                                         notice: StoreNotice? = null, stillVisible: () -> Boolean = { true }) {
+        if (id.toLongOrNull()?.let { it > 0 && it.toString() == id } != true) throw Rejected(40000)
+        if (!stillVisible() || (savedOnly && id !in likedServices) || !running.add("open-store-product")) return
         try {
             val product = api.get(STORE + "products/$id")
             currentCoroutineContext().ensureActive()
-            if (savedOnly && id !in likedServices) return
+            if (closed || !api.policyActive || !stillVisible() || (savedOnly && id !in likedServices)) return
             if (notice != null && notice.targetFor(api, currentAnnouncementId) != id) throw Rejected(40907)
             val skus = product.rows("skus")
             val sku = skus.firstOrNull() ?: throw Rejected(40320)

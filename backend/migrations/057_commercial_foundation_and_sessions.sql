@@ -9,6 +9,10 @@ ALTER TABLE plat_web_session
     ADD COLUMN last_active_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     ADD COLUMN absolute_expires_at DATETIME(3) NULL;
 
+-- Stop the platform writers for this migration: MySQL DDL commits independently.
+-- V037 only permits first revocation, so remove its exact guard before metadata backfill.
+DROP TRIGGER web_session_guard;
+
 UPDATE plat_web_session
    SET last_active_at = created_at,
        absolute_expires_at = expires_at
@@ -20,8 +24,6 @@ ALTER TABLE plat_web_session
         CHECK (expires_at > created_at
            AND expires_at <= absolute_expires_at
            AND absolute_expires_at <= created_at + INTERVAL 7 DAY);
-
-DROP TRIGGER web_session_guard;
 
 DELIMITER $$
 CREATE TRIGGER web_session_guard BEFORE UPDATE ON plat_web_session FOR EACH ROW
@@ -36,9 +38,12 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='cannot extend or reactivate platform session';
     END IF;
     IF NEW.revoked_at IS NULL THEN
-        IF NEW.expires_at < OLD.expires_at OR NEW.expires_at > OLD.absolute_expires_at THEN
+        IF NEW.expires_at < OLD.expires_at OR NEW.expires_at > OLD.absolute_expires_at
+            OR NEW.last_active_at < OLD.last_active_at OR NEW.last_active_at > NEW.expires_at THEN
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='cannot extend platform session beyond absolute limit';
         END IF;
+    ELSEIF NEW.expires_at <> OLD.expires_at OR NEW.last_active_at <> OLD.last_active_at THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='cannot rewrite session history during revocation';
     END IF;
 END$$
 DELIMITER ;
@@ -140,3 +145,10 @@ CREATE TABLE plat_order_note (
     KEY ix_order_note (club_id, order_id, is_demo, created_at DESC),
     CHECK (is_demo IN (0, 1))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='平台订单运营备注与异常介入记录';
+
+DELIMITER $$
+CREATE TRIGGER plat_order_note_immutable_update BEFORE UPDATE ON plat_order_note FOR EACH ROW
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='platform order note is append-only'$$
+CREATE TRIGGER plat_order_note_immutable_delete BEFORE DELETE ON plat_order_note FOR EACH ROW
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='platform order note is append-only'$$
+DELIMITER ;

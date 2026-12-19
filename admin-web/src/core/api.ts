@@ -77,8 +77,11 @@ function boundedInteger(value:string,min:bigint,max:bigint):boolean {
 function validQuery(path:AdminPath,key:string,value:string):boolean {
   switch(key){
     case 'clubId':
-      if(path.startsWith('/ops/manage/')&&path!=='/ops/manage/orders/detail'&&path!=='/ops/manage/clubs/invites'&&path!=='/ops/manage/cs/messages'&&path!=='/ops/manage/orders')
-        return value===''||value==='-1'||boundedInteger(value,0n,9223372036854775807n)
+      if(path==='/ops/manage/app/banners'||path==='/ops/manage/app/notices')
+        return value==='-1'||boundedInteger(value,0n,9223372036854775807n)
+      if(['/ops/manage/users','/ops/manage/categories','/ops/manage/products','/ops/manage/talents',
+        '/ops/manage/cs/staff','/ops/manage/cs/conversations','/ops/manage/cs/locks','/ops/manage/app/shortcuts'].includes(path))
+        return boundedInteger(value,0n,9223372036854775807n)
       return boundedInteger(value,1n,9223372036854775807n)
     case 'userId':case 'orderId':case 'conversationId':
     case 'revision':case 'itemId':case 'signalId':case 'requestId':
@@ -113,7 +116,7 @@ function validQuery(path:AdminPath,key:string,value:string):boolean {
     case 'q':
       if(path==='/ops/manage/users')return /^[0-9]{0,19}$/.test(value)&&!mainlandPhone.test(value)
       if(path==='/ops/manage/orders')return /^[0-9A-Za-z_-]{0,32}$/.test(value)
-      return value.length<=64&&!/[\u0000-\u001F]/.test(value)
+      return value.length<=64&&!/[\u0000-\u001F\u007F]/.test(value)&&!mainlandPhone.test(value)
     case 'status':
       if(path==='/ops/manage/users')return value===''||['ACTIVE','FROZEN','PLAT_PAUSED','PLAT_BANNED','DELETED'].includes(value)
       if(path==='/ops/manage/orders')return value===''||['WAIT_PAY','CANCELLED','WAIT_GRAB','SERVING','WAIT_CONFIRM','WAIT_ACCEPT','COMPLETED','REFUNDED'].includes(value)

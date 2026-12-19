@@ -118,6 +118,6 @@ final class PlatformAdminFixture {
         var result=suite.json.readTree(response.body());
         assertEquals(expected,result.path("code").asInt(),path);
         assertEquals(expected==200?200:expected/100,response.statusCode());
-        return result.path("data");
+        return WebFixtureCookies.platformBody(result.path("data"),path,response);
     }
 }

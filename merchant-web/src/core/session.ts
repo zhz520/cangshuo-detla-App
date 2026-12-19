@@ -5,7 +5,7 @@ import {merchantId,type MerchantId} from './decimal.ts'
 import type {MerchantSessionView} from './context.ts'
 
 type Club={readonly clubId:MerchantId;readonly clubName:string}
-type Login={token:string;expiresIn:number;clubs:readonly Club[]}
+type Login={expiresIn:number;clubs:readonly Club[]}
 type Staff=Omit<MerchantSessionView,'clubName'|'epoch'>
 const onDuty='ON_DUTY'
 function object(v:unknown):Record<string,unknown> {
@@ -26,15 +26,14 @@ function readLastClub():string{try{return typeof sessionStorage!=='undefined'?(s
 function writeLastClub(id:string):void{try{if(typeof sessionStorage!=='undefined'){if(id)sessionStorage.setItem(LAST_CLUB_KEY,id);else sessionStorage.removeItem(LAST_CLUB_KEY)}}catch{/* ignore */}}
 export function decodeLogin(v:unknown):Login {
   const d=object(v)
-  const token=d.token===undefined?COOKIE_SESSION:text(d.token,8192)
-  if((token!==COOKIE_SESSION&&!/^[A-Za-z0-9_.\-]+$/.test(token))||typeof d.expiresIn!=='number'||!Number.isSafeInteger(d.expiresIn)||
+  if(typeof d.expiresIn!=='number'||!Number.isSafeInteger(d.expiresIn)||
     d.expiresIn<1||d.expiresIn>86400||!Array.isArray(d.clubs)||!d.clubs.length||d.clubs.length>1000) throw new TypeError('登录会话无效')
   const clubs=d.clubs.map(v=>{
     const club=object(v)
     return Object.freeze({clubId:merchantId(club.clubId),clubName:text(club.clubName)})
   })
   if(new Set(clubs.map(c=>c.clubId)).size!==clubs.length) throw new TypeError('门店清单无效')
-  return {token,expiresIn:d.expiresIn,clubs:Object.freeze(clubs)}
+  return {expiresIn:d.expiresIn,clubs:Object.freeze(clubs)}
 }
 export function decodeStaff(v:unknown):Staff {
   const d=object(v)
@@ -128,7 +127,7 @@ export function createSession(fetcher?:typeof fetch) {
         body:isPhone?{phone:clean,password}:{shortId:clean,password},
         binding:{signal:lifetime.signal},decode:decodeLogin,fetcher})
       if(serial!==accountSerial) throw new ApiError('scope')
-      token=result.token
+      token=COOKIE_SESSION
       clubs.value=result.clubs
       loggedIn.value=true
       expiry=setTimeout(()=>{
@@ -140,7 +139,6 @@ export function createSession(fetcher?:typeof fetch) {
     } finally {if(serial===accountSerial) busy.value=false}
   }
   async function restore():Promise<boolean> {
-    if(loggedIn.value && token && token!==COOKIE_SESSION) return true
     const serial=accountSerial
     try {
       const result=await accountWire('/auth/session',{method:'GET',binding:{signal:lifetime.signal},decode:decodeLogin,fetcher})

@@ -305,7 +305,7 @@ class PlatformConsoleManageTest extends HttpSuite {
         var envelope=json.readTree(result.body());
         assertEquals(expected,envelope.path("code").asInt());
         assertEquals(expected==200?200:expected/100,result.statusCode());
-        return envelope.path("data");
+        return WebFixtureCookies.merchantBody(envelope.path("data"),"auth/password-login",result);
     }
 
     @Test void ordinaryClubEditAndUnpaidOrderBatchDoNotTouchMoney() throws Exception {

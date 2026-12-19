@@ -5,7 +5,7 @@ import { Check, Refresh } from '@element-plus/icons-vue'
 import { useAdmin } from '../../core/context.ts'
 import { readableError } from '../../core/api.ts'
 
-const { api, session, can } = useAdmin()
+const { api, session, can, navigate } = useAdmin()
 const superAdmin = computed(() => session.value?.roles.includes('SUPER_ADMIN') === true)
 const loading = ref(false)
 const saving = ref(false)
@@ -44,7 +44,9 @@ async function save() {
   saving.value = true
   try {
     await api.prepareWrite('POST', '/ops/manage/app/settings/save', {
-      body: { ...form },
+      body: { entryMode: form.entryMode, inviteGateTitle: form.inviteGateTitle,
+        inviteGateSubtitle: form.inviteGateSubtitle, officialDemoEnabled: form.officialDemoEnabled,
+        officialDemoCardTitle: form.officialDemoCardTitle, officialDemoCardDesc: form.officialDemoCardDesc },
       decode: v => v,
     }).run()
     ElMessage.success('App 运行配置已保存')
@@ -93,12 +95,11 @@ onBeforeUnmount(() => ctrl?.abort())
         </el-form-item>
         <el-divider />
         <el-form-item label="全局维护模式">
-          <el-switch v-model="form.maintenanceEnabled" active-text="开启维护（暂停下单等写入）" />
-        </el-form-item>
-        <el-form-item label="维护公告提示">
-          <el-input v-model="form.maintenanceMessage" type="textarea" :rows="2" maxlength="200" />
+          <el-tag :type="form.maintenanceEnabled ? 'warning' : 'info'">{{ form.maintenanceEnabled ? '维护中' : '正常运行' }}</el-tag>
+          <span v-if="form.maintenanceMessage" class="maintenance-note">{{ form.maintenanceMessage }}</span>
         </el-form-item>
       </el-form>
+      <el-button v-if="can('A1.read')" link @click="navigate('a1.dashboard')">前往经营大盘查看或调整维护设置</el-button>
     </div>
   </div>
 </template>

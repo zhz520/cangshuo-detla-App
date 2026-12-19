@@ -36,7 +36,9 @@ class MerchantProxyTest extends HttpSuite {
         assertTrue(start>0);
         var response=json.readTree(result.substring(start+2));
         assertEquals(code,response.path("code").asInt());
-        return response.path("data");
+        var cookies=result.substring(0,start).lines()
+            .filter(l->l.regionMatches(true,0,"Set-Cookie:",0,11)).map(l->l.substring(11).strip()).toList();
+        return WebFixtureCookies.merchantBody(response.path("data"),path,code==200?200:code/100,cookies);
     }
     private String handshake(String origin,String token) throws IOException {
         return exchange("GET /merchant-api/v1/ws/chat HTTP/1.1\r\nHost: "+HOST+"\r\nOrigin: "+origin+

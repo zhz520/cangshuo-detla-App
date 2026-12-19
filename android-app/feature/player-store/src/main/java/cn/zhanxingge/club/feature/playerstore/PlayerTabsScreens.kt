@@ -96,6 +96,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -173,8 +174,19 @@ private data class HomeBannerSlide(
 @Composable
 fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: LazyListState) {
     val active = LocalTabActive.current
+    val homeVisible by rememberUpdatedState(active)
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    fun openHomeProduct(id: String) {
+        scope.launch {
+            try {
+                store.openHomeProduct(id, { homeVisible && store.api.policyActive }) { onNavigate(AppRoutes.P11) }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (homeVisible && store.api.policyActive) store.showToast("该商品当前不可用")
+            }
+        }
+    }
     val iconTriggers = remember { mutableStateMapOf<String, Int>() }
     val games = store.categories
     val filteredServices = remember(
@@ -360,13 +372,10 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                             ) {
                                 HorizontalPager(state = bannerPagerState, modifier = Modifier.fillMaxSize()) { page ->
                                     val b = banners[page % banners.size.coerceAtLeast(1)]
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .tactileClickable(shape = RoundedCornerShape(10.dp), showHighlight = false) {
-                                                if(b.actionKey.isNotBlank()){store.currentProductId=b.actionKey;onNavigate(AppRoutes.P11)}
-                                            }
-                                    ) {
+                                    val behavior = if (b.actionKey.isEmpty()) Modifier else Modifier.tactileClickable(
+                                        shape = RoundedCornerShape(10.dp), showHighlight = false, pressedScale = 1f
+                                    ) { openHomeProduct(b.actionKey) }
+                                    Box(Modifier.fillMaxSize().then(behavior)) {
                                         AppImage(
                                             key = b.image,
                                             contentDescription = b.title,
@@ -399,17 +408,8 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                                 }
                             }
 
-                            // Dynamic 5-Icon Shortcut Bar driven by backend app_home_shortcut (fallback to default 5)
-                            val shortcutItems = store.homeShortcuts.ifEmpty {
-                                listOf(
-                                    HomeShortcutItem(1, "价目表", "PRICE", "PRICE_SHEET"),
-                                    HomeShortcutItem(2, "自助下单", "ORDER", "CATEGORY"),
-                                    HomeShortcutItem(3, "排行榜", "RANK", "RANKING"),
-                                    HomeShortcutItem(4, "售前客服", "PRESALE", "PRESALE_CS"),
-                                    HomeShortcutItem(5, "售后客服", "AFTERSALE", "AFTERSALE_CS")
-                                )
-                            }
-                            Row(
+                            val shortcutItems = store.homeShortcuts
+                            if (shortcutItems.isNotEmpty()) Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 12.dp, vertical = 4.dp),
@@ -442,10 +442,7 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                                                     "INVITE" -> onNavigate(AppRoutes.P05)
                                                     "NOTICE" -> onNavigate(AppRoutes.P23)
                                                     "CLUB_HOME" -> onNavigate(AppRoutes.P07)
-                                                    "PRODUCT" -> if (sc.actionTarget.isNotBlank()) {
-                                                        store.currentProductId = sc.actionTarget
-                                                        onNavigate(AppRoutes.P11)
-                                                    } else onNavigate(AppRoutes.T2)
+                                                    "PRODUCT" -> openHomeProduct(sc.actionTarget)
                                                     else -> onNavigate(AppRoutes.P09)
                                                 }
                                             }

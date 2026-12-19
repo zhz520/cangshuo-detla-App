@@ -25,11 +25,12 @@ class MerchantOperationsWebTest extends HttpSuite {
         if(body!=null)request.header("Content-Type","application/json")
             .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body)));
         if(idem!=null)request.header("Idempotency-Key",idem);
-        var r=http.send(request.build(),HttpResponse.BodyHandlers.ofString());
+        var built=request.build();
+        var r=http.send(built,HttpResponse.BodyHandlers.ofString());
         var data=json.readTree(r.body());
         assertEquals(code,data.path("code").asInt(),r.uri().getPath()+":"+data.path("message"));
         assertEquals(code==200?200:code/100,r.statusCode());
-        return data.path("data");
+        return WebFixtureCookies.merchantBody(data.path("data"),built.uri().getPath(),r);
     }
     private JsonNode read(String token,String path,int code) throws Exception {
         return send(merchant(token,2,path),null,null,code);

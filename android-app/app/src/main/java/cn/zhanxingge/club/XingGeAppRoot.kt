@@ -258,7 +258,8 @@ private fun SessionRoot(
     val context = LocalContext.current
     val vault = remember { TokenVault(context.applicationContext) }
     var sessionPair by remember { mutableStateOf(vault.loadSession()) }
-    val token = sessionPair.accessToken
+    val presented = sessionPair
+    val token = presented.accessToken
     var enteredDemoFromGate by remember { mutableStateOf(false) }
     var generation by remember { mutableIntStateOf(0) }
     var updateRequested by remember { mutableStateOf(false) }
@@ -266,19 +267,43 @@ private fun SessionRoot(
     var pendingInvite by remember { mutableStateOf<String?>(null) }
     var fromLogin by remember { mutableStateOf<String?>(null) }
     var optionalUpdate by remember { mutableStateOf<AndroidRelease?>(null) }
+    var offerRecoveryLogin by remember { mutableStateOf(false) }
     val revocationScope = rememberCoroutineScope()
+    val guest = remember(agreement) {
+        ClubApi(BuildConfig.API_BASE_URL, BuildConfig.VERSION_NAME, buildCode = BuildConfig.VERSION_CODE)
+    }
+    DisposableEffect(guest) { onDispose { guest.close() } }
+    suspend fun revokeRefreshQuietly(refresh: String) {
+        try { withTimeoutOrNull(3500) { guest.revokeRefresh(refresh) } }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* Local credentials have already been erased. */ }
+    }
+    val recovery = remember(vault, guest) {
+        MobileSessionRecovery(revocationScope, { sessionPair }, { replacement ->
+            val persisted = vault.saveSession(replacement.accessToken, replacement.refreshToken)
+            if (replacement.accessToken.isEmpty() || !persisted) {
+                DevicePush.reset(context.applicationContext)
+                offerRecoveryLogin = true
+            }
+            clearFailed = if (persisted) false
+                else replacement.accessToken.isEmpty() || !vault.saveSession("", "")
+            // Finish encrypted persistence and the in-memory swap in one main-thread turn.
+            sessionPair = if (persisted) replacement else MobileCredentials()
+            persisted
+        }, guest::rotateSession, revokeDiscarded = { revokeRefreshQuietly(it) })
+    }
     LaunchedEffect(Unit) { HotUpdateManager.guardStartup(context, BuildConfig.VERSION_CODE) }
     var offerLogin by remember { mutableStateOf(showFirstLogin && token.isBlank()) }
     // Only one account header may own a continuing, user-started listener. No foreground
     // client, store or navigation stack is transferred to another policy generation.
-    val client = remember(token, agreement) {
+    val client = remember(presented, agreement) {
         ClubApi.configure(context.cacheDir)
         ClubApi(BuildConfig.API_BASE_URL, BuildConfig.VERSION_NAME, token, buildCode = BuildConfig.VERSION_CODE)
     }
-    val oauth = remember(token, agreement) { OAuthReturnState() }
+    val oauth = remember(presented, agreement) { OAuthReturnState() }
     val dispatch = remember(client) { DispatchSlot() }
     DisposableEffect(dispatch) { onDispose { dispatch.stop() } }
-    key(generation) {
+    key(generation, presented) {
         val turn = generation
         var resumeLogin by remember { mutableStateOf(token.isBlank() && oauth.waiting) }
         val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -365,12 +390,10 @@ private fun SessionRoot(
                 attempt++
                 try {
                     withContext(Dispatchers.IO) { ClubApi.discardPrivateMedia() }
-                    val init = client.get(API + "bootstrap")
+                    val init = (if (updateRequested) guest else client).get(API + "bootstrap")
                     if (turn != generation || retired) return@LaunchedEffect
                     if (lease.remaining() == 0L) { recheck(); return@LaunchedEffect }
                     val policy = init.androidPolicy()
-                    policy.hotUpdate.config?.let { HotUpdateManager.applyHotConfig(context, it) }
-                    policy.hotUpdate.patch?.let { p -> scope.launch { HotUpdateManager.syncHotPatch(context, BuildConfig.VERSION_CODE, p) } }
                     if (updateRequested || policy.release.action(BuildConfig.VERSION_CODE) == ReleaseAction.REQUIRED) {
                         dispatch.stop()
                         requiredUpdate = policy.release
@@ -380,12 +403,14 @@ private fun SessionRoot(
                         !AppUpdateManager.isDismissed(context, policy.release.latestCode)) {
                         optionalUpdate = policy.release
                     }
-                    HotUpdateManager.markStartupHealthy(context)
                     if (policy.agreement.replaces(agreement)) {
                         dispatch.stop()
                         renewConsent(policy.agreement)
                         return@LaunchedEffect
                     }
+                    policy.hotUpdate.config?.let { HotUpdateManager.applyHotConfig(context, it) }
+                    policy.hotUpdate.patch?.let { p -> scope.launch { HotUpdateManager.syncHotPatch(context, BuildConfig.VERSION_CODE, p) } }
+                    HotUpdateManager.markStartupHealthy(context)
                     val revision = agreement.version
                     maintenance = init.child("maintenance").takeIf { it.flag("enabled") }
                     lease.bindScope(init)
@@ -397,21 +422,25 @@ private fun SessionRoot(
                         DevicePush.reset(context.applicationContext)
                         if (next != null) {
                             if (!client.signedIn && next.isNotBlank() && fromLogin != null) pendingInvite = fromLogin
-                            if (next.isBlank()) pendingInvite = null
+                            if (next.isBlank()) { pendingInvite = null; recovery.markExplicitExit(presented) }
                             fromLogin = null
                             val refreshToSave = if (next.isBlank()) "" else nextRefresh.orEmpty()
                             val persisted = vault.saveSession(next, refreshToSave)
-                            sessionPair = if (persisted) StoredSession(next, refreshToSave) else StoredSession()
+                            sessionPair = if (persisted) MobileCredentials(next, refreshToSave) else MobileCredentials()
                             clearFailed = !persisted && (next.isEmpty() || !vault.saveSession("", ""))
                             offerLogin = false
+                            offerRecoveryLogin = false
                         }
                         recheck()
                         if (next == "" && client.signedIn) {
                             // 本地先退出。独立、限时的会话撤销不得阻塞离线退出。
                             revocationScope.launch(Dispatchers.IO) {
-                                try { withTimeoutOrNull(3500) { client.write(API + "account/logout") } }
-                                catch (e: CancellationException) { throw e }
-                                catch (_: Exception) { /* 网络不可用时由服务端到期失效 */ }
+                                if (presented.refreshToken.isNotBlank()) revokeRefreshQuietly(presented.refreshToken)
+                                else {
+                                    try { withTimeoutOrNull(3500) { client.write(API + "account/logout") } }
+                                    catch (e: CancellationException) { throw e }
+                                    catch (_: Exception) { /* Legacy access-only session: local exit does not depend on the network. */ }
+                                }
                             }
                         }
                     }, init.officialVisit(api.club), modes, dispatch).also {
@@ -430,35 +459,17 @@ private fun SessionRoot(
                     if (turn != generation || retired) return@LaunchedEffect
                     dispatch.stop()
                     if (e.code == 40100 && token.isNotBlank()) {
-                        val rt = sessionPair.refreshToken
-                        if (rt.isNotBlank()) {
-                            try {
-                                val guest = ClubApi(BuildConfig.API_BASE_URL, BuildConfig.VERSION_NAME, "", buildCode = BuildConfig.VERSION_CODE)
-                                val refreshed = withContext(Dispatchers.IO) {
-                                    guest.write(API + "auth/refresh", body("refreshToken" to rt))
-                                }
-                                val newAccess = refreshed.str("accessToken")
-                                val newRefresh = refreshed.str("refreshToken")
-                                if (newAccess.isNotBlank() && newRefresh.isNotBlank()) {
-                                    val saved = withContext(Dispatchers.IO) { vault.saveSession(newAccess, newRefresh) }
-                                    sessionPair = if (saved) StoredSession(newAccess, newRefresh) else StoredSession()
-                                    generation++
-                                    return@LaunchedEffect
-                                }
-                            } catch (re: Rejected) {
-                                if (re.code != 40100) {
-                                    errorMsg = re.message ?: "刷新登录状态失败 (${re.code})"
-                                    return@LaunchedEffect
-                                }
-                            } catch (_: java.io.IOException) {
-                                errorMsg = "网络连接不稳定，请点击重新连接"
-                                return@LaunchedEffect
+                        val result = recovery.recover(presented).await()
+                        if (turn != generation || retired || sessionPair !== presented) return@LaunchedEffect
+                        when (result) {
+                            SessionRecoveryResult.UPDATE_REQUIRED -> {
+                                updateRequested = true
+                                generation++
                             }
+                            SessionRecoveryResult.RETRY -> errorMsg = "暂时无法恢复登录状态，请点击重新连接"
+                            SessionRecoveryResult.STORAGE_FAILED -> errorMsg = "无法保存安全登录状态，请检查存储后重试"
+                            else -> Unit // An updated pair already retires the keyed workspace.
                         }
-                        DevicePush.reset(context.applicationContext)
-                        clearFailed = !withContext(Dispatchers.IO) { vault.saveSession("", "") }
-                        sessionPair = StoredSession()
-                        generation++
                         return@LaunchedEffect
                     }
                     errorMsg = e.message ?: "服务响应异常 (${e.code})"
@@ -490,7 +501,9 @@ private fun SessionRoot(
                 !enteredDemoFromGate && invitation == null && pendingInvite == null
             when {
                 policy != null -> EntryRoot(current, policy, agreement, oauth) { recheck() }
-                offerLogin || resumeLogin -> EntryRoot(current, null, agreement, oauth) { offerLogin = false; resumeLogin = false }
+                offerLogin || offerRecoveryLogin || resumeLogin -> EntryRoot(current, null, agreement, oauth) {
+                    offerLogin = false; offerRecoveryLogin = false; resumeLogin = false
+                }
                 showInviteEntryGate -> XingGeTheme {
                     FirstLaunchEntryGateScreen(
                         store = current,

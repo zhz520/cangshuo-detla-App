@@ -121,7 +121,7 @@ class AndroidReleaseGateTest extends HttpSuite {
             assertEquals("ANDROID_UPDATE_REQUIRED",envelope.required("message").textValue());
             assertTrue(envelope.required("data").isNull());
         }
-        return envelope.required("data");
+        return WebFixtureCookies.merchantBody(envelope.required("data"),path,r);
     }
     private JsonNode android(User user,String verb,String path,Object body,int expected,String... builds) throws Exception {
         return requestApi(user,"APP_ANDROID",verb,path,body,expected,builds);

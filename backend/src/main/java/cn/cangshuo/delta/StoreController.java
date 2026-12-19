@@ -49,13 +49,41 @@ class StoreController {
             """,s.club(),s.client()));
     }
     @GetMapping("/banners")
-    Api<?> banners() {
-        return ok(db.list("""
-            SELECT b.banner_id bannerId,b.title,b.product_id productId,
-              f.media_url imageUrl
-            FROM club_banner b JOIN media_file f USING(club_id,media_id) WHERE b.club_id=? AND b.starts_at<=UTC_TIMESTAMP(3)
+    Api<?> banners() { return ok(bannerRows()); }
+    private List<Map<String,Object>> bannerRows() {
+        var shop=db.list("""
+            SELECT b.banner_id bannerId,b.title,b.product_id productId,f.media_url imageUrl
+            FROM club_banner b JOIN media_file f USING(club_id,media_id)
+            WHERE b.club_id=? AND b.archived_at IS NULL AND b.starts_at<=UTC_TIMESTAMP(3)
               AND (b.ends_at IS NULL OR b.ends_at>UTC_TIMESTAMP(3)) AND (b.product_id IS NULL OR EXISTS(SELECT 1
-            """+ADMITTED+" AND p.product_id=b.product_id)) ORDER BY b.sort_order,b.banner_id",s.club(),s.club(),s.client()));
+            """+ADMITTED+" AND p.product_id=b.product_id)) ORDER BY b.sort_order,b.banner_id",s.club(),s.club(),s.client());
+        var managed=db.list("""
+            SELECT b.banner_id bannerId,b.title,
+                   IF(b.target_type='PRODUCT',b.target_value,NULL) productId,b.image_url imageUrl
+              FROM plat_global_banner b
+             WHERE b.club_id IN (0,?) AND b.enabled=1
+               AND (b.starts_at IS NULL OR b.starts_at<=UTC_TIMESTAMP(3))
+               AND (b.ends_at IS NULL OR b.ends_at>=UTC_TIMESTAMP(3))
+               AND ((b.club_id IN (0,1) AND EXISTS(SELECT 1
+            """+PlatformCatalogMedia.ELIGIBLE+"""
+                 AND f.public_path IS NOT NULL AND f.mime_type IN ('image/jpeg','image/png')
+                 AND b.image_url=CONCAT('/media/public/',f.public_path)))
+               OR (b.club_id<>0 AND EXISTS(SELECT 1
+            """+PlatformCatalogMedia.ELIGIBLE+"""
+                 AND f.mime_type IN ('image/jpeg','image/png')
+                 AND b.image_url=CONCAT('/api/v1/club/media/',f.club_id,'/',f.media_id))))
+               AND (b.target_type<>'PRODUCT' OR (b.club_id=? AND EXISTS (SELECT 1
+            """+ADMITTED+"""
+                 AND p.archived_at IS NULL AND CAST(p.product_id AS CHAR)=b.target_value)))
+             ORDER BY b.sort_order,b.banner_id DESC
+            """,s.club(),1L,s.club(),s.club(),s.club(),s.client());
+        // A banner never exposes arbitrary targets. Only a currently admitted same-shop product is actionable.
+        var result=new ArrayList<Map<String,Object>>(managed);
+        var shopIds=new HashSet<String>();
+        for(var row:shop)shopIds.add(row.get("bannerId").toString());
+        result.removeIf(row->shopIds.contains(row.get("bannerId").toString()));
+        result.addAll(shop);
+        return result;
     }
 
     enum Sort {
@@ -120,28 +148,50 @@ class StoreController {
     @GetMapping("/price-sheet") Api<?> sheet(){ return ok(prices(null)); }
     private List<Map<String,Object>> news(Long id,String category,int size,int start) {
         var rows=db.list("""
-            SELECT a.announcement_id announcementId,a.title,a.summary,a.highlight,a.highlights,a.pinned,
-              a.published_at publishedAt,a.category,a.author,a.read_count readCount,f.media_url coverUrl,
-              a.cta,a.cta_product_id productId,IF(? IS NULL,NULL,a.body) body
-            FROM club_announcement a LEFT JOIN media_file f ON f.club_id=a.club_id AND f.media_id=a.cover_id AND f.scope='STORE'
-            WHERE a.club_id=? AND a.published_at<=UTC_TIMESTAMP(3) AND (a.withdrawn_at IS NULL OR a.withdrawn_at>UTC_TIMESTAMP(3))
-            AND (? IS NULL OR announcement_id=?) AND (? IS NULL OR category=?)
-            ORDER BY pinned DESC,a.sort_order,published_at DESC,announcement_id DESC LIMIT ? OFFSET ?
-            """,id,s.club(),id,id,category,category,size,start);
-        for(var row:rows) row.put("highlights",strings(row.get("highlights")));
+            WITH candidates AS (
+              SELECT a.announcement_id announcementId,a.title,a.summary,a.highlight,a.highlights,a.pinned,
+                     a.published_at publishedAt,a.category,a.author,a.read_count readCount,f.media_url coverUrl,
+                     a.cta,a.cta_product_id productId,IF(? IS NULL,NULL,a.body) body,a.sort_order sortOrder,
+                     0 isPlatform,'FEED' displayType
+                FROM club_announcement a LEFT JOIN media_file f
+                  ON f.club_id=a.club_id AND f.media_id=a.cover_id AND f.scope='STORE'
+               WHERE a.club_id=? AND a.archived_at IS NULL AND a.published_at<=UTC_TIMESTAMP(3)
+                 AND (a.withdrawn_at IS NULL OR a.withdrawn_at>UTC_TIMESTAMP(3))
+              UNION ALL
+              SELECT n.notice_id,n.title,n.summary,'',NULL,n.pinned,n.updated_at,'公告',NULL,NULL,NULL,
+                     NULL,NULL,IF(? IS NULL,NULL,n.body),n.sort_order,1,n.display_type
+                FROM plat_global_notice n WHERE n.club_id IN (0,?) AND n.enabled=1
+            ), ordered AS (
+              SELECT *,ROW_NUMBER() OVER(PARTITION BY announcementId ORDER BY isPlatform) identityRank
+                FROM candidates WHERE (? IS NULL OR announcementId=?)
+            )
+            SELECT announcementId,title,summary,highlight,highlights,pinned,publishedAt,category,author,
+                   readCount,coverUrl,cta,productId,body,isPlatform,displayType
+              FROM ordered WHERE identityRank=1 AND (? IS NULL OR category=?)
+             ORDER BY pinned DESC,sortOrder,publishedAt DESC,announcementId DESC LIMIT ? OFFSET ?
+            """,id,s.club(),id,s.club(),id,id,category,category,size,start);
+        for(var row:rows)row.put("highlights",strings(row.get("highlights")));
+        return rows;
+    }
+    private List<Map<String,Object>> newsList(String category,int size,int start) {
+        var rows=news(null,category,size,start);
+        rows.forEach(row->row.remove("isPlatform"));
         return rows;
     }
     @GetMapping("/announcements")
     Api<?> news(@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize,
                 @RequestParam(required=false) String category) {
-        return ok(news(null,category,pageSize,offset(page,pageSize)));
+        return ok(newsList(category,pageSize,offset(page,pageSize)));
     }
     @GetMapping("/announcements/{id}")
     Api<?> announcement(@PathVariable long id) {
+        require(id>0,40000);
         var rows=news(id,null,1,0);
         require(!rows.isEmpty(),40400);
         var result=rows.getFirst();
-        db.update("UPDATE club_announcement SET read_count=read_count+1 WHERE club_id=? AND announcement_id=?",s.club(),id);
+        if(!Db.flag(result,"isPlatform"))
+            db.update("UPDATE club_announcement SET read_count=read_count+1 WHERE club_id=? AND announcement_id=?",s.club(),id);
+        result.remove("isPlatform");
         result.put("paragraphs",result.get("body").toString().lines().filter(line->!line.isBlank()).toList());
         return ok(result);
     }
@@ -254,40 +304,17 @@ class StoreController {
         if(logo!=null && db.find("SELECT 1 "+PlatformCatalogMedia.ELIGIBLE+
             " AND f.media_id=? AND f.mime_type IN ('image/jpeg','image/png')",s.club(),logo)!=null)
             shop.put("logoUrl","/api/v1/club/media/"+s.club()+"/"+logo);
-        var clubShortcuts=db.list("""
+        var shortcuts=db.list("""
             SELECT slot_no slotNo,title,icon_key iconKey,action_type actionType,action_target actionTarget,sort_order sortOrder
-              FROM app_home_shortcut WHERE club_id=? AND enabled=1 ORDER BY sort_order,slot_no
-            """,s.club());
-        var shortcuts=clubShortcuts.isEmpty()?db.list("""
-            SELECT slot_no slotNo,title,icon_key iconKey,action_type actionType,action_target actionTarget,sort_order sortOrder
-              FROM app_home_shortcut WHERE club_id=0 AND enabled=1 ORDER BY sort_order,slot_no
-            """):clubShortcuts;
-        var globalBanners=db.list("""
-            SELECT banner_id id,title,image_url imageUrl,
-                   IF(target_type='PRODUCT',target_value,'') productId,
-                   target_type targetType,target_value targetValue
-              FROM plat_global_banner
-             WHERE club_id IN (0,?) AND enabled=1
-               AND (starts_at IS NULL OR starts_at<=UTC_TIMESTAMP(3))
-               AND (ends_at IS NULL OR ends_at>=UTC_TIMESTAMP(3))
-             ORDER BY sort_order,banner_id DESC
-            """,s.club());
-        var mergedBanners=new ArrayList<Object>(globalBanners);
-        if(banners().data() instanceof List<?> clubList) mergedBanners.addAll(clubList);
-        var globalNotices=db.list("""
-            SELECT notice_id id,title,summary,body,pinned,display_type displayType,
-                   DATE_FORMAT(updated_at,'%Y-%m-%dT%H:%i:%sZ') publishedAt
-              FROM plat_global_notice
-             WHERE club_id IN (0,?) AND enabled=1
-             ORDER BY pinned DESC,sort_order,notice_id DESC LIMIT 5
-            """,s.club());
-        var mergedNotices=new ArrayList<Object>(globalNotices);
-        mergedNotices.addAll(news(null,null,5,0));
+              FROM app_home_shortcut WHERE enabled=1 AND (club_id=? OR (club_id=0 AND NOT EXISTS (
+                  SELECT 1 FROM app_home_shortcut configured WHERE configured.club_id=?)))
+             ORDER BY sort_order,slot_no
+            """,s.club(),s.club());
         var home=new LinkedHashMap<String,Object>();
         home.put("club",shop);
         home.put("categories",categories().data());
-        home.put("banners",mergedBanners);
-        home.put("announcements",mergedNotices);
+        home.put("banners",bannerRows());
+        home.put("announcements",newsList(null,5,0));
         home.put("shortcuts",shortcuts);
         home.put("products",catalog(null,null,null,null,"",Sort.RECOMMEND,20,0,0,Long.MAX_VALUE));
         return ok(home);
@@ -319,7 +346,8 @@ class StoreController {
             JOIN club_player_profile p USING(club_id,player_profile_id)
             JOIN usr_account u ON u.user_id=p.user_id AND u.age_status='ADULT_VERIFIED'
             LEFT JOIN media_file av ON av.club_id=p.club_id AND av.media_id=p.avatar_media_id
-            LEFT JOIN player_review v USING(club_id,order_id,player_profile_id)
+            LEFT JOIN player_review v ON v.club_id=o.club_id AND v.order_id=o.order_id
+                          AND v.player_profile_id=x.player_profile_id
             """;
         var board=db.list("WITH scores AS (SELECT "+projection+" FROM trd_order o "+source+"""
             WHERE o.club_id=? AND o.paid_at<=UTC_TIMESTAMP(3) AND u.account_status='ACTIVE'

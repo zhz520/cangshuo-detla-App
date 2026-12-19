@@ -4,7 +4,7 @@ import { AdminApiError,createAdminApi,pathFor } from '../src/core/api.ts'
 import { createAdminSession } from '../src/core/session.ts'
 import { allowed,locate,toHash,validateRoutes,groups } from '../src/core/routes.ts'
 import { bridgeAllowed } from '../src/core/bridge.ts'
-import { cents,formatCents,adminId } from '../src/core/decimal.ts'
+import { cents,formatCents,adminId,platformClubScope } from '../src/core/decimal.ts'
 
 const token='paw_'+'x'.repeat(43)
 function response(data,code=200){return new Response(JSON.stringify({code,data}),{
@@ -23,7 +23,7 @@ test('admin browser API rejects direct-only or malformed paths and secret querie
   assert.throws(()=>pathFor('POST','/ops/lifecycle/clubs/7/referrals/5',{clubId:7}))
   assert.throws(()=>pathFor('POST','/ops/payment-change-requests/5/receipt',{clubId:'7'}))
 })
-test('login uses a real Bearer only after authentication and role refresh rotates scope',async t=>{
+test('fresh login and role refresh stay Cookie-only while new grants rotate scope',async t=>{
   const received=[]
   const expiresAt=new Date(Date.now()+180000).toISOString()
   const base={actorId:'9007199254740997',roles:['OPS_CHECKER'],permissions:['A11.read','A11.approve'],expiresAt,tokenType:'PLATFORM_ADMIN_TOKEN'}
@@ -36,8 +36,9 @@ test('login uses a real Bearer only after authentication and role refresh rotate
     assert.equal(init.referrerPolicy,'strict-origin')
     assert.equal(init.mode,'same-origin')
     assert.equal(init.redirect,'error')
-    if(url.endsWith('/auth/login')){assert.equal(h.has('Authorization'),false);return response({...base,accessToken:token})}
-    assert.equal(h.get('Authorization'),'Bearer '+token)
+    assert.equal(init.credentials,'same-origin')
+    assert.equal(h.has('Authorization'),false)
+    if(url.endsWith('/auth/login'))return response(base)
     if(url.endsWith('/auth/me'))return response({...base,permissions:['A11.read']})
     return response({revoked:true})
   })
@@ -133,7 +134,7 @@ test('current password lives only on one HTTPS body and never becomes a header, 
 })
 
 test('a provisional account never exposes business grants before changing password',async t=>{
-  const metadata={actorId:'301',tokenType:'PLATFORM_ADMIN_TOKEN',accessToken:token,roles:['AUDITOR'],
+  const metadata={actorId:'301',tokenType:'PLATFORM_ADMIN_TOKEN',roles:['AUDITOR'],
     expiresAt:new Date(Date.now()+180000).toISOString(),passwordChangeRequired:true,independent:true}
   let invalid=true
   const app=createAdminSession(async()=>response({...metadata,permissions:invalid?['A12.read']:[]}))
@@ -178,4 +179,22 @@ test('cookie-backed session restores across page reload without placing token in
   assert.equal(seen[0].credentials,'same-origin')
   assert.equal(seen[0].auth,null)
   assert.equal(seen[1].auth,null)
+})
+
+test('app banner, shortcut and notice writes preserve a 64-bit tenant ID and global zero on the wire',async()=>{
+  const sent=[]
+  const scope={token:'__cookie__',epoch:1,signal:new AbortController().signal}
+  const api=createAdminApi({capture:()=>scope,current:()=>true,reject(){},fetcher:async(url,init)=>{
+    assert.equal(init.headers.has('Authorization'),false)
+    sent.push([url,JSON.parse(init.body).clubId])
+    return response({ok:true})
+  }})
+  for(const r of ['banners','shortcuts','notices']){
+    for(const clubId of ['0','9007199254740993','9223372036854775807']){
+      const path='/ops/manage/app/'+r+'/save'
+      await api.prepareWrite('POST',path,{body:{clubId:platformClubScope(clubId)},decode:x=>x}).run()
+      assert.deepEqual(sent.at(-1),['/platform-api/v1'+path,clubId])
+    }
+  }
+  for(const v of ['-1','01','9223372036854775808',5])assert.throws(()=>platformClubScope(v))
 })

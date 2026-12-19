@@ -45,7 +45,7 @@ abstract class HttpSuite {
             var node=json.readTree(r.body());
             assertEquals(expected,node.path("code").asInt(),method+" "+path+" "+r.statusCode()+" "+node.path("message"));
             assertEquals(expected==200?200:expected/100,r.statusCode());
-            return node.path("data");
+            return WebFixtureCookies.merchantBody(node.path("data"),path,r);
         } catch(Exception e){throw new AssertionError(path,e);}
     }
     JsonNode get(User u,String path){return call(u,"GET",path,null,null,200);}

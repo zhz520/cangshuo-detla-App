@@ -112,13 +112,14 @@ async function addNote() {
   finally { noteSaving.value = false }
 }
 
-async function batchAction(action: 'CANCEL' | 'CANCEL_DEMO' | 'DELETE_DEMO', rows = picked.value) {
+async function batchAction(action: 'CANCEL' | 'CANCEL_DEMO', rows = picked.value) {
   if (!superAdmin.value || !rows.length) return
-  const ids = action === 'CANCEL'
-    ? rows.filter(r => !Number(r.isDemo) && r.status === 'WAIT_PAY').map(r => r.orderId)
-    : rows.filter(r => Boolean(Number(r.isDemo))).map(r => r.orderId)
-  if (!ids.length) { ElMessage.warning('所选订单不符合该操作条件'); return }
-  const labels = { CANCEL: '取消待支付真实订单', CANCEL_DEMO: '取消官方体验单', DELETE_DEMO: '清理官方体验单' }
+  const official = action === 'CANCEL_DEMO'
+  if (!rows.every(r => r.status === 'WAIT_PAY' && (official ? Number(r.isDemo) === 1 && r.clubId === '1' : !Number(r.isDemo)))) {
+    ElMessage.warning('请只选择同一种来源的待支付订单。已支付或不满足条件的订单不会被取消。'); return
+  }
+  const ids = rows.map(r => r.orderId)
+  const labels = { CANCEL: '取消待支付真实订单', CANCEL_DEMO: '取消待支付官方体验单' }
   try {
     await ElMessageBox.confirm(`确认对 ${ids.length} 笔订单执行「${labels[action]}」？`, labels[action], { type: 'warning' })
     const res = await api.prepareWrite('POST', '/ops/manage/orders/batch', {
@@ -165,8 +166,7 @@ onBeforeUnmount(() => ctrl?.abort())
         <template #left>
           <template v-if="superAdmin && picked.length">
             <el-button size="small" type="warning" plain @click="batchAction('CANCEL')">取消待支付单</el-button>
-            <el-button size="small" type="info" plain @click="batchAction('CANCEL_DEMO')">取消体验单</el-button>
-            <el-button size="small" type="danger" plain @click="batchAction('DELETE_DEMO')">清理体验单</el-button>
+            <el-button size="small" type="info" plain @click="batchAction('CANCEL_DEMO')">取消待支付体验单</el-button>
           </template>
         </template>
       </CrudToolbar>
@@ -198,7 +198,7 @@ onBeforeUnmount(() => ctrl?.abort())
         <el-table-column label="操作" width="130" fixed="right" align="center">
           <template #default="{ row }">
             <el-button link type="primary" size="small" :icon="View" @click="openDetail(row)">详情</el-button>
-            <el-button v-if="superAdmin && !Number(row.isDemo) && row.status === 'WAIT_PAY'" link type="danger" size="small" @click="batchAction('CANCEL', [row])">取消</el-button>
+            <el-button v-if="superAdmin && row.status === 'WAIT_PAY' && (!Number(row.isDemo) || row.clubId === '1')" link type="danger" size="small" @click="batchAction(Number(row.isDemo) ? 'CANCEL_DEMO' : 'CANCEL', [row])">取消</el-button>
           </template>
         </el-table-column>
       </el-table>

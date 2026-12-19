@@ -1,6 +1,6 @@
 import {defineConfig,type ProxyOptions} from 'vite'
 import vue from '@vitejs/plugin-vue'
-import { bridgeRequestAllowed } from './src/core/bridge.ts'
+import {adminBrowserSetCookie,bridgeRequestAllowed} from './src/core/bridge.ts'
 const port=process.env.PLATFORM_LOCAL_API_PORT??'31867'
 if(!/^[1-9][0-9]{0,4}$/.test(port)||Number(port)<1024||Number(port)>65535)throw new Error('PLATFORM_LOCAL_API_PORT must be a local non-reserved TCP port')
 const proxy:Record<string,ProxyOptions>={
@@ -13,13 +13,10 @@ const proxy:Record<string,ProxyOptions>={
         !bridgeRequestAllowed(req.method,req.url,req.headers,req.socket.localPort))return false
     },
     configure(proxy){
-      proxy.on('proxyRes',res=>{
-        const sc=res.headers['set-cookie']
-        if(Array.isArray(sc)){
-          const kept=sc.filter(v=>/^delta_plat_sid=/i.test(v))
-          if(kept.length)res.headers['set-cookie']=kept
-          else delete res.headers['set-cookie']
-        }
+      proxy.on('proxyRes',(res,req)=>{
+        const value=adminBrowserSetCookie(req.method,req.url,res.headers['set-cookie'])
+        if(value)res.headers['set-cookie']=[value]
+        else delete res.headers['set-cookie']
       })
     },
   },

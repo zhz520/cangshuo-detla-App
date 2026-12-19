@@ -6,6 +6,16 @@ const chat=root+'/ws/chat'
 // Java owns staff/club authorization. Do not let a foreign API become an SPA
 // success, or upgrade an arbitrary API request to a WebSocket in local preview.
 const merchCookie=/^delta_merch_sid=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
+const loginSetCookie=/^delta_merch_sid=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+; Path=\/merchant-api\/v1; HttpOnly; SameSite=Strict; Max-Age=604800(?:; Secure)?$/
+const clearSetCookie=/^delta_merch_sid=; Path=\/merchant-api\/v1; HttpOnly; SameSite=Strict; Max-Age=0(?:; Secure)?$/
+export function merchantBrowserSetCookie(method:string|undefined,url:string|undefined,values:readonly string[]|undefined):string|undefined {
+  if(!values)return
+  const issue=(method==='POST'&&url===root+'/auth/password-login')||(method==='GET'&&url===root+'/auth/session')
+  const clear=method==='POST'&&(url===root+'/auth/logout'||url===root+'/auth/change-password')
+  const rule=issue?loginSetCookie:clear?clearSetCookie:undefined
+  const own=values.filter(value=>value.startsWith('delta_merch_sid='))
+  if(rule&&own.length===1&&rule.test(own[0]!))return own[0]
+}
 export function merchantRequestAllowed(method:string|undefined,url:string|undefined,h:IncomingHttpHeaders,port:number|undefined):boolean {
   if(!method||!url||url.length>2048||!port||!['127.0.0.1:'+port,'localhost:'+port].includes(h.host??''))return false
   if(h['sec-fetch-site']!==undefined&&!['same-origin','none'].includes(String(h['sec-fetch-site'])))return false

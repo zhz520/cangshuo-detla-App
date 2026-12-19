@@ -6,6 +6,7 @@ import { useAdmin } from '../../core/context.ts'
 import { readableError } from '../../core/api.ts'
 import { cents, formatCents, yuanToCents } from '../../core/decimal.ts'
 import CrudToolbar from '../../components/eladmin/CrudToolbar.vue'
+import CatalogPicker from '../../features/a3b/CatalogPicker.vue'
 
 interface ClubOpt { clubId: string; clubName: string; officialDemo: boolean | number }
 interface CategoryRow { clubId: string; clubName: string; categoryId: string; name: string; sortOrder: number; active: boolean | number }
@@ -13,7 +14,7 @@ interface ProductRow {
   clubId: string; clubName: string; productId: string; categoryId: string; categoryName: string
   title: string; description: string; game: string; platform: string
   isHot: boolean | number; onSale: boolean | number; sortOrder: number; displaySales: number
-  priceCents: string | number; skuName: string; unit: string; androidAdmitted: boolean | number
+  priceCents: string | number; skuId?: string; skuName: string; unit: string; androidAdmitted: boolean | number
   createdAt: string
 }
 
@@ -33,7 +34,7 @@ const filters = reactive({ clubId: '', q: '', platform: '', onSale: '' })
 
 const dialogOpen = ref(false)
 const form = reactive({
-  clubId: '1', productId: '', categoryId: '', title: '', description: '',
+  clubId: '1', productId: '', skuId: '', categoryId: '', coverMediaId: '', title: '', description: '',
   game: '三角洲行动', platform: '端游', priceYuan: '58', skuName: '标准规格',
   unit: '单', isHot: false, onSale: true, sortOrder: 0, approveAndroid: true,
 })
@@ -88,7 +89,7 @@ function resetFilters() {
 function openCreate() {
   const defaultClub = filters.clubId || clubs.value[0]?.clubId || '1'
   Object.assign(form, {
-    clubId: defaultClub, productId: '', categoryId: '', title: '', description: '',
+    clubId: defaultClub, productId: '', skuId: '', categoryId: '', coverMediaId: '', title: '', description: '',
     game: '三角洲行动', platform: '端游', priceYuan: '58', skuName: '标准规格',
     unit: '单', isHot: false, onSale: true, sortOrder: 0, approveAndroid: true,
   })
@@ -97,7 +98,7 @@ function openCreate() {
 
 function openEdit(row: ProductRow) {
   Object.assign(form, {
-    clubId: String(row.clubId), productId: String(row.productId), categoryId: String(row.categoryId || ''),
+    clubId: String(row.clubId), productId: String(row.productId), skuId: String(row.skuId ?? ''), categoryId: String(row.categoryId || ''), coverMediaId: '',
     title: row.title, description: row.description || '', game: row.game || '三角洲行动',
     platform: row.platform || '端游', priceYuan: formatCents(cents(String(row.priceCents || '0'))),
     skuName: row.skuName || '标准规格', unit: row.unit || '单',
@@ -110,8 +111,9 @@ function openEdit(row: ProductRow) {
 async function submitProduct() {
   if (!superAdmin.value || saving.value) return
   if (!form.title.trim()) { ElMessage.warning('请填写商品标题'); return }
+  if (!form.productId && !form.coverMediaId) { ElMessage.warning('请选择当前俱乐部审核通过的商品封面'); return }
   const priceCents = yuanToCents(form.priceYuan)
-  if (priceCents < 1) { ElMessage.warning('请填写大于 0 的价格（元，最多两位小数）'); return }
+  if (priceCents < 1 || priceCents > 100000000) { ElMessage.warning('商品价格须在 0.01 至 1,000,000 元之间，最多两位小数'); return }
   saving.value = true
   try {
     const body: Record<string, unknown> = {
@@ -122,7 +124,9 @@ async function submitProduct() {
       approveAndroid: form.approveAndroid,
     }
     if (form.productId) body.productId = form.productId
+    if (form.skuId) body.skuId = form.skuId
     if (form.categoryId) body.categoryId = form.categoryId
+    if (form.coverMediaId) body.coverMediaId = form.coverMediaId
     await api.prepareWrite('POST', '/ops/manage/products/save', { body, decode: v => v }).run()
     dialogOpen.value = false
     ElMessage.success(form.productId ? '商品已更新' : '商品已新增')
@@ -280,9 +284,13 @@ onBeforeUnmount(() => ctrl?.abort())
     <el-dialog v-model="dialogOpen" :title="form.productId ? '编辑商品' : '新增商品'" width="560px" destroy-on-close>
       <el-form label-width="96px">
         <el-form-item label="所属俱乐部" required>
-          <el-select v-model="form.clubId" :disabled="!!form.productId" style="width:100%" @change="form.categoryId = ''">
+          <el-select v-model="form.clubId" :disabled="!!form.productId" style="width:100%" @change="form.categoryId = ''; form.coverMediaId = ''">
             <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
           </el-select>
+        </el-form-item>
+        <el-form-item label="商品封面" :required="!form.productId">
+          <CatalogPicker :key="form.clubId" v-model="form.coverMediaId" :club="form.clubId" kind="assets"
+            :label="form.productId ? '选择新封面（留空保留原图）' : '选择已审核封面'" platform-only raster-only optional />
         </el-form-item>
         <el-form-item label="商品分类">
           <el-select v-model="form.categoryId" placeholder="留空自动使用默认分类" clearable style="width:100%">
@@ -304,7 +312,7 @@ onBeforeUnmount(() => ctrl?.abort())
             <el-option label="双端" value="双端" />
           </el-select>
         </el-form-item>
-        <el-form-item label="规格名称">
+        <el-form-item :label="form.productId ? '当前显示规格' : '规格名称'">
           <el-input v-model="form.skuName" maxlength="32" />
         </el-form-item>
         <el-form-item label="商品简介">

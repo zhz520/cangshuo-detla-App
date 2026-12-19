@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {bridgeAllowed,bridgeRequestAllowed,bodyLimit} from '../src/core/bridge.ts'
+import {adminBrowserSetCookie,bridgeAllowed,bridgeRequestAllowed,bodyLimit} from '../src/core/bridge.ts'
 import {createAdminApi,pathFor} from '../src/core/api.ts'
 
 const host='127.0.0.1:4178'
@@ -235,4 +235,37 @@ test('only exact user save carries the target password and independent current-p
   await prepare({userId:id,status:'FROZEN'}).run()
   assert.deepEqual(calls,[{...create,currentPassword:operator},
     {userId:id,password:create.password,currentPassword:operator},{userId:id,status:'FROZEN'}])
+})
+
+test('canonical name search round-trips Unicode, space and plus only on selected manage reads',()=>{
+  const q='张 三 C++'
+  for(const r of ['clubs','products','talents','cs/staff']){
+    const p='/ops/manage/'+r
+    assert.equal(bridgeAllowed('GET',pathFor('GET',p,{q})),true,r)
+    assert.equal(permit('GET',p.slice(1)+'?q=%41',read),false,r)
+  }
+  assert.equal(bridgeAllowed('GET',pathFor('GET','/ops/manage/products',{platform:'双端'})),true)
+  assert.equal(permit('GET','ops/manage/users?q=13800000000',read),false)
+  assert.equal(permit('GET','ops/manage/users?q=%E5%BC%A0',read),false)
+  assert.equal(permit('POST','ops/manage/clubs?q=title',login),false)
+  assert.equal(permit('GET','ops/manage/app/banners?clubId=-1',read),true)
+  assert.equal(permit('GET','ops/manage/app/notices?clubId=0',read),true)
+  for(const path of ['ops/manage/app/shortcuts?clubId=-1','ops/manage/categories?clubId=-1','ops/manage/users?clubId=-1',
+    'ops/manage/talents?clubId=','ops/manage/cs/messages?clubId=0&conversationId=1'])
+    assert.equal(permit('GET',path,read),false,path)
+  for(const path of ['ops/manage/clubs/create','ops/manage/clubs/delete','ops/manage/cs/reply','ops/manage/cs/close'])
+    assert.equal(permit('POST',path,{...login,authorization:bearer}),false,path)
+})
+test('only exact admin identity routes set or clear the bounded host-only session cookie',()=>{
+  const token='delta_plat_sid=paw_'+'a'.repeat(43)
+  const attributes='; Path=/platform-api/v1; HttpOnly; SameSite=Strict; Max-Age='
+  const good=token+attributes+'604800; Secure'
+  const clear='delta_plat_sid='+attributes+'0; Secure'
+  assert.equal(adminBrowserSetCookie('POST',prefix+'auth/login',[good,'other=ignore']),good)
+  for(const route of ['logout','change-password','finance-enrollment'])
+    assert.equal(adminBrowserSetCookie('POST',prefix+'auth/'+route,[clear]),clear,route)
+  for(const values of [[good,good],[clear],[good+'; Domain=idcgov.cn'],[good.replace('HttpOnly; ','')]])
+    assert.equal(adminBrowserSetCookie('POST',prefix+'auth/login',values),undefined)
+  for(const [method,route] of [['GET','auth/login'],['GET','auth/me'],['POST','auth/login?q=x'],['POST','ops/manage/users/save']])
+    assert.equal(adminBrowserSetCookie(method,prefix+route,[good]),undefined)
 })

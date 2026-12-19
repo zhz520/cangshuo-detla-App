@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, Refresh, Search } from '@element-plus/icons-vue'
 import { useAdmin } from '../../core/context.ts'
+import { platformClubScope } from '../../core/decimal.ts'
 import { readableError } from '../../core/api.ts'
 import CrudToolbar from '../../components/eladmin/CrudToolbar.vue'
 
@@ -80,7 +81,7 @@ async function submitNotice() {
   saving.value = true
   try {
     const body: Record<string, unknown> = {
-      clubId: Number(form.clubId), displayType: form.displayType, title: form.title.trim(),
+      clubId: platformClubScope(form.clubId), displayType: form.displayType, title: form.title.trim(),
       summary: form.summary.trim(), body: form.body.trim(),
       pinned: form.pinned, enabled: form.enabled, sortOrder: form.sortOrder,
     }
@@ -173,7 +174,7 @@ onBeforeUnmount(() => ctrl?.abort())
     <el-dialog v-model="dialogOpen" :title="form.noticeId ? '编辑公告' : '发布公告'" width="560px" destroy-on-close>
       <el-form label-width="90px">
         <el-form-item label="生效范围" required>
-          <el-select v-model="form.clubId" style="width:100%">
+          <el-select v-model="form.clubId" :disabled="!!form.noticeId" style="width:100%">
             <el-option label="全平台公告" value="0" />
             <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
           </el-select>

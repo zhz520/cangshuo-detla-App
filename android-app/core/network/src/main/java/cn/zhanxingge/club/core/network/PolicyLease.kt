@@ -51,7 +51,8 @@ class PolicyLease(
         "externalPromoter" to (init as? kotlinx.serialization.json.JsonObject)?.get("externalPromoter"),
         "officialExperienceClubId" to (init as? kotlinx.serialization.json.JsonObject)?.get("officialExperienceClubId"),
         "version" to init.child("version"),
-        "maintenance" to init.child("maintenance")
+        "maintenance" to init.child("maintenance"),
+        "entryConfig" to init.child("entryConfig")
     )
     @Synchronized fun bindScope(init: JsonElement) {
         check(frame == null && !invalidated())

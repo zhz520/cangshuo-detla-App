@@ -3,7 +3,7 @@ import {onBeforeUnmount,ref,watch} from 'vue'
 import {useAdmin} from '../../core/context'
 import {readableError} from '../../core/api'
 import {endpoint,pageFor,type Page,type Row} from './catalog'
-const props=defineProps<{club:string;kind:'products'|'assets'|'categories';label:string;roots?:boolean;platformOnly?:boolean;voice?:boolean;exclude?:string;initial?:string;optional?:boolean}>()
+const props=defineProps<{club:string;kind:'products'|'assets'|'categories';label:string;roots?:boolean;platformOnly?:boolean;voice?:boolean;rasterOnly?:boolean;exclude?:string;initial?:string;optional?:boolean}>()
 const value=defineModel<string>({required:true})
 const {api}=useAdmin()
 const open=ref(false),busy=ref(false),error=ref(''),page=ref(1),data=ref<Page>(),name=ref(props.initial||'')
@@ -18,7 +18,7 @@ async function load(n:number){
   }catch(e){if(!c.signal.aborted)error.value=readableError(e)}finally{if(!c.signal.aborted)busy.value=false}
 }
 function available(r:Row){
-  return r.id!==props.exclude&&(props.kind!=='assets'||((!props.platformOnly||r.platformOwned)&&(props.voice?r.mime==='audio/wav':r.mime.startsWith('image/'))))&&
+  return r.id!==props.exclude&&(props.kind!=='assets'||((!props.platformOnly||r.platformOwned)&&(props.voice?r.mime==='audio/wav':props.rasterOnly?['image/jpeg','image/png'].includes(r.mime):r.mime.startsWith('image/'))))&&
     (!props.roots||!r.parentId)&&(props.kind!=='categories'||r.active)&&(props.kind!=='products'||r.android)
 }
 function choose(row?:Row){name.value=row?.title||'';value.value=row?.id||'';open.value=false}

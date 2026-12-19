@@ -21,7 +21,7 @@ class MerchantWebMulticlubTest extends HttpSuite {
         var node=json.readTree(result.body());
         assertEquals(expected,node.path("code").asInt(),method+" "+suffix+" "+node.path("message"));
         assertEquals(expected==200?200:expected/100,result.statusCode());
-        return node.path("data");
+        return WebFixtureCookies.merchantBody(node.path("data"),suffix,result);
     }
     private User signIn(String shortId,long club) throws Exception {
         var user=desk(GUEST.merchant(0),"POST","auth/password-login",

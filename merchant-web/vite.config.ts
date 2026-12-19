@@ -1,7 +1,7 @@
 
 import {defineConfig,type ProxyOptions} from 'vite'
 import vue from '@vitejs/plugin-vue'
-import {merchantRequestAllowed} from './src/core/bridge.ts'
+import {merchantBrowserSetCookie,merchantRequestAllowed} from './src/core/bridge.ts'
 const port=process.env.MERCHANT_LOCAL_API_PORT??'31867'
 if(!/^[1-9][0-9]{0,4}$/.test(port)||Number(port)>65535||Number(port)<1024) throw new Error('MERCHANT_LOCAL_API_PORT must be a local non-reserved TCP port')
 const loopback='http://127.0.0.1:'+port
@@ -10,22 +10,14 @@ const http:ProxyOptions={
   bypass(req){
     if(Object.values(req.headersDistinct).some(values=>values&&values.length>1)||
       !merchantRequestAllowed(req.method,req.url,req.headers,req.socket.localPort))return false
-    // Strip unrelated cookies; only forward the exact HttpOnly merchant session cookie.
-    const raw=req.headers.cookie
-    if(raw){
-      const m=raw.match(/(?:^|;\s*)(delta_merch_sid=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)(?:;|$)/)
-      if(m?.[1]) req.headers.cookie=m[1]
-      else delete req.headers.cookie
-    }
+    // Public media and ticket-only WebSockets do not send an account cookie upstream.
+    if(req.url?.startsWith('/media/public/')||req.url==='/merchant-api/v1/ws/chat')delete req.headers.cookie
   },
   configure(proxy){
-    proxy.on('proxyRes',res=>{
-      const sc=res.headers['set-cookie']
-      if(Array.isArray(sc)){
-        const kept=sc.filter(c=>c.startsWith('delta_merch_sid='))
-        if(kept.length)res.headers['set-cookie']=kept
-        else delete res.headers['set-cookie']
-      }
+    proxy.on('proxyRes',(res,req)=>{
+      const value=merchantBrowserSetCookie(req.method,req.url,res.headers['set-cookie'])
+      if(value)res.headers['set-cookie']=[value]
+      else delete res.headers['set-cookie']
     })
   },
 }

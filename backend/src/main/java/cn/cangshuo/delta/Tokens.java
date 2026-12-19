@@ -60,6 +60,7 @@ class Tokens {
                 SELECT t.client_type FROM usr_login_session t JOIN usr_account u USING(user_id)
                 WHERE t.user_id=? AND t.session_id=? AND u.account_status='ACTIVE'
                   AND t.revoked_at IS NULL AND t.expires_at>UTC_TIMESTAMP(3)
+                  AND COALESCE(t.absolute_expires_at,t.expires_at)>UTC_TIMESTAMP(3)
                 """+(web?" AND t.client_type='MERCHANT_WEB'":" AND t.client_type<>'MERCHANT_WEB'"),userId,sessionId);
             require(session!=null,40100);
             return new Auth(userId,sessionId,session.get("client_type").toString());

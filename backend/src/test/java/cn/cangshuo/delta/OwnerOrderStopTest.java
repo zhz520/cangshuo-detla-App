@@ -69,7 +69,7 @@ class OwnerOrderStopTest extends HttpSuite {
         var parsed=json.readTree(r.body());
         assertEquals(code,parsed.path("code").asInt());
         assertEquals(code==200?200:code/100,r.statusCode());
-        return parsed.path("data");
+        return WebFixtureCookies.merchantBody(parsed.path("data"),path,r);
     }
     private record Consent(long ticket,User owner,PlatformAdminFixture.Account admin) {}
     private Consent consent() throws Exception {

@@ -53,8 +53,12 @@ class StoreTest extends HttpSuite {
         var board=get(u,c+"rankings?type=BOSS");
         assertFalse(board.get("items").toString().contains("匿名会员"));
         assertEquals(1990,board.at("/me/score").asLong());
-        assertEquals(2,get(u,c+"rankings?period=MONTH&subType=RATING_POPULARITY").at("/items/0/score").asLong());
-        assertTrue(get(GUEST,c+"rankings?period=WEEK").get("me").isNull());
+        var rated=get(u,c+"rankings?period=MONTH&subType=RATING_POPULARITY");
+        assertEquals("POSITIVE_REVIEWS",rated.path("unit").asText());
+        assertEquals(2,rated.at("/items/0/score").asLong());
+        var weekly=get(GUEST,c+"rankings?period=WEEK");
+        assertEquals("ORDERS",weekly.path("unit").asText());
+        assertTrue(weekly.path("me").isNull());
         for(String path:List.of("players/310","announcements/31","media/2/31","products/311"))
             call(u,"GET",c+path,null,null,40400);
         call(u.at(1),"GET",HOME,null,null,40301);

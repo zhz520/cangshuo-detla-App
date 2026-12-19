@@ -6,6 +6,7 @@ import { useAdmin } from '../../core/context.ts'
 import { readableError } from '../../core/api.ts'
 import { cents, formatCents, yuanToCents } from '../../core/decimal.ts'
 import CrudToolbar from '../../components/eladmin/CrudToolbar.vue'
+import CatalogPicker from '../../features/a3b/CatalogPicker.vue'
 
 interface ClubOpt { clubId: string; clubName: string; officialDemo: boolean | number }
 interface TalentRow {
@@ -30,7 +31,7 @@ const filters = reactive({ clubId: '', q: '', status: '' })
 
 const dialogOpen = ref(false)
 const form = reactive({
-  clubId: '1', talentId: '', userAccount: '', stageNickname: '', game: '三角洲行动',
+  clubId: '1', talentId: '', userAccount: '', avatarMediaId: '', stageNickname: '', game: '三角洲行动',
   groupName: '', specialty: '', bio: '', priceYuan: '0',
   designationBps: 0, commissionShareBps: 8000, dutyStatus: 'ON_DUTY', status: 'PUBLISHED',
 })
@@ -75,7 +76,7 @@ function resetFilters() {
 function openCreate() {
   const cid = filters.clubId || '1'
   Object.assign(form, {
-    clubId: cid, talentId: '', userAccount: '', stageNickname: '', game: '三角洲行动',
+    clubId: cid, talentId: '', userAccount: '', avatarMediaId: '', stageNickname: '', game: '三角洲行动',
     groupName: '', specialty: '', bio: '', priceYuan: '0',
     designationBps: 0, commissionShareBps: 8000, dutyStatus: 'ON_DUTY',
     status: cid === '1' ? 'PUBLISHED' : 'APPROVED',
@@ -85,7 +86,7 @@ function openCreate() {
 
 function openEdit(row: TalentRow) {
   Object.assign(form, {
-    clubId: String(row.clubId), talentId: String(row.talentId), userAccount: row.userShortId || '',
+    clubId: String(row.clubId), talentId: String(row.talentId), userAccount: row.userShortId || '', avatarMediaId: '',
     stageNickname: row.stageNickname, game: row.game || '三角洲行动',
     groupName: row.groupName || '', specialty: row.specialty || '', bio: row.bio || '',
     priceYuan: formatCents(cents(String(row.priceCents || '0'))),
@@ -101,8 +102,9 @@ async function submitTalent() {
   if (!isDemoClub.value && !form.talentId && !form.userAccount.trim()) {
     ElMessage.warning('私域打手需填写关联用户的手机号或短 ID'); return
   }
+  if (!isDemoClub.value && !form.talentId && !form.avatarMediaId) { ElMessage.warning('请选择当前俱乐部审核通过的达人头像'); return }
   const parsed = yuanToCents(form.priceYuan || '0')
-  if (!isDemoClub.value && parsed < 0) { ElMessage.warning('参考价格式不正确（最多两位小数）'); return }
+  if (!isDemoClub.value && (parsed < 0 || parsed > 10000000)) { ElMessage.warning('参考价须在 0 至 100,000 元之间，最多两位小数'); return }
   const priceCents = parsed < 0 ? 0 : parsed
   saving.value = true
   try {
@@ -113,6 +115,7 @@ async function submitTalent() {
       dutyStatus: form.dutyStatus, status: form.status,
     }
     if (form.talentId) body.talentId = form.talentId
+    if (form.avatarMediaId) body.avatarMediaId = form.avatarMediaId
     if (!isDemoClub.value && !form.talentId) body.userAccount = form.userAccount.trim()
     await api.prepareWrite('POST', '/ops/manage/talents/save', { body, decode: v => v }).run()
     dialogOpen.value = false
@@ -229,12 +232,16 @@ onBeforeUnmount(() => ctrl?.abort())
     <el-dialog v-model="dialogOpen" :title="form.talentId ? '编辑达人' : '新增达人'" width="540px" destroy-on-close>
       <el-form label-width="100px">
         <el-form-item label="所属俱乐部" required>
-          <el-select v-model="form.clubId" :disabled="!!form.talentId" style="width:100%" @change="form.status = form.clubId === '1' ? 'PUBLISHED' : 'APPROVED'">
+          <el-select v-model="form.clubId" :disabled="!!form.talentId" style="width:100%" @change="form.status = form.clubId === '1' ? 'PUBLISHED' : 'APPROVED'; form.avatarMediaId = ''">
             <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
           </el-select>
         </el-form-item>
         <el-form-item v-if="!isDemoClub && !form.talentId" label="关联用户" required>
-          <el-input v-model="form.userAccount" placeholder="手机号或 7-8 位短 ID" />
+          <el-input v-model="form.userAccount" placeholder="已加入该俱乐部的手机号或 7-8 位短 ID" />
+        </el-form-item>
+        <el-form-item label="达人头像" :required="!isDemoClub && !form.talentId">
+          <CatalogPicker :key="form.clubId" v-model="form.avatarMediaId" :club="form.clubId" kind="assets"
+            :label="form.talentId ? '选择新头像（留空保留原图）' : '选择已审核头像'" platform-only raster-only optional />
         </el-form-item>
         <el-form-item label="艺名" required>
           <el-input v-model="form.stageNickname" maxlength="40" />

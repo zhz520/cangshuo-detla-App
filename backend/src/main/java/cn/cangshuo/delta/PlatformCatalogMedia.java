@@ -67,9 +67,22 @@ class PlatformCatalogMedia {
               AND published_at<=UTC_TIMESTAMP(3) AND (withdrawn_at IS NULL OR withdrawn_at>UTC_TIMESTAMP(3))
             UNION ALL SELECT 1 FROM club_banner b WHERE b.club_id=? AND b.media_id=? AND b.starts_at<=UTC_TIMESTAMP(3)
               AND (b.ends_at IS NULL OR b.ends_at>UTC_TIMESTAMP(3)) AND (b.product_id IS NULL OR EXISTS(SELECT 1
-            """+StoreController.ADMITTED+" AND p.product_id=b.product_id)) UNION ALL SELECT 1 "+
-            StoreController.ADMITTED+" AND p.cover_media_id=? LIMIT 1",
-                club,id,id,club,id,id,club,id,club,id,club,id,club,id,club,client,club,client,id)!=null;
+            """+StoreController.ADMITTED+"""
+              AND p.product_id=b.product_id))
+            UNION ALL SELECT 1 FROM plat_global_banner g JOIN media_file f
+                ON f.club_id=g.club_id AND f.media_id=?
+                JOIN club_tenant t ON t.club_id=g.club_id AND t.club_status='ACTIVE'
+              WHERE g.club_id=? AND g.club_id>0 AND g.enabled=1 AND f.scope='STORE'
+                AND f.platform_actor IS NOT NULL AND f.mime_type IN ('image/jpeg','image/png')
+                AND g.image_url=CONCAT('/api/v1/club/media/',g.club_id,'/',f.media_id)
+                AND (g.starts_at IS NULL OR g.starts_at<=UTC_TIMESTAMP(3))
+                AND (g.ends_at IS NULL OR g.ends_at>UTC_TIMESTAMP(3))
+                AND (g.target_type<>'PRODUCT' OR EXISTS(SELECT 1
+            """+StoreController.ADMITTED+"""
+              AND p.product_id=CAST(g.target_value AS UNSIGNED)))
+            UNION ALL SELECT 1
+            """+StoreController.ADMITTED+" AND p.cover_media_id=? LIMIT 1",
+                club,id,id,club,id,id,club,id,club,id,club,id,club,id,club,client,id,club,club,client,club,client,id)!=null;
     }
 
     private static String digest(byte[] bytes) {

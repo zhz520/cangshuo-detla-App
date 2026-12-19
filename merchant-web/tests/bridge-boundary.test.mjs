@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {merchantRequestAllowed} from '../src/core/bridge.ts'
+import {merchantBrowserSetCookie,merchantRequestAllowed} from '../src/core/bridge.ts'
 
 const host='127.0.0.1:4177'
 const origin='http://'+host
@@ -55,4 +55,20 @@ test('merchant WebSocket only upgrades the exact chat path with a same-origin ti
     assert.equal(permit('GET',path,ws),false)
   for(const bad of [{upgrade:undefined},{origin:'null'},{origin:'http://127.0.0.1:4178'},{'sec-websocket-protocol':'delta.chat.v1'},auth])
     assert.equal(permit('GET','/ws/chat',{...ws,...bad}),false)
+})
+
+test('merchant bridge only permits own cookie issue at login/refresh and clear at self-auth writes',()=>{
+  const route='/merchant-api/v1/auth/'
+  const attributes='; Path=/merchant-api/v1; HttpOnly; SameSite=Strict; Max-Age='
+  const set='delta_merch_sid=aaa.bbb.ccc'+attributes+'604800; Secure'
+  const clear='delta_merch_sid='+attributes+'0; Secure'
+  assert.equal(merchantBrowserSetCookie('POST',route+'password-login',[set]),set)
+  assert.equal(merchantBrowserSetCookie('GET',route+'session',[set]),set)
+  assert.equal(merchantBrowserSetCookie('POST',route+'logout',[clear]),clear)
+  assert.equal(merchantBrowserSetCookie('POST',route+'change-password',[clear]),clear)
+  for(const values of [[set,set],[clear],[set+'; Domain=idcgov.cn'],[set.replace('SameSite=Strict','SameSite=Lax')]])
+    assert.equal(merchantBrowserSetCookie('POST',route+'password-login',values),undefined)
+  for(const [method,path] of [['POST',route+'session'],['GET','/merchant-api/v1/ws/chat'],['GET','/media/public/test.jpg'],
+    ['POST',route+'password-login?q=x'],['POST','/merchant-api/v1/web/invoices'],['POST','/platform-api/v1/auth/login']])
+    assert.equal(merchantBrowserSetCookie(method,path,[set]),undefined)
 })

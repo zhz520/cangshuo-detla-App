@@ -3,10 +3,39 @@ package cn.zhanxingge.club.core.network
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import org.junit.Assert.*
 import org.junit.Test
 
 class StoreDisclosureTest {
+    @Test fun confirmedEmptyShortcutsReplaceExistingRowsWhileOnlyLegacyOmissionMayFallback() {
+        fun row(slot: Int) = body("slotNo" to slot, "title" to "工具$slot", "actionType" to "RANKING")
+        fun response(vararg slots: Int) = body("shortcuts" to JsonArray(slots.map(::row)))
+        assertNull(body("club" to body()).storeShortcutRows())
+        assertEquals(emptyList<Any>(), response().storeShortcutRows())
+        val prior = requireNotNull(response(3, 1, 2).storeShortcutRows())
+        assertEquals(listOf(3L, 1L, 2L), prior.map { it.num("slotNo") })
+        val updated = response().storeShortcutRows() ?: prior
+        assertTrue(updated.isEmpty())
+        assertEquals(emptyList<Any>(), body("shortcuts" to JsonNull).storeShortcutRows())
+        assertEquals(emptyList<Any>(), response(1, 1).storeShortcutRows())
+        assertEquals(emptyList<Any>(), response(6).storeShortcutRows())
+    }
+
+    @Test fun onlyMatchingCanonicalProductTargetsAreClickable() {
+        assertEquals("26", body("productId" to 26).storeBannerProduct())
+        assertEquals("26", body("targetType" to "PRODUCT", "productId" to "26", "targetValue" to "26").storeBannerProduct())
+        assertNull(body("targetType" to "PRODUCT", "productId" to "26", "targetValue" to "34").storeBannerProduct())
+        assertNull(body("targetType" to "PRODUCT", "targetValue" to "26").storeBannerProduct())
+        for (type in listOf("NOTICE", "INVITE", "ROUTE", "NONE", "OTHER")) {
+            assertNull(body("targetType" to type, "productId" to "26", "targetValue" to "26").storeBannerProduct())
+        }
+        for (bad in listOf("0", "-21", "+26", "026", "26/36", "/s/CODE", "https://external.invalid")) {
+            assertNull(body("productId" to bad).storeBannerProduct())
+        }
+    }
+
     @Test fun sameClubReentryCannotReviveOldNoticeAndMediaRemainsScoped() {
         val origin = "http://127.0.0.1:40211/"
         val first = ClubApi(origin, "local", club = 2)

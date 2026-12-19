@@ -104,9 +104,11 @@ class PlatformSession {
         Cookie[] cookies=r.getCookies();
         if(cookies==null) return null;
         String found=null;
+        boolean seen=false;
         for(Cookie c:cookies) {
             if(name.equals(c.getName())) {
-                require(found==null,40100);
+                require(!seen && c.getValue()!=null,40100);
+                seen=true;
                 found=c.getValue();
             }
         }
@@ -121,34 +123,24 @@ class PlatformSession {
             headerToken=bearer.substring(7);
         }
         String cookieToken=cookieValue(r,COOKIE_NAME);
-        if(cookieToken!=null && !cookieToken.isEmpty()) {
+        if(cookieToken!=null) {
             require(cookieToken.matches("paw_[A-Za-z0-9_-]{43}"),40100);
             if(headerToken!=null) require(headerToken.equals(cookieToken),40100);
             return cookieToken;
         }
         return headerToken;
     }
-    private boolean secureCookie() {
-        if(request==null) return false;
-        if(request.isSecure() || publicOrigin.startsWith("https://")) return true;
-        String origin=request.getHeader("Origin");
-        if(origin!=null && origin.startsWith("https://")) return true;
-        String proto=request.getHeader("X-Forwarded-Proto");
-        return "https".equalsIgnoreCase(proto);
-    }
     void setSessionCookie(String raw) {
         if(response==null) return;
         StringBuilder sb=new StringBuilder();
         sb.append(COOKIE_NAME).append('=').append(raw)
-          .append("; Path=/platform-api/v1; HttpOnly; SameSite=Strict; Max-Age=").append(ABSOLUTE_DAYS*86400);
-        if(secureCookie()) sb.append("; Secure");
+          .append("; Path=/platform-api/v1; HttpOnly; SameSite=Strict; Max-Age=").append(ABSOLUTE_DAYS*86400).append("; Secure");
         response.addHeader("Set-Cookie",sb.toString());
     }
     void clearSessionCookie() {
         if(response==null) return;
         StringBuilder sb=new StringBuilder();
-        sb.append(COOKIE_NAME).append("=; Path=/platform-api/v1; HttpOnly; SameSite=Strict; Max-Age=0");
-        if(secureCookie()) sb.append("; Secure");
+        sb.append(COOKIE_NAME).append("=; Path=/platform-api/v1; HttpOnly; SameSite=Strict; Max-Age=0; Secure");
         response.addHeader("Set-Cookie",sb.toString());
     }
     static final String GOVERNANCE_JOINS="""
@@ -187,6 +179,7 @@ class PlatformSession {
             FROM plat_web_session s JOIN plat_web_admin a ON a.actor=s.actor AND a.revision=s.revision
             """+LIVE+"""
               AND s.token_digest=UNHEX(?) AND s.revoked_at IS NULL AND s.expires_at>UTC_TIMESTAMP(3)
+               AND s.absolute_expires_at>UTC_TIMESTAMP(3)
             """+(locked?(write?" FOR UPDATE":" FOR SHARE"):""),token);
         require(row!=null,40100);
         var roles=roles(row.get("roles_json"));
@@ -288,10 +281,8 @@ class PlatformSession {
             """,token,loginKey,actor);
         verify(true);
         setSessionCookie(raw);
-        var result=new LinkedHashMap<>(summary());
-        result.put("accessToken",raw);
         audit(actor,"session","OK",null);
-        return ok(result);
+        return ok(summary());
     }
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public Api<?> touchAndSummary() {

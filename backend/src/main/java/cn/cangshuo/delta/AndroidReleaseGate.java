@@ -92,7 +92,7 @@ class AndroidReleaseGate {
     static boolean recovery(String method,String route) {
         if("GET".equals(method))return "/api/v1/bootstrap".equals(route)||"/api/v1/auth/challenge".equals(route);
         return "POST".equals(method) && switch(route) {
-            case "/api/v1/account/logout", "/api/v1/account/devices/{id}/revoke",
+            case "/api/v1/account/logout", "/api/v1/auth/refresh/logout", "/api/v1/account/devices/{id}/revoke",
                  "/api/v1/account/push/revoke", "/api/v1/account/delete-request/withdraw" -> true;
             default -> false;
         };

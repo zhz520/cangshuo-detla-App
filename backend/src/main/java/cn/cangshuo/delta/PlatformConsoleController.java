@@ -358,7 +358,7 @@ class PlatformConsoleController {
             sub.append("""
                 SELECT d.order_id orderId,CONCAT('DEMO-',d.order_id) orderNo,d.club_id clubId,c.club_name clubName,
                        u.boss_short_id buyerShortId,'DEMO' orderMode,1 isDemo,
-                       d.title productTitle,d.amount_cents totalAmountCents,0 vipDiscountCents,
+                       d.title productTitle,d.amount_cents+d.coupon_discount_cents totalAmountCents,0 vipDiscountCents,
                        d.coupon_discount_cents couponDiscountCents,d.amount_cents payAmountCents,
                        d.returned_cents refundedCents,0 feeCents,d.status status,'DEMO' settledStatus,d.created_at sortAt,
                        DATE_FORMAT(d.created_at,'%Y-%m-%dT%H:%i:%sZ') createdAt
@@ -384,7 +384,7 @@ class PlatformConsoleController {
 
     @PostMapping("/orders/batch") @PlatformAccess("A1.write")
     Api<?> batchOrders(@Valid @RequestBody OrderBatch req) {
-        require(Set.of("CANCEL","CANCEL_DEMO","DELETE_DEMO").contains(req.action()),40000);
+        require(Set.of("CANCEL","CANCEL_DEMO").contains(req.action()),40000);
         var ids=req.orderIds().stream().map(PlatformConsoleController::identifier).distinct().sorted().toList();
         require(ids.size()==req.orderIds().size(),40000);
         return web.superAdminWrite("manage.orders.batch",req,()->{
@@ -392,21 +392,11 @@ class PlatformConsoleController {
             for(long oid:ids) {
                 if("CANCEL_DEMO".equals(req.action())) {
                     int changed=db.update("""
-                        UPDATE demo_order SET status='CANCELLED'
-                         WHERE club_id=1 AND order_id=? AND status='WAIT_PAY' AND paid_at IS NULL
+                        UPDATE demo_order d JOIN club_tenant c USING(club_id) SET d.status='CANCELLED'
+                         WHERE d.club_id=1 AND c.is_official_demo=1 AND d.order_id=?
+                           AND d.status='WAIT_PAY' AND d.paid_at IS NULL
                         """,oid);
                     if(changed==1) { Trade.releaseCoupon(db,1L,oid,true); affected++; }
-                    continue;
-                }
-                if("DELETE_DEMO".equals(req.action())) {
-                    var d=db.find("SELECT status FROM demo_order WHERE club_id=1 AND order_id=? FOR UPDATE",oid);
-                    if(d!=null && Set.of("WAIT_PAY","CANCELLED","COMPLETED","REFUNDED").contains(d.get("status"))) {
-                        db.update("DELETE FROM demo_event WHERE club_id=1 AND order_id=?",oid);
-                        db.update("DELETE FROM demo_complaint WHERE club_id=1 AND order_id=?",oid);
-                        db.update("DELETE FROM demo_refund WHERE club_id=1 AND order_id=?",oid);
-                        db.update("DELETE FROM plat_order_note WHERE club_id=1 AND order_id=? AND is_demo=1",oid);
-                        affected+=db.update("DELETE FROM demo_order WHERE club_id=1 AND order_id=?",oid);
-                    }
                     continue;
                 }
                 var o=db.find("SELECT club_id FROM trd_order WHERE order_id=? FOR UPDATE",oid);

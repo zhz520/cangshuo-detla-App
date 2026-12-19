@@ -3,7 +3,6 @@ import { adminId } from './decimal.ts'
 import { AdminApiError,COOKIE_SESSION,createAdminApi,identityApi } from './api.ts'
 import type { AdminSessionView } from './context.ts'
 
-const tokenFormat=/^paw_[A-Za-z0-9_-]{43}$/
 const grantFormat=/^A(?:[1-9]|1[0-5]|3-B)\.(?:read|write|approve)$/
 const roleFormat=/^[A-Z_]{3,40}$/
 function object(input:unknown):Record<string,unknown>{
@@ -32,11 +31,6 @@ function identity(input:unknown):Summary{
   if((financeEnrollmentAllowed&&(!independent||passwordChangeRequired))||(financiallyAccredited&&!financeEnrollmentAllowed))
     throw new TypeError()
   return {independent,passwordChangeRequired,financeEnrollmentAllowed,financiallyAccredited,actorId:adminId(p.actorId),permissions:[...permissions,...drafts],roles,expiresAt:p.expiresAt}
-}
-function signed(input:unknown){
-  const p=object(input)
-  if(typeof p.accessToken!=='string'||!tokenFormat.test(p.accessToken))throw new TypeError()
-  return { summary:identity(input),token:p.accessToken }
 }
 export function createAdminSession(fetcher?:typeof fetch){
   const state=shallowRef<AdminSessionView|null>(null),session=readonly(state)
@@ -111,9 +105,9 @@ export function createAdminSession(fetcher?:typeof fetch){
     const request=new AbortController()
     attempt=request
     try{
-      const reply=await edge.login(username,password,signed,request.signal)
+      const summary=await edge.login(username,password,identity,request.signal)
       if(attempt!==request||request.signal.aborted)throw new AdminApiError('scope')
-      token=reply.token;set(reply.summary)
+      token=COOKIE_SESSION;set(summary)
     }finally {if(attempt===request)attempt=undefined}
   }
   async function logout(){

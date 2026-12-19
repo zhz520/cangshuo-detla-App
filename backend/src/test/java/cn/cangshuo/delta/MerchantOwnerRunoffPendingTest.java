@@ -26,7 +26,7 @@ class MerchantOwnerRunoffPendingTest extends HttpSuite {
         var result=json.readTree(response.body());
         assertEquals(status,result.path("code").asInt(),method+" "+path+" "+result.path("message"));
         assertEquals(status==200?200:status/100,response.statusCode());
-        return result.path("data");
+        return WebFixtureCookies.merchantBody(result.path("data"),path,response);
     }
     @Test void actualOwnerConsentRecordsButDoesNotStopQuoteWithoutTrustedWriter() throws Exception {
         assertTrue(db.isolated(false));

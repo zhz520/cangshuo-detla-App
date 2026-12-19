@@ -20,8 +20,9 @@ export function bridgeAllowed(method:string|undefined,url:string|undefined):bool
       const key = field.slice(0, eq), rawVal = field.slice(eq + 1)
       if (!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(key) || Object.hasOwn(q, key)) return false
       if (utf8Search && (key === 'q' || key === 'platform')) {
-        if (!/^(?:[A-Za-z0-9_.-]|%[89A-Fa-f][0-9A-Fa-f]){0,192}$/.test(rawVal)) return false
-        q[key] = decodeURIComponent(rawVal)
+        if (!/^(?:[A-Za-z0-9_.*+-]|%[0-9A-F]{2}){0,192}$/.test(rawVal)) return false
+        q[key] = decodeURIComponent(rawVal.replace(/\+/g,' '))
+        if(new URLSearchParams([[key,q[key]]]).toString()!==field)return false
       } else {
         if (!/^[A-Za-z0-9_.-]{0,64}$/.test(rawVal)) return false
         q[key] = rawVal
@@ -45,6 +46,15 @@ export function bodyLimit(url:string):number {
 // Vite is a loopback-only mirror. Never synthesize browser identity or forward
 // arbitrary cookies, override headers or an independent operator signature.
 const sessionCookie=/^delta_plat_sid=paw_[A-Za-z0-9_-]{43}$/
+const loginSetCookie=/^delta_plat_sid=paw_[A-Za-z0-9_-]{43}; Path=\/platform-api\/v1; HttpOnly; SameSite=Strict; Max-Age=604800(?:; Secure)?$/
+const clearSetCookie=/^delta_plat_sid=; Path=\/platform-api\/v1; HttpOnly; SameSite=Strict; Max-Age=0(?:; Secure)?$/
+export function adminBrowserSetCookie(method:string|undefined,url:string|undefined,values:readonly string[]|undefined):string|undefined {
+  if(method!=='POST'||!values)return
+  const rule=url===prefix+'auth/login'?loginSetCookie:
+    [prefix+'auth/logout',prefix+'auth/change-password',prefix+'auth/finance-enrollment'].includes(url??'')?clearSetCookie:undefined
+  const own=values.filter(value=>value.startsWith('delta_plat_sid='))
+  if(rule&&own.length===1&&rule.test(own[0]!))return own[0]
+}
 export function bridgeRequestAllowed(method:string|undefined,url:string|undefined,h:IncomingHttpHeaders,port:number|undefined):boolean {
   if(!url||!bridgeAllowed(method,url)||!port)return false
   if(h.host!=='127.0.0.1:'+port&&h.host!=='localhost:'+port)return false

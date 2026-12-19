@@ -101,6 +101,7 @@ onMounted(()=>{
   window.addEventListener('hashchange',readHash)
   document.addEventListener('visibilitychange',checkIdentity)
   timer=setInterval(checkIdentity,60_000)
+  void store.restore()
 })
 onUnmounted(()=>{
   window.removeEventListener('hashchange',readHash)

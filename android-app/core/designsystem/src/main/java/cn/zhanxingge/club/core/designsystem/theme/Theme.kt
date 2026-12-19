@@ -26,7 +26,7 @@ object AppColors {
     var darkMode by mutableStateOf(false)
 
     val BgSurface: Color get() = if (darkMode) Color(0xFF171A21) else Color(0xFFFFFFFF)
-    val BgCanvas: Color get() = if (darkMode) Color(0xFF0D0F14) else Color(0xFFF5F6F8)
+    val BgCanvas: Color get() = if (darkMode) Color(0xFF0D0F14) else Color(0xFFFFFFFF)
     val BgInput: Color get() = if (darkMode) Color(0xFF20242E) else Color(0xFFF2F3F5)
     val BgSoftField: Color get() = if (darkMode) Color(0xFF1D212B) else Color(0xFFF2F3F5)
     val CardRimTop: Color get() = if (darkMode) Color(0x28FFFFFF) else Color(0xFFFFFFFF)
@@ -69,7 +69,7 @@ private val LightColors = lightColorScheme(
     onPrimary = Color.White,
     secondary = Color(0xFF4C84FF),
     onSecondary = Color.White,
-    background = Color(0xFFF5F6F8),
+    background = Color.White,
     onBackground = Color(0xFF14161A),
     surface = Color.White,
     onSurface = Color(0xFF14161A),

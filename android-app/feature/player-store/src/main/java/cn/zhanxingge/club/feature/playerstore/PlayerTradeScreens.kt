@@ -1464,7 +1464,8 @@ fun RankingScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) 
                                     if (isFirst) Client3DIcon(Client3DIconType.CROWN, 22.dp)
                                     UserAvatar(
                                         avatar = r.second,
-                                        size = if (isFirst) 62.dp else 48.dp
+                                        size = if (isFirst) 62.dp else 48.dp,
+                                        nickname = r.first
                                     )
                                     Spacer(Modifier.height(6.dp))
                                     Text(r.first, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary)
@@ -1504,7 +1505,7 @@ fun RankingScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) 
                                     modifier = Modifier.width(24.dp),
                                     textAlign = TextAlign.Center
                                 )
-                                UserAvatar(r.second, size = 40.dp)
+                                UserAvatar(r.second, size = 40.dp, nickname = r.first)
                                 Text(r.first, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, modifier = Modifier.weight(1f))
                                 ElasticNumberTicker(r.third, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = AppColors.Crimson)
                             }
@@ -1521,7 +1522,7 @@ fun RankingScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) 
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(store.myRank, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                UserAvatar(store.userProfile.avatar, size = 38.dp)
+                UserAvatar(store.userProfile.avatar, imageUrl = store.userProfile.avatarUrl, size = 38.dp, nickname = store.userProfile.nick.ifBlank { "我" })
                 Column {
                     Text(if (store.userProfile.hideWealth) "神秘老板（已隐身）" else store.userProfile.nick, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                     Text(if(store.myRank.isEmpty())"暂未上榜" else "我的排名", fontSize = 11.5.sp, color = AppColors.InkMuted)

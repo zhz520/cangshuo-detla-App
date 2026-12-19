@@ -1,213 +1,253 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Refresh, Search, View } from '@element-plus/icons-vue'
 import { useAdmin } from '../../core/context.ts'
 import { readableError } from '../../core/api.ts'
 import { cents, formatCents } from '../../core/decimal.ts'
-import UiDrawer from '../../ui/UiDrawer.vue'
-import UiModal from '../../ui/UiModal.vue'
-import { toast } from '../../ui/toast.ts'
+import CrudToolbar from '../../components/eladmin/CrudToolbar.vue'
 
+interface ClubOpt { clubId: string; clubName: string }
 interface OrderRow {
-  orderId: string
-  orderNo: string
-  clubId: string
-  clubName: string
-  buyerShortId: string
-  orderMode: string
-  productTitle?: string
-  totalAmountCents?: string
-  vipDiscountCents?: string
-  couponDiscountCents?: string
-  payAmountCents: string
-  refundedCents: string
-  feeCents: string
-  status: string
-  settledStatus: string
-  createdAt: string
+  orderId: string; orderNo: string; clubId: string; clubName: string; buyerShortId: string
+  orderMode: string; productTitle?: string; payAmountCents: string; refundedCents: string; feeCents: string
+  status: string; settledStatus: string; createdAt: string; isDemo?: boolean | number
+}
+interface OrderDetailRes {
+  order: Record<string, unknown>; isDemo: boolean
+  players?: Array<{ stageNickname: string; state: string }>
+  refunds?: Array<{ refundId: string; amountCents: string | number; status: string }>
+  complaints?: Array<{ complaintId: string; reason: string; status: string }>
+  notes?: Array<{ noteId: string; tag: string; content: string; actor: string; createdAt: string }>
 }
 
 const { api, session, can } = useAdmin()
 const superAdmin = computed(() => session.value?.roles.includes('SUPER_ADMIN') === true)
-const filters = reactive({ q: '', status: '', clubId: '' })
-const page = ref(1), total = ref('0'), busy = ref(false), error = ref('')
-const items = shallowRef<OrderRow[]>([]), hasMore = ref(false)
-const picked = ref<string[]>([])
-const detail = shallowRef<OrderRow | null>(null)
-const cancelIds = ref<string[]>([])
+const showSearch = ref(true)
+const loading = ref(false)
+const clubs = shallowRef<ClubOpt[]>([])
+const filters = reactive({ q: '', status: '', clubId: '', source: 'ALL' })
+const page = ref(1), size = ref(20), total = ref(0)
+const items = shallowRef<OrderRow[]>([])
+const picked = ref<OrderRow[]>([])
+
+const detailOpen = ref(false)
+const detailLoading = ref(false)
+const detailRow = shallowRef<OrderRow | null>(null)
+const detail = shallowRef<OrderDetailRes | null>(null)
+const noteForm = reactive({ tag: 'REMARK', content: '' })
+const noteSaving = ref(false)
 let ctrl: AbortController | undefined
 
 const statusLabel: Record<string, string> = {
-  WAIT_PAY: '待支付', CANCELLED: '已取消', WAIT_GRAB: '待接单',
+  WAIT_PAY: '待支付', CANCELLED: '已取消', WAIT_GRAB: '待接单', WAIT_ACCEPT: '待接单',
   SERVING: '服务中', WAIT_CONFIRM: '待验收', COMPLETED: '已完成', REFUNDED: '已退款',
 }
 
-const cancellable = computed(() => items.value.filter(o => o.status === 'WAIT_PAY').map(o => o.orderId))
-const allSelected = computed(() => cancellable.value.length > 0 && cancellable.value.every(id => picked.value.includes(id)))
-
-function toggleAll(e: Event) {
-  picked.value = (e.target as HTMLInputElement).checked ? [...cancellable.value] : []
-}
-function toggleOne(id: string) {
-  picked.value = picked.value.includes(id) ? picked.value.filter(x => x !== id) : [...picked.value, id]
+async function loadClubs() {
+  if (!session.value) return
+  try {
+    const res = await api.get('/ops/manage/clubs', { query: { page: 1, size: 100 }, decode: v => v as { items: ClubOpt[] } })
+    clubs.value = res.items.map(c => ({ clubId: String(c.clubId), clubName: c.clubName }))
+  } catch { /* ignore */ }
 }
 
-async function load(delta = 0) {
+async function load() {
   ctrl?.abort(); ctrl = new AbortController()
   const signal = ctrl.signal
-  page.value = Math.max(1, page.value + delta)
-  picked.value = []; busy.value = true; error.value = ''
+  loading.value = true; picked.value = []
   try {
     if (!session.value || !can('A1.read')) return
-    const query: Record<string, string | number> = { q: filters.q.trim(), status: filters.status, page: page.value, size: 20 }
-    if (/^[1-9][0-9]{0,18}$/.test(filters.clubId.trim())) query.clubId = filters.clubId.trim()
+    const query: Record<string, string | number> = {
+      q: filters.q.trim(), status: filters.status, source: filters.source, page: page.value, size: size.value,
+    }
+    if (filters.clubId) query.clubId = filters.clubId
     const res = await api.get('/ops/manage/orders', {
-      query,
-      decode: v => v as { items: OrderRow[]; total?: string | number; hasMore: boolean },
-      signal,
+      query, decode: v => v as { items: OrderRow[]; total?: string | number }, signal,
     })
     if (!signal.aborted) {
-      items.value = res.items; hasMore.value = res.hasMore
-      total.value = res.total !== undefined ? String(res.total) : String(res.items.length)
+      items.value = res.items.map(o => ({
+        ...o, orderId: String(o.orderId), clubId: String(o.clubId),
+        payAmountCents: String(o.payAmountCents ?? '0'), refundedCents: String(o.refundedCents ?? '0'),
+        feeCents: String(o.feeCents ?? '0'),
+      }))
+      total.value = Number(res.total ?? res.items.length)
     }
-  } catch (e) { if (!signal.aborted) error.value = readableError(e) }
-  finally { if (!signal.aborted) busy.value = false }
-}
-
-async function confirmCancel() {
-  if (!cancelIds.value.length || busy.value) return
-  busy.value = true
-  try {
-    const res = await api.prepareWrite('POST', '/ops/manage/orders/batch', {
-      body: { orderIds: cancelIds.value, action: 'CANCEL' },
-      decode: v => v as { affected: number | string },
-    }).run()
-    cancelIds.value = []
-    toast.success(`已取消 ${res.affected} 笔待支付订单`)
-    await load()
-  } catch (e) { toast.error(readableError(e)) }
-  finally { busy.value = false }
+  } catch (e) { if (!signal.aborted) ElMessage.error(readableError(e)) }
+  finally { if (!signal.aborted) loading.value = false }
 }
 
 function resetFilters() {
-  filters.q = ''; filters.status = ''; filters.clubId = ''; page.value = 1; void load()
+  Object.assign(filters, { q: '', status: '', clubId: '', source: 'ALL' })
+  page.value = 1; void load()
 }
 
-watch(() => session.value?.epoch, () => { page.value = 1; void load() }, { immediate: true })
+async function openDetail(row: OrderRow) {
+  detailRow.value = row; detailOpen.value = true; detailLoading.value = true; detail.value = null
+  noteForm.content = ''
+  try {
+    detail.value = await api.get('/ops/manage/orders/detail', {
+      query: { clubId: row.clubId, orderId: row.orderId, isDemo: Number(row.isDemo) ? '1' : '0' },
+      decode: v => v as OrderDetailRes,
+    })
+  } catch (e) { ElMessage.error(readableError(e)) }
+  finally { detailLoading.value = false }
+}
+
+async function addNote() {
+  if (!superAdmin.value || !detailRow.value || !noteForm.content.trim() || noteSaving.value) return
+  noteSaving.value = true
+  try {
+    await api.prepareWrite('POST', '/ops/manage/orders/note', {
+      body: {
+        clubId: detailRow.value.clubId, orderId: detailRow.value.orderId,
+        isDemo: Boolean(Number(detailRow.value.isDemo)), tag: noteForm.tag, content: noteForm.content.trim(),
+      },
+      decode: v => v,
+    }).run()
+    noteForm.content = ''
+    ElMessage.success('备注已登记')
+    await openDetail(detailRow.value)
+  } catch (e) { ElMessage.error(readableError(e)) }
+  finally { noteSaving.value = false }
+}
+
+async function batchAction(action: 'CANCEL' | 'CANCEL_DEMO' | 'DELETE_DEMO', rows = picked.value) {
+  if (!superAdmin.value || !rows.length) return
+  const ids = action === 'CANCEL'
+    ? rows.filter(r => !Number(r.isDemo) && r.status === 'WAIT_PAY').map(r => r.orderId)
+    : rows.filter(r => Boolean(Number(r.isDemo))).map(r => r.orderId)
+  if (!ids.length) { ElMessage.warning('所选订单不符合该操作条件'); return }
+  const labels = { CANCEL: '取消待支付真实订单', CANCEL_DEMO: '取消官方体验单', DELETE_DEMO: '清理官方体验单' }
+  try {
+    await ElMessageBox.confirm(`确认对 ${ids.length} 笔订单执行「${labels[action]}」？`, labels[action], { type: 'warning' })
+    const res = await api.prepareWrite('POST', '/ops/manage/orders/batch', {
+      body: { orderIds: ids, action },
+      decode: v => v as { affected: number | string },
+    }).run()
+    ElMessage.success(`已完成，生效 ${res.affected} 笔`)
+    await load()
+  } catch (e) { if (e !== 'cancel') ElMessage.error(readableError(e)) }
+}
+
+watch(() => session.value?.epoch, () => { detailOpen.value = false; page.value = 1; void loadClubs(); void load() }, { immediate: true })
 onBeforeUnmount(() => ctrl?.abort())
 </script>
 
 <template>
-  <section class="ui-page">
-    <header class="ui-page-head">
-      <h1>订单总览</h1>
-    </header>
+  <div class="eladmin-page">
+    <div v-if="showSearch" class="eladmin-search-card">
+      <el-radio-group v-model="filters.source" @change="page = 1; load()">
+        <el-radio-button value="ALL">全部订单</el-radio-button>
+        <el-radio-button value="REAL">私域真实单</el-radio-button>
+        <el-radio-button value="DEMO">官方体验单</el-radio-button>
+      </el-radio-group>
+      <el-input v-model="filters.q" placeholder="订单号 / 买家短 ID" clearable maxlength="32" style="width:190px" @keyup.enter="page = 1; load()" />
+      <el-select v-model="filters.clubId" placeholder="全部俱乐部" clearable style="width:170px" @change="page = 1; load()">
+        <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
+      </el-select>
+      <el-select v-model="filters.status" placeholder="订单状态" clearable style="width:120px" @change="page = 1; load()">
+        <el-option v-for="(label, key) in statusLabel" :key="key" :label="label" :value="key" />
+      </el-select>
+      <el-button type="primary" :icon="Search" @click="page = 1; load()">搜索</el-button>
+      <el-button :icon="Refresh" @click="resetFilters">重置</el-button>
+    </div>
 
-    <div class="ui-filter-bar">
-      <div class="ui-toolbar">
-        <input v-model="filters.q" class="ui-input" placeholder="订单号 / 买家短 ID" maxlength="32" @keyup.enter="page = 1; load()" />
-        <input v-model="filters.clubId" class="ui-input" placeholder="俱乐部 ID" maxlength="19" @keyup.enter="page = 1; load()" />
-        <select v-model="filters.status" class="ui-input" @change="page = 1; load()">
-          <option value="">全部状态</option>
-          <option v-for="(label, key) in statusLabel" :key="key" :value="key">{{ label }}</option>
-        </select>
-        <button class="ui-btn ui-btn--primary" :disabled="busy" @click="page = 1; load()">查询</button>
-        <button class="ui-btn" :disabled="busy" @click="resetFilters">重置</button>
-      </div>
-      <div v-if="superAdmin && picked.length" class="ui-toolbar">
-        <span class="ui-badge ui-badge--accent">已选 {{ picked.length }}</span>
-        <button class="ui-btn ui-btn--danger" :disabled="busy" @click="cancelIds = [...picked]">批量取消待支付</button>
+    <div class="eladmin-table-card">
+      <CrudToolbar
+        :show-add="false"
+        :selected-count="picked.length"
+        :loading="loading"
+        :show-search="showSearch"
+        @refresh="load()"
+        @toggle-search="showSearch = !showSearch"
+      >
+        <template #left>
+          <template v-if="superAdmin && picked.length">
+            <el-button size="small" type="warning" plain @click="batchAction('CANCEL')">取消待支付单</el-button>
+            <el-button size="small" type="info" plain @click="batchAction('CANCEL_DEMO')">取消体验单</el-button>
+            <el-button size="small" type="danger" plain @click="batchAction('DELETE_DEMO')">清理体验单</el-button>
+          </template>
+        </template>
+      </CrudToolbar>
+
+      <el-table v-loading="loading" :data="items" border stripe @selection-change="(v: OrderRow[]) => picked = v">
+        <el-table-column v-if="superAdmin" type="selection" width="46" />
+        <el-table-column label="类型" width="76" align="center">
+          <template #default="{ row }">
+            <el-tag :type="Number(row.isDemo) ? 'info' : 'primary'" size="small">{{ Number(row.isDemo) ? '体验' : '私域' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="orderNo" label="订单号" min-width="165" show-overflow-tooltip />
+        <el-table-column prop="clubName" label="俱乐部" min-width="130" show-overflow-tooltip />
+        <el-table-column prop="productTitle" label="商品" min-width="150" show-overflow-tooltip />
+        <el-table-column prop="buyerShortId" label="买家短 ID" width="105" />
+        <el-table-column label="实付" width="100" align="right">
+          <template #default="{ row }"><strong>¥{{ formatCents(cents(row.payAmountCents)) }}</strong></template>
+        </el-table-column>
+        <el-table-column label="状态" width="95" align="center">
+          <template #default="{ row }">
+            <el-tag :type="row.status === 'COMPLETED' ? 'success' : row.status === 'REFUNDED' ? 'warning' : 'primary'" size="small">
+              {{ statusLabel[row.status] ?? row.status }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="下单时间" width="150">
+          <template #default="{ row }">{{ row.createdAt.slice(0, 16).replace('T', ' ') }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="130" fixed="right" align="center">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" :icon="View" @click="openDetail(row)">详情</el-button>
+            <el-button v-if="superAdmin && !Number(row.isDemo) && row.status === 'WAIT_PAY'" link type="danger" size="small" @click="batchAction('CANCEL', [row])">取消</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div class="eladmin-pager">
+        <el-pagination
+          v-model:current-page="page"
+          v-model:page-size="size"
+          :total="total"
+          :page-sizes="[20, 50, 100]"
+          layout="total, sizes, prev, pager, next"
+          @current-change="load()"
+          @size-change="page = 1; load()"
+        />
       </div>
     </div>
 
-    <p v-if="busy" class="ui-skeleton">加载中…</p>
-    <p v-if="error" class="ui-error" role="alert">{{ error }}</p>
+    <el-drawer v-model="detailOpen" :title="'订单详情 · ' + (detailRow?.orderNo ?? '')" size="560px">
+      <div v-loading="detailLoading">
+        <template v-if="detail && detailRow">
+          <el-descriptions :column="2" border size="small">
+            <el-descriptions-item label="订单号">{{ detailRow.orderNo }}</el-descriptions-item>
+            <el-descriptions-item label="俱乐部">{{ detailRow.clubName }}</el-descriptions-item>
+            <el-descriptions-item label="商品">{{ detailRow.productTitle || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="买家短 ID">{{ detailRow.buyerShortId }}</el-descriptions-item>
+            <el-descriptions-item label="实付">¥{{ formatCents(cents(detailRow.payAmountCents)) }}</el-descriptions-item>
+            <el-descriptions-item label="已退 / 服务费">¥{{ formatCents(cents(detailRow.refundedCents)) }} / ¥{{ formatCents(cents(detailRow.feeCents)) }}</el-descriptions-item>
+            <el-descriptions-item label="状态">{{ statusLabel[detailRow.status] ?? detailRow.status }}</el-descriptions-item>
+            <el-descriptions-item label="下单时间">{{ detailRow.createdAt.slice(0, 19).replace('T', ' ') }}</el-descriptions-item>
+          </el-descriptions>
 
-    <div v-if="items.length" class="ui-table-wrap">
-      <table class="ui-table">
-        <thead>
-          <tr>
-            <th v-if="superAdmin" class="od-chk"><input type="checkbox" :checked="allSelected" @change="toggleAll" aria-label="全选待支付订单" /></th>
-            <th>订单号</th>
-            <th>俱乐部</th>
-            <th>商品</th>
-            <th>买家短 ID</th>
-            <th>实付</th>
-            <th>状态</th>
-            <th>下单时间</th>
-            <th>操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="o in items" :key="o.orderId">
-            <td v-if="superAdmin" class="od-chk">
-              <input type="checkbox" :disabled="o.status !== 'WAIT_PAY'" :checked="picked.includes(o.orderId)" @change="toggleOne(o.orderId)" />
-            </td>
-            <td><code>{{ o.orderNo }}</code></td>
-            <td>{{ o.clubName }}</td>
-            <td>{{ o.productTitle || '-' }}</td>
-            <td>{{ o.buyerShortId }}</td>
-            <td><strong>¥{{ formatCents(cents(o.payAmountCents)) }}</strong></td>
-            <td>
-              <span class="ui-badge" :class="o.status === 'COMPLETED' ? 'ui-badge--ok' : o.status === 'REFUNDED' ? 'ui-badge--warn' : 'ui-badge--accent'">
-                {{ statusLabel[o.status] ?? o.status }}
-              </span>
-            </td>
-            <td>{{ o.createdAt.slice(0, 16).replace('T', ' ') }}</td>
-            <td class="od-ops">
-              <button class="ui-btn--link" @click="detail = o">详情</button>
-              <button v-if="superAdmin && o.status === 'WAIT_PAY'" class="ui-btn--link-danger" @click="cancelIds = [o.orderId]">取消</button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <p v-else-if="!busy" class="ui-empty">暂无订单记录</p>
-
-    <div class="ui-pager">
-      <span>共 {{ total }} 条</span>
-      <div class="ui-toolbar">
-        <button class="ui-btn" :disabled="busy || page === 1" @click="load(-1)">上一页</button>
-        <span>第 {{ page }} 页</span>
-        <button class="ui-btn" :disabled="busy || !hasMore" @click="load(1)">下一页</button>
+          <h4 style="margin:16px 0 8px">平台跟进备注（仅追加）</h4>
+          <div v-if="superAdmin" style="display:flex;gap:8px;margin-bottom:10px">
+            <el-select v-model="noteForm.tag" size="small" style="width:110px">
+              <el-option label="普通备注" value="REMARK" />
+              <el-option label="升级督办" value="ESCALATE" />
+              <el-option label="争议标记" value="DISPUTE" />
+              <el-option label="已解决" value="RESOLVED" />
+            </el-select>
+            <el-input v-model="noteForm.content" size="small" placeholder="填写平台跟进记录…" maxlength="500" />
+            <el-button type="primary" size="small" :loading="noteSaving" @click="addNote">登记</el-button>
+          </div>
+          <el-table :data="detail.notes ?? []" border size="small">
+            <el-table-column prop="tag" label="标签" width="90" />
+            <el-table-column prop="content" label="内容" />
+            <el-table-column prop="createdAt" label="时间" width="155" />
+          </el-table>
+        </template>
       </div>
-    </div>
-
-    <UiDrawer :open="!!detail" :title="'订单详情 · ' + (detail?.orderNo ?? '')" @close="detail = null">
-      <dl v-if="detail" class="od-dl">
-        <div><dt>订单编号</dt><dd><code>{{ detail.orderNo }}</code></dd></div>
-        <div><dt>所属俱乐部</dt><dd>{{ detail.clubName }}（ID {{ detail.clubId }}）</dd></div>
-        <div><dt>商品名称</dt><dd>{{ detail.productTitle || '-' }}</dd></div>
-        <div><dt>买家短 ID</dt><dd>{{ detail.buyerShortId }}</dd></div>
-        <div><dt>订单状态</dt><dd>{{ statusLabel[detail.status] ?? detail.status }} · {{ detail.settledStatus }}</dd></div>
-        <div><dt>订单总额</dt><dd>¥{{ formatCents(cents(detail.totalAmountCents ?? detail.payAmountCents)) }}</dd></div>
-        <div><dt>会员 / 券抵扣</dt><dd>¥{{ formatCents(cents(detail.vipDiscountCents ?? '0')) }} / ¥{{ formatCents(cents(detail.couponDiscountCents ?? '0')) }}</dd></div>
-        <div><dt>实付金额</dt><dd><strong>¥{{ formatCents(cents(detail.payAmountCents)) }}</strong></dd></div>
-        <div><dt>已退款 / 平台服务费</dt><dd>¥{{ formatCents(cents(detail.refundedCents)) }} / ¥{{ formatCents(cents(detail.feeCents)) }}</dd></div>
-        <div><dt>下单时间</dt><dd>{{ detail.createdAt.replace('T', ' ').replace('Z', ' UTC') }}</dd></div>
-      </dl>
-      <template #footer>
-        <button class="ui-btn" @click="detail = null">关闭</button>
-      </template>
-    </UiDrawer>
-
-    <UiModal
-      :open="cancelIds.length > 0"
-      title="取消待支付订单"
-      :message="`确认取消选中的 ${cancelIds.length} 笔待支付订单？仅影响未支付订单。`"
-      confirm-text="确认取消"
-      danger
-      :busy="busy"
-      @cancel="cancelIds = []"
-      @confirm="confirmCancel"
-    />
-  </section>
+    </el-drawer>
+  </div>
 </template>
-
-<style scoped>
-.od-chk{width:40px}
-.od-ops{display:flex;gap:4px;white-space:nowrap}
-.od-dl{display:grid;gap:12px;margin:0}
-.od-dl>div{display:grid;gap:3px;padding-bottom:10px;border-bottom:1px solid #f0f1f4}
-.od-dl dt{font-size:12px;color:var(--ui-muted)}
-.od-dl dd{margin:0;font-size:14px;color:var(--ui-text)}
-</style>

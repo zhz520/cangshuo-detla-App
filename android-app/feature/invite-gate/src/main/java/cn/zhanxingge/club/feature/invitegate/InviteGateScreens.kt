@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -238,102 +239,25 @@ internal fun LoginSoftField(
 
 @Composable
 private fun SocialLoginIconButton(provider: SocialProvider, onClick: () -> Unit) {
+    val iconRes = when (provider) {
+        SocialProvider.WECHAT -> R.drawable.ic_oauth_wechat
+        SocialProvider.QQ -> R.drawable.ic_oauth_qq
+        SocialProvider.APPLE -> return
+    }
     Box(
         modifier = Modifier
             .size(44.dp)
             .clip(CircleShape)
+            .background(Color.White)
             .border(0.8.dp, Color(0xFFE6E8EE), CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(24.dp)) {
-            val w = size.width
-            val h = size.height
-            when (provider) {
-                SocialProvider.WECHAT -> {
-                    val green = Color(0xFF07C160)
-                    // Back bubble
-                    drawOval(green, topLeft = Offset(w * 0.06f, h * 0.14f), size = Size(w * 0.58f, h * 0.48f))
-                    val tail1 = Path().apply {
-                        moveTo(w * 0.18f, h * 0.55f)
-                        lineTo(w * 0.12f, h * 0.70f)
-                        lineTo(w * 0.30f, h * 0.60f)
-                        close()
-                    }
-                    drawPath(tail1, green)
-                    // Front bubble with clean white separator
-                    drawOval(Color.White, topLeft = Offset(w * 0.36f, h * 0.36f), size = Size(w * 0.60f, h * 0.48f))
-                    drawOval(green, topLeft = Offset(w * 0.40f, h * 0.40f), size = Size(w * 0.52f, h * 0.42f))
-                    val tail2 = Path().apply {
-                        moveTo(w * 0.80f, h * 0.76f)
-                        lineTo(w * 0.88f, h * 0.89f)
-                        lineTo(w * 0.69f, h * 0.80f)
-                        close()
-                    }
-                    drawPath(tail2, green)
-                    // Eyes
-                    drawCircle(Color.White, w * 0.045f, Offset(w * 0.25f, h * 0.33f))
-                    drawCircle(Color.White, w * 0.045f, Offset(w * 0.43f, h * 0.33f))
-                    drawCircle(Color.White, w * 0.04f, Offset(w * 0.58f, h * 0.58f))
-                    drawCircle(Color.White, w * 0.04f, Offset(w * 0.75f, h * 0.58f))
-                }
-                SocialProvider.QQ -> {
-                    val ink = Color(0xFF1E293B)
-                    // Head & body penguin silhouette
-                    drawOval(ink, topLeft = Offset(w * 0.24f, h * 0.08f), size = Size(w * 0.52f, h * 0.42f))
-                    drawOval(ink, topLeft = Offset(w * 0.18f, h * 0.38f), size = Size(w * 0.64f, h * 0.48f))
-                    // White belly
-                    drawOval(Color.White, topLeft = Offset(w * 0.30f, h * 0.48f), size = Size(w * 0.40f, h * 0.33f))
-                    // Eyes
-                    drawOval(Color.White, topLeft = Offset(w * 0.36f, h * 0.20f), size = Size(w * 0.10f, h * 0.13f))
-                    drawOval(Color.White, topLeft = Offset(w * 0.54f, h * 0.20f), size = Size(w * 0.10f, h * 0.13f))
-                    drawCircle(ink, w * 0.03f, Offset(w * 0.42f, h * 0.26f))
-                    drawCircle(ink, w * 0.03f, Offset(w * 0.58f, h * 0.26f))
-                    // Beak
-                    drawOval(Color(0xFFF59E0B), topLeft = Offset(w * 0.38f, h * 0.32f), size = Size(w * 0.24f, h * 0.09f))
-                    // Classic red scarf
-                    drawRoundRect(
-                        Color(0xFFEF4444),
-                        topLeft = Offset(w * 0.25f, h * 0.41f),
-                        size = Size(w * 0.50f, h * 0.09f),
-                        cornerRadius = CornerRadius(w * 0.04f, w * 0.04f)
-                    )
-                    drawRoundRect(
-                        Color(0xFFEF4444),
-                        topLeft = Offset(w * 0.30f, h * 0.47f),
-                        size = Size(w * 0.12f, h * 0.18f),
-                        cornerRadius = CornerRadius(w * 0.04f, w * 0.04f)
-                    )
-                    // Feet
-                    drawOval(Color(0xFFF59E0B), topLeft = Offset(w * 0.22f, h * 0.81f), size = Size(w * 0.22f, h * 0.10f))
-                    drawOval(Color(0xFFF59E0B), topLeft = Offset(w * 0.56f, h * 0.81f), size = Size(w * 0.22f, h * 0.10f))
-                }
-                SocialProvider.APPLE -> {
-                    val black = Color(0xFF111827)
-                    // Leaf
-                    val leaf = Path().apply {
-                        moveTo(w * 0.51f, h * 0.26f)
-                        cubicTo(w * 0.51f, h * 0.13f, w * 0.61f, h * 0.07f, w * 0.69f, h * 0.08f)
-                        cubicTo(w * 0.69f, h * 0.18f, w * 0.60f, h * 0.26f, w * 0.51f, h * 0.26f)
-                        close()
-                    }
-                    drawPath(leaf, black)
-                    // Apple body
-                    val apple = Path().apply {
-                        moveTo(w * 0.50f, h * 0.33f)
-                        cubicTo(w * 0.39f, h * 0.27f, w * 0.21f, h * 0.31f, w * 0.19f, h * 0.53f)
-                        cubicTo(w * 0.17f, h * 0.72f, w * 0.30f, h * 0.91f, w * 0.41f, h * 0.91f)
-                        cubicTo(w * 0.46f, h * 0.91f, w * 0.48f, h * 0.88f, w * 0.52f, h * 0.88f)
-                        cubicTo(w * 0.56f, h * 0.88f, w * 0.59f, h * 0.91f, w * 0.64f, h * 0.91f)
-                        cubicTo(w * 0.74f, h * 0.91f, w * 0.83f, h * 0.78f, w * 0.85f, h * 0.69f)
-                        cubicTo(w * 0.73f, h * 0.64f, w * 0.71f, h * 0.46f, w * 0.83f, h * 0.40f)
-                        cubicTo(w * 0.77f, h * 0.30f, w * 0.63f, h * 0.27f, w * 0.50f, h * 0.33f)
-                        close()
-                    }
-                    drawPath(apple, black)
-                }
-            }
-        }
+        Image(
+            painter = painterResource(iconRes),
+            contentDescription = provider.label,
+            modifier = Modifier.size(26.dp)
+        )
     }
 }
 
@@ -500,10 +424,14 @@ fun LoginScreen(
                 val label = android.os.Build.MODEL.take(64)
                 val api = store.api
                 when (mode) {
-                    Entry.PASSWORD -> store.acceptLogin(api.write(API + "auth/password-login",
-                        body("phone" to phone, "password" to password, "deviceName" to label)).str("accessToken"))
-                    Entry.SMS -> store.acceptLogin(api.write(API + "auth/sms-login",
-                        body("phone" to phone, "code" to code, "deviceName" to label)).str("accessToken"))
+                    Entry.PASSWORD -> {
+                        val res = api.write(API + "auth/password-login", body("phone" to phone, "password" to password, "deviceName" to label))
+                        store.acceptLogin(res.str("accessToken"), res.str("refreshToken"))
+                    }
+                    Entry.SMS -> {
+                        val res = api.write(API + "auth/sms-login", body("phone" to phone, "code" to code, "deviceName" to label))
+                        store.acceptLogin(res.str("accessToken"), res.str("refreshToken"))
+                    }
                     Entry.RESET -> {
                         api.write(API + "auth/reset-password",
                             body("phone" to phone, "code" to code, "newPassword" to password))
@@ -713,7 +641,7 @@ fun LoginScreen(
                         horizontalArrangement = Arrangement.spacedBy(28.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        listOf(SocialProvider.WECHAT, SocialProvider.QQ, SocialProvider.APPLE).forEach { provider ->
+                        listOf(SocialProvider.WECHAT, SocialProvider.QQ).forEach { provider ->
                             SocialLoginIconButton(provider = provider) { startOAuth(provider) }
                         }
                     }
@@ -921,7 +849,118 @@ fun InviteCodeScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (Strin
                 }
             }
             if (store.demo) OutlineButton("返回官方体验空间", modifier = Modifier.fillMaxWidth(),
-                onClick = { onNavigate(AppRoutes.T1_OFF) })
+                onClick = { onNavigate(AppRoutes.T1) })
+        }
+    }
+}
+
+/* ==================== 首次进入运行模式门禁（邀请码进店 / 官方演示站列表） ==================== */
+@Composable
+fun FirstLaunchEntryGateScreen(
+    store: AppLiveStore,
+    onEnterDemo: () -> Unit,
+    onNeedLogin: () -> Unit
+) {
+    var showDemoList by remember { mutableStateOf(false) }
+    val cfg = store.entryConfig
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.White)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        if (!showDemoList) {
+            Spacer(Modifier.height(16.dp))
+            Text(cfg.inviteGateTitle, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.InkPrimary)
+            if (cfg.inviteGateSubtitle.isNotBlank()) {
+                Text(cfg.inviteGateSubtitle, fontSize = 13.5.sp, color = AppColors.InkSecondary, lineHeight = 20.sp)
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White)
+                    .border(1.dp, AppColors.BorderHairline, RoundedCornerShape(14.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("俱乐部邀请码", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary)
+                UnderlineTextField(
+                    value = store.inviteInput,
+                    onValueChange = { store.inviteInput = it },
+                    placeholder = "汉字、数字或字母，不区分大小写",
+                    trailing = { PrimaryButton("识别", compact = true, onClick = store::resolve) }
+                )
+                InvitationReader(store)
+            }
+            if (store.resolvedInvite != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White)
+                        .border(1.dp, AppColors.BorderHairline, RoundedCornerShape(14.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(store.invitePreviewName, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary)
+                    Text(store.invitePreviewMeta, fontSize = 12.sp, color = AppColors.InkMuted)
+                    PrimaryButton(
+                        text = if (store.api.signedIn) "确认加入并进入" else "登录后确认加入",
+                        pill = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { if (store.api.signedIn) store.join() else onNeedLogin() }
+                    )
+                }
+            }
+            if (cfg.officialDemoEnabled) {
+                Spacer(Modifier.height(8.dp))
+                OutlineButton(
+                    text = "暂不输入，浏览官方体验站",
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { showDemoList = true }
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("体验空间", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.InkPrimary)
+                Text(
+                    "输入邀请码",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = AppColors.FocusBlue,
+                    modifier = Modifier.clickable { showDemoList = false }.padding(vertical = 8.dp, horizontal = 4.dp)
+                )
+            }
+            // Strictly show ONLY the platform-configured Official Demo space (never expose private clubs)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White)
+                    .border(1.dp, AppColors.BorderHairline, RoundedCornerShape(14.dp))
+                    .clickable(onClick = onEnterDemo)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(cfg.officialDemoCardTitle, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, modifier = Modifier.weight(1f))
+                    SoftTag("官方体验", bg = AppColors.TintBlue, fg = AppColors.FocusBlue)
+                }
+                if (cfg.officialDemoCardDesc.isNotBlank()) {
+                    Text(cfg.officialDemoCardDesc, fontSize = 13.sp, color = AppColors.InkSecondary, lineHeight = 19.sp)
+                }
+                PrimaryButton("进入体验空间", pill = true, modifier = Modifier.fillMaxWidth(), onClick = onEnterDemo)
+            }
         }
     }
 }
@@ -1050,23 +1089,35 @@ fun ClubHomeScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "返回", tint = Color.White, modifier = Modifier.size(24.dp))
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Row(
                                 modifier = Modifier
-                                    .height(36.dp)
+                                    .height(34.dp)
+                                    .clip(IosRoundedShape(999.dp))
+                                    .background(Color.White.copy(alpha = 0.22f))
+                                    .border(0.8.dp, Color.White.copy(alpha = 0.25f), IosRoundedShape(999.dp))
+                                    .clickable { onNavigate(AppRoutes.P07_LIC) }
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("经营者亮照", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .height(34.dp)
                                     .clip(IosRoundedShape(999.dp))
                                     .background(Color.White.copy(alpha = 0.22f))
                                     .border(0.8.dp, Color.White.copy(alpha = 0.25f), IosRoundedShape(999.dp))
                                     .clickable { onNavigate(AppRoutes.P06) }
-                                    .padding(horizontal = 14.dp),
+                                    .padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Rounded.SwapHoriz, null, tint = Color.White, modifier = Modifier.size(17.dp))
-                                Text("切换俱乐部", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                Icon(Icons.Rounded.SwapHoriz, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                Text("切换", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
-                            Text("价目表", color = Color.White, fontSize = 14.sp,
-                                modifier = Modifier.clickable { onNavigate(AppRoutes.P09) }.padding(8.dp))
+                            Text("价目表", color = Color.White, fontSize = 13.5.sp,
+                                modifier = Modifier.clickable { onNavigate(AppRoutes.P09) }.padding(6.dp))
                         }
                     }
                     Spacer(Modifier.height(26.dp))
@@ -1155,7 +1206,11 @@ fun ClubHomeScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                                 onClick = { store.toggleVoice("p07-${t.id}") }
                             )
                         }
-                        Text("¥${t.price.toYuan()}/局", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AppColors.Crimson)
+                        if (t.price > 0L) {
+                            Text("¥${t.price.toYuan()}/局", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AppColors.Crimson)
+                        } else {
+                            SoftTag(t.designationLabel.ifBlank { "在线可约" })
+                        }
                     }
                 }
             }

@@ -1,0 +1,277 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Delete, Edit, Refresh, Search } from '@element-plus/icons-vue'
+import { useAdmin } from '../../core/context.ts'
+import { readableError } from '../../core/api.ts'
+import { cents, formatCents, yuanToCents } from '../../core/decimal.ts'
+import CrudToolbar from '../../components/eladmin/CrudToolbar.vue'
+
+interface ClubOpt { clubId: string; clubName: string; officialDemo: boolean | number }
+interface TalentRow {
+  clubId: string; clubName: string; talentId: string; userId: string; userShortId: string
+  stageNickname: string; game: string; groupName: string; specialty: string; bio: string
+  priceCents: string | number; designationBps: number; commissionShareBps: number
+  status: string; dutyStatus: string; orderCount: number; isDemo: boolean | number
+}
+
+const { api, session, can } = useAdmin()
+const superAdmin = computed(() => session.value?.roles.includes('SUPER_ADMIN') === true)
+const showSearch = ref(true)
+const loading = ref(false)
+const saving = ref(false)
+const clubs = shallowRef<ClubOpt[]>([])
+const items = shallowRef<TalentRow[]>([])
+const picked = ref<TalentRow[]>([])
+const total = ref(0)
+const page = ref(1)
+const size = ref(20)
+const filters = reactive({ clubId: '', q: '', status: '' })
+
+const dialogOpen = ref(false)
+const form = reactive({
+  clubId: '1', talentId: '', userAccount: '', stageNickname: '', game: '三角洲行动',
+  groupName: '', specialty: '', bio: '', priceYuan: '0',
+  designationBps: 0, commissionShareBps: 8000, dutyStatus: 'ON_DUTY', status: 'PUBLISHED',
+})
+let ctrl: AbortController | undefined
+
+const isDemoClub = computed(() => form.clubId === '1')
+
+async function loadClubs() {
+  if (!session.value) return
+  try {
+    const res = await api.get('/ops/manage/clubs', { query: { page: 1, size: 100 }, decode: v => v as { items: ClubOpt[] } })
+    clubs.value = res.items.map(c => ({ ...c, clubId: String(c.clubId) }))
+  } catch { /* ignore */ }
+}
+
+async function load() {
+  ctrl?.abort(); ctrl = new AbortController()
+  const signal = ctrl.signal
+  loading.value = true; picked.value = []
+  try {
+    if (!session.value || !can('A1.read')) return
+    const res = await api.get('/ops/manage/talents', {
+      query: { clubId: filters.clubId || '0', q: filters.q.trim(), status: filters.status, page: page.value, size: size.value },
+      decode: v => v as { items: TalentRow[]; total: number | string },
+      signal,
+    })
+    if (!signal.aborted) {
+      items.value = res.items.map(r => ({
+        ...r, clubId: String(r.clubId), talentId: String(r.talentId), priceCents: String(r.priceCents ?? '0'),
+      }))
+      total.value = Number(res.total ?? res.items.length)
+    }
+  } catch (e) { if (!signal.aborted) ElMessage.error(readableError(e)) }
+  finally { if (!signal.aborted) loading.value = false }
+}
+
+function resetFilters() {
+  Object.assign(filters, { clubId: '', q: '', status: '' })
+  page.value = 1; void load()
+}
+
+function openCreate() {
+  const cid = filters.clubId || '1'
+  Object.assign(form, {
+    clubId: cid, talentId: '', userAccount: '', stageNickname: '', game: '三角洲行动',
+    groupName: '', specialty: '', bio: '', priceYuan: '0',
+    designationBps: 0, commissionShareBps: 8000, dutyStatus: 'ON_DUTY',
+    status: cid === '1' ? 'PUBLISHED' : 'APPROVED',
+  })
+  dialogOpen.value = true
+}
+
+function openEdit(row: TalentRow) {
+  Object.assign(form, {
+    clubId: String(row.clubId), talentId: String(row.talentId), userAccount: row.userShortId || '',
+    stageNickname: row.stageNickname, game: row.game || '三角洲行动',
+    groupName: row.groupName || '', specialty: row.specialty || '', bio: row.bio || '',
+    priceYuan: formatCents(cents(String(row.priceCents || '0'))),
+    designationBps: Number(row.designationBps || 0), commissionShareBps: Number(row.commissionShareBps || 8000),
+    dutyStatus: row.dutyStatus || 'ON_DUTY', status: row.status || 'APPROVED',
+  })
+  dialogOpen.value = true
+}
+
+async function submitTalent() {
+  if (!superAdmin.value || saving.value) return
+  if (!form.stageNickname.trim()) { ElMessage.warning('请填写达人艺名'); return }
+  if (!isDemoClub.value && !form.talentId && !form.userAccount.trim()) {
+    ElMessage.warning('私域打手需填写关联用户的手机号或短 ID'); return
+  }
+  const parsed = yuanToCents(form.priceYuan || '0')
+  if (!isDemoClub.value && parsed < 0) { ElMessage.warning('参考价格式不正确（最多两位小数）'); return }
+  const priceCents = parsed < 0 ? 0 : parsed
+  saving.value = true
+  try {
+    const body: Record<string, unknown> = {
+      clubId: form.clubId, stageNickname: form.stageNickname.trim(), game: form.game.trim(),
+      groupName: form.groupName.trim(), specialty: form.specialty.trim(), bio: form.bio.trim(),
+      priceCents, designationBps: form.designationBps, commissionShareBps: form.commissionShareBps,
+      dutyStatus: form.dutyStatus, status: form.status,
+    }
+    if (form.talentId) body.talentId = form.talentId
+    if (!isDemoClub.value && !form.talentId) body.userAccount = form.userAccount.trim()
+    await api.prepareWrite('POST', '/ops/manage/talents/save', { body, decode: v => v }).run()
+    dialogOpen.value = false
+    ElMessage.success(form.talentId ? '达人资料已更新' : '达人已新增')
+    await load()
+  } catch (e) { ElMessage.error(readableError(e)) }
+  finally { saving.value = false }
+}
+
+async function runBatch(action: 'APPROVE' | 'ONLINE' | 'OFFLINE' | 'FREEZE' | 'UNFREEZE', rows = picked.value) {
+  if (!superAdmin.value || !rows.length) return
+  const labels = { APPROVE: '审核通过', ONLINE: '批量上线', OFFLINE: '批量下线', FREEZE: '批量冻结', UNFREEZE: '批量解冻' }
+  try {
+    await ElMessageBox.confirm(`确认对已选 ${rows.length} 位达人执行「${labels[action]}」？`, '批量操作', { type: 'warning' })
+    const res = await api.prepareWrite('POST', '/ops/manage/talents/batch', {
+      body: { items: rows.map(r => ({ clubId: r.clubId, talentId: r.talentId })), action },
+      decode: v => v as { affected: number },
+    }).run()
+    ElMessage.success(`已完成，生效 ${res.affected} 条`)
+    await load()
+  } catch (e) { if (e !== 'cancel') ElMessage.error(readableError(e)) }
+}
+
+async function runDelete(rows = picked.value) {
+  if (!superAdmin.value || !rows.length) return
+  try {
+    await ElMessageBox.confirm(`确认归档/停用已选 ${rows.length} 位达人？`, '删除确认', { type: 'warning' })
+    const res = await api.prepareWrite('POST', '/ops/manage/talents/delete', {
+      body: { items: rows.map(r => ({ clubId: r.clubId, talentId: r.talentId })) },
+      decode: v => v as { affected: number },
+    }).run()
+    ElMessage.success(`已处理 ${res.affected} 条`)
+    await load()
+  } catch (e) { if (e !== 'cancel') ElMessage.error(readableError(e)) }
+}
+
+watch(() => session.value?.epoch, () => { dialogOpen.value = false; page.value = 1; void loadClubs(); void load() }, { immediate: true })
+onBeforeUnmount(() => ctrl?.abort())
+</script>
+
+<template>
+  <div class="eladmin-page">
+    <div v-if="showSearch" class="eladmin-search-card">
+      <el-select v-model="filters.clubId" placeholder="全部俱乐部" clearable style="width:190px" @change="page = 1; load()">
+        <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
+      </el-select>
+      <el-input v-model="filters.q" placeholder="艺名 / 游戏 / 短 ID" clearable style="width:200px" @keyup.enter="page = 1; load()" />
+      <el-button type="primary" :icon="Search" @click="page = 1; load()">搜索</el-button>
+      <el-button :icon="Refresh" @click="resetFilters">重置</el-button>
+    </div>
+
+    <div class="eladmin-table-card">
+      <CrudToolbar
+        :show-add="superAdmin"
+        :show-edit="superAdmin"
+        :show-delete="superAdmin"
+        :selected-count="picked.length"
+        :loading="loading"
+        :show-search="showSearch"
+        @add="openCreate"
+        @edit="picked[0] && openEdit(picked[0])"
+        @delete="runDelete()"
+        @refresh="load()"
+        @toggle-search="showSearch = !showSearch"
+      >
+        <template #left>
+          <template v-if="superAdmin && picked.length">
+            <el-button size="small" type="success" plain @click="runBatch('APPROVE')">通过/上架</el-button>
+            <el-button size="small" plain @click="runBatch('ONLINE')">设为在线</el-button>
+            <el-button size="small" type="warning" plain @click="runBatch('OFFLINE')">设为离线</el-button>
+            <el-button size="small" type="danger" plain @click="runBatch('FREEZE')">冻结</el-button>
+          </template>
+        </template>
+      </CrudToolbar>
+
+      <el-table v-loading="loading" :data="items" border stripe @selection-change="(v: TalentRow[]) => picked = v">
+        <el-table-column v-if="superAdmin" type="selection" width="46" />
+        <el-table-column prop="clubName" label="俱乐部" min-width="140" show-overflow-tooltip />
+        <el-table-column prop="stageNickname" label="达人艺名" min-width="140" show-overflow-tooltip />
+        <el-table-column prop="groupName" label="分组/头衔" width="110" show-overflow-tooltip />
+        <el-table-column prop="specialty" label="专长" width="120" show-overflow-tooltip />
+        <el-table-column label="状态" width="140" align="center">
+          <template #default="{ row }">
+            <el-tag :type="row.dutyStatus === 'ON_DUTY' ? 'success' : 'info'" size="small">
+              {{ row.dutyStatus === 'ON_DUTY' ? '在线' : '离线' }}
+            </el-tag>
+            <el-tag :type="row.status === 'PUBLISHED' || row.status === 'APPROVED' ? 'primary' : 'warning'" size="small" style="margin-left:4px">
+              {{ row.status }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="orderCount" label="接单数" width="80" align="center" />
+        <el-table-column v-if="superAdmin" label="操作" width="140" fixed="right" align="center">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" :icon="Edit" @click="openEdit(row)">编辑</el-button>
+            <el-button link type="danger" size="small" :icon="Delete" @click="runDelete([row])">停用</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div class="eladmin-pager">
+        <el-pagination
+          v-model:current-page="page"
+          v-model:page-size="size"
+          :total="total"
+          :page-sizes="[20, 50, 100]"
+          layout="total, sizes, prev, pager, next"
+          @current-change="load()"
+          @size-change="page = 1; load()"
+        />
+      </div>
+    </div>
+
+    <el-dialog v-model="dialogOpen" :title="form.talentId ? '编辑达人' : '新增达人'" width="540px" destroy-on-close>
+      <el-form label-width="100px">
+        <el-form-item label="所属俱乐部" required>
+          <el-select v-model="form.clubId" :disabled="!!form.talentId" style="width:100%" @change="form.status = form.clubId === '1' ? 'PUBLISHED' : 'APPROVED'">
+            <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="!isDemoClub && !form.talentId" label="关联用户" required>
+          <el-input v-model="form.userAccount" placeholder="手机号或 7-8 位短 ID" />
+        </el-form-item>
+        <el-form-item label="艺名" required>
+          <el-input v-model="form.stageNickname" maxlength="40" />
+        </el-form-item>
+        <el-form-item label="分组 / 专长">
+          <el-input v-model="form.groupName" placeholder="分组/段位" style="width:48%" />
+          <el-input v-model="form.specialty" placeholder="擅长位置" style="width:48%;margin-left:4%" />
+        </el-form-item>
+        <el-form-item label="个人简介">
+          <el-input v-model="form.bio" type="textarea" :rows="2" maxlength="200" />
+        </el-form-item>
+        <el-form-item v-if="!isDemoClub" label="参考价（元）">
+          <el-input v-model="form.priceYuan" style="width:160px" />
+        </el-form-item>
+        <el-form-item label="在线与状态">
+          <el-select v-model="form.dutyStatus" style="width:140px">
+            <el-option label="在线可约" value="ON_DUTY" />
+            <el-option label="离线休息" value="OFF_DUTY" />
+          </el-select>
+          <el-select v-model="form.status" style="width:160px;margin-left:10px">
+            <template v-if="isDemoClub">
+              <el-option label="已发布" value="PUBLISHED" />
+              <el-option label="已下线" value="OFFLINE" />
+              <el-option label="已冻结" value="FROZEN" />
+            </template>
+            <template v-else>
+              <el-option label="已通过" value="APPROVED" />
+              <el-option label="待审核" value="PENDING" />
+              <el-option label="已冻结" value="FROZEN" />
+            </template>
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="dialogOpen = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="submitTalent">保存</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>

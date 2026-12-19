@@ -1,6 +1,6 @@
 
 import {computed,shallowRef} from 'vue'
-import {ApiError,accountWire,createMerchantApi,type CommerceScope} from './api.ts'
+import {ApiError,COOKIE_SESSION,accountWire,createMerchantApi,type CommerceScope} from './api.ts'
 import {merchantId,type MerchantId} from './decimal.ts'
 import type {MerchantSessionView} from './context.ts'
 
@@ -21,11 +21,14 @@ function boolean(v:unknown):boolean {
   if(v===false||v===0) return false
   throw new TypeError('布尔值无效')
 }
+const LAST_CLUB_KEY='delta_merchant_last_club'
+function readLastClub():string{try{return typeof sessionStorage!=='undefined'?(sessionStorage.getItem(LAST_CLUB_KEY)??''):''}catch{return ''}}
+function writeLastClub(id:string):void{try{if(typeof sessionStorage!=='undefined'){if(id)sessionStorage.setItem(LAST_CLUB_KEY,id);else sessionStorage.removeItem(LAST_CLUB_KEY)}}catch{/* ignore */}}
 export function decodeLogin(v:unknown):Login {
   const d=object(v)
-  const token=text(d.token,8192)
-  if(!/^[A-Za-z0-9_.\-]+$/.test(token)||typeof d.expiresIn!=='number'||!Number.isSafeInteger(d.expiresIn)||
-    d.expiresIn<1||d.expiresIn>7200||!Array.isArray(d.clubs)||!d.clubs.length||d.clubs.length>1000) throw new TypeError('登录会话无效')
+  const token=d.token===undefined?COOKIE_SESSION:text(d.token,8192)
+  if((token!==COOKIE_SESSION&&!/^[A-Za-z0-9_.\-]+$/.test(token))||typeof d.expiresIn!=='number'||!Number.isSafeInteger(d.expiresIn)||
+    d.expiresIn<1||d.expiresIn>86400||!Array.isArray(d.clubs)||!d.clubs.length||d.clubs.length>1000) throw new TypeError('登录会话无效')
   const clubs=d.clubs.map(v=>{
     const club=object(v)
     return Object.freeze({clubId:merchantId(club.clubId),clubName:text(club.clubName)})
@@ -116,6 +119,7 @@ export function createSession(fetcher?:typeof fetch) {
     const isShort=/^[0-9]{7,8}$/.test(clean)
     if((!isPhone&&!isShort)||!password||password.length>256) throw new ApiError('business',40000)
     clearAccount()
+    writeLastClub('')
     sessionMessage.value=''
     const serial=accountSerial
     busy.value=true
@@ -129,16 +133,36 @@ export function createSession(fetcher?:typeof fetch) {
       loggedIn.value=true
       expiry=setTimeout(()=>{
         if(serial!==accountSerial) return
-        clearAccount()
-        sessionMessage.value='会话已到期，请重新登录'
+        void restore().then(ok=>{if(!ok&&serial===accountSerial){clearAccount();sessionMessage.value='会话已到期，请重新登录'}})
       },Math.max(0,result.expiresIn*1000-500))
       const first=result.clubs[0]
       if(result.clubs.length===1 && first) await switchClub(first.clubId)
     } finally {if(serial===accountSerial) busy.value=false}
   }
+  async function restore():Promise<boolean> {
+    if(loggedIn.value && token && token!==COOKIE_SESSION) return true
+    const serial=accountSerial
+    try {
+      const result=await accountWire('/auth/session',{method:'GET',binding:{signal:lifetime.signal},decode:decodeLogin,fetcher})
+      if(serial!==accountSerial) return false
+      token=COOKIE_SESSION
+      clubs.value=result.clubs
+      loggedIn.value=true
+      if(expiry!==undefined) clearTimeout(expiry)
+      expiry=setTimeout(()=>{
+        if(serial!==accountSerial) return
+        void restore().then(ok=>{if(!ok&&serial===accountSerial){clearAccount();sessionMessage.value='会话已到期，请重新登录'}})
+      },Math.max(0,result.expiresIn*1000-500))
+      const saved=readLastClub()
+      const target=result.clubs.find(c=>c.clubId===saved) ?? (result.clubs.length===1 ? result.clubs[0] : undefined)
+      if(target) await switchClub(target.clubId)
+      return true
+    } catch { return false }
+  }
   async function logout():Promise<void> {
     const prior=token
     clearAccount()
+    writeLastClub('')
     sessionMessage.value=''
     if(!prior) return
     try {
@@ -156,6 +180,7 @@ export function createSession(fetcher?:typeof fetch) {
     abandonClub()
     sessionMessage.value=''
     selected=next
+    writeLastClub(next.clubId)
     await refreshIdentity()
   }
   function refreshIdentity():Promise<void> {
@@ -229,7 +254,7 @@ export function createSession(fetcher?:typeof fetch) {
   return {api,
     session:computed(()=>view.value),clubs:computed(()=>clubs.value),busy:computed(()=>busy.value),
     loggedIn:computed(()=>loggedIn.value),message:computed(()=>sessionMessage.value),
-    login,logout,switchClub,refreshIdentity,can,openChat,releaseBlob,
+    login,restore,logout,switchClub,refreshIdentity,can,openChat,releaseBlob,
     leaseBlob(blob:Blob):string {
       capture()
       const url=URL.createObjectURL(blob)

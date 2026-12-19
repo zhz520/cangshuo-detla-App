@@ -1,260 +1,538 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
-import { ADMIN_CONTEXT } from '../core/context.ts'
-import { createAdminSession } from '../core/session.ts'
-import { readableError } from '../core/api.ts'
-import { allowed, groups, locate, toHash, type AdminLocation, type AdminRouteId, type RouteOptions } from '../core/routes.ts'
+import { computed, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch } from 'vue'
+import {
+  ArrowDown, Checked, DataBoard, Expand, Fold, Key, Lock, Monitor, Money, Refresh,
+  Setting, Shop, SwitchButton, TrendCharts, User,
+} from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { ADMIN_CONTEXT } from '../core/context'
+import { readableError } from '../core/api'
+import { allowed, groups, locate, toHash, type AdminLocation, type AdminRouteId, type RouteOptions } from '../core/routes'
+import { createAdminSession } from '../core/session'
+import { registry } from './registry'
+import TagsView, { type VisitedTab } from '../components/eladmin/TagsView.vue'
 import UiToast from '../ui/UiToast.vue'
-import { registry } from './registry.ts'
 
-const state = createAdminSession(), { session } = state
-const route = shallowRef<AdminLocation | null>(null)
-const error = shallowRef(''), busy = shallowRef(false)
-const changing = shallowRef(false), enrolling = shallowRef(false), notice = shallowRef('')
-const collapsed = ref(false)
-watch(() => session.value?.epoch, () => { changing.value = false; enrolling.value = false; error.value = '' })
-const possible = computed(() => registry.filter(r => allowed(r.access, session.value?.permissions ?? [])))
-const nav = computed(() => groups.map(group => ({ ...group, links: possible.value.filter(r => group.pages.some(page => r.id.startsWith(page + '.'))) })).filter(g => g.links.length))
-const activeGroup = computed(() => nav.value.find(g => g.links.some(l => l.id === route.value?.id)))
-const activeLink = computed(() => possible.value.find(r => r.id === route.value?.id))
-const roleTag = computed(() => session.value?.roles.includes('SUPER_ADMIN') ? '超级管理员' : '平台管理员')
-const pages = new Map(registry.map(r => [r.id, defineAsyncComponent(r.load)]))
-const content = computed(() => route.value ? pages.get(route.value.id) : undefined)
-const strokes = [
-  'M3 13h4v8H3zM10 8h4v13h-4zM17 3h4v18h-4z',
-  'M3 9h18v12H3zM7 9V5h10v4M8 14h2m4 0h2',
-  'M4 4h16v16H4zM8 9h8m-8 6h8',
-  'M5 19l7-14 7 14M8 14h8',
-  'M12 3l8 4v5c0 4-3 7-8 9-5-2-8-5-8-9V7l8-4zm-4 9 2 2 5-5',
-  'M8 3h8v18H8zM11 17h2',
-  'M4 6h16M4 12h16M4 18h16M8 4v4M15 10v4M9 16v4',
-]
-function sync() {
-  if (!session.value) { route.value = null; return }
-  const incoming = locate(location.hash, possible.value)
-  if (incoming) { route.value = incoming; return }
-  const first = possible.value.find(r => !r.path.includes(':'))
-  if (first) { history.replaceState(null, '', toHash(first)); route.value = locate(location.hash, possible.value) }
-  else route.value = null
-}
-function navigate(id: AdminRouteId, options?: RouteOptions) {
-  const found = possible.value.find(r => r.id === id)
-  if (!found) return
-  const hash = toHash(found, options)
-  if (options?.replace) history.replaceState(null, '', hash)
-  else if (location.hash !== hash) history.pushState(null, '', hash)
-  sync()
-}
-provide(ADMIN_CONTEXT, { api: state.api, session, route, can: state.can, navigate, refreshIdentity: state.refreshIdentity })
-watch(session, sync, { flush: 'sync' })
-let check: ReturnType<typeof setInterval> | undefined
-function refresh() { if (session.value) void state.refreshIdentity().catch(e => { error.value = readableError(e) }) }
-onMounted(() => {
-  addEventListener('hashchange', sync)
-  addEventListener('popstate', sync)
-  document.addEventListener('visibilitychange', refresh)
-  check = setInterval(() => { if (!document.hidden) refresh() }, 45000)
+const { session, api, restore, login, logout, clear, refreshIdentity, can } = createAdminSession()
+const checkingSession = ref(true)
+const sidebarCollapsed = ref(false)
+const form = reactive({ username: '', password: '' })
+const pending = ref(false)
+const loginError = ref('')
+const rotating = ref(false)
+const enrollOpen = ref(false)
+const pwForm = reactive({ current: '', next: '', confirm: '' })
+const enrollForm = reactive({ current: '', next: '', confirm: '', code: '' })
+const pwError = ref('')
+const pwSaving = ref(false)
+const locationState = shallowRef<AdminLocation | null>(null)
+const visitedTabs = ref<VisitedTab[]>([])
+
+const groupIcons = [DataBoard, Shop, Money, TrendCharts, Checked, Monitor, Setting]
+
+const permittedRoutes = computed(() => {
+  const s = session.value
+  if (!s || s.passwordChangeRequired) return []
+  return registry.filter(r => allowed(r.access, s.permissions))
 })
-onBeforeUnmount(() => {
-  removeEventListener('hashchange', sync); removeEventListener('popstate', sync)
-  document.removeEventListener('visibilitychange', refresh); clearInterval(check); state.clear()
+
+const menuGroups = computed(() => {
+  const map = new Map(permittedRoutes.value.filter(r => r.navLabel).map(r => [r.id, r]))
+  return groups.map((g, idx) => ({
+    title: g.title,
+    icon: groupIcons[idx] ?? Setting,
+    items: permittedRoutes.value.filter(r => r.navLabel && g.pages.includes(r.id.split('.')[0] as (typeof g.pages)[number]) && map.has(r.id)),
+  })).filter(g => g.items.length > 0)
 })
-async function enter(event: SubmitEvent) {
-  if (busy.value) return
-  const form = event.currentTarget as HTMLFormElement, values = new FormData(form)
-  const username = String(values.get('username') ?? '').trim(), password = String(values.get('password') ?? '')
-  const secret = form.elements.namedItem('password')
-  if (secret instanceof HTMLInputElement) secret.value = ''
-  values.delete('password')
-  if (!/^[a-z][a-z0-9_.-]{2,63}$/.test(username) || password.length < 12 ||
-    new TextEncoder().encode(password).length > 72) { error.value = '请核对平台登录凭据。'; return }
-  busy.value = true; error.value = ''; notice.value = ''
-  try { await state.login(username, password) }
-  catch (e) { error.value = readableError(e) }
-  finally { busy.value = false }
-}
-async function change(event: SubmitEvent) {
-  if (busy.value || !session.value?.independent) return
-  const epoch = session.value.epoch, form = event.currentTarget as HTMLFormElement, values = new FormData(form)
-  const current = String(values.get('currentPassword') ?? ''), next = String(values.get('newPassword') ?? '')
-  const code = enrolling.value ? String(values.get('enrollmentCode') ?? '') : undefined
-  const equal = values.get('repeat') === next
-  form.reset()
-  for (const key of ['currentPassword', 'newPassword', 'repeat', 'enrollmentCode']) values.delete(key)
-  if (!equal) { error.value = '两次输入的新密码不一致。'; return }
-  if (new Set(next).size < 8 || next === current || new TextEncoder().encode(next).length > 72) {
-    error.value = '请设置不同于原密码、包含至少 8 种字符且不超过 72 字节的新密码。'; return
+
+const activeRoute = computed(() => {
+  const loc = locationState.value
+  return loc ? permittedRoutes.value.find(r => r.id === loc.id) : undefined
+})
+
+const activeGroupTitle = computed(() => {
+  const id = activeRoute.value?.id
+  if (!id) return ''
+  const pagePrefix = id.split('.')[0]
+  return groups.find(g => g.pages.includes(pagePrefix as never))?.title ?? ''
+})
+
+const activeView = shallowRef()
+let loadSeq = 0
+watch(activeRoute, async route => {
+  const seq = ++loadSeq
+  if (!route) { activeView.value = undefined; return }
+  const mod = await route.load()
+  if (seq === loadSeq) activeView.value = mod.default
+}, { immediate: true })
+
+function syncFromHash() {
+  const s = session.value
+  if (!s || s.passwordChangeRequired) { locationState.value = null; return }
+  const found = locate(window.location.hash, permittedRoutes.value)
+  if (found) {
+    locationState.value = found
+    const meta = permittedRoutes.value.find(r => r.id === found.id)
+    if (meta && !visitedTabs.value.some(t => t.id === meta.id)) {
+      visitedTabs.value = [...visitedTabs.value, { id: meta.id, title: meta.navLabel ?? meta.title, affix: meta.id === 'a1.dashboard' }]
+    }
+    return
   }
-  error.value = ''; busy.value = true
+  const first = permittedRoutes.value.find(r => r.id === 'a1.dashboard') ?? permittedRoutes.value[0]
+  if (first) navigate(first.id, { replace: true })
+  else locationState.value = null
+}
+
+function navigate(id: AdminRouteId, options: RouteOptions = {}) {
+  const target = permittedRoutes.value.find(r => r.id === id)
+  if (!target) return
+  const hash = toHash(target, options)
+  if (options.replace) window.history.replaceState(null, '', hash)
+  else if (window.location.hash !== hash) window.location.hash = hash
+  syncFromHash()
+}
+
+function closeTab(id: AdminRouteId) {
+  const next = visitedTabs.value.filter(t => t.id !== id || t.affix)
+  visitedTabs.value = next
+  if (locationState.value?.id === id) {
+    const fallback = next[next.length - 1] ?? permittedRoutes.value[0]
+    if (fallback) navigate(fallback.id, { replace: true })
+  }
+}
+
+function closeOtherTabs() {
+  const cur = locationState.value?.id
+  visitedTabs.value = visitedTabs.value.filter(t => t.affix || t.id === cur)
+}
+
+function closeAllTabs() {
+  visitedTabs.value = visitedTabs.value.filter(t => t.affix)
+  const first = visitedTabs.value[0] ?? permittedRoutes.value[0]
+  if (first) navigate(first.id, { replace: true })
+}
+
+watch(() => session.value?.epoch, () => {
+  visitedTabs.value = []
+  syncFromHash()
+})
+
+provide(ADMIN_CONTEXT, {
+  session,
+  api,
+  route: locationState,
+  can,
+  navigate,
+  refreshIdentity,
+})
+
+const roleLabel = computed(() => {
+  const roles = session.value?.roles ?? []
+  if (roles.includes('SUPER_ADMIN')) return '超级管理员'
+  if (roles.length) return roles[0]
+  return '平台管理员'
+})
+
+async function handleLogin() {
+  if (pending.value) return
+  if (!form.username.trim() || !form.password) {
+    loginError.value = '请输入管理员账号和密码'
+    return
+  }
+  pending.value = true
+  loginError.value = ''
   try {
-    const action = state.api.prepareWrite('POST', enrolling.value ? '/auth/finance-enrollment' : '/auth/change-password', {
-      body: {}, decode: value => {
-        if ((value as { revoked?: unknown })?.revoked !== true) throw new Error()
-        return true
-      }
-    })
-    await action.run(undefined, current, next, code)
-    if (session.value?.epoch !== epoch) return
-    history.replaceState(null, '', location.pathname)
-    state.clear()
-    notice.value = code ? '资金资格已绑定，请用新密码重新登录。' : '密码已更新，请用新密码重新登录。'
-  } catch (e) { if (session.value?.epoch === epoch) error.value = readableError(e) }
-  finally { busy.value = false }
+    await login(form.username.trim(), form.password)
+    form.password = ''
+    ElMessage.success('登录成功')
+  } catch (e) {
+    loginError.value = readableError(e)
+  } finally {
+    pending.value = false
+  }
 }
-async function leave() {
-  history.replaceState(null, '', location.pathname)
-  error.value = ''
-  try { await state.logout() }
-  catch { error.value = '已关闭本地会话。' }
+
+async function handleLogout() {
+  await logout()
+  visitedTabs.value = []
+  ElMessage.success('已安全退出登录')
 }
+
+async function submitPasswordChange() {
+  if (!pwForm.current || pwForm.next.length < 12) {
+    pwError.value = '新密码长度至少 12 位'
+    return
+  }
+  if (pwForm.next !== pwForm.confirm) {
+    pwError.value = '两次输入的新密码不一致'
+    return
+  }
+  pwSaving.value = true
+  pwError.value = ''
+  try {
+    await api.prepareWrite('POST', '/auth/change-password', { decode: x => x }).run(undefined, pwForm.current, pwForm.next)
+    Object.assign(pwForm, { current: '', next: '', confirm: '' })
+    rotating.value = false
+    clear()
+    ElMessage.success('密码已修改，请重新登录')
+  } catch (e) {
+    pwError.value = readableError(e)
+  } finally {
+    pwSaving.value = false
+  }
+}
+
+async function submitEnroll() {
+  if (!enrollForm.current || enrollForm.next.length < 12 || !enrollForm.code.trim()) {
+    pwError.value = '请完整填写当前密码、12 位以上新密码及离线授权码'
+    return
+  }
+  if (enrollForm.next !== enrollForm.confirm) {
+    pwError.value = '两次输入的新密码不一致'
+    return
+  }
+  pwSaving.value = true
+  pwError.value = ''
+  try {
+    await api.prepareWrite('POST', '/auth/finance-enrollment', { decode: x => x })
+      .run(undefined, enrollForm.current, enrollForm.next, enrollForm.code.trim())
+    Object.assign(enrollForm, { current: '', next: '', confirm: '', code: '' })
+    enrollOpen.value = false
+    clear()
+    ElMessage.success('资金经办资质已激活，请重新登录')
+  } catch (e) {
+    pwError.value = readableError(e)
+  } finally {
+    pwSaving.value = false
+  }
+}
+
+function handleUserCommand(cmd: string) {
+  if (cmd === 'password') { pwError.value = ''; rotating.value = true }
+  else if (cmd === 'finance') { pwError.value = ''; enrollOpen.value = true }
+  else if (cmd === 'logout') void handleLogout()
+}
+
+let timer: ReturnType<typeof setInterval> | undefined
+function onVisibility() {
+  if (document.visibilityState === 'visible' && session.value) void refreshIdentity().catch(() => {})
+}
+
+onMounted(async () => {
+  window.addEventListener('hashchange', syncFromHash)
+  document.addEventListener('visibilitychange', onVisibility)
+  try {
+    await restore()
+  } finally {
+    checkingSession.value = false
+    syncFromHash()
+  }
+  timer = setInterval(() => {
+    if (session.value) void refreshIdentity().catch(() => {})
+  }, 45_000)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('hashchange', syncFromHash)
+  document.removeEventListener('visibilitychange', onVisibility)
+  if (timer) clearInterval(timer)
+})
 </script>
 
 <template>
-  <main v-if="!session" class="auth-wrap">
-    <section class="auth-panel" aria-labelledby="admin-login-title">
-      <div>
-        <h1 id="admin-login-title">平台管理后台</h1>
-        <p class="auth-sub">请输入管理员账号与密码</p>
-      </div>
-      <form class="auth-fields" @submit.prevent="enter">
-        <label for="admin-name">账号</label>
-        <input id="admin-name" name="username" class="ui-input" placeholder="请输入平台管理员账号" autocomplete="username" required maxlength="64">
-        <label for="admin-password">密码</label>
-        <input id="admin-password" name="password" type="password" class="ui-input" placeholder="请输入登录密码" autocomplete="current-password" required maxlength="72">
-        <p v-if="notice" class="ui-status" role="status">{{ notice }}</p>
-        <p v-if="error" class="ui-error" role="alert">{{ error }}</p>
-        <button class="ui-btn ui-btn--primary" type="submit" :disabled="busy">{{ busy ? '验证中…' : '登录' }}</button>
-      </form>
-    </section>
-  </main>
+  <div v-if="checkingSession" class="eladmin-boot">
+    <el-icon class="is-loading" :size="24" color="#409eff"><Refresh /></el-icon>
+    <span>正在恢复安全会话…</span>
+  </div>
 
-  <main v-else-if="session.passwordChangeRequired || changing || enrolling" :key="session.epoch" class="auth-wrap">
-    <section class="auth-panel">
-      <div>
-        <h1>{{ session.passwordChangeRequired ? '设置正式密码' : enrolling ? '资金资格验证' : '修改密码' }}</h1>
-        <p class="auth-sub">{{ session.passwordChangeRequired ? '临时密码仅用于本次换密。' : '提交后需重新登录。' }}</p>
-      </div>
-      <p v-if="enrolling" class="ui-status">请使用独立保管人交付的接收码在 15 分钟内完成验证。</p>
-      <p v-else-if="session.financiallyAccredited" class="ui-error">修改密码会撤销当前资金资格，需重新验证。</p>
-      <form class="auth-fields" @submit.prevent="change" autocomplete="off">
-        <template v-if="enrolling">
-          <label for="code">本人接收码</label>
-          <input id="code" name="enrollmentCode" type="password" class="ui-input" required minlength="43" maxlength="43" autocomplete="off">
-        </template>
-        <label for="current">{{ session.passwordChangeRequired ? '临时密码' : '当前密码' }}</label>
-        <input id="current" name="currentPassword" type="password" class="ui-input" autocomplete="current-password" required maxlength="72">
-        <label for="next">新密码（16–72 位，至少 8 种字符）</label>
-        <input id="next" name="newPassword" type="password" class="ui-input" autocomplete="new-password" required minlength="16" maxlength="72">
-        <label for="repeat">确认新密码</label>
-        <input id="repeat" name="repeat" type="password" class="ui-input" autocomplete="new-password" required minlength="16" maxlength="72">
-        <p v-if="error" class="ui-error" role="alert">{{ error }}</p>
-        <button class="ui-btn ui-btn--primary" type="submit" :disabled="busy">{{ busy ? '保存中…' : '保存并退出登录' }}</button>
-        <button v-if="session.passwordChangeRequired" class="ui-btn" type="button" :disabled="busy" @click="leave">退出登录</button>
-        <button v-else class="ui-btn" type="button" :disabled="busy" @click="changing = false; enrolling = false; error = ''">取消</button>
-      </form>
-    </section>
-  </main>
+  <!-- Login Screen (Clean eladmin enterprise card) -->
+  <div v-else-if="!session" class="eladmin-login">
+    <div class="eladmin-login-box">
+      <div class="eladmin-login-title">星阁电竞 · 平台总控后台</div>
+      <el-form @submit.prevent="handleLogin" label-position="top">
+        <el-form-item label="管理员账号">
+          <el-input
+            v-model.trim="form.username"
+            placeholder="请输入管理员账号"
+            :prefix-icon="User"
+            size="large"
+            autocomplete="username"
+          />
+        </el-form-item>
+        <el-form-item label="登录密码">
+          <el-input
+            v-model="form.password"
+            type="password"
+            show-password
+            placeholder="请输入密码"
+            :prefix-icon="Lock"
+            size="large"
+            autocomplete="current-password"
+            @keyup.enter="handleLogin"
+          />
+        </el-form-item>
+        <el-alert v-if="loginError" :title="loginError" type="error" :closable="false" show-icon style="margin-bottom: 14px" />
+        <el-button type="primary" size="large" :loading="pending" native-type="submit" style="width: 100%">
+          {{ pending ? '登录中…' : '登 录' }}
+        </el-button>
+      </el-form>
+    </div>
+  </div>
 
-  <div v-else class="admin-shell" :class="{ 'is-collapsed': collapsed }">
-    <aside class="admin-nav" aria-label="平台模块">
-      <div class="admin-nav-head">
-        <div class="admin-brand">
-          <svg class="ui-icon admin-brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 3l8 4v5c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V7l8-4z" />
-            <path d="M9.5 12l1.8 1.8 3.6-3.8" />
-          </svg>
-          <strong v-if="!collapsed">星阁总控台</strong>
+  <!-- Forced Password Rotation Screen -->
+  <div v-else-if="session.passwordChangeRequired" class="eladmin-login">
+    <div class="eladmin-login-box">
+      <div class="eladmin-login-title">首次登录需修改初始密码</div>
+      <el-form label-position="top" @submit.prevent="submitPasswordChange">
+        <el-form-item label="当前密码"><el-input v-model="pwForm.current" type="password" show-password /></el-form-item>
+        <el-form-item label="新密码（至少 12 位）"><el-input v-model="pwForm.next" type="password" show-password /></el-form-item>
+        <el-form-item label="确认新密码"><el-input v-model="pwForm.confirm" type="password" show-password /></el-form-item>
+        <el-alert v-if="pwError" :title="pwError" type="error" :closable="false" style="margin-bottom: 12px" />
+        <div style="display: flex; gap: 10px">
+          <el-button type="primary" :loading="pwSaving" native-type="submit" style="flex: 1">确认修改</el-button>
+          <el-button @click="handleLogout">退出</el-button>
         </div>
+      </el-form>
+    </div>
+  </div>
+
+  <!-- Main eladmin Shell -->
+  <div v-else class="eladmin-shell">
+    <aside class="eladmin-sidebar" :class="{ collapsed: sidebarCollapsed }">
+      <div class="eladmin-logo" @click="navigate('a1.dashboard')">
+        <span class="eladmin-logo-mark">SG</span>
+        <span v-if="!sidebarCollapsed" class="eladmin-logo-text">平台总控后台</span>
       </div>
-      <div class="admin-nav-scroll">
-        <section v-for="group in nav" :key="group.title" class="admin-group">
-          <p v-if="!collapsed" class="admin-group-title">
-            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="strokes[group.icon - 1]" /></svg>
-            <span>{{ group.title }}</span>
-          </p>
-          <button
-            v-for="link in group.links.filter(r => !r.path.includes(':'))"
-            :key="link.id"
-            class="admin-link"
-            type="button"
-            :title="link.navLabel || link.title"
-            :aria-current="route?.id === link.id ? 'page' : undefined"
-            @click="navigate(link.id)"
-          >
-            <svg v-if="collapsed" class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="strokes[group.icon - 1]" /></svg>
-            <span v-else>{{ link.navLabel || link.title }}</span>
-          </button>
-        </section>
-      </div>
+      <el-scrollbar class="eladmin-menu-scroll">
+        <el-menu
+          :default-active="activeRoute?.id ?? 'a1.dashboard'"
+          :collapse="sidebarCollapsed"
+          :unique-opened="false"
+          background-color="#304156"
+          text-color="#bfcbd9"
+          active-text-color="#409eff"
+          @select="(idx: string) => navigate(idx as AdminRouteId)"
+        >
+          <el-sub-menu v-for="grp in menuGroups" :key="grp.title" :index="grp.title">
+            <template #title>
+              <el-icon><component :is="grp.icon" /></el-icon>
+              <span>{{ grp.title }}</span>
+            </template>
+            <el-menu-item v-for="item in grp.items" :key="item.id" :index="item.id">
+              {{ item.navLabel }}
+            </el-menu-item>
+          </el-sub-menu>
+        </el-menu>
+      </el-scrollbar>
     </aside>
 
-    <header class="admin-top">
-      <div class="admin-top-left">
-        <button type="button" class="ui-btn ui-btn--quiet admin-collapse" :title="collapsed ? '展开菜单' : '收起菜单'" @click="collapsed = !collapsed">
-          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M4 6h16M4 12h16M4 18h16" />
-          </svg>
-        </button>
-        <div class="admin-crumb">
-          <span v-if="activeGroup">{{ activeGroup.title }}</span>
-          <span v-if="activeGroup && activeLink" class="admin-crumb-sep" aria-hidden="true">/</span>
-          <strong v-if="activeLink">{{ activeLink.navLabel || activeLink.title }}</strong>
+    <div class="eladmin-main">
+      <header class="eladmin-navbar">
+        <div class="navbar-left">
+          <span class="hamburger" @click="sidebarCollapsed = !sidebarCollapsed">
+            <el-icon :size="18"><Expand v-if="sidebarCollapsed" /><Fold v-else /></el-icon>
+          </span>
+          <el-breadcrumb separator="/">
+            <el-breadcrumb-item v-if="activeGroupTitle">{{ activeGroupTitle }}</el-breadcrumb-item>
+            <el-breadcrumb-item>{{ activeRoute?.navLabel ?? activeRoute?.title ?? '经营大盘' }}</el-breadcrumb-item>
+          </el-breadcrumb>
         </div>
-      </div>
-      <div class="admin-top-right">
-        <span class="ui-badge ui-badge--accent" :title="'ID ' + session.actorId">{{ roleTag }}</span>
-        <span v-if="session.financiallyAccredited" class="ui-badge ui-badge--ok">资金资格已核验</span>
-        <button v-else-if="session.financeEnrollmentAllowed" type="button" class="ui-btn ui-btn--quiet" @click="enrolling = true; error = ''">资金资格</button>
-        <button v-if="session.independent" type="button" class="ui-btn ui-btn--quiet" @click="changing = true; error = ''">修改密码</button>
-        <button type="button" class="ui-btn ui-btn--quiet admin-logout" @click="leave">退出</button>
-      </div>
-    </header>
+        <div class="navbar-right">
+          <el-tag size="small" type="success" effect="plain">会话持久化保护中</el-tag>
+          <el-dropdown trigger="click" @command="handleUserCommand">
+            <span class="user-trigger" :title="'操作员 ID: ' + session.actorId">
+              <el-icon><User /></el-icon>
+              <span>{{ roleLabel }}</span>
+              <el-icon :size="12"><ArrowDown /></el-icon>
+            </span>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="password" :icon="Key">修改密码</el-dropdown-item>
+                <el-dropdown-item
+                  v-if="session.financeEnrollmentAllowed && !session.financiallyAccredited"
+                  command="finance"
+                  :icon="Checked"
+                >
+                  激活资金资质
+                </el-dropdown-item>
+                <el-dropdown-item divided command="logout" :icon="SwitchButton">退出登录</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
+      </header>
 
-    <main class="admin-main">
-      <Transition v-if="content" name="ui-view" mode="out-in">
-        <component :is="content" :key="session.epoch + '-' + route?.id" />
-      </Transition>
-      <p v-else class="ui-empty">此账号暂无可访问的后台页面。</p>
-    </main>
+      <TagsView
+        :tabs="visitedTabs"
+        :active-id="activeRoute?.id"
+        @select="navigate"
+        @close="closeTab"
+        @close-others="closeOtherTabs"
+        @close-all="closeAllTabs"
+      />
+
+      <main class="eladmin-content">
+        <Transition name="ui-view" mode="out-in">
+          <component :is="activeView" v-if="activeView" :key="`${session.epoch}-${activeRoute?.id}`" />
+        </Transition>
+      </main>
+    </div>
+
+    <!-- Change Password Dialog -->
+    <el-dialog v-model="rotating" title="修改登录密码" width="420px" destroy-on-close>
+      <el-form label-position="top" @submit.prevent="submitPasswordChange">
+        <el-form-item label="当前密码"><el-input v-model="pwForm.current" type="password" show-password /></el-form-item>
+        <el-form-item label="新密码（至少 12 位）"><el-input v-model="pwForm.next" type="password" show-password /></el-form-item>
+        <el-form-item label="确认新密码"><el-input v-model="pwForm.confirm" type="password" show-password /></el-form-item>
+        <el-alert v-if="pwError" :title="pwError" type="error" :closable="false" />
+      </el-form>
+      <template #footer>
+        <el-button @click="rotating = false">取消</el-button>
+        <el-button type="primary" :loading="pwSaving" @click="submitPasswordChange">确认修改</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- Finance Enrollment Dialog -->
+    <el-dialog v-model="enrollOpen" title="激活资金经办/复核资质" width="440px" destroy-on-close>
+      <el-form label-position="top" @submit.prevent="submitEnroll">
+        <el-form-item label="当前密码"><el-input v-model="enrollForm.current" type="password" show-password /></el-form-item>
+        <el-form-item label="新密码（至少 12 位）"><el-input v-model="enrollForm.next" type="password" show-password /></el-form-item>
+        <el-form-item label="确认新密码"><el-input v-model="enrollForm.confirm" type="password" show-password /></el-form-item>
+        <el-form-item label="离线授权码"><el-input v-model.trim="enrollForm.code" /></el-form-item>
+        <el-alert v-if="pwError" :title="pwError" type="error" :closable="false" />
+      </el-form>
+      <template #footer>
+        <el-button @click="enrollOpen = false">取消</el-button>
+        <el-button type="primary" :loading="pwSaving" @click="submitEnroll">激活并重新登录</el-button>
+      </template>
+    </el-dialog>
 
     <UiToast />
   </div>
 </template>
 
 <style scoped>
-.admin-shell{min-height:100vh;display:grid;grid-template-columns:220px minmax(0,1fr);grid-template-rows:56px 1fr;background:var(--ui-canvas);transition:grid-template-columns 180ms var(--ui-ease)}
-.admin-shell.is-collapsed{grid-template-columns:60px minmax(0,1fr)}
-.admin-nav{grid-column:1;grid-row:1/-1;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;background:var(--ui-bg);border-right:1px solid var(--ui-line);overflow:hidden}
-.admin-nav-head{min-height:56px;flex:0 0 auto;display:flex;align-items:center;padding:0 16px;border-bottom:1px solid var(--ui-line)}
-.is-collapsed .admin-nav-head{justify-content:center;padding:0}
-.admin-brand{display:flex;align-items:center;gap:9px;font-size:15px;font-weight:600;color:var(--ui-text);white-space:nowrap}
-.admin-brand-icon{width:20px;height:20px;color:var(--ui-accent);background:transparent}
-.admin-nav-scroll{flex:1 1 auto;overflow-y:auto;display:grid;align-content:start;gap:12px;padding:12px 8px 20px}
-.admin-group{display:grid;gap:2px}
-.admin-group-title{color:var(--ui-muted);display:flex;align-items:center;gap:7px;font-size:12px;font-weight:500;padding:4px 10px}
-.admin-group-title .ui-icon{width:14px;height:14px;color:var(--ui-muted);background:transparent}
-.admin-link{display:flex;align-items:center;width:100%;min-height:36px;color:var(--ui-text-secondary);border:0;border-radius:4px;background:transparent;text-align:left;padding:6px 12px 6px 31px;font-size:13.5px;font-weight:500}
-.is-collapsed .admin-link{justify-content:center;padding:6px}
-.admin-link:hover{background:var(--ui-surface-subtle);color:var(--ui-text)}
-.admin-link[aria-current]{background:var(--ui-accent-soft);color:var(--ui-accent);font-weight:600}
-.admin-top{grid-column:2/-1;grid-row:1;position:sticky;top:0;z-index:20;display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:56px;padding:0 20px;background:var(--ui-bg);border-bottom:1px solid var(--ui-line)}
-.admin-top-left{display:flex;align-items:center;gap:10px;min-width:0}
-.admin-collapse{padding:6px;min-height:32px}
-.admin-crumb{display:flex;align-items:center;gap:6px;font-size:13.5px;color:var(--ui-muted);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.admin-crumb strong{color:var(--ui-text);font-weight:600}
-.admin-crumb-sep{color:#c9cdd4}
-.admin-top-right{display:flex;align-items:center;gap:6px;flex-shrink:0}
-.admin-logout:not(:disabled):hover{color:var(--ui-danger);background:var(--ui-danger-soft)}
-.admin-main{grid-column:2;grid-row:2;padding:20px;min-width:0}
-@media(max-width:780px){
-  .admin-shell,.admin-shell.is-collapsed{display:flex;flex-direction:column}
-  .admin-nav{position:static;height:auto;border-right:0;border-bottom:1px solid var(--ui-line)}
-  .admin-nav-head{min-height:48px}
-  .admin-nav-scroll{display:flex;overflow-x:auto;padding:8px;gap:8px}
-  .admin-group{min-width:130px}
-  .admin-link{padding-left:10px}
-  .admin-collapse{display:none}
-  .admin-top{padding:0 12px}
+.eladmin-boot {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: #606266;
+  background: #f0f2f5;
 }
-@media(max-width:600px){.admin-crumb{display:none}}
+.eladmin-login {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #2d3a4b;
+  padding: 20px;
+}
+.eladmin-login-box {
+  width: 100%;
+  max-width: 390px;
+  background: #ffffff;
+  border-radius: 6px;
+  padding: 28px 28px 24px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+}
+.eladmin-login-title {
+  text-align: center;
+  font-size: 19px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 22px;
+}
+.eladmin-shell {
+  display: flex;
+  min-height: 100vh;
+  width: 100%;
+}
+.eladmin-sidebar {
+  width: 215px;
+  background: #304156;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  transition: width 0.2s ease;
+}
+.eladmin-sidebar.collapsed { width: 64px; }
+.eladmin-logo {
+  height: 50px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: #2b2f3a;
+  color: #ffffff;
+  font-weight: 600;
+  font-size: 15px;
+  cursor: pointer;
+  user-select: none;
+  flex-shrink: 0;
+}
+.eladmin-logo-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
+  background: #409eff;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+}
+.eladmin-menu-scroll { flex: 1; }
+.eladmin-sidebar :deep(.el-menu) { border-right: none; }
+.eladmin-sidebar :deep(.el-sub-menu .el-menu-item) {
+  background-color: #1f2d3d !important;
+  min-width: 0;
+}
+.eladmin-sidebar :deep(.el-sub-menu .el-menu-item:hover) {
+  background-color: #001528 !important;
+}
+.eladmin-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: #f0f2f5;
+}
+.eladmin-navbar {
+  height: 50px;
+  background: #ffffff;
+  border-bottom: 1px solid #e6ebf5;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+.navbar-left { display: flex; align-items: center; gap: 14px; }
+.hamburger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: #303133;
+  padding: 4px;
+}
+.hamburger:hover { color: #409eff; }
+.navbar-right { display: flex; align-items: center; gap: 14px; }
+.user-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #303133;
+  cursor: pointer;
+}
+.user-trigger:hover { color: #409eff; }
+.eladmin-content {
+  flex: 1;
+  padding: 16px;
+  min-width: 0;
+}
 </style>

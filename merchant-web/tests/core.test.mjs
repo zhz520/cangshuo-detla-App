@@ -59,7 +59,7 @@ test('signed request snapshots JSON and Idempotency-Key across explicit same-act
     assert.equal(call.headers.get('Authorization'),'Bearer session.opaque')
     assert.equal(call.headers.get('X-Client-Type'),'MERCHANT_WEB')
     assert.equal(call.headers.get('X-Workspace-Mode'),'MERCHANT_MODE')
-    assert.equal(call.options.credentials,'omit')
+    assert.equal(call.options.credentials,'same-origin')
     assert.equal(call.options.mode,'same-origin')
     assert.equal(call.options.redirect,'error')
     assert.equal(call.options.cache,'no-store')

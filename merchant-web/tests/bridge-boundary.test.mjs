@@ -12,6 +12,9 @@ const permit=(method,path,headers)=>merchantRequestAllowed(method,'/merchant-api
 test('merchant HTTP keeps login, same-club requests and public media separate from platform and App paths',()=>{
   assert.equal(permit('POST','/auth/password-login',login),true)
   assert.equal(permit('POST','/auth/password-login',{...login,...auth}),false)
+  assert.equal(permit('GET','/auth/session',{...read,cookie:'delta_merch_sid=a.b.c'}),true)
+  assert.equal(permit('GET','/auth/session',{...read,cookie:'evil=1'}),false)
+  assert.equal(permit('POST','/auth/change-password',{...login,cookie:'delta_merch_sid=a.b.c'}),true)
   assert.equal(permit('GET','/web/me',{...read,...auth}),true)
   assert.equal(permit('GET','/web/me',{...read,authorization:'Bearer paw_'+'x'.repeat(43)}),false)
   assert.equal(permit('POST','/web/invoices',{...login,...auth}),true)

@@ -80,7 +80,7 @@ test('employee phone and short ID reuse the same credential-free merchant login 
     const headers=new Headers(init.headers)
     assert.equal(headers.has('Authorization'),false)
     assert.equal(headers.has('X-Club-Id'),false)
-    assert.equal(init.credentials,'omit')
+    assert.equal(init.credentials,'same-origin')
     assert.equal(merchantRequestAllowed(init.method,url,{...Object.fromEntries(headers),host,origin:'http://'+host,
       'content-length':String(Buffer.byteLength(init.body))},4179),true)
     calls.push(JSON.parse(init.body))

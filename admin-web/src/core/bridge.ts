@@ -8,13 +8,24 @@ export function bridgeAllowed(method:string|undefined,url:string|undefined):bool
     const [path,query,...extra]=url.split('?')
     if(!path||extra.length)return false
     if(path===prefix+'auth/login')return method==='POST'&&query===undefined
+    const utf8Search = path === prefix + 'ops/manage/clubs' || path === prefix + 'ops/manage/products' ||
+      path === prefix + 'ops/manage/talents' || path === prefix + 'ops/manage/cs/staff'
     const q:Record<string,string>=Object.create(null)
     if(query!==undefined)for(const field of query.split('&')){
-      // Manifest values are unreserved ASCII. Reject encoded spellings, empty
+      // Manifest values are unreserved ASCII. Reject encoded ASCII spellings, empty
       // segments and repeated keys without requiring a particular key order.
-      const match=/^([A-Za-z][A-Za-z0-9_-]{0,39})=([A-Za-z0-9_.-]{0,64})$/.exec(field)
-      if(!match?.[1]||match[2]===undefined||Object.hasOwn(q,match[1]))return false
-      q[match[1]]=match[2]
+      // UTF-8 multibyte percent-encoding (%80..%FF) is allowed only for search terms on manage list pages.
+      const eq = field.indexOf('=')
+      if (eq < 1) return false
+      const key = field.slice(0, eq), rawVal = field.slice(eq + 1)
+      if (!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(key) || Object.hasOwn(q, key)) return false
+      if (utf8Search && (key === 'q' || key === 'platform')) {
+        if (!/^(?:[A-Za-z0-9_.-]|%[89A-Fa-f][0-9A-Fa-f]){0,192}$/.test(rawVal)) return false
+        q[key] = decodeURIComponent(rawVal)
+      } else {
+        if (!/^[A-Za-z0-9_.-]{0,64}$/.test(rawVal)) return false
+        q[key] = rawVal
+      }
     }
     pathFor(method,path.slice(prefix.length-1) as AdminPath,q)
     return true
@@ -32,13 +43,16 @@ export function bodyLimit(url:string):number {
 }
 
 // Vite is a loopback-only mirror. Never synthesize browser identity or forward
-// application cookies, override headers or an independent operator signature.
+// arbitrary cookies, override headers or an independent operator signature.
+const sessionCookie=/^delta_plat_sid=paw_[A-Za-z0-9_-]{43}$/
 export function bridgeRequestAllowed(method:string|undefined,url:string|undefined,h:IncomingHttpHeaders,port:number|undefined):boolean {
   if(!url||!bridgeAllowed(method,url)||!port)return false
   if(h.host!=='127.0.0.1:'+port&&h.host!=='localhost:'+port)return false
   if(h['x-client-type']!=='PLATFORM_WEB'||(h['sec-fetch-site']!==undefined&&h['sec-fetch-site']!=='same-origin'))return false
   if((method==='POST'||h.origin!==undefined)&&h.origin!=='http://'+h.host)return false
-  if(Object.keys(h).some(k=>/^(cookie|upgrade|x-operator-proof|x-club-id|x-workspace-mode|x-real-ip|via|forwarded|x-forwarded-.*|x-http-method-override|transfer-encoding|content-encoding)$/i.test(k)))return false
+  if(Object.keys(h).some(k=>/^(upgrade|x-operator-proof|x-club-id|x-workspace-mode|x-real-ip|via|forwarded|x-forwarded-.*|x-http-method-override|transfer-encoding|content-encoding)$/i.test(k)))return false
+  const hasSessionCookie=typeof h.cookie==='string'&&sessionCookie.test(h.cookie.trim())
+  if(h.cookie!==undefined&&!hasSessionCookie)return false
   if(url===prefix+'auth/login') {
     if(h.authorization!==undefined)return false
   }else if(h.authorization!==undefined&&!/^Bearer paw_[A-Za-z0-9_-]{43}$/.test(h.authorization))return false
@@ -49,7 +63,7 @@ export function bridgeRequestAllowed(method:string|undefined,url:string|undefine
   if(method==='GET')return length==='0'&&h['idempotency-key']===undefined
   const key=h['idempotency-key']
   if(typeof key!=='string'||!/^[A-Za-z0-9_.:-]{1,128}$/.test(key)||Number(length)>bodyLimit(url))return false
-  if(url!==prefix+'auth/login'&&!h.authorization)return false
+  if(url!==prefix+'auth/login'&&!h.authorization&&!hasSessionCookie)return false
   if(length==='0')return url!==prefix+'auth/login'&&!exactCrud&&h['content-type']===undefined
   return /^application\/json(?:;\s*charset=utf-8)?$/i.test(h['content-type']??'')
 }

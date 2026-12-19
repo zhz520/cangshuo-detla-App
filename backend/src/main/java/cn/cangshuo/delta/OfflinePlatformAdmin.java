@@ -16,7 +16,7 @@ final class OfflinePlatformAdmin {
     static final String COMMAND="offline-first-platform-admin";
     static final String PROMOTE="offline-promote-platform-super-admin";
     static final String CUSTODY="offline-authorize-finance-operator";
-    static final int CANDIDATE_VERSION=56;
+    static final int CANDIDATE_VERSION=57;
     private static final int BOOTSTRAP_VERSION=43, MAX_INPUT_BYTES=4096;
     private static final long FIRST_ACTOR=Long.MAX_VALUE;
     private static final String ROLES="""

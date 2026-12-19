@@ -24,3 +24,9 @@ export function bps(v: unknown): number {
   if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 10000) throw new TypeError('基点无效')
   return v
 }
+export function yuanToCents(raw: string): number {
+  const s = raw.trim()
+  if (!/^(?:0|[1-9][0-9]{0,7})(?:\.[0-9]{1,2})?$/.test(s)) return -1
+  const [whole, frac = ''] = s.split('.')
+  return Number(whole) * 100 + Number(frac.padEnd(2, '0'))
+}

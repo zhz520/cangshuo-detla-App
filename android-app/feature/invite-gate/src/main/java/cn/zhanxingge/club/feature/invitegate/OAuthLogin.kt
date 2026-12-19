@@ -122,9 +122,10 @@ private fun OAuthDialog(store: AppLiveStore, flow: OAuthAttempt, active: () -> B
                     binding = true
                 } else {
                     val token = response.str("accessToken")
+                    val refresh = response.str("refreshToken")
                     check(token.isNotBlank())
                     dismiss("")
-                    store.acceptLogin(token)
+                    store.acceptLogin(token, refresh)
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { error = oauthProblem(e, name) }

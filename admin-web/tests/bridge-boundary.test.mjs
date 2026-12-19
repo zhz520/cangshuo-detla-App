@@ -26,11 +26,13 @@ test('canonical platform routes share the client matcher; other namespaces, ambi
 test('loopback bridge pins host and browser origin, denies forged workspace, credential and upgrade headers',()=>{
   assert.equal(permit('GET','auth/me',read),true) // anonymous denial belongs to Java
   assert.equal(permit('GET','auth/me',{...read,authorization:bearer}),true)
+  assert.equal(permit('GET','auth/me',{...read,cookie:'delta_plat_sid=paw_'+'a'.repeat(43)}),true)
   assert.equal(permit('POST','auth/login',login),true)
   assert.equal(permit('POST','auth/logout',{...read,authorization:bearer,origin,'idempotency-key':'local-2'}),true)
+  assert.equal(permit('POST','auth/logout',{...read,cookie:'delta_plat_sid=paw_'+'a'.repeat(43),origin,'idempotency-key':'local-2'}),true)
   for(const bad of [{origin:'null'},{host:'127.0.0.1:4177',origin:'http://127.0.0.1:4177'},
     {'sec-fetch-site':'same-site'},{'x-client-type':'MERCHANT_WEB'},{'x-workspace-mode':'MERCHANT_MODE'},
-    {'x-club-id':'1'},{'x-forwarded-for':'127.0.0.1'},{cookie:'a=b'},{upgrade:'websocket'},
+    {'x-club-id':'1'},{'x-forwarded-for':'127.0.0.1'},{cookie:'a=b'},{cookie:'delta_plat_sid=bad'},{upgrade:'websocket'},
     {'x-operator-proof':'x'},{'content-length':'1'},{authorization:'Bearer not-an-admin-token'}])
     assert.equal(permit('GET','auth/me',{...read,...bad}),false)
   for(const bad of [{origin:undefined},{'idempotency-key':''},{'content-type':'text/plain'},{authorization:bearer},
@@ -207,7 +209,7 @@ test('only exact user save carries the target password and independent current-p
     assert.equal(bridgeRequestAllowed(init.method,url,{...read,origin,authorization:wire.get('Authorization'),
       'idempotency-key':wire.get('Idempotency-Key'),'content-length':String(Buffer.byteLength(init.body)),
       'content-type':wire.get('Content-Type')},4178),true)
-    assert.equal(init.credentials,'omit')
+    assert.equal(init.credentials,'same-origin')
     assert.equal(init.cache,'no-store')
     assert.equal(url,'/platform-api/v1/ops/manage/users/save')
     calls.push(JSON.parse(init.body))

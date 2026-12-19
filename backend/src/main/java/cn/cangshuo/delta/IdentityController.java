@@ -37,8 +37,9 @@ class IdentityController {
         this.db=db; this.tokens=tokens; this.s=s; this.writes=writes;
     }
 
-    private long official() {
-        return db.number("SELECT club_id FROM club_tenant WHERE is_official_demo=1 AND club_status='ACTIVE'");
+    private Long official() {
+        var row=db.find("SELECT club_id FROM club_tenant WHERE is_official_demo=1 AND club_status='ACTIVE' LIMIT 1");
+        return row==null?null:num(row,"club_id");
     }
     private Map<String,Object> memberships(long uid) {
         var clubs=db.list("""
@@ -78,14 +79,39 @@ class IdentityController {
         var config=new HashMap<String,String>();
         for(var row:db.list("""
             SELECT config_key,config_value FROM plat_system_config WHERE config_key IN
-              ('privacy_version','maintenance_message','maintenance_recovery_at','android_latest_code','android_latest_name')
+              ('privacy_version','maintenance_message','maintenance_recovery_at','android_latest_code','android_latest_name',
+               'app_entry_mode','invite_gate_title','invite_gate_subtitle','official_demo_enabled',
+               'official_demo_card_title','official_demo_card_desc')
             """)) config.put(row.get("config_key").toString(),row.get("config_value").toString());
-        data.put("privacyVersion",config.get("privacy_version"));
+        data.put("privacyVersion",config.getOrDefault("privacy_version","1"));
         data.put("maintenance",Map.of("enabled",gateway.maintenance(),
             "message",config.getOrDefault("maintenance_message","系统维护中"),
             "recoveryAt",config.getOrDefault("maintenance_recovery_at","")));
         data.put("version",Map.of("latestCode",config.getOrDefault("android_latest_code",""),
             "latestName",config.getOrDefault("android_latest_name","")));
+        Long demoId=official();
+        var demoCard=new LinkedHashMap<String,Object>();
+        if(demoId!=null) {
+            var d=db.find("""
+                SELECT t.club_id,t.club_name,t.rating_score,COALESCE(ms.hours,'') hours
+                  FROM club_tenant t LEFT JOIN merchant_storefront ms USING(club_id)
+                 WHERE t.club_id=?
+                """,demoId);
+            if(d!=null) {
+                demoCard.put("clubId",demoId);
+                demoCard.put("name",config.getOrDefault("official_demo_card_title",Objects.toString(d.get("club_name"),"官方直营体验空间")));
+                demoCard.put("desc",config.getOrDefault("official_demo_card_desc","官方示范价目、9秒声线与完整下单流程体验"));
+                demoCard.put("score",Objects.toString(d.get("rating_score"),"5.00"));
+                demoCard.put("hours",Objects.toString(d.get("hours"),""));
+            }
+        }
+        var entryConfig=new LinkedHashMap<String,Object>();
+        entryConfig.put("entryMode",config.getOrDefault("app_entry_mode","INVITE_FIRST"));
+        entryConfig.put("inviteGateTitle",config.getOrDefault("invite_gate_title","欢迎进入专属俱乐部空间"));
+        entryConfig.put("inviteGateSubtitle",config.getOrDefault("invite_gate_subtitle","输入俱乐部邀请码直达门店，或先浏览官方直营体验站"));
+        entryConfig.put("officialDemoEnabled",!"0".equals(config.getOrDefault("official_demo_enabled","1")));
+        entryConfig.put("officialDemoCard",demoCard.isEmpty()?null:demoCard);
+        data.put("entryConfig",entryConfig);
         ops.bootstrap(s,data);
         return ok(data);
     }
@@ -103,6 +129,8 @@ class IdentityController {
         boolean byShort=input.bossShortId()!=null && !input.bossShortId().isBlank();
         require(byPhone ^ byShort,40000);
         if(byPhone) require(secrets.configured(),50300);
+        String bucket="a:"+(byPhone?input.phone():input.bossShortId());
+        MerchantWebAuth.checkBruteForce(bucket);
         Map<String,Object> user=byPhone
             ? db.find("""
                 SELECT user_id,boss_short_id,password_hash FROM usr_account
@@ -113,23 +141,76 @@ class IdentityController {
                 WHERE boss_short_id=? AND account_status='ACTIVE' FOR UPDATE
                 """,input.bossShortId());
         String hash=user==null?"":Objects.toString(user.get("password_hash"),"");
-        require(input.password().getBytes(StandardCharsets.UTF_8).length<=72 &&
-            passwords.matches(input.password(),hash.isEmpty()?dummy:hash) && !hash.isEmpty(),40100);
+        boolean matched=input.password().getBytes(StandardCharsets.UTF_8).length<=72 &&
+            passwords.matches(input.password(),hash.isEmpty()?dummy:hash) && !hash.isEmpty();
+        if(!matched) {
+            MerchantWebAuth.recordFailure(bucket);
+            throw fail(40100);
+        }
+        MerchantWebAuth.clearFailures(bucket);
         gateway.recheckAndroidMutation();
         return signedIn(num(user,"user_id"),user.get("boss_short_id").toString(),"PASSWORD",input.deviceName());
+    }
+
+    private String issueRefreshToken() {
+        byte[] bytes=new byte[32];
+        random.nextBytes(bytes);
+        return "drt_"+Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     private Api<?> signedIn(long uid,String shortId,String method,String device) {
         String label=device==null || device.isBlank()?s.client():device.strip();
         require(label.codePoints().noneMatch(c->Character.isISOControl(c) || Character.getType(c)==Character.FORMAT),40000);
         long sessionId=id();
+        String refresh=issueRefreshToken();
         db.update("""
-            INSERT INTO usr_login_session(session_id,user_id,client_type,app_version,device_label,login_method,expires_at)
-            VALUES(?,?,?,?,?,?,UTC_TIMESTAMP(3)+INTERVAL 2 HOUR)
-            """,sessionId,uid,s.client(),request.getHeader("X-App-Version"),label,method);
+            INSERT INTO usr_login_session(session_id,user_id,client_type,app_version,device_label,login_method,
+                                          expires_at,refresh_token_digest,last_active_at,absolute_expires_at)
+            VALUES(?,?,?,?,?,?,UTC_TIMESTAMP(3)+INTERVAL 2 HOUR,UNHEX(?),UTC_TIMESTAMP(3),UTC_TIMESTAMP(3)+INTERVAL 30 DAY)
+            """,sessionId,uid,s.client(),request.getHeader("X-App-Version"),label,method,GovernanceKeys.sha(refresh));
         var data=memberships(uid);
         var identities=identities(uid);
         data.put("accessToken",tokens.issue(uid,shortId,identities,sessionId));
+        data.put("refreshToken",refresh);
+        data.put("expiresIn",7200);
+        data.put("refreshExpiresIn",2592000);
+        data.put("identities",identities);
+        data.put("bossShortId",shortId);
+        return ok(data);
+    }
+
+    record RefreshReq(@NotBlank @Pattern(regexp="drt_[A-Za-z0-9_-]{43}") String refreshToken) {
+        @Override public String toString(){return "[REDACTED]";}
+    }
+    @PostMapping("/api/v1/auth/refresh") @Access(PUBLIC)
+    @Transactional(isolation=Isolation.READ_COMMITTED)
+    Api<?> refresh(@Valid @RequestBody RefreshReq input) {
+        String digest=GovernanceKeys.sha(input.refreshToken());
+        var row=db.find("""
+            SELECT t.session_id,t.user_id,u.boss_short_id
+              FROM usr_login_session t JOIN usr_account u USING(user_id)
+             WHERE t.refresh_token_digest=UNHEX(?) AND t.client_type<>'MERCHANT_WEB'
+               AND t.revoked_at IS NULL AND t.absolute_expires_at>UTC_TIMESTAMP(3)
+               AND u.account_status='ACTIVE'
+             FOR UPDATE
+            """,digest);
+        require(row!=null,40100);
+        long sid=num(row,"session_id"),uid=num(row,"user_id");
+        String shortId=row.get("boss_short_id").toString();
+        String nextRefresh=issueRefreshToken();
+        require(db.update("""
+            UPDATE usr_login_session
+               SET refresh_token_digest=UNHEX(?),
+                   expires_at=LEAST(absolute_expires_at,UTC_TIMESTAMP(3)+INTERVAL 2 HOUR),
+                   last_active_at=UTC_TIMESTAMP(3)
+             WHERE session_id=? AND user_id=? AND refresh_token_digest=UNHEX(?) AND revoked_at IS NULL
+            """,GovernanceKeys.sha(nextRefresh),sid,uid,digest)==1,40100);
+        var data=memberships(uid);
+        var identities=identities(uid);
+        data.put("accessToken",tokens.issue(uid,shortId,identities,sid));
+        data.put("refreshToken",nextRefresh);
+        data.put("expiresIn",7200);
+        data.put("refreshExpiresIn",2592000);
         data.put("identities",identities);
         data.put("bossShortId",shortId);
         return ok(data);

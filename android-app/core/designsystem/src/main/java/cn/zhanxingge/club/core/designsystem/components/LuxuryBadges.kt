@@ -277,8 +277,29 @@ val NOBLE_TIERS: List<NobleTierSpec> = listOf(
     )
 )
 
-fun nobleTierForLevel(level: Int): NobleTierSpec =
-    NOBLE_TIERS.firstOrNull { it.level == level } ?: NOBLE_TIERS[2]
+private val NORMAL_MEMBER_TIER = NobleTierSpec(
+    level = 0,
+    title = "普通会员",
+    englishTag = "MEMBER",
+    emblemName = "星徽会员",
+    requiredExp = 0,
+    discountLabel = "标准价",
+    monthlyCoupon = "—",
+    cardBgStart = Color(0xFF2B313F),
+    cardBgMid = Color(0xFF1F2430),
+    cardBgEnd = Color(0xFF151922),
+    metalLight = Color(0xFFE2E8F0),
+    metalMain = Color(0xFF94A3B8),
+    metalDeep = Color(0xFF64748B),
+    gemColor = Color(0xFF60A5FA),
+    gemCore = Color(0xFFDBEAFE),
+    privileges = emptyList()
+)
+
+fun nobleTierForLevel(level: Int): NobleTierSpec = when {
+    level <= 0 -> NORMAL_MEMBER_TIER
+    else -> NOBLE_TIERS.firstOrNull { it.level == level } ?: NOBLE_TIERS.first()
+}
 
 /* ============================================================================
    2. 七阶多切面晶体虹彩贵族勋章（深度提炼多切面钻晶折射 + 阶梯翼展 + 星轨光环美学）
@@ -1359,17 +1380,17 @@ fun NobleVipBannerCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        NobleCrestEmblem(level = currentLevel, size = 40.dp, animated = true)
+        NobleCrestEmblem(level = currentLevel.coerceAtLeast(1), size = 40.dp, animated = currentLevel > 0)
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Lv.${tier.level} ${tier.title}贵族",
+                    text = if (currentLevel <= 0) "普通会员" else "Lv.${tier.level} ${tier.title}贵族",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = titleCol
                 )
                 Text(
-                    text = "全场 ${tier.discountLabel} · 月券${tier.monthlyCoupon}",
+                    text = if (currentLevel <= 0) "消费累积成长值解锁等级" else "全场 ${tier.discountLabel}",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = subCol,

@@ -100,6 +100,7 @@ import cn.zhanxingge.club.feature.boosterworkbench.BoosterScheduleScreen
 import cn.zhanxingge.club.feature.invitegate.ClubHomeScreen
 import cn.zhanxingge.club.feature.invitegate.ClubLicenseScreen
 import cn.zhanxingge.club.feature.invitegate.ClubSwitchScreen
+import cn.zhanxingge.club.feature.invitegate.FirstLaunchEntryGateScreen
 import cn.zhanxingge.club.feature.invitegate.InviteCodeScreen
 import cn.zhanxingge.club.feature.invitegate.LoginScreen
 import cn.zhanxingge.club.feature.invitegate.OAuthReturnState
@@ -255,8 +256,10 @@ private fun SessionRoot(
     renewConsent: (AppAgreement) -> Unit
 ) {
     val context = LocalContext.current
-    val vault=remember { TokenVault(context.applicationContext) }
-    var token by remember { mutableStateOf(vault.load()) }
+    val vault = remember { TokenVault(context.applicationContext) }
+    var sessionPair by remember { mutableStateOf(vault.loadSession()) }
+    val token = sessionPair.accessToken
+    var enteredDemoFromGate by remember { mutableStateOf(false) }
     var generation by remember { mutableIntStateOf(0) }
     var updateRequested by remember { mutableStateOf(false) }
     var clearFailed by remember { mutableStateOf(false) }
@@ -388,7 +391,7 @@ private fun SessionRoot(
                     lease.bindScope(init)
                     val api = client.forSession(init.num("lastActiveClubId"), lease)
                     val modes = init.rows("identities").filter { it.num("clubId") == api.club }.map { it.str("mode") }.toSet()
-                    store = AppLiveStore(context.applicationContext, api, scope, reset@{ next ->
+                    store = AppLiveStore(context.applicationContext, api, scope, reset@{ next, nextRefresh ->
                         if (!api.permitsReset(turn == generation && !retired, next)) return@reset
                         store?.stopDispatchListening()
                         DevicePush.reset(context.applicationContext)
@@ -396,9 +399,10 @@ private fun SessionRoot(
                             if (!client.signedIn && next.isNotBlank() && fromLogin != null) pendingInvite = fromLogin
                             if (next.isBlank()) pendingInvite = null
                             fromLogin = null
-                            val persisted = vault.save(next)
-                            token = if (persisted) next else ""
-                            clearFailed = !persisted && (next.isEmpty() || !vault.save(""))
+                            val refreshToSave = if (next.isBlank()) "" else nextRefresh.orEmpty()
+                            val persisted = vault.saveSession(next, refreshToSave)
+                            sessionPair = if (persisted) StoredSession(next, refreshToSave) else StoredSession()
+                            clearFailed = !persisted && (next.isEmpty() || !vault.saveSession("", ""))
                             offerLogin = false
                         }
                         recheck()
@@ -426,8 +430,35 @@ private fun SessionRoot(
                     if (turn != generation || retired) return@LaunchedEffect
                     dispatch.stop()
                     if (e.code == 40100 && token.isNotBlank()) {
+                        val rt = sessionPair.refreshToken
+                        if (rt.isNotBlank()) {
+                            try {
+                                val guest = ClubApi(BuildConfig.API_BASE_URL, BuildConfig.VERSION_NAME, "", buildCode = BuildConfig.VERSION_CODE)
+                                val refreshed = withContext(Dispatchers.IO) {
+                                    guest.write(API + "auth/refresh", body("refreshToken" to rt))
+                                }
+                                val newAccess = refreshed.str("accessToken")
+                                val newRefresh = refreshed.str("refreshToken")
+                                if (newAccess.isNotBlank() && newRefresh.isNotBlank()) {
+                                    val saved = withContext(Dispatchers.IO) { vault.saveSession(newAccess, newRefresh) }
+                                    sessionPair = if (saved) StoredSession(newAccess, newRefresh) else StoredSession()
+                                    generation++
+                                    return@LaunchedEffect
+                                }
+                            } catch (re: Rejected) {
+                                if (re.code != 40100) {
+                                    errorMsg = re.message ?: "刷新登录状态失败 (${re.code})"
+                                    return@LaunchedEffect
+                                }
+                            } catch (_: java.io.IOException) {
+                                errorMsg = "网络连接不稳定，请点击重新连接"
+                                return@LaunchedEffect
+                            }
+                        }
                         DevicePush.reset(context.applicationContext)
-                        clearFailed = !vault.save(""); token = ""; generation++
+                        clearFailed = !withContext(Dispatchers.IO) { vault.saveSession("", "") }
+                        sessionPair = StoredSession()
+                        generation++
                         return@LaunchedEffect
                     }
                     errorMsg = e.message ?: "服务响应异常 (${e.code})"
@@ -453,9 +484,20 @@ private fun SessionRoot(
             MandatoryReleaseScreen(blocked, retry = { updateRequested = false; generation++ }, exit = exit)
         } else store?.let { current ->
             val policy = maintenance
+            val showInviteEntryGate = policy == null && !offerLogin && !resumeLogin &&
+                current.demo && current.joinedClubs.isEmpty() &&
+                current.entryConfig.entryMode == "INVITE_FIRST" &&
+                !enteredDemoFromGate && invitation == null && pendingInvite == null
             when {
                 policy != null -> EntryRoot(current, policy, agreement, oauth) { recheck() }
                 offerLogin || resumeLogin -> EntryRoot(current, null, agreement, oauth) { offerLogin = false; resumeLogin = false }
+                showInviteEntryGate -> XingGeTheme {
+                    FirstLaunchEntryGateScreen(
+                        store = current,
+                        onEnterDemo = { enteredDemoFromGate = true },
+                        onNeedLogin = { offerLogin = true }
+                    )
+                }
                 // A new Activity must start at a fresh bootstrap, never a restored account's routes.
                 else -> CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
                     LiveRoot(current, onUpdateStatusBarLightContent, agreement, oauth, reloadPolicy = { recheck() },
@@ -472,7 +514,7 @@ private fun SessionRoot(
                 }
             }
         } ?: Box(
-            Modifier.fillMaxSize().background(Color(0xFFF8F9FB)),
+            Modifier.fillMaxSize().background(Color.White),
             contentAlignment = Alignment.Center
         ) {
             val err = errorMsg
@@ -1059,13 +1101,12 @@ private fun Player3DBottomBar(
     val haptic = LocalHapticFeedback.current
     val tapTriggers = remember { mutableStateMapOf<String, Int>() }
 
-    Column(modifier = Modifier.fillMaxWidth().background(AppColors.BgCanvas)) {
+    Column(modifier = Modifier.fillMaxWidth().background(AppColors.BgCanvas).navigationBarsPadding()) {
         HorizontalDivider(thickness = 0.6.dp, color = AppColors.BorderHairline)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .height(64.dp)
+                .height(52.dp)
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1077,14 +1118,14 @@ private fun Player3DBottomBar(
                         .weight(1f)
                         .tactileClickable(
                             shape = IosRoundedShape(12.dp),
-                            pressedScale = 0.92f,
+                            pressedScale = 1f,
                             hapticEnabled = false
                         ) {
                             tapTriggers[item.route] = trigger + 1
                             if (!active) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelect(item.route)
                         }
-                        .padding(vertical = 5.dp),
+                        .padding(vertical = 3.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
@@ -1137,13 +1178,12 @@ private fun WorkbenchBottomBar(
     onSelect: (String) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
-    Column(modifier = Modifier.fillMaxWidth().background(AppColors.BgCanvas)) {
+    Column(modifier = Modifier.fillMaxWidth().background(AppColors.BgCanvas).navigationBarsPadding()) {
         HorizontalDivider(thickness = 0.6.dp, color = AppColors.BorderHairline)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .height(62.dp)
+                .height(52.dp)
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

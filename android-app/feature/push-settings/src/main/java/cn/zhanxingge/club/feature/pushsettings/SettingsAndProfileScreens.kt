@@ -261,7 +261,7 @@ fun EditProfileScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (Stri
                 SettingRowItem(
                     title = "头像",
                     leading = { Client3DIcon(Client3DIconType.CROWN, AppIconSizes.RowLeading) },
-                    trailingContent = { UserAvatar(u.avatar, size = 40.dp) },
+                    trailingContent = { UserAvatar(u.avatar, imageUrl = u.avatarUrl, size = 40.dp, nickname = u.nick.ifBlank { "用户" }) },
                     onClick = { onNavigate(AppRoutes.P28_AV) }
                 )
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
@@ -300,7 +300,7 @@ fun EditAvatarScreen(store: AppLiveStore, onBack: () -> Unit) {
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("更换头像", onBack = onBack, bordered = true)
         Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            UserAvatar(draft,imageUrl=store.userProfile.avatarUrl, size = 96.dp)
+            UserAvatar(draft, imageUrl = store.userProfile.avatarUrl, size = 96.dp, nickname = store.userProfile.nick.ifBlank { "用户" })
             Text("当前预览", fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 8.dp, bottom = 22.dp))
             PrimaryButton("从手机相册选择",pill=true,onClick={picker.launch("image/*")})
         }
@@ -321,7 +321,7 @@ fun EditBgScreen(store: AppLiveStore, onBack: () -> Unit) {
                 AppImage(draft, "预览",imageUrl=store.userProfile.backgroundUrl, modifier = Modifier.fillMaxSize())
                 Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x280E1118), Color(0xBB0E1118)))))
                 Row(modifier = Modifier.align(Alignment.BottomStart).padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    UserAvatar(store.userProfile.avatar, size = 40.dp)
+                    UserAvatar(store.userProfile.avatar, imageUrl = store.userProfile.avatarUrl, size = 40.dp, nickname = store.userProfile.nick.ifBlank { "用户" })
                     Column {
                         Text(store.userProfile.nick, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         Text("个人主页顶图预览", color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp)

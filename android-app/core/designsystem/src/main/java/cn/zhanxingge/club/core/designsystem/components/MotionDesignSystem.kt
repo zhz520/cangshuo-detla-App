@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,6 +53,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.layout.ContentScale
 import cn.zhanxingge.club.core.designsystem.theme.IosRoundedShape
 import cn.zhanxingge.club.core.designsystem.theme.IosShapes
 import androidx.compose.material.icons.Icons
@@ -1580,7 +1583,7 @@ private fun MorphStageText(
 fun rememberProductLimit(services: List<ServiceItem>): MutableIntState =
     rememberSaveable(services.size, services.firstOrNull()?.id) { mutableIntStateOf(20) }
 
-// 四件一组：网格两行与列表四行等高。LazyColumn 只测量可见分组，不随「加载更多」扩大整个舞台。
+// 原生 Compose 2列网格 / 1列列表商品卡片：价格与销量清晰左对齐展示，永不裁切跑偏。
 fun LazyListScope.serviceMorphRows(
     services: List<ServiceItem>,
     limit: MutableIntState,
@@ -1591,36 +1594,228 @@ fun LazyListScope.serviceMorphRows(
     onSwipeToggle: (Boolean) -> Unit
 ) {
     val count = min(limit.intValue, services.size)
-    items(
-        count = (count + 3) / 4,
-        key = { "products:${services[it * 4].id}" },
-        contentType = { "product-group" }
-    ) { group ->
-        val start = group * 4
-        val slice = services.subList(start, min(start + 4, count))
-        val models = remember(slice, savedIds) {
-            slice.map {
-                val detail = if (it.id in savedIds) "已收藏 · " + it.desc else it.desc
-                MorphStageItem(it.id, it.title, detail, "¥${it.price.toYuan()}", it.image, imageUrl = it.imageUrl)
+    val visible = services.take(count)
+    if (isGrid) {
+        val rows = visible.chunked(2)
+        items(
+            count = rows.size,
+            key = { "grid:${rows[it].first().id}" },
+            contentType = { "product-grid-row" }
+        ) { rowIdx ->
+            val pair = rows[rowIdx]
+            Row(
+                modifier = modifier.fillMaxWidth().padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                pair.forEach { s ->
+                    NativeProductGridCard(
+                        service = s,
+                        saved = s.id in savedIds,
+                        onClick = { onServiceClick(s) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
-        GridToListMorphStage(
-            items = models,
-            isGrid = isGrid,
-            modifier = modifier,
-            onItemClick = { clicked -> slice.find { it.id == clicked.id }?.let(onServiceClick) },
-            onSwipeToggle = onSwipeToggle
-        )
+    } else {
+        items(
+            count = visible.size,
+            key = { "list:${visible[it].id}" },
+            contentType = { "product-list-row" }
+        ) { idx ->
+            val s = visible[idx]
+            NativeProductListCard(
+                service = s,
+                saved = s.id in savedIds,
+                onClick = { onServiceClick(s) },
+                modifier = modifier.padding(bottom = 10.dp)
+            )
+        }
     }
     if (count < services.size) item(key = "more-products") {
         Box(
-            modifier = modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp)
+            modifier = modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp)
                 .height(40.dp).clip(IosShapes.Pill).background(AppColors.BgSoftField)
-                .tactileClickable(shape = IosShapes.Pill) { limit.intValue = min(count + 24, services.size) },
+                .tactileClickable(shape = IosShapes.Pill, pressedScale = 1f) { limit.intValue = min(count + 24, services.size) },
             contentAlignment = Alignment.Center
         ) {
             Text("加载更多商品（$count/${services.size}）", fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold, color = AppColors.InkSecondary)
+        }
+    }
+}
+
+@Composable
+private fun NativeProductGridCard(
+    service: ServiceItem,
+    saved: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(AppColors.BgSurface)
+            .border(1.dp, AppColors.BorderHairline, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1.38f)
+                .background(AppColors.BgInput)
+        ) {
+            AppImage(
+                key = service.image,
+                contentDescription = service.title,
+                imageUrl = service.imageUrl,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                thumbnail = true
+            )
+            if (service.platform.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xB314161A))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(service.platform, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1)
+                }
+            }
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = service.title,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = AppColors.InkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val subtitle = if (saved) "已收藏 · ${service.desc}" else service.desc
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 11.5.sp,
+                    color = AppColors.InkMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Text(
+                    text = "¥${service.price.toYuan()}",
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = AppColors.Crimson,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                if (service.salesCount > 0) {
+                    Text(
+                        text = "已售 ${service.salesCount}",
+                        fontSize = 10.5.sp,
+                        color = AppColors.InkMuted,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NativeProductListCard(
+    service: ServiceItem,
+    saved: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(AppColors.BgSurface)
+            .border(1.dp, AppColors.BorderHairline, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(76.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(AppColors.BgInput)
+        ) {
+            AppImage(
+                key = service.image,
+                contentDescription = service.title,
+                imageUrl = service.imageUrl,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                thumbnail = true
+            )
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = service.title,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppColors.InkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (service.platform.isNotBlank()) {
+                    Text(service.platform, fontSize = 10.5.sp, color = AppColors.InkMuted, maxLines = 1)
+                }
+            }
+            val subtitle = if (saved) "已收藏 · ${service.desc}" else service.desc
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    color = AppColors.InkMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Text(
+                    text = "¥${service.price.toYuan()}",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = AppColors.Crimson,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                if (service.salesCount > 0) {
+                    Text(
+                        text = "已售 ${service.salesCount}",
+                        fontSize = 11.sp,
+                        color = AppColors.InkMuted,
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }
@@ -2142,7 +2337,7 @@ fun InkDropThemeOverlay(
     if (!animating) return
 
     val p = progress.value
-    val inkColor = if (targetDark) Color(0xFF0D0F14) else Color(0xFFF4F5F8)
+    val inkColor = if (targetDark) Color(0xFF0D0F14) else Color(0xFFFFFFFF)
     val rimColor = if (targetDark) AppColors.Gold else Color(0xFF15171C)
 
     Canvas(modifier = Modifier.fillMaxSize()) {

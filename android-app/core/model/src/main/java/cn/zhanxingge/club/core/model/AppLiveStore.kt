@@ -18,7 +18,7 @@ import android.content.Context
 
 @Stable
 class AppLiveStore(private val context: Context, val api: ClubApi, private val scope: CoroutineScope,
-                   private val reset: (String?) -> Unit, val demo:Boolean, val grants:Set<String>,
+                   private val reset: (String?, String?) -> Unit, val demo:Boolean, val grants:Set<String>,
                    private val dispatch: DispatchSlot) {
     private var currentRole by mutableStateOf(AccountRole.PLAYER)
     var accountRole: AccountRole
@@ -79,7 +79,7 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     var showProfileFeed by mutableStateOf(true)
     var loginPhone by mutableStateOf("")
     private var entryState by mutableStateOf(ClubEntry.State())
-    private val entrance = ClubEntry(api, { entryState = it }, { reset(null) })
+    private val entrance = ClubEntry(api, { entryState = it }, { reset(null, null) })
     var inviteInput: String
         get() = entryState.text
         set(value) {
@@ -277,6 +277,8 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     var categories by mutableStateOf(listOf("全部"))
     var platforms by mutableStateOf(listOf("全部端"))
     var banners by mutableStateOf<List<LiveBanner>>(emptyList())
+    var entryConfig by mutableStateOf(AppEntryConfig())
+    var homeShortcuts by mutableStateOf<List<HomeShortcutItem>>(emptyList())
     var detail by mutableStateOf<Detail?>(null)
     var rankings by mutableStateOf<List<Triple<String,ImageKey,String>>>(emptyList())
     var myRank by mutableStateOf("")
@@ -336,15 +338,16 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         } else {
             body("bossShortId" to account, "password" to password)
         }
-        reset(api.write(API+"auth/password-login", payload).str("accessToken"))
+        val res = api.write(API+"auth/password-login", payload)
+        reset(res.str("accessToken"), res.str("refreshToken"))
     }
-    fun acceptLogin(accessToken: String) {
+    fun acceptLogin(accessToken: String, refreshToken: String = "") {
         require(accessToken.isNotBlank())
-        reset(accessToken)
+        reset(accessToken, refreshToken)
     }
     fun logout() {
         stopDispatchListening()
-        reset("")
+        reset("", "")
     }
     fun resolve() {
         previewJob?.cancel()
@@ -382,6 +385,17 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     }
     fun start(init:JsonElement) {
         externalPromoter = init.canRefer(api.club, api.signedIn)
+        val ec = init.child("entryConfig")
+        if (ec.str("entryMode").isNotBlank()) {
+            entryConfig = AppEntryConfig(
+                entryMode = ec.str("entryMode"),
+                inviteGateTitle = ec.str("inviteGateTitle").ifBlank { "欢迎进入专属俱乐部空间" },
+                inviteGateSubtitle = ec.str("inviteGateSubtitle").ifBlank { "输入俱乐部邀请码直达门店，或先浏览官方直营体验站" },
+                officialDemoEnabled = if (ec.str("officialDemoEnabled").isBlank()) true else ec.flag("officialDemoEnabled"),
+                officialDemoCardTitle = ec.str("officialDemoCardTitle").ifBlank { "官方直营体验空间" },
+                officialDemoCardDesc = ec.str("officialDemoCardDesc").ifBlank { "官方示范价目、9秒声线与完整下单流程体验" }
+            )
+        }
         joinedClubs.replaceAllWith(init.rows("clubs").filter { it.num("clubId") > 0 }.map {
             ClubOption(it.str("clubName"), it.num("clubId"), it.str("nickname"), it.str("memberLevel"),
                 it.flag("pinned"), it.flag("muteNotifications"), it.flag("merchant"), it.flag("booster"),
@@ -430,6 +444,18 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
             company=c.str("company"); credit=c.str("creditCode")
             clubProfile=clubProfile.copy(name=c.str("clubName"),intro=c.str("notice"),notice=c.str("notice"),score=c.str("rating"))
             banners=h.rows("banners").map { LiveBanner(it.str("title"),it.str("imageUrl"),it.str("productId")) }
+            val parsedShortcuts = h.rows("shortcuts").mapNotNull { sc ->
+                val title = sc.str("title").trim()
+                if (title.isBlank()) null
+                else HomeShortcutItem(
+                    slotNo = sc.num("slotNo").toInt(),
+                    title = title,
+                    iconKey = sc.str("iconKey").ifBlank { "PRICE" },
+                    actionType = sc.str("actionType").ifBlank { "PRICE_SHEET" },
+                    actionTarget = sc.str("actionTarget")
+                )
+            }
+            if (parsedShortcuts.isNotEmpty()) homeShortcuts = parsedShortcuts
             if (announcements.isEmpty()) announcements.replaceAllWith(h.rows("announcements").map(::announcement))
             val cats=h.rows("categories").associate { it.str("categoryId") to it.str("name") }
             fun products(rows:List<JsonObject>) {

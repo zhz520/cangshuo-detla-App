@@ -2,12 +2,15 @@ package cn.cangshuo.delta;
 
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.*;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.math.*;
 import java.time.*;
 import java.util.*;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.*;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -21,10 +24,15 @@ import static cn.cangshuo.delta.GovernanceKeys.sha;
 @Component
 @RequestScope
 class PlatformSession {
+    static final String COOKIE_NAME="delta_plat_sid";
+    private static final int IDLE_HOURS=24;
+    private static final int ABSOLUTE_DAYS=7;
     private final Db db;
     private final ObjectMapper json;
     private final ObjectProvider<GovernanceKeys> signatures;
+    private final String publicOrigin;
     private HttpServletRequest request;
+    private HttpServletResponse response;
     private String permission,operation,key,token,resource="request";
     private boolean write;
     private Principal self;
@@ -34,10 +42,11 @@ class PlatformSession {
     private boolean credentialMutation;
     private boolean superAdminDirect;
 
-    PlatformSession(Db db,ObjectMapper json,ObjectProvider<GovernanceKeys> signatures) {
+    PlatformSession(Db db,ObjectMapper json,ObjectProvider<GovernanceKeys> signatures,Environment env) {
         this.db=db;
         this.json=json.copy().enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
         this.signatures=signatures;
+        this.publicOrigin=env.getProperty("delta.platform.public-origin","").strip();
     }
     record Principal(long actor,long revision,boolean independent,String person,Set<String> roles,Set<String> grants,
                      Instant expires,boolean mustRotate) {
@@ -49,9 +58,10 @@ class PlatformSession {
         }
     }
 
-    void initialize(HttpServletRequest r,HandlerMethod method,String permission) {
+    void initialize(HttpServletRequest r,HttpServletResponse res,HandlerMethod method,String permission) {
         this.permission=permission;
         this.request=r;
+        this.response=res;
         this.operation=method.getBeanType().getSimpleName()+"."+method.getMethod().getName();
         require(r.getRequestURI().startsWith("/platform-api/v1/") && r.getRequestURI().matches("[a-zA-Z0-9._/-]+")
             && "PLATFORM_WEB".equals(GovernanceKeys.one(r,"X-Client-Type",40302))
@@ -61,7 +71,8 @@ class PlatformSession {
             require("same-origin".equals(GovernanceKeys.one(r,"Sec-Fetch-Site",40302)),40302);
         if(r.getHeader("Origin")!=null) {
             String origin=GovernanceKeys.one(r,"Origin",40302),host=GovernanceKeys.one(r,"Host",40302);
-            require(origin.equals(r.getScheme()+"://"+host) ||
+            boolean configuredHttps=!publicOrigin.isEmpty() && origin.equals(publicOrigin) && ("https://"+host).equals(publicOrigin);
+            require(origin.equals(r.getScheme()+"://"+host) || configuredHttps ||
                 (origin.equals("https://"+host) && "same-origin".equals(r.getHeader("Sec-Fetch-Site"))),40302);
         }
         write=!"GET".equals(r.getMethod());
@@ -79,15 +90,66 @@ class PlatformSession {
             }
         } else require((write && "A10.draft".equals(permission))
             || permission.matches("A([1-9]|1[0-5]|3-B)[.]"+(write?"(write|approve)":"read")),40302);
-        String bearer=GovernanceKeys.one(r,"Authorization",40100);
-        require(bearer.matches("Bearer paw_[A-Za-z0-9_-]{43}"),40100);
-        token=sha(bearer.substring(7));
+        String rawToken=resolveToken(r);
+        require(rawToken!=null && rawToken.matches("paw_[A-Za-z0-9_-]{43}"),40100);
+        token=sha(rawToken);
         try {verify(false);}
         catch(Api.Failure denied) {
             // A rejected interceptor does not receive Spring afterCompletion.
             if(self!=null) failed(403);
             throw denied;
         }
+    }
+    static String cookieValue(HttpServletRequest r,String name) {
+        Cookie[] cookies=r.getCookies();
+        if(cookies==null) return null;
+        String found=null;
+        for(Cookie c:cookies) {
+            if(name.equals(c.getName())) {
+                require(found==null,40100);
+                found=c.getValue();
+            }
+        }
+        return found;
+    }
+    private String resolveToken(HttpServletRequest r) {
+        String header=r.getHeader("Authorization");
+        String headerToken=null;
+        if(header!=null) {
+            String bearer=GovernanceKeys.one(r,"Authorization",40100);
+            require(bearer.matches("Bearer paw_[A-Za-z0-9_-]{43}"),40100);
+            headerToken=bearer.substring(7);
+        }
+        String cookieToken=cookieValue(r,COOKIE_NAME);
+        if(cookieToken!=null && !cookieToken.isEmpty()) {
+            require(cookieToken.matches("paw_[A-Za-z0-9_-]{43}"),40100);
+            if(headerToken!=null) require(headerToken.equals(cookieToken),40100);
+            return cookieToken;
+        }
+        return headerToken;
+    }
+    private boolean secureCookie() {
+        if(request==null) return false;
+        if(request.isSecure() || publicOrigin.startsWith("https://")) return true;
+        String origin=request.getHeader("Origin");
+        if(origin!=null && origin.startsWith("https://")) return true;
+        String proto=request.getHeader("X-Forwarded-Proto");
+        return "https".equalsIgnoreCase(proto);
+    }
+    void setSessionCookie(String raw) {
+        if(response==null) return;
+        StringBuilder sb=new StringBuilder();
+        sb.append(COOKIE_NAME).append('=').append(raw)
+          .append("; Path=/platform-api/v1; HttpOnly; SameSite=Strict; Max-Age=").append(ABSOLUTE_DAYS*86400);
+        if(secureCookie()) sb.append("; Secure");
+        response.addHeader("Set-Cookie",sb.toString());
+    }
+    void clearSessionCookie() {
+        if(response==null) return;
+        StringBuilder sb=new StringBuilder();
+        sb.append(COOKIE_NAME).append("=; Path=/platform-api/v1; HttpOnly; SameSite=Strict; Max-Age=0");
+        if(secureCookie()) sb.append("; Secure");
+        response.addHeader("Set-Cookie",sb.toString());
     }
     static final String GOVERNANCE_JOINS="""
         LEFT JOIN gov_operator g ON g.actor=a.legacy_governance_actor
@@ -219,15 +281,37 @@ class PlatformSession {
         require(db.find("SELECT 1 FROM plat_web_session WHERE actor=? AND login_key=UNHEX(?)",actor,loginKey)==null,40900);
         token=sha(raw);
         db.update("""
-            INSERT INTO plat_web_session(token_digest,actor,revision,login_key,expires_at)
-            SELECT UNHEX(?),actor,revision,UNHEX(?),UTC_TIMESTAMP(3)+INTERVAL 30 MINUTE
+            INSERT INTO plat_web_session(token_digest,actor,revision,login_key,expires_at,last_active_at,absolute_expires_at)
+            SELECT UNHEX(?),actor,revision,UNHEX(?),UTC_TIMESTAMP(3)+INTERVAL 24 HOUR,
+                   UTC_TIMESTAMP(3),UTC_TIMESTAMP(3)+INTERVAL 7 DAY
             FROM plat_web_admin WHERE actor=?
             """,token,loginKey,actor);
         verify(true);
+        setSessionCookie(raw);
         var result=new LinkedHashMap<>(summary());
         result.put("accessToken",raw);
         audit(actor,"session","OK",null);
         return ok(result);
+    }
+    @Transactional(isolation=Isolation.READ_COMMITTED)
+    public Api<?> touchAndSummary() {
+        begin("session",false);
+        // Slide idle TTL forward (at most once per hour) up to absolute_expires_at.
+        int slid=db.update("""
+            UPDATE plat_web_session
+               SET expires_at=LEAST(absolute_expires_at,UTC_TIMESTAMP(3)+INTERVAL 24 HOUR),
+                   last_active_at=UTC_TIMESTAMP(3)
+             WHERE actor=? AND token_digest=UNHEX(?) AND revoked_at IS NULL
+               AND expires_at>UTC_TIMESTAMP(3)
+               AND expires_at<LEAST(absolute_expires_at,UTC_TIMESTAMP(3)+INTERVAL 23 HOUR)
+            """,actor(),tokenDigest());
+        if(slid==1) {
+            self=null;
+            verify(false);
+        }
+        var data=project(summary());
+        audit(actor(),"session","OK",null);
+        return ok(data);
     }
     void audit(Long actor,String target,String outcome,String evidence) {
         db.update("""
@@ -250,7 +334,7 @@ class PlatformSession {
         if(!Set.of("LOGOUT","CHANGE_PASSWORD","FINANCE_ENROLLMENT").contains(permission)) verify(true);
     }
 
-    @Transactional(isolation=Isolation.SERIALIZABLE)
+    @Transactional(isolation=Isolation.READ_COMMITTED)
     public Api<?> read(String target,Supplier<Object> work) {
         begin(target,false);
         var data=project(work.get());

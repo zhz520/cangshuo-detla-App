@@ -254,8 +254,43 @@ class StoreController {
         if(logo!=null && db.find("SELECT 1 "+PlatformCatalogMedia.ELIGIBLE+
             " AND f.media_id=? AND f.mime_type IN ('image/jpeg','image/png')",s.club(),logo)!=null)
             shop.put("logoUrl","/api/v1/club/media/"+s.club()+"/"+logo);
-        return ok(Map.of("club",shop,"categories",categories().data(),"banners",banners().data(),
-            "announcements",news(null,null,5,0),"products",catalog(null,null,null,null,"",Sort.RECOMMEND,20,0,0,Long.MAX_VALUE)));
+        var clubShortcuts=db.list("""
+            SELECT slot_no slotNo,title,icon_key iconKey,action_type actionType,action_target actionTarget,sort_order sortOrder
+              FROM app_home_shortcut WHERE club_id=? AND enabled=1 ORDER BY sort_order,slot_no
+            """,s.club());
+        var shortcuts=clubShortcuts.isEmpty()?db.list("""
+            SELECT slot_no slotNo,title,icon_key iconKey,action_type actionType,action_target actionTarget,sort_order sortOrder
+              FROM app_home_shortcut WHERE club_id=0 AND enabled=1 ORDER BY sort_order,slot_no
+            """):clubShortcuts;
+        var globalBanners=db.list("""
+            SELECT banner_id id,title,image_url imageUrl,
+                   IF(target_type='PRODUCT',target_value,'') productId,
+                   target_type targetType,target_value targetValue
+              FROM plat_global_banner
+             WHERE club_id IN (0,?) AND enabled=1
+               AND (starts_at IS NULL OR starts_at<=UTC_TIMESTAMP(3))
+               AND (ends_at IS NULL OR ends_at>=UTC_TIMESTAMP(3))
+             ORDER BY sort_order,banner_id DESC
+            """,s.club());
+        var mergedBanners=new ArrayList<Object>(globalBanners);
+        if(banners().data() instanceof List<?> clubList) mergedBanners.addAll(clubList);
+        var globalNotices=db.list("""
+            SELECT notice_id id,title,summary,body,pinned,display_type displayType,
+                   DATE_FORMAT(updated_at,'%Y-%m-%dT%H:%i:%sZ') publishedAt
+              FROM plat_global_notice
+             WHERE club_id IN (0,?) AND enabled=1
+             ORDER BY pinned DESC,sort_order,notice_id DESC LIMIT 5
+            """,s.club());
+        var mergedNotices=new ArrayList<Object>(globalNotices);
+        mergedNotices.addAll(news(null,null,5,0));
+        var home=new LinkedHashMap<String,Object>();
+        home.put("club",shop);
+        home.put("categories",categories().data());
+        home.put("banners",mergedBanners);
+        home.put("announcements",mergedNotices);
+        home.put("shortcuts",shortcuts);
+        home.put("products",catalog(null,null,null,null,"",Sort.RECOMMEND,20,0,0,Long.MAX_VALUE));
+        return ok(home);
     }
     enum Period { DAY,WEEK,MONTH,ALL }
     enum Board { PLAYER,BOSS }
@@ -272,16 +307,18 @@ class StoreController {
             case MONTH -> "DATE_FORMAT("+today+",'%Y-%m-01')";
             case ALL -> null;
         };
-        String projection=boss?"b.user_id uid,NULL playerId,b.club_nickname name,SUM(o.pay_amount_cents-o.refunded_online_cents) score":
-            "p.user_id uid,p.player_profile_id playerId,p.stage_nickname name,"+(rated?"SUM(v.stars>=4)":"COUNT(*)")+" score";
+        String projection=boss?"b.user_id uid,NULL playerId,b.club_nickname name,MAX(av.media_url) avatarUrl,SUM(o.pay_amount_cents-o.refunded_online_cents) score":
+            "p.user_id uid,p.player_profile_id playerId,p.stage_nickname name,MAX(av.media_url) avatarUrl,"+(rated?"SUM(v.stars>=4)":"COUNT(*)")+" score";
         String source=boss?"""
             JOIN club_member_binding b ON b.club_id=o.club_id AND b.user_id=o.customer_user_id
              AND b.member_status='JOINED' AND b.switch_wealth_stealth=0
             JOIN usr_account u ON u.user_id=b.user_id
+            LEFT JOIN media_file av ON av.club_id=b.club_id AND av.media_id=b.avatar_media_id
             """:"""
             JOIN order_player x USING(club_id,order_id)
             JOIN club_player_profile p USING(club_id,player_profile_id)
             JOIN usr_account u ON u.user_id=p.user_id AND u.age_status='ADULT_VERIFIED'
+            LEFT JOIN media_file av ON av.club_id=p.club_id AND av.media_id=p.avatar_media_id
             LEFT JOIN player_review v USING(club_id,order_id,player_profile_id)
             """;
         var board=db.list("WITH scores AS (SELECT "+projection+" FROM trd_order o "+source+"""
@@ -295,7 +332,7 @@ class StoreController {
              SELECT *,ROW_NUMBER() OVER w positionNo,LAG(score) OVER w - score gap
              FROM scores WINDOW w AS (ORDER BY score DESC,uid)
             )
-            SELECT playerId,name,score,gap gapToPrevious,positionNo,(uid=?) isMe FROM board
+            SELECT playerId,name,avatarUrl,score,gap gapToPrevious,positionNo,(uid=?) isMe FROM board
             WHERE positionNo<=100 OR uid=? ORDER BY positionNo
             """,s.club(),s.viewer(),s.viewer());
         var data=new LinkedHashMap<String,Object>();

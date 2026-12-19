@@ -38,7 +38,7 @@ class Tokens {
         var now=Instant.now();
         var claims=new JWTClaimsSet.Builder().issuer("delta-merchant-web").audience("merchant-api")
             .claim("scope","MERCHANT_WEB_TOKEN").subject(Long.toString(uid)).jwtID(Long.toString(sessionId))
-            .issueTime(Date.from(now)).expirationTime(Date.from(now.plusSeconds(7200))).build();
+            .issueTime(Date.from(now)).expirationTime(Date.from(now.plusSeconds(86400))).build();
         var jwt=new SignedJWT(new JWSHeader(JWSAlgorithm.HS256),claims);
         try { jwt.sign(new MACSigner(merchantKey)); } catch(JOSEException e) { throw new IllegalStateException(e); }
         return jwt.serialize();

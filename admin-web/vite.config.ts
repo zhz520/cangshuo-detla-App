@@ -13,7 +13,14 @@ const proxy:Record<string,ProxyOptions>={
         !bridgeRequestAllowed(req.method,req.url,req.headers,req.socket.localPort))return false
     },
     configure(proxy){
-      proxy.on('proxyRes',res=>{delete res.headers['set-cookie']})
+      proxy.on('proxyRes',res=>{
+        const sc=res.headers['set-cookie']
+        if(Array.isArray(sc)){
+          const kept=sc.filter(v=>/^delta_plat_sid=/i.test(v))
+          if(kept.length)res.headers['set-cookie']=kept
+          else delete res.headers['set-cookie']
+        }
+      })
     },
   },
 }

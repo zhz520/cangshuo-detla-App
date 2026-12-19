@@ -36,7 +36,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) receive(source)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(Color.WHITE, Color.WHITE)
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         )
         setContent {
             XingGeAppRoot(
@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
                         navigationBarStyle = if (darkHero) {
                             SystemBarStyle.dark(Color.parseColor("#171A21"))
                         } else {
-                            SystemBarStyle.light(Color.WHITE, Color.WHITE)
+                            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                         }
                     )
                 }

@@ -161,3 +161,21 @@ test('financial onboarding never snapshots a receipt code in a prepared action',
   await action.run(undefined,current,fresh,code)
   assert.ok(!JSON.stringify(action).includes(code))
 })
+
+test('cookie-backed session restores across page reload without placing token in JS storage',async t=>{
+  const expiresAt=new Date(Date.now()+86400000).toISOString()
+  const base={actorId:'9223372036854775807',roles:['SUPER_ADMIN'],permissions:['A1.read','A1.write','A10.read'],expiresAt,tokenType:'PLATFORM_ADMIN_TOKEN',independent:true}
+  const seen=[]
+  const app=createAdminSession(async(url,init)=>{
+    seen.push({url,credentials:init.credentials,auth:init.headers.get('Authorization')})
+    if(url.endsWith('/auth/me'))return response(base)
+    return response({items:[]})
+  })
+  t.after(()=>app.clear())
+  assert.equal(await app.restore(),true)
+  assert.equal(app.session.value.actorId,'9223372036854775807')
+  await app.api.get('/ops/manage/app/settings',{decode:v=>v})
+  assert.equal(seen[0].credentials,'same-origin')
+  assert.equal(seen[0].auth,null)
+  assert.equal(seen[1].auth,null)
+})

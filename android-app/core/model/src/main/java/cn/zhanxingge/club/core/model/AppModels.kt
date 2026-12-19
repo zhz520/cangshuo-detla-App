@@ -61,6 +61,25 @@ data class ClubProfile(
 )
 
 @Immutable
+data class AppEntryConfig(
+    val entryMode: String = "INVITE_FIRST",
+    val inviteGateTitle: String = "欢迎进入专属俱乐部空间",
+    val inviteGateSubtitle: String = "输入俱乐部邀请码直达门店，或先浏览官方直营体验站",
+    val officialDemoEnabled: Boolean = true,
+    val officialDemoCardTitle: String = "官方直营体验空间",
+    val officialDemoCardDesc: String = "官方示范价目、9秒声线与完整下单流程体验"
+)
+
+@Immutable
+data class HomeShortcutItem(
+    val slotNo: Int,
+    val title: String,
+    val iconKey: String,
+    val actionType: String,
+    val actionTarget: String = ""
+)
+
+@Immutable
 data class ClubOption(
     val name: String,
     val id: Long,

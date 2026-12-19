@@ -32,6 +32,21 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
         this.db=db; this.session=session; this.tokens=tokens; this.json=json;
     }
     public void addInterceptors(InterceptorRegistry registry) { registry.addInterceptor(this); }
+    private static boolean isLoopback(String ip) {
+        return "127.0.0.1".equals(ip) || "::1".equals(ip) || "0:0:0:0:0:0:0:1".equals(ip);
+    }
+    static String clientIp(HttpServletRequest req) {
+        String remote=req.getRemoteAddr();
+        if(!isLoopback(remote)) return remote;
+        String real=req.getHeader("X-Real-IP");
+        if(real!=null && real.matches("[0-9a-fA-F.:]{3,45}")) return real;
+        String xff=req.getHeader("X-Forwarded-For");
+        if(xff!=null && !xff.isBlank()) {
+            String first=xff.split(",")[0].trim();
+            if(first.matches("[0-9a-fA-F.:]{3,45}")) return first;
+        }
+        return remote;
+    }
     private synchronized void limit(String ip) {
         long now=System.currentTimeMillis()/60000;
         if(minute!=now){ limits.clear(); minute=now; }
@@ -43,8 +58,8 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
         if(!(handler instanceof HandlerMethod method)) return true;
         var web=method.getMethodAnnotation(PlatformAccess.class);
         if(web!=null) {
-            if("LOGIN".equals(web.value())) limit("platform-login:"+req.getRemoteAddr());
-            platform.initialize(req,method,web.value());
+            if("LOGIN".equals(web.value())) limit("platform-login:"+clientIp(req));
+            platform.initialize(req,res,method,web.value());
             return true;
         }
         if(method.getBean() instanceof PlatformPromotion promotion) {
@@ -103,9 +118,14 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
         require(req.getHeader("X-App-Version")!=null && req.getHeader("X-App-Version").matches("[0-9A-Za-z][0-9A-Za-z._-]{0,31}"),40000);
         if((a.value()==PUBLIC && "POST".equals(req.getMethod())) || method.getMethod().getName().equals("lookupBoss") ||
             (a.value()==ACCOUNT && Set.of("changePassword","requestDeletion","feedback").contains(method.getMethod().getName())))
-            limit(req.getRemoteAddr());
+            limit(clientIp(req));
         String header=req.getHeader("Authorization");
-        var auth=header==null?null:tokens.verified(header,merchantWeb);
+        String effectiveAuth=header;
+        if(merchantWeb && effectiveAuth==null && !(webAuth && a.value()==PUBLIC)) {
+            String ck=PlatformSession.cookieValue(req,MerchantWebAuth.COOKIE_NAME);
+            if(ck!=null && !ck.isBlank()) effectiveAuth="Bearer "+ck;
+        }
+        var auth=effectiveAuth==null?null:tokens.verified(effectiveAuth,merchantWeb);
         long uid=auth==null?0:auth.userId();
         if(webAuth) {
             if(a.value()==PUBLIC)require(header==null,40100);
@@ -113,12 +133,13 @@ class Gateway implements WebMvcConfigurer,HandlerInterceptor {
             session.init(uid,client,"MerchantWebAuth."+method.getMethod().getName());
             if(a.write())session.writeKey(req.getHeader("Idempotency-Key"));
             req.setAttribute(MerchantWebAuth.VERIFIED,Boolean.TRUE);
+            if(auth!=null) req.setAttribute(MerchantWebAuth.AUTH_ATTR,auth);
             return true;
         }
         if(uid==0) require(a.value()==PUBLIC || a.value()==STORE,40100);
         if(method.getBeanType()==StoreController.class && method.getMethod().getName().equals("search")) {
             // Searches must not consume the sign-in or SMS budget, even for a guest.
-            limit(uid==0?"search-ip:"+req.getRemoteAddr():"search-user:"+uid);
+            limit(uid==0?"search-ip:"+clientIp(req):"search-user:"+uid);
         }
         session.init(uid,client,method.getBeanType().getSimpleName()+"."+method.getMethod().getName());
         if(!merchantWeb)session.androidRelease(checkAndroid(req,auth,false));

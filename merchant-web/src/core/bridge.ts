@@ -5,6 +5,7 @@ const chat=root+'/ws/chat'
 
 // Java owns staff/club authorization. Do not let a foreign API become an SPA
 // success, or upgrade an arbitrary API request to a WebSocket in local preview.
+const merchCookie=/^delta_merch_sid=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
 export function merchantRequestAllowed(method:string|undefined,url:string|undefined,h:IncomingHttpHeaders,port:number|undefined):boolean {
   if(!method||!url||url.length>2048||!port||!['127.0.0.1:'+port,'localhost:'+port].includes(h.host??''))return false
   if(h['sec-fetch-site']!==undefined&&!['same-origin','none'].includes(String(h['sec-fetch-site'])))return false
@@ -27,8 +28,10 @@ export function merchantRequestAllowed(method:string|undefined,url:string|undefi
   }
   try {if(pathFor(path as MerchantPath,fields)!==url)return false}catch{return false}
   if(path.startsWith('/auth/')){
-    if(method!=='POST'||query!==undefined||h['x-club-id']!==undefined)return false
-    if(path==='/auth/password-login'?h.authorization!==undefined:path!=='/auth/logout')return false
+    if(query!==undefined||h['x-club-id']!==undefined)return false
+    if(path==='/auth/session') { if(method!=='GET')return false }
+    else if(method!=='POST')return false
+    else if(path==='/auth/password-login'?h.authorization!==undefined:(path!=='/auth/logout'&&path!=='/auth/change-password'))return false
   }
   if(path.startsWith('/ws/')&&(path!=='/ws/ticket'||method!=='POST'||query!==undefined))return false
   const ownerDecision=path==='/web/closure-ticket/decision'
@@ -39,12 +42,14 @@ export function merchantRequestAllowed(method:string|undefined,url:string|undefi
     if(method!=='GET'&&method!=='POST')return false
     if(query!==undefined&&(method!=='GET'||!/^page=[1-9][0-9]{0,5}$/.test(query)))return false
   }
+  const hasSessionCookie=typeof h.cookie==='string'&&merchCookie.test(h.cookie.trim())
+  if(h.cookie!==undefined&&!hasSessionCookie)return false
   if(h.authorization!==undefined&&!/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(h.authorization))return false
   const length=h['content-length']??'0'
   if(!/^(?:0|[1-9][0-9]{0,6})$/.test(length))return false
   if(method==='GET')return length==='0'&&h['idempotency-key']===undefined
   if(!['POST','PUT','PATCH','DELETE'].includes(method)||h.origin===undefined||!h['idempotency-key'])return false
-  if(path!=='/auth/password-login'&&!h.authorization)return false
+  if(path!=='/auth/password-login'&&!h.authorization&&!hasSessionCookie)return false
   if(ownerDecision)return Number(length)>0&&Number(length)<=2048&&
     /^application\/json(?:;\s*charset=utf-8)?$/i.test(h['content-type']??'')
   if(length==='0')return path!=='/auth/password-login'&&h['content-type']===undefined

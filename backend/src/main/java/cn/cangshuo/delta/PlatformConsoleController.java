@@ -69,11 +69,12 @@ class PlatformConsoleController {
     Api<?> users(@RequestParam(defaultValue="") String q,
                  @RequestParam(defaultValue="") String status,
                  @RequestParam(defaultValue="") String ageStatus,
+                 @RequestParam(defaultValue="0") long clubId,
                  @RequestParam(defaultValue="1") int page,
                  @RequestParam(defaultValue="20") int size) {
-        require(page>=1 && page<=100000 && size>=1 && size<=100,40000);
+        require(page>=1 && page<=100000 && size>=1 && size<=100 && clubId>=0,40000);
         require(q.matches("[0-9]{0,19}"),40000);
-        require(status.isEmpty() || Set.of("ACTIVE","FROZEN","DELETED").contains(status),40000);
+        require(status.isEmpty() || Set.of("ACTIVE","FROZEN","PLAT_PAUSED","PLAT_BANNED","DELETED").contains(status),40000);
         require(ageStatus.isEmpty() || Set.of("UNKNOWN","MINOR","ADULT_VERIFIED").contains(ageStatus),40000);
         return web.read("manage.users",()->{
             var where=new StringBuilder(" WHERE 1=1");
@@ -86,6 +87,10 @@ class PlatformConsoleController {
             }
             if(!status.isEmpty()) { where.append(" AND u.account_status=?"); args.add(status); }
             if(!ageStatus.isEmpty()) { where.append(" AND u.age_status=?"); args.add(ageStatus); }
+            if(clubId>0) {
+                where.append(" AND EXISTS(SELECT 1 FROM club_member_binding mb WHERE mb.user_id=u.user_id AND mb.club_id=? AND mb.member_status='JOINED')");
+                args.add(clubId);
+            }
             long total=db.number("SELECT COUNT(*) FROM usr_account u"+where,args.toArray());
             var sql=new StringBuilder("""
                 SELECT u.user_id userId,u.boss_short_id shortId,u.account_status status,u.age_status ageStatus,
@@ -261,9 +266,14 @@ class PlatformConsoleController {
                     // A3-B PAUSE/BAN are separate, versioned holds. Never replace them with
                     // a generic FROZEN state that this A1 endpoint could subsequently lift.
                     case "FREEZE" -> {
-                        int changed=db.update("UPDATE usr_account SET account_status='FROZEN' WHERE user_id=? AND account_status='ACTIVE'",uid);
-                        if(changed==1) revokeSessions(uid);
-                        affected+=changed;
+                        boolean guarded=db.number("SELECT COUNT(*) FROM club_tenant WHERE owner_user_id=? AND club_status<>'CLOSED'",uid)>0
+                            || db.number("SELECT COUNT(*) FROM usr_player_global_busy_state WHERE user_id=? AND active_serving_count>0",uid)>0
+                            || db.number("SELECT COUNT(*) FROM gov_operator WHERE actor=? AND revoked_at IS NULL",uid)>0;
+                        if(!guarded) {
+                            int changed=db.update("UPDATE usr_account SET account_status='FROZEN' WHERE user_id=? AND account_status='ACTIVE'",uid);
+                            if(changed==1) revokeSessions(uid);
+                            affected+=changed;
+                        }
                     }
                     case "UNFREEZE" ->
                         affected+=db.update("UPDATE usr_account SET account_status='ACTIVE' WHERE user_id=? AND account_status='FROZEN'",uid);
@@ -284,39 +294,88 @@ class PlatformConsoleController {
     Api<?> orders(@RequestParam(defaultValue="") String q,
                   @RequestParam(defaultValue="") String status,
                   @RequestParam(defaultValue="0") long clubId,
+                  @RequestParam(defaultValue="REAL") String source,
                   @RequestParam(defaultValue="1") int page,
                   @RequestParam(defaultValue="20") int size) {
         require(page>=1 && page<=100000 && size>=1 && size<=100 && clubId>=0 && q.matches("[A-Za-z0-9_-]{0,32}"),40000);
-        require(status.isEmpty() || Set.of("WAIT_PAY","CANCELLED","WAIT_GRAB","SERVING","WAIT_CONFIRM","COMPLETED","REFUNDED").contains(status),40000);
+        require(Set.of("REAL","DEMO","ALL").contains(source),40000);
+        require(status.isEmpty() || Set.of("WAIT_PAY","CANCELLED","WAIT_GRAB","SERVING","WAIT_CONFIRM","WAIT_ACCEPT","COMPLETED","REFUNDED").contains(status),40000);
         return web.read("manage.orders",()->{
-            var where=new StringBuilder("""
-                  FROM trd_order o
-                  JOIN club_tenant c ON c.club_id=o.club_id
-                  JOIN usr_account u ON u.user_id=o.customer_user_id
+            if("REAL".equals(source)) {
+                var where=new StringBuilder("""
+                      FROM trd_order o
+                      JOIN club_tenant c ON c.club_id=o.club_id
+                      JOIN usr_account u ON u.user_id=o.customer_user_id
+                     WHERE 1=1
+                    """);
+                var args=new ArrayList<Object>();
+                if(!q.isBlank()) {
+                    where.append(" AND (o.order_no LIKE ? ESCAPE '!' OR u.boss_short_id=?)");
+                    args.add(q.replace("_","!_")+"%");args.add(q);
+                }
+                if(!status.isEmpty()) { where.append(" AND o.order_status=?"); args.add(status); }
+                if(clubId>0) { where.append(" AND o.club_id=?"); args.add(clubId); }
+                long total=db.number("SELECT COUNT(*) "+where,args.toArray());
+                var sql=new StringBuilder("""
+                    SELECT o.order_id orderId,o.order_no orderNo,o.club_id clubId,c.club_name clubName,
+                           u.boss_short_id buyerShortId,o.order_mode orderMode,0 isDemo,
+                           COALESCE(JSON_UNQUOTE(JSON_EXTRACT(o.product_snapshot_json,'$.title')),
+                                    JSON_UNQUOTE(JSON_EXTRACT(o.product_snapshot_json,'$.productName')),'') productTitle,
+                           o.total_amount_cents totalAmountCents,o.vip_discount_cents vipDiscountCents,
+                           o.coupon_discount_cents couponDiscountCents,o.pay_amount_cents payAmountCents,
+                           o.refunded_online_cents refundedCents,o.platform_fee_expected_cents feeCents,
+                           o.order_status status,o.settled_status settledStatus,
+                           DATE_FORMAT(o.created_at,'%Y-%m-%dT%H:%i:%sZ') createdAt
+                    """).append(where).append(" ORDER BY o.created_at DESC,o.order_id DESC LIMIT ? OFFSET ?");
+                var listArgs=new ArrayList<Object>(args);
+                listArgs.add(size+1);listArgs.add((page-1)*size);
+                var rows=db.list(sql.toString(),listArgs.toArray());
+                boolean hasMore=rows.size()>size;
+                if(hasMore)rows.removeLast();
+                return Map.of("items",rows,"total",total,"page",page,"hasMore",hasMore);
+            }
+            var sub=new StringBuilder();
+            var args=new ArrayList<Object>();
+            if("ALL".equals(source)) {
+                sub.append("""
+                    SELECT o.order_id orderId,o.order_no orderNo,o.club_id clubId,c.club_name clubName,
+                           u.boss_short_id buyerShortId,o.order_mode orderMode,0 isDemo,
+                           COALESCE(JSON_UNQUOTE(JSON_EXTRACT(o.product_snapshot_json,'$.title')),
+                                    JSON_UNQUOTE(JSON_EXTRACT(o.product_snapshot_json,'$.productName')),'') productTitle,
+                           o.total_amount_cents totalAmountCents,o.vip_discount_cents vipDiscountCents,
+                           o.coupon_discount_cents couponDiscountCents,o.pay_amount_cents payAmountCents,
+                           o.refunded_online_cents refundedCents,o.platform_fee_expected_cents feeCents,
+                           o.order_status status,o.settled_status settledStatus,o.created_at sortAt,
+                           DATE_FORMAT(o.created_at,'%Y-%m-%dT%H:%i:%sZ') createdAt
+                      FROM trd_order o JOIN club_tenant c ON c.club_id=o.club_id JOIN usr_account u ON u.user_id=o.customer_user_id
+                     WHERE 1=1
+                    """);
+                if(!q.isBlank()) { sub.append(" AND (o.order_no LIKE ? ESCAPE '!' OR u.boss_short_id=?)"); args.add(q.replace("_","!_")+"%"); args.add(q); }
+                if(!status.isEmpty()) { sub.append(" AND o.order_status=?"); args.add(status); }
+                if(clubId>0) { sub.append(" AND o.club_id=?"); args.add(clubId); }
+                sub.append(" UNION ALL ");
+            }
+            sub.append("""
+                SELECT d.order_id orderId,CONCAT('DEMO-',d.order_id) orderNo,d.club_id clubId,c.club_name clubName,
+                       u.boss_short_id buyerShortId,'DEMO' orderMode,1 isDemo,
+                       d.title productTitle,d.amount_cents totalAmountCents,0 vipDiscountCents,
+                       d.coupon_discount_cents couponDiscountCents,d.amount_cents payAmountCents,
+                       d.returned_cents refundedCents,0 feeCents,d.status status,'DEMO' settledStatus,d.created_at sortAt,
+                       DATE_FORMAT(d.created_at,'%Y-%m-%dT%H:%i:%sZ') createdAt
+                  FROM demo_order d JOIN club_tenant c ON c.club_id=d.club_id JOIN usr_account u ON u.user_id=d.buyer
                  WHERE 1=1
                 """);
-            var args=new ArrayList<Object>();
-            if(!q.isBlank()) {
-                where.append(" AND (o.order_no LIKE ? ESCAPE '!' OR u.boss_short_id=?)");
-                args.add(q.replace("_","!_")+"%");args.add(q);
-            }
-            if(!status.isEmpty()) { where.append(" AND o.order_status=?"); args.add(status); }
-            if(clubId>0) { where.append(" AND o.club_id=?"); args.add(clubId); }
-            long total=db.number("SELECT COUNT(*) "+where,args.toArray());
-            var sql=new StringBuilder("""
-                SELECT o.order_id orderId,o.order_no orderNo,o.club_id clubId,c.club_name clubName,
-                       u.boss_short_id buyerShortId,o.order_mode orderMode,
-                       COALESCE(JSON_UNQUOTE(JSON_EXTRACT(o.product_snapshot_json,'$.title')),
-                                JSON_UNQUOTE(JSON_EXTRACT(o.product_snapshot_json,'$.productName')),'') productTitle,
-                       o.total_amount_cents totalAmountCents,o.vip_discount_cents vipDiscountCents,
-                       o.coupon_discount_cents couponDiscountCents,o.pay_amount_cents payAmountCents,
-                       o.refunded_online_cents refundedCents,o.platform_fee_expected_cents feeCents,
-                       o.order_status status,o.settled_status settledStatus,
-                       DATE_FORMAT(o.created_at,'%Y-%m-%dT%H:%i:%sZ') createdAt
-                """).append(where).append(" ORDER BY o.created_at DESC,o.order_id DESC LIMIT ? OFFSET ?");
+            if(!q.isBlank()) { sub.append(" AND (CONCAT('DEMO-',d.order_id) LIKE ? ESCAPE '!' OR u.boss_short_id=?)"); args.add(q.replace("_","!_")+"%"); args.add(q); }
+            if(!status.isEmpty()) { sub.append(" AND d.status=?"); args.add(status); }
+            if(clubId>0) { sub.append(" AND d.club_id=?"); args.add(clubId); }
+            long total=db.number("SELECT COUNT(*) FROM ("+sub+") t",args.toArray());
             var listArgs=new ArrayList<Object>(args);
             listArgs.add(size+1);listArgs.add((page-1)*size);
-            var rows=db.list(sql.toString(),listArgs.toArray());
+            var rows=db.list("""
+                SELECT orderId,orderNo,clubId,clubName,buyerShortId,orderMode,isDemo,productTitle,
+                       totalAmountCents,vipDiscountCents,couponDiscountCents,payAmountCents,
+                       refundedCents,feeCents,status,settledStatus,createdAt
+                  FROM ("""+sub+") t ORDER BY sortAt DESC,orderId DESC LIMIT ? OFFSET ?",listArgs.toArray());
             boolean hasMore=rows.size()>size;
             if(hasMore)rows.removeLast();
             return Map.of("items",rows,"total",total,"page",page,"hasMore",hasMore);
@@ -325,12 +384,31 @@ class PlatformConsoleController {
 
     @PostMapping("/orders/batch") @PlatformAccess("A1.write")
     Api<?> batchOrders(@Valid @RequestBody OrderBatch req) {
-        require("CANCEL".equals(req.action()),40000);
+        require(Set.of("CANCEL","CANCEL_DEMO","DELETE_DEMO").contains(req.action()),40000);
         var ids=req.orderIds().stream().map(PlatformConsoleController::identifier).distinct().sorted().toList();
         require(ids.size()==req.orderIds().size(),40000);
         return web.superAdminWrite("manage.orders.batch",req,()->{
             int affected=0;
             for(long oid:ids) {
+                if("CANCEL_DEMO".equals(req.action())) {
+                    int changed=db.update("""
+                        UPDATE demo_order SET status='CANCELLED'
+                         WHERE club_id=1 AND order_id=? AND status='WAIT_PAY' AND paid_at IS NULL
+                        """,oid);
+                    if(changed==1) { Trade.releaseCoupon(db,1L,oid,true); affected++; }
+                    continue;
+                }
+                if("DELETE_DEMO".equals(req.action())) {
+                    var d=db.find("SELECT status FROM demo_order WHERE club_id=1 AND order_id=? FOR UPDATE",oid);
+                    if(d!=null && Set.of("WAIT_PAY","CANCELLED","COMPLETED","REFUNDED").contains(d.get("status"))) {
+                        db.update("DELETE FROM demo_event WHERE club_id=1 AND order_id=?",oid);
+                        db.update("DELETE FROM demo_complaint WHERE club_id=1 AND order_id=?",oid);
+                        db.update("DELETE FROM demo_refund WHERE club_id=1 AND order_id=?",oid);
+                        db.update("DELETE FROM plat_order_note WHERE club_id=1 AND order_id=? AND is_demo=1",oid);
+                        affected+=db.update("DELETE FROM demo_order WHERE club_id=1 AND order_id=?",oid);
+                    }
+                    continue;
+                }
                 var o=db.find("SELECT club_id FROM trd_order WHERE order_id=? FOR UPDATE",oid);
                 if(o==null)continue;
                 long clubId=num(o,"club_id");

@@ -295,8 +295,17 @@ fun UnifiedProfileScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = if (isTalent) "${talent.badgeTier}  |  ${talent.serviceTypes}  |  ${talent.tier}"
-                                else "${u.gender}  |  ${u.age}岁  |  ${u.zodiac}  |  ${u.city}",
+                                text = if (isTalent) listOfNotNull(
+                                    talent.badgeTier.takeIf { it.isNotBlank() },
+                                    talent.serviceTypes.takeIf { it.isNotBlank() },
+                                    talent.tier.takeIf { it.isNotBlank() }
+                                ).joinToString("  ·  ")
+                                else listOfNotNull(
+                                    u.gender.takeIf { it.isNotBlank() },
+                                    u.age.takeIf { it > 0 }?.let { "${it}岁" },
+                                    u.zodiac.takeIf { it.isNotBlank() },
+                                    u.city.takeIf { it.isNotBlank() }
+                                ).joinToString("  ·  ").ifBlank { "点击完善个人资料" },
                                 fontSize = 12.5.sp,
                                 color = AppColors.InkSecondary
                             )

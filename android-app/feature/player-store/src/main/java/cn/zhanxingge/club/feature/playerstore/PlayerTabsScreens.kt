@@ -71,6 +71,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Verified
 import cn.zhanxingge.club.core.designsystem.components.AppIconSizes
+import cn.zhanxingge.club.core.model.HomeShortcutItem
 import cn.zhanxingge.club.core.designsystem.components.NicknameAvatar
 import cn.zhanxingge.club.core.designsystem.components.NobleInlineRibbonBadge
 import cn.zhanxingge.club.core.designsystem.components.NobleVipBannerCard
@@ -249,34 +250,44 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clickable { onNavigate(if (store.demo) AppRoutes.P05 else AppRoutes.P06) }
+                        .clickable { onNavigate(AppRoutes.P07) }
                         .padding(vertical = 2.dp, horizontal = 2.dp)
                 ) {
-                    Text(
-                        text = store.clubProfile.name + " ▾",
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = AppColors.InkPrimary,
-                        letterSpacing = (-0.3).sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = listOfNotNull(
-                            store.clubProfile.score.takeIf { it.isNotBlank() }?.let { "评分 $it" },
-                            store.clubProfile.hours.takeIf { it.isNotBlank() }?.let { "营业时间 $it" }
-                        ).joinToString("  ·  "),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = AppColors.InkMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 2.dp)
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = store.clubProfile.name.ifBlank { "官方直营体验空间" },
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AppColors.InkPrimary,
+                            letterSpacing = (-0.2).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "进入俱乐部主页",
+                            tint = AppColors.InkMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    val subMeta = listOfNotNull(
+                        store.clubProfile.score.takeIf { it.isNotBlank() }?.let { "评分 $it" },
+                        store.clubProfile.hours.takeIf { it.isNotBlank() }?.let { "营业时间 $it" }
+                    ).joinToString("  ·  ")
+                    if (subMeta.isNotBlank()) {
+                        Text(
+                            text = subMeta,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = AppColors.InkMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
-                Text("经营者亮照", fontSize = 12.sp, color = AppColors.VoiceBlue,
-                    modifier = Modifier.clickable { onNavigate(AppRoutes.P07_LIC) }.padding(horizontal = 5.dp, vertical = 12.dp))
                 // Uniform 22dp animated SVG Search & Bell icons inside 40dp tactile targets (ZERO grey boxes!)
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -339,7 +350,7 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
 
-                            Box(
+                            if (banners.isNotEmpty()) Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp)
@@ -347,7 +358,7 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                                     .aspectRatio(2.35f)
                                     .clip(RoundedCornerShape(10.dp))
                             ) {
-                                if(banners.isNotEmpty()) HorizontalPager(state = bannerPagerState, modifier = Modifier.fillMaxSize()) { page ->
+                                HorizontalPager(state = bannerPagerState, modifier = Modifier.fillMaxSize()) { page ->
                                     val b = banners[page % banners.size.coerceAtLeast(1)]
                                     Box(
                                         modifier = Modifier
@@ -366,7 +377,7 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                                     }
                                 }
                                 // Morphing Pill Page Indicators
-                                Row(
+                                if (banners.size > 1) Row(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .padding(bottom = 8.dp),
@@ -388,38 +399,64 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                                 }
                             }
 
-                            // Unboxed Open 5-Icon Shortcut Bar (Uniform 28dp SVG Icons + Tactile Press!)
+                            // Dynamic 5-Icon Shortcut Bar driven by backend app_home_shortcut (fallback to default 5)
+                            val shortcutItems = store.homeShortcuts.ifEmpty {
+                                listOf(
+                                    HomeShortcutItem(1, "价目表", "PRICE", "PRICE_SHEET"),
+                                    HomeShortcutItem(2, "自助下单", "ORDER", "CATEGORY"),
+                                    HomeShortcutItem(3, "排行榜", "RANK", "RANKING"),
+                                    HomeShortcutItem(4, "售前客服", "PRESALE", "PRESALE_CS"),
+                                    HomeShortcutItem(5, "售后客服", "AFTERSALE", "AFTERSALE_CS")
+                                )
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 4.dp)
-                                    .scrollReveal("home_shortcuts", 0),
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                listOf(
-                                    Triple(Client3DIconType.PRICE, "价目表", AppRoutes.P09),
-                                    Triple(Client3DIconType.ORDER, "自助下单", AppRoutes.T2),
-                                    Triple(Client3DIconType.RANK, "排行榜", AppRoutes.P24),
-                                    Triple(Client3DIconType.PRESALE, "售前客服", AppRoutes.P22),
-                                    Triple(Client3DIconType.AFTERSALE, "售后客服", AppRoutes.P22)
-                                ).forEach { (ico, lbl, dest) ->
+                                shortcutItems.take(5).forEach { sc ->
+                                    val ico = when (sc.iconKey.uppercase()) {
+                                        "PRICE" -> Client3DIconType.PRICE
+                                        "ORDER" -> Client3DIconType.ORDER
+                                        "RANK" -> Client3DIconType.RANK
+                                        "PRESALE" -> Client3DIconType.PRESALE
+                                        "AFTERSALE" -> Client3DIconType.AFTERSALE
+                                        "TALENT" -> Client3DIconType.CROWN
+                                        "INVITE" -> Client3DIconType.CLUB
+                                        "NOTICE" -> Client3DIconType.BELL
+                                        else -> Client3DIconType.PRICE
+                                    }
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .tactileClickable(shape = IosRoundedShape(12.dp), pressedScale = 0.93f) {
-                                                iconTriggers[lbl] = (iconTriggers[lbl] ?: 0) + 1
-                                                if (ico == Client3DIconType.PRESALE) store.chatTarget = ChatTarget.Presale
-                                                if (ico == Client3DIconType.AFTERSALE) store.chatTarget = ChatTarget.Aftersale
-                                                onNavigate(dest)
+                                            .tactileClickable(shape = IosRoundedShape(12.dp), pressedScale = 1f) {
+                                                iconTriggers[sc.title] = (iconTriggers[sc.title] ?: 0) + 1
+                                                when (sc.actionType) {
+                                                    "PRICE_SHEET" -> onNavigate(AppRoutes.P09)
+                                                    "CATEGORY" -> onNavigate(AppRoutes.T2)
+                                                    "RANKING" -> onNavigate(AppRoutes.P24)
+                                                    "PRESALE_CS" -> { store.chatTarget = ChatTarget.Presale; onNavigate(AppRoutes.P22) }
+                                                    "AFTERSALE_CS" -> { store.chatTarget = ChatTarget.Aftersale; onNavigate(AppRoutes.P22) }
+                                                    "TALENTS" -> onNavigate(AppRoutes.T3)
+                                                    "INVITE" -> onNavigate(AppRoutes.P05)
+                                                    "NOTICE" -> onNavigate(AppRoutes.P23)
+                                                    "CLUB_HOME" -> onNavigate(AppRoutes.P07)
+                                                    "PRODUCT" -> if (sc.actionTarget.isNotBlank()) {
+                                                        store.currentProductId = sc.actionTarget
+                                                        onNavigate(AppRoutes.P11)
+                                                    } else onNavigate(AppRoutes.T2)
+                                                    else -> onNavigate(AppRoutes.P09)
+                                                }
                                             }
                                             .padding(vertical = 5.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
                                         Box(modifier = Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-                                            Client3DIcon(ico, AppIconSizes.Shortcut, trigger = iconTriggers[lbl] ?: 0, ambient = false)
+                                            Client3DIcon(ico, AppIconSizes.Shortcut, trigger = iconTriggers[sc.title] ?: 0, ambient = false)
                                         }
                                         Spacer(Modifier.height(5.dp))
-                                        Text(lbl, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = AppColors.InkSecondary, maxLines = 1)
+                                        Text(sc.title, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = AppColors.InkSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
@@ -474,23 +511,22 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                         }
                     }
 
-                    // 2. 爆火单 Section (真实仙蛊电竞爆款商品)
+                    // 2. 爆火单 Section (Clean Bordered Horizontal Card)
                     if(hotFeatured!=null) item(key = "hot_section") {
                         Spacer(Modifier.height(6.dp))
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = AppColors.DividerSubtle,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .tactileClickable(shape = IosRoundedShape(0.dp)) {
+                                .padding(horizontal = 16.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(AppColors.BgSurface)
+                                .border(1.dp, AppColors.BorderHairline, RoundedCornerShape(12.dp))
+                                .clickable {
                                     store.currentProductId = hotFeatured.id
                                     store.p11BasePrice = hotFeatured.price
                                     onNavigate(AppRoutes.P11)
                                 }
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                                .padding(12.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -499,77 +535,84 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    modifier = Modifier.clickable { iconTriggers["fire"] = (iconTriggers["fire"] ?: 0) + 1 }
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Text("爆火单", fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.InkPrimary)
+                                    Text("爆火单", fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.InkPrimary)
                                     Client3DIcon(Client3DIconType.FIRE, 14.dp, trigger = iconTriggers["fire"] ?: 0)
-                                    Text(
-                                        text = hotFeatured.salesLabel,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Normal,
-                                        color = AppColors.InkMuted,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(start = 2.dp, top = 1.dp)
-                                    )
+                                    if (hotFeatured.salesCount > 0) {
+                                        Text(
+                                            text = hotFeatured.salesLabel,
+                                            fontSize = 11.sp,
+                                            color = AppColors.InkMuted,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
-                                Text("全部 ›", fontSize = 11.5.sp, color = AppColors.InkMuted, modifier = Modifier.clickable { onNavigate(AppRoutes.T2) })
+                                Text("全部 ›", fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.clickable { onNavigate(AppRoutes.T2) })
                             }
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(10.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(modifier = Modifier.size(52.dp).clip(IosRoundedShape(8.dp))) {
+                                Box(modifier = Modifier.size(68.dp).clip(RoundedCornerShape(10.dp))) {
                                     AppImage(hotFeatured.image, hotFeatured.title, imageUrl = hotFeatured.imageUrl, modifier = Modifier.fillMaxSize())
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
                                         hotFeatured.title,
-                                        fontSize = 14.sp,
+                                        fontSize = 15.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = AppColors.InkPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Text(
-                                        hotFeatured.desc,
-                                        fontSize = 11.sp,
-                                        color = AppColors.InkMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(top = 2.dp)
-                                    )
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text("¥${hotFeatured.price.toYuan()}", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.Crimson)
-                                        Text(hotFeatured.platform, fontSize = 10.sp, color = AppColors.InkMuted)
+                                    val subLine = listOfNotNull(
+                                        hotFeatured.platform.takeIf { it.isNotBlank() },
+                                        hotFeatured.desc.takeIf { it.isNotBlank() }
+                                    ).joinToString(" · ")
+                                    if (subLine.isNotBlank()) {
+                                        Text(
+                                            subLine,
+                                            fontSize = 12.sp,
+                                            color = AppColors.InkMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .height(27.dp)
-                                            .clip(IosShapes.Pill)
-                                            .background(
-                                                if (isDark) Brush.horizontalGradient(listOf(Color(0xFFE5C07B), Color(0xFFD4A44D)))
-                                                else Brush.horizontalGradient(listOf(Color(0xFF232734), Color(0xFF11141C)))
-                                            )
-                                            .padding(horizontal = 11.dp),
-                                        contentAlignment = Alignment.Center
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            "立即抢 ›",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (isDark) AppColors.ObsidianOnDark else Color(0xFFF7E4B8),
-                                            maxLines = 1,
-                                            softWrap = false
+                                            "¥${hotFeatured.price.toYuan()}",
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = AppColors.Crimson
                                         )
+                                        Box(
+                                            modifier = Modifier
+                                                .height(28.dp)
+                                                .clip(IosShapes.Pill)
+                                                .background(
+                                                    if (isDark) Brush.horizontalGradient(listOf(Color(0xFFE5C07B), Color(0xFFD4A44D)))
+                                                    else Brush.horizontalGradient(listOf(Color(0xFF232734), Color(0xFF11141C)))
+                                                )
+                                                .padding(horizontal = 12.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                "立即抢",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isDark) AppColors.ObsidianOnDark else Color(0xFFF7E4B8),
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1125,7 +1168,7 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, preparedR
                             HorizontalDivider(
                                 thickness = 0.5.dp,
                                 color = AppColors.DividerSubtle,
-                                modifier = Modifier.padding(start = 124.dp, end = 16.dp)
+                                modifier = Modifier.padding(start = 98.dp, end = 16.dp)
                             )
                         }
                     }
@@ -1171,18 +1214,18 @@ private fun TalentFeedRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .tactileClickable(shape = IosRoundedShape(0.dp), onClick = onOpenProfile)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .tactileClickable(shape = IosRoundedShape(0.dp), pressedScale = 1f, onClick = onOpenProfile)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.Top
     ) {
-        // Left: 96dp Clean Square-Rounded Portrait + Original Frosted-Obsidian Mint Voice Pill (NO text pill covering face!)
+        // Left: Compact 72dp Square-Rounded Portrait + Voice Pill
         Box(
             modifier = Modifier
-                .size(96.dp)
+                .size(72.dp)
                 .clip(RoundedCornerShape(10.dp))
         ) {
-            if (t.avatarUrl.isBlank()) NicknameAvatar(t.name, 96.dp)
+            if (t.avatarUrl.isBlank()) NicknameAvatar(t.name, 72.dp)
             else AppImage(t.avatar, t.name, imageUrl = t.avatarUrl, modifier = Modifier.fillMaxSize(), thumbnail = true)
             // Original Frosted Obsidian + Mint-Teal Voice Pill (ZERO blue-purple screenshot copy!)
             if(t.voiceSec>0 && t.voiceUrl.isNotBlank()) Row(
@@ -1306,14 +1349,16 @@ private fun TalentFeedRow(
                 )
             }
 
-            // Tier 3: Breathable 1-Line Authentic Bio
-            Text(
-                text = t.bio,
-                fontSize = 12.5.sp,
-                color = AppColors.InkSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            // Tier 3: Collapse empty bio completely so card stays compact
+            if (t.bio.isNotBlank()) {
+                Text(
+                    text = t.bio,
+                    fontSize = 12.sp,
+                    color = AppColors.InkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
             // Tier 4: Designation Surcharge Rule + Order count (weight 1f) + Heart + Guaranteed Unclipped "去指定" Button
             Row(
@@ -1332,7 +1377,7 @@ private fun TalentFeedRow(
                         fg = if (t.designationBps > 0) AppColors.GoldText else AppColors.InkSecondary
                     )
                     Text(
-                        text = t.orders,
+                        text = if (t.orders.endsWith("单")) t.orders else "${t.orders}单",
                         fontSize = 11.sp,
                         color = AppColors.InkMuted,
                         maxLines = 1,
@@ -1472,7 +1517,7 @@ fun MessageTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Box(modifier = Modifier.size(44.dp)) {
-                                UserAvatar(avatar = c.avatar, imageUrl = c.avatarUrl.ifBlank { null }, size = 44.dp)
+                                UserAvatar(avatar = c.avatar, imageUrl = c.avatarUrl.ifBlank { null }, size = 44.dp, nickname = c.name)
                                 if (c.online) {
                                     Box(
                                         modifier = Modifier
@@ -1689,7 +1734,7 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    UserAvatar(avatar = u.avatar,imageUrl=u.avatarUrl, size = 64.dp)
+                    UserAvatar(avatar = u.avatar, imageUrl = u.avatarUrl, size = 64.dp, nickname = u.nick.ifBlank { "用户" })
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(if(store.api.signedIn)u.nick else "点击登录", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.InkPrimary)
@@ -1785,11 +1830,15 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                             Triple(Client3DIconType.ORD_RATE, "已完成", "已完成"),
                             Triple(Client3DIconType.ORD_REFUND, "售后", "售后")
                         ).forEach { (ico, lbl, tab) ->
-                            val count = store.orders.count { it.status == tab }
+                            val count = if (tab == "售后") {
+                                store.orders.count { it.status in setOf("售后", "退款中", "已退款") }
+                            } else {
+                                store.orders.count { it.status == tab }
+                            }
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .tactileClickable(shape = IosRoundedShape(12.dp), pressedScale = 0.93f) {
+                                    .tactileClickable(shape = IosRoundedShape(12.dp), pressedScale = 1f) {
                                         mineTriggers["ord_$lbl"] = (mineTriggers["ord_$lbl"] ?: 0) + 1
                                         store.p17Tab = tab
                                         onNavigate(AppRoutes.P17)
@@ -1799,7 +1848,7 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                             ) {
                                 Box(modifier = Modifier.size(34.dp), contentAlignment = Alignment.Center) {
                                     Client3DIcon(ico, AppIconSizes.Shortcut, trigger = mineTriggers["ord_$lbl"] ?: 0)
-                                    if (count > 0 && (tab == "待支付" || tab == "进行中" || tab == "待验收")) {
+                                    if (count > 0 && (tab == "待支付" || tab == "进行中" || tab == "待验收" || tab == "售后")) {
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)

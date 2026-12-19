@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,reactive,ref,shallowRef,watch} from 'vue'
+import {ElMessage,ElMessageBox} from 'element-plus'
 import {useAdmin} from '../../core/context'
 import {formatCents} from '../../core/decimal'
 import {clubs,closures,display,id,paymentVersions,referrals,timestamp,type Referral} from '../a2/contracts'
@@ -34,6 +35,69 @@ const quickForm=reactive({clubId:'',clubName:'',noticeText:''})
 const batchNoticeOpen=ref(false)
 const batchNoticeText=ref('')
 const batchSaving=ref(false)
+const createOpen=ref(false)
+const createSaving=ref(false)
+const createForm=reactive({clubName:'',ownerAccount:'',companyName:'',noticeText:'',profileText:'',hours:'09:00-02:00',inviteCode:''})
+const inviteDrawerOpen=ref(false)
+const inviteClub=ref<{clubId:string;clubName:string}|null>(null)
+const invites=shallowRef<Array<{codeId:string;inviteCode:string;channelLabel:string;joinedCount:number;maxUses:number|null;status:string;createdAt:string}>>([])
+const inviteForm=reactive({inviteCode:'',channelLabel:'平台创建',maxUses:0})
+const inviteSaving=ref(false)
+async function submitCreateClub(){
+  if(!createForm.clubName.trim()||!createForm.ownerAccount.trim()){ElMessage.warning('请填写俱乐部名称和店主账号（手机号或短 ID）');return}
+  createSaving.value=true
+  try{
+    const res=await api.prepareWrite('POST','/ops/manage/clubs/create',{
+      body:{
+        clubName:createForm.clubName.trim(),ownerAccount:createForm.ownerAccount.trim(),
+        companyName:createForm.companyName.trim(),noticeText:createForm.noticeText.trim(),
+        profileText:createForm.profileText.trim(),hours:createForm.hours.trim(),inviteCode:createForm.inviteCode.trim(),
+      },
+      decode:x=>x as {clubId:string;inviteCode:string},
+    }).run()
+    createOpen.value=false
+    Object.assign(createForm,{clubName:'',ownerAccount:'',companyName:'',noticeText:'',profileText:'',hours:'09:00-02:00',inviteCode:''})
+    ElMessage.success(`俱乐部已创建（ID ${res.clubId}，邀请码 ${res.inviteCode}）`)
+    read()
+  }catch(e){ElMessage.error(hint(e))}
+  finally{createSaving.value=false}
+}
+async function openInvites(c:{clubId:string;clubName:string}){
+  inviteClub.value=c;inviteDrawerOpen.value=true;invites.value=[]
+  try{
+    const res=await api.get('/ops/manage/clubs/invites',{query:{clubId:c.clubId},decode:x=>x as {items:typeof invites.value}})
+    invites.value=res.items.map(i=>({...i,codeId:String(i.codeId)}))
+  }catch(e){ElMessage.error(hint(e))}
+}
+async function addInvite(){
+  if(!inviteClub.value||!inviteForm.inviteCode.trim())return
+  inviteSaving.value=true
+  try{
+    await api.prepareWrite('POST','/ops/manage/clubs/invites/save',{
+      body:{clubId:inviteClub.value.clubId,inviteCode:inviteForm.inviteCode.trim(),channelLabel:inviteForm.channelLabel.trim(),maxUses:inviteForm.maxUses},
+      decode:x=>x,
+    }).run()
+    inviteForm.inviteCode='';ElMessage.success('邀请码已新增')
+    await openInvites(inviteClub.value)
+  }catch(e){ElMessage.error(hint(e))}
+  finally{inviteSaving.value=false}
+}
+async function disableInvite(codeId:string){
+  if(!inviteClub.value)return
+  try{
+    await api.prepareWrite('POST','/ops/manage/clubs/invites/delete',{body:{clubId:inviteClub.value.clubId,codeId},decode:x=>x}).run()
+    ElMessage.success('邀请码已停用')
+    await openInvites(inviteClub.value)
+  }catch(e){ElMessage.error(hint(e))}
+}
+async function deleteUnusedClub(c:{clubId:string;clubName:string}){
+  try{
+    await ElMessageBox.confirm(`确认停用无交易的测试俱乐部「${c.clubName}」？已有真实订单或支付版本的门店会被安全拦截。`,'停用俱乐部',{type:'warning'})
+    await api.prepareWrite('POST','/ops/manage/clubs/delete',{body:{clubId:c.clubId},decode:x=>x}).run()
+    ElMessage.success('俱乐部已停用')
+    read()
+  }catch(e){if(e!=='cancel')ElMessage.error(hint(e))}
+}
 const selectableClubs=computed(()=>(tenants.value?.items??[]).filter(c=>!c.officialDemo&&c.status!=='CLOSED').map(c=>c.clubId))
 const allClubsPicked=computed(()=>selectableClubs.value.length>0&&selectableClubs.value.every(cid=>pickedClubs.value.includes(cid)))
 function toggleAllClubs(e:Event){
@@ -183,7 +247,8 @@ function saved(result:string){
 <section class="ui-page">
   <header class="ui-page-head"><div><h1>{{title}}</h1><p v-if="activeClub">俱乐部 {{activeClub}}</p></div>
     <div class="ui-toolbar">
-      <button v-if="mode==='a3.clubs'&&can('A2.write')" class="ui-btn ui-btn--primary" @click="navigate('a2.intakes')">从入驻申请新建俱乐部</button>
+      <button v-if="mode==='a3.clubs'&&superAdmin" class="ui-btn ui-btn--primary" @click="createOpen=true">+ 直接新建俱乐部</button>
+      <button v-if="mode==='a3.clubs'&&can('A2.write')" class="ui-btn" @click="navigate('a2.intakes')">从入驻申请新建</button>
       <button class="ui-btn" :disabled="busy" @click="read()">刷新</button>
     </div>
   </header>
@@ -255,9 +320,11 @@ function saved(result:string){
         <button v-if="superAdmin&&!c.officialDemo&&c.status!=='CLOSED'" class="ui-btn ui-btn--sm" @click="openQuickEdit(c)">快捷编辑</button>
         <button v-if="superAdmin&&c.status!=='CLOSED'&&!c.closingSince" class="ui-btn ui-btn--sm" @click="inspect(c.clubId)">资料与状态</button>
         <template v-if="!c.officialDemo">
+          <button v-if="superAdmin&&c.status!=='CLOSED'" class="ui-btn ui-btn--sm" @click="openInvites(c)">邀请码</button>
           <button class="ui-btn ui-btn--sm" @click="navigate('a3.payments',{params:{clubId:c.clubId}})">支付版本</button>
           <button class="ui-btn ui-btn--sm" @click="navigate('a3.referrals',{query:{clubId:c.clubId}})">变更请求</button>
           <button v-if="c.status==='ACTIVE'" class="ui-btn ui-btn--sm" @click="inspect(c.clubId,true)">清偿</button>
+          <button v-if="superAdmin&&c.status!=='CLOSED'&&!c.paymentEnabled" class="ui-btn ui-btn--sm" @click="deleteUnusedClub(c)">停用</button>
         </template>
       </div></td>
     </tr></tbody>
@@ -316,6 +383,38 @@ function saved(result:string){
   <p v-if="activeData&&!activeData.items.length" class="ui-empty">没有该条件下的记录。</p>
   <div v-if="activeData" class="ui-toolbar"><button class="ui-btn" :disabled="busy||page===1" @click="read(-1)">上一页</button>
     <span>第 {{page}} 页</span><button class="ui-btn" :disabled="busy||!activeData.hasMore" @click="read(1)">下一页</button></div>
+  <el-dialog v-model="createOpen" title="直接新建俱乐部" width="520px" destroy-on-close>
+    <el-form label-width="104px">
+      <el-form-item label="俱乐部名称" required><el-input v-model="createForm.clubName" maxlength="64" /></el-form-item>
+      <el-form-item label="店主账号" required><el-input v-model="createForm.ownerAccount" placeholder="手机号或 7-8 位短 ID" /></el-form-item>
+      <el-form-item label="主体名称"><el-input v-model="createForm.companyName" maxlength="128" placeholder="留空默认同俱乐部名" /></el-form-item>
+      <el-form-item label="初始邀请码"><el-input v-model="createForm.inviteCode" maxlength="16" placeholder="支持汉字/数字/字母，留空自动生成" /></el-form-item>
+      <el-form-item label="营业时间"><el-input v-model="createForm.hours" maxlength="64" /></el-form-item>
+      <el-form-item label="门店公告"><el-input v-model="createForm.noticeText" type="textarea" :rows="2" maxlength="500" /></el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="createOpen=false">取消</el-button>
+      <el-button type="primary" :loading="createSaving" @click="submitCreateClub">立即创建</el-button>
+    </template>
+  </el-dialog>
+  <el-drawer v-model="inviteDrawerOpen" :title="'邀请码管理 · '+(inviteClub?.clubName??'')" size="500px">
+    <div style="display:flex;gap:8px;margin-bottom:14px">
+      <el-input v-model="inviteForm.inviteCode" placeholder="新邀请码（汉字/字母/数字）" maxlength="16" />
+      <el-input v-model="inviteForm.channelLabel" placeholder="渠道标签" style="width:130px" maxlength="32" />
+      <el-button type="primary" :loading="inviteSaving" @click="addInvite">新增</el-button>
+    </div>
+    <el-table :data="invites" border size="small">
+      <el-table-column prop="inviteCode" label="邀请码" width="120" />
+      <el-table-column prop="channelLabel" label="渠道" />
+      <el-table-column prop="joinedCount" label="已绑定" width="70" align="center" />
+      <el-table-column prop="status" label="状态" width="80" align="center" />
+      <el-table-column label="操作" width="70" align="center">
+        <template #default="{ row }">
+          <el-button v-if="row.status==='ACTIVE'" link type="danger" size="small" @click="disableInvite(row.codeId)">停用</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+  </el-drawer>
   <ConfirmAction v-if="action" v-bind="action" @cancel="action=undefined" @saved="saved"/>
 </section>
 </template>

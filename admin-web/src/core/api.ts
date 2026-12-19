@@ -76,14 +76,19 @@ function boundedInteger(value:string,min:bigint,max:bigint):boolean {
 }
 function validQuery(path:AdminPath,key:string,value:string):boolean {
   switch(key){
-    case 'clubId':case 'revision':case 'itemId':case 'signalId':case 'requestId':
+    case 'clubId':
+      if(path.startsWith('/ops/manage/')&&path!=='/ops/manage/orders/detail'&&path!=='/ops/manage/clubs/invites'&&path!=='/ops/manage/cs/messages'&&path!=='/ops/manage/orders')
+        return value===''||value==='-1'||boundedInteger(value,0n,9223372036854775807n)
+      return boundedInteger(value,1n,9223372036854775807n)
+    case 'userId':case 'orderId':case 'conversationId':
+    case 'revision':case 'itemId':case 'signalId':case 'requestId':
       return boundedInteger(value,1n,9223372036854775807n)
     case 'after':case 'before':case 'actor':
       return boundedInteger(value,0n,9223372036854775807n)
     case 'from':case 'until':
       return boundedInteger(value,0n,253402300799n)
     case 'page':
-      return boundedInteger(value,1n,path==='/ops/manage/users'||path==='/ops/manage/orders'?100000n:1000000n)
+      return boundedInteger(value,1n,path.startsWith('/ops/manage/')?100000n:1000000n)
     case 'limit':case 'size':
       return boundedInteger(value,1n,100n)
     case 'chunk':
@@ -106,11 +111,26 @@ function validQuery(path:AdminPath,key:string,value:string):boolean {
     case 'purpose':
       return value==='MODERATION'
     case 'q':
-      return path==='/ops/manage/users'?/^[0-9]{0,19}$/.test(value)&&!mainlandPhone.test(value):/^[0-9A-Za-z_-]{0,32}$/.test(value)
+      if(path==='/ops/manage/users')return /^[0-9]{0,19}$/.test(value)&&!mainlandPhone.test(value)
+      if(path==='/ops/manage/orders')return /^[0-9A-Za-z_-]{0,32}$/.test(value)
+      return value.length<=64&&!/[\u0000-\u001F]/.test(value)
     case 'status':
-      if(path==='/ops/manage/users')return value===''||['ACTIVE','FROZEN','DELETED'].includes(value)
-      if(path==='/ops/manage/orders')return value===''||['WAIT_PAY','CANCELLED','WAIT_GRAB','SERVING','WAIT_CONFIRM','COMPLETED','REFUNDED'].includes(value)
+      if(path==='/ops/manage/users')return value===''||['ACTIVE','FROZEN','PLAT_PAUSED','PLAT_BANNED','DELETED'].includes(value)
+      if(path==='/ops/manage/orders')return value===''||['WAIT_PAY','CANCELLED','WAIT_GRAB','SERVING','WAIT_CONFIRM','WAIT_ACCEPT','COMPLETED','REFUNDED'].includes(value)
+      if(path==='/ops/manage/clubs')return value===''||['ACTIVE','INACTIVE','FROZEN','PENDING_AUDIT','CLOSED'].includes(value)
+      if(path==='/ops/manage/talents')return value===''||['PUBLISHED','OFFLINE','APPROVED','PENDING','REJECTED','FROZEN','TERMINATED'].includes(value)
+      if(path==='/ops/manage/cs/conversations')return value===''||['OPEN','CLOSED'].includes(value)
       return false
+    case 'source':
+      return value===''||['REAL','DEMO','ALL'].includes(value)
+    case 'isDemo':
+      return value==='0'||value==='1'
+    case 'mode':
+      return value===''||['ALL','OFFICIAL_DEMO','PRIVATE_CLUB'].includes(value)
+    case 'platform':
+      return value===''||['PC','MOBILE','ALL','端游','手游','双端'].includes(value)
+    case 'onSale':
+      return value===''||value==='0'||value==='1'
     case 'ageStatus':
       return value===''||['UNKNOWN','MINOR','ADULT_VERIFIED'].includes(value)
     case 'clientType':
@@ -138,6 +158,7 @@ export function pathFor(method:'GET'|'POST',path:AdminPath,query?:Query):string 
   }
   return prefix+path+(q.size?'?'+q.toString():'')
 }
+export const COOKIE_SESSION='__cookie__'
 interface Scope {token:string;epoch:number;signal:AbortSignal}
 interface ApiDeps {capture():Scope; current(scope:Scope):boolean; reject(scope:Scope,e:AdminApiError):void; fetcher?:typeof fetch}
 const tokenPattern=/^paw_[A-Za-z0-9_-]{43}$/
@@ -227,7 +248,7 @@ async function send<T>(fetcher:typeof fetch,url:string,method:'GET'|'POST',decod
   token?:string; key?:string; body?:string; signal?:AbortSignal
 }):Promise<T>{
   const headers=new Headers({Accept:'application/json','X-Client-Type':'PLATFORM_WEB'})
-  if(o.token) {
+  if(o.token&&o.token!==COOKIE_SESSION) {
     if(!tokenPattern.test(o.token))throw new AdminApiError('scope')
     headers.set('Authorization','Bearer '+o.token)
   }
@@ -236,7 +257,7 @@ async function send<T>(fetcher:typeof fetch,url:string,method:'GET'|'POST',decod
   let response:Response
   try{
     response=await fetcher(url,{method,headers,body:o.body,signal:o.signal,mode:'same-origin',
-      credentials:'omit',referrerPolicy:'strict-origin',cache:'no-store',redirect:'error'})
+      credentials:'same-origin',referrerPolicy:'strict-origin',cache:'no-store',redirect:'error'})
   }catch{
     if(o.signal?.aborted)throw new AdminApiError('scope')
     throw new AdminApiError('transport')
@@ -298,10 +319,10 @@ export function identityApi(fetcher:typeof fetch=fetch){
     login<T>(username:string,password:string,decode:Decode<T>,signal:AbortSignal){
       return send(fetcher,prefix+'/auth/login','POST',decode,{body:bodyOf({username,password},true),key:crypto.randomUUID(),signal})
     },
-    me<T>(token:string,decode:Decode<T>,signal:AbortSignal){
+    me<T>(token:string|undefined,decode:Decode<T>,signal:AbortSignal){
       return send(fetcher,prefix+'/auth/me','GET',decode,{token,signal})
     },
-    logout(token:string,signal:AbortSignal){
+    logout(token:string|undefined,signal:AbortSignal){
       return send(fetcher,prefix+'/auth/logout','POST',value=>{
         if(!value||typeof value!=='object'||(value as Record<string,unknown>).revoked!==true)throw new Error()
         return true

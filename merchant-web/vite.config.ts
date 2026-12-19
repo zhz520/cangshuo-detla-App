@@ -10,10 +10,24 @@ const http:ProxyOptions={
   bypass(req){
     if(Object.values(req.headersDistinct).some(values=>values&&values.length>1)||
       !merchantRequestAllowed(req.method,req.url,req.headers,req.socket.localPort))return false
-    // Same-origin WebSocket handshakes may carry unrelated browser cookies.
-    delete req.headers.cookie
+    // Strip unrelated cookies; only forward the exact HttpOnly merchant session cookie.
+    const raw=req.headers.cookie
+    if(raw){
+      const m=raw.match(/(?:^|;\s*)(delta_merch_sid=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)(?:;|$)/)
+      if(m?.[1]) req.headers.cookie=m[1]
+      else delete req.headers.cookie
+    }
   },
-  configure(proxy){proxy.on('proxyRes',res=>{delete res.headers['set-cookie']})},
+  configure(proxy){
+    proxy.on('proxyRes',res=>{
+      const sc=res.headers['set-cookie']
+      if(Array.isArray(sc)){
+        const kept=sc.filter(c=>c.startsWith('delta_merch_sid='))
+        if(kept.length)res.headers['set-cookie']=kept
+        else delete res.headers['set-cookie']
+      }
+    })
+  },
 }
 const proxy:Record<string,ProxyOptions>={
   '^/merchant-api/v1/ws/chat$':{...http,ws:true,rewriteWsOrigin:false},

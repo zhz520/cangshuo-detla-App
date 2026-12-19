@@ -82,9 +82,10 @@ function freezeBody(value: unknown): BodyInit | undefined {
     return result
   } catch {throw new ApiError('protocol')}
 }
+export const COOKIE_SESSION = '__cookie__'
 function headers(binding:RequestBinding={}, key?:string,body?:BodyInit,accept='application/json'):Headers {
   const h=new Headers({'X-Client-Type':'MERCHANT_WEB','X-Workspace-Mode':'MERCHANT_MODE','X-App-Version':'1.0.0',Accept:accept})
-  if (binding.token) h.set('Authorization','Bearer '+binding.token)
+  if (binding.token && binding.token !== COOKIE_SESSION) h.set('Authorization','Bearer '+binding.token)
   if (binding.clubId) h.set('X-Club-Id',binding.clubId)
   if (key) h.set('Idempotency-Key',key)
   if (typeof body==='string') h.set('Content-Type','application/json; charset=UTF-8')
@@ -139,7 +140,7 @@ async function wire<T>(url:string,method:string,o:WireOptions, bodyRead:(res:Res
   try {
     const res=await (o.fetcher||fetch)(url,{method,
       headers:headers(url.startsWith('/media/public/')?{}:o.binding,o.key,o.body,o.accept),
-      body:o.body,signal,mode:'same-origin',redirect:'error',credentials:'omit',cache:'no-store',referrerPolicy:'strict-origin',
+      body:o.body,signal,mode:'same-origin',redirect:'error',credentials:'same-origin',cache:'no-store',referrerPolicy:'strict-origin',
     })
     if(signal?.aborted) {discard(res);throw new ApiError('scope')}
     const result=await bodyRead(res)
@@ -155,7 +156,7 @@ async function decodeResponse<T>(res:Response, decode:Decode<T>):Promise<T> {
   const data=await envelope(res)
   try{return decode(data)}catch{throw new ApiError('protocol',0,res.status)}
 }
-export function accountWire<T>(path:'/auth/password-login'|'/auth/logout'|'/web/me',o:{
+export function accountWire<T>(path:'/auth/password-login'|'/auth/logout'|'/auth/session'|'/auth/change-password'|'/web/me',o:{
   method:'GET'|'POST';binding?:RequestBinding;key?:string;body?:unknown;decode:Decode<T>;fetcher?:typeof fetch
 }):Promise<T> {return wire(pathFor(path),o.method,{...o,body:freezeBody(o.body)},r=>decodeResponse(r,o.decode))}
 export function createMerchantApi(deps:ApiDependencies):MerchantApi {

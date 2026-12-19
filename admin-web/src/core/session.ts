@@ -1,6 +1,6 @@
 import { readonly,shallowRef } from 'vue'
 import { adminId } from './decimal.ts'
-import { AdminApiError,createAdminApi,identityApi } from './api.ts'
+import { AdminApiError,COOKIE_SESSION,createAdminApi,identityApi } from './api.ts'
 import type { AdminSessionView } from './context.ts'
 
 const tokenFormat=/^paw_[A-Za-z0-9_-]{43}$/
@@ -57,7 +57,7 @@ export function createAdminSession(fetcher?:typeof fetch){
     rotate()
     state.value={...summary,epoch}
     clearTimeout(deadline)
-    deadline=setTimeout(clear,Math.max(0,Date.parse(summary.expiresAt)-Date.now()))
+    deadline=setTimeout(()=>{ void refreshIdentity().catch(()=>{}) },Math.max(0,Date.parse(summary.expiresAt)-Date.now()))
   }
   function capture(){
     if(!token||!state.value)throw new AdminApiError('scope')
@@ -93,6 +93,19 @@ export function createAdminSession(fetcher?:typeof fetch){
     if(current(scope)&&e.kind==='business'&&(e.code===40100||e.code===40302))
       void refreshIdentity().catch(()=>{})
   }})
+  async function restore():Promise<boolean>{
+    if(token&&state.value)return true
+    const request=new AbortController()
+    attempt=request
+    try{
+      const fresh=await edge.me(undefined,identity,request.signal)
+      if(attempt!==request||request.signal.aborted)return false
+      token=COOKIE_SESSION;set(fresh)
+      return true
+    }catch{
+      return false
+    }finally{if(attempt===request)attempt=undefined}
+  }
   async function login(username:string,password:string){
     clear()
     const request=new AbortController()
@@ -112,5 +125,5 @@ export function createAdminSession(fetcher?:typeof fetch){
     try {await edge.logout(old,request.signal)}
     finally {clearTimeout(timer)}
   }
-  return {session,api,login,logout,clear,refreshIdentity,can:(permission:string)=>!!state.value?.permissions.includes(permission)}
+  return {session,api,restore,login,logout,clear,refreshIdentity,can:(permission:string)=>!!state.value?.permissions.includes(permission)}
 }

@@ -1,0 +1,358 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Delete, Edit, Folder, Refresh, Search } from '@element-plus/icons-vue'
+import { useAdmin } from '../../core/context.ts'
+import { readableError } from '../../core/api.ts'
+import { cents, formatCents, yuanToCents } from '../../core/decimal.ts'
+import CrudToolbar from '../../components/eladmin/CrudToolbar.vue'
+
+interface ClubOpt { clubId: string; clubName: string; officialDemo: boolean | number }
+interface CategoryRow { clubId: string; clubName: string; categoryId: string; name: string; sortOrder: number; active: boolean | number }
+interface ProductRow {
+  clubId: string; clubName: string; productId: string; categoryId: string; categoryName: string
+  title: string; description: string; game: string; platform: string
+  isHot: boolean | number; onSale: boolean | number; sortOrder: number; displaySales: number
+  priceCents: string | number; skuName: string; unit: string; androidAdmitted: boolean | number
+  createdAt: string
+}
+
+const { api, session, can } = useAdmin()
+const superAdmin = computed(() => session.value?.roles.includes('SUPER_ADMIN') === true)
+const showSearch = ref(true)
+const loading = ref(false)
+const saving = ref(false)
+const clubs = shallowRef<ClubOpt[]>([])
+const categories = shallowRef<CategoryRow[]>([])
+const items = shallowRef<ProductRow[]>([])
+const picked = ref<ProductRow[]>([])
+const total = ref(0)
+const page = ref(1)
+const size = ref(20)
+const filters = reactive({ clubId: '', q: '', platform: '', onSale: '' })
+
+const dialogOpen = ref(false)
+const form = reactive({
+  clubId: '1', productId: '', categoryId: '', title: '', description: '',
+  game: '三角洲行动', platform: '端游', priceYuan: '58', skuName: '标准规格',
+  unit: '单', isHot: false, onSale: true, sortOrder: 0, approveAndroid: true,
+})
+
+const catDrawerOpen = ref(false)
+const catForm = reactive({ clubId: '1', categoryId: '', name: '', sortOrder: 0, active: true })
+let ctrl: AbortController | undefined
+
+const clubCategories = computed(() => categories.value.filter(c => String(c.clubId) === String(form.clubId)))
+
+async function loadMeta() {
+  if (!session.value) return
+  try {
+    const [cRes, catRes] = await Promise.all([
+      api.get('/ops/manage/clubs', { query: { page: 1, size: 100 }, decode: v => v as { items: ClubOpt[] } }),
+      api.get('/ops/manage/categories', { query: { clubId: 0 }, decode: v => v as { items: CategoryRow[] } }),
+    ])
+    clubs.value = cRes.items.map(c => ({ ...c, clubId: String(c.clubId) }))
+    categories.value = catRes.items.map(c => ({ ...c, clubId: String(c.clubId), categoryId: String(c.categoryId) }))
+  } catch { /* ignore meta error */ }
+}
+
+async function load() {
+  ctrl?.abort(); ctrl = new AbortController()
+  const signal = ctrl.signal
+  loading.value = true; picked.value = []
+  try {
+    if (!session.value || !can('A1.read')) return
+    const query: Record<string, string | number> = {
+      clubId: filters.clubId || '0', q: filters.q.trim(), platform: filters.platform,
+      onSale: filters.onSale, page: page.value, size: size.value,
+    }
+    const res = await api.get('/ops/manage/products', {
+      query, decode: v => v as { items: ProductRow[]; total: number | string }, signal,
+    })
+    if (!signal.aborted) {
+      items.value = res.items.map(r => ({
+        ...r, clubId: String(r.clubId), productId: String(r.productId),
+        categoryId: String(r.categoryId ?? ''), priceCents: String(r.priceCents ?? '0'),
+      }))
+      total.value = Number(res.total ?? res.items.length)
+    }
+  } catch (e) { if (!signal.aborted) ElMessage.error(readableError(e)) }
+  finally { if (!signal.aborted) loading.value = false }
+}
+
+function resetFilters() {
+  Object.assign(filters, { clubId: '', q: '', platform: '', onSale: '' })
+  page.value = 1; void load()
+}
+
+function openCreate() {
+  const defaultClub = filters.clubId || clubs.value[0]?.clubId || '1'
+  Object.assign(form, {
+    clubId: defaultClub, productId: '', categoryId: '', title: '', description: '',
+    game: '三角洲行动', platform: '端游', priceYuan: '58', skuName: '标准规格',
+    unit: '单', isHot: false, onSale: true, sortOrder: 0, approveAndroid: true,
+  })
+  dialogOpen.value = true
+}
+
+function openEdit(row: ProductRow) {
+  Object.assign(form, {
+    clubId: String(row.clubId), productId: String(row.productId), categoryId: String(row.categoryId || ''),
+    title: row.title, description: row.description || '', game: row.game || '三角洲行动',
+    platform: row.platform || '端游', priceYuan: formatCents(cents(String(row.priceCents || '0'))),
+    skuName: row.skuName || '标准规格', unit: row.unit || '单',
+    isHot: Boolean(Number(row.isHot)), onSale: Boolean(Number(row.onSale)),
+    sortOrder: Number(row.sortOrder || 0), approveAndroid: Boolean(Number(row.androidAdmitted)),
+  })
+  dialogOpen.value = true
+}
+
+async function submitProduct() {
+  if (!superAdmin.value || saving.value) return
+  if (!form.title.trim()) { ElMessage.warning('请填写商品标题'); return }
+  const priceCents = yuanToCents(form.priceYuan)
+  if (priceCents < 1) { ElMessage.warning('请填写大于 0 的价格（元，最多两位小数）'); return }
+  saving.value = true
+  try {
+    const body: Record<string, unknown> = {
+      clubId: form.clubId, title: form.title.trim(), description: form.description.trim(),
+      game: form.game.trim(), platform: form.platform, priceCents,
+      skuName: form.skuName.trim(), unit: form.unit.trim(),
+      isHot: form.isHot, onSale: form.onSale, sortOrder: form.sortOrder,
+      approveAndroid: form.approveAndroid,
+    }
+    if (form.productId) body.productId = form.productId
+    if (form.categoryId) body.categoryId = form.categoryId
+    await api.prepareWrite('POST', '/ops/manage/products/save', { body, decode: v => v }).run()
+    dialogOpen.value = false
+    ElMessage.success(form.productId ? '商品已更新' : '商品已新增')
+    await Promise.all([loadMeta(), load()])
+  } catch (e) { ElMessage.error(readableError(e)) }
+  finally { saving.value = false }
+}
+
+async function runBatch(action: 'ON_SALE' | 'OFF_SALE' | 'SET_HOT' | 'UNSET_HOT' | 'ADMIT_ANDROID', rows = picked.value) {
+  if (!superAdmin.value || !rows.length) return
+  const labels = { ON_SALE: '批量上架', OFF_SALE: '批量下架', SET_HOT: '设为爆火单', UNSET_HOT: '取消爆火单', ADMIT_ANDROID: '安卓端准入' }
+  try {
+    await ElMessageBox.confirm(`确认对已选 ${rows.length} 件商品执行「${labels[action]}」？`, '批量操作', { type: 'warning' })
+    const res = await api.prepareWrite('POST', '/ops/manage/products/batch', {
+      body: { items: rows.map(r => ({ clubId: r.clubId, productId: r.productId })), action },
+      decode: v => v as { affected: number },
+    }).run()
+    ElMessage.success(`已完成，生效 ${res.affected} 条`)
+    await load()
+  } catch (e) { if (e !== 'cancel') ElMessage.error(readableError(e)) }
+}
+
+async function runDelete(rows = picked.value) {
+  if (!superAdmin.value || !rows.length) return
+  try {
+    await ElMessageBox.confirm(`确认下架并归档已选 ${rows.length} 件商品？`, '删除确认', { type: 'warning' })
+    const res = await api.prepareWrite('POST', '/ops/manage/products/delete', {
+      body: { items: rows.map(r => ({ clubId: r.clubId, productId: r.productId })) },
+      decode: v => v as { affected: number },
+    }).run()
+    ElMessage.success(`已归档 ${res.affected} 件商品`)
+    await load()
+  } catch (e) { if (e !== 'cancel') ElMessage.error(readableError(e)) }
+}
+
+async function submitCategory() {
+  if (!superAdmin.value || !catForm.name.trim()) return
+  saving.value = true
+  try {
+    const body: Record<string, unknown> = {
+      clubId: catForm.clubId, name: catForm.name.trim(), sortOrder: catForm.sortOrder, active: catForm.active,
+    }
+    if (catForm.categoryId) body.categoryId = catForm.categoryId
+    await api.prepareWrite('POST', '/ops/manage/categories/save', { body, decode: v => v }).run()
+    ElMessage.success('分类已保存')
+    Object.assign(catForm, { categoryId: '', name: '', sortOrder: 0, active: true })
+    await loadMeta()
+  } catch (e) { ElMessage.error(readableError(e)) }
+  finally { saving.value = false }
+}
+
+async function deleteCategory(row: CategoryRow) {
+  try {
+    await ElMessageBox.confirm(`确认删除分类「${row.name}」？（需该分类下无在售商品）`, '删除分类', { type: 'warning' })
+    await api.prepareWrite('POST', '/ops/manage/categories/delete', {
+      body: { clubId: row.clubId, categoryId: row.categoryId }, decode: v => v,
+    }).run()
+    ElMessage.success('分类已删除')
+    await loadMeta()
+  } catch (e) { if (e !== 'cancel') ElMessage.error(readableError(e)) }
+}
+
+watch(() => session.value?.epoch, () => {
+  dialogOpen.value = false; catDrawerOpen.value = false; page.value = 1
+  void loadMeta(); void load()
+}, { immediate: true })
+onBeforeUnmount(() => ctrl?.abort())
+</script>
+
+<template>
+  <div class="eladmin-page">
+    <div v-if="showSearch" class="eladmin-search-card">
+      <el-select v-model="filters.clubId" placeholder="全部俱乐部" clearable style="width: 190px" @change="page = 1; load()">
+        <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
+      </el-select>
+      <el-input v-model="filters.q" placeholder="商品名称 / 游戏" clearable style="width: 200px" @keyup.enter="page = 1; load()" />
+      <el-select v-model="filters.platform" placeholder="全部端" clearable style="width: 120px" @change="page = 1; load()">
+        <el-option label="端游" value="端游" />
+        <el-option label="手游" value="手游" />
+        <el-option label="双端" value="双端" />
+      </el-select>
+      <el-select v-model="filters.onSale" placeholder="上架状态" clearable style="width: 120px" @change="page = 1; load()">
+        <el-option label="已上架" value="1" />
+        <el-option label="已下架" value="0" />
+      </el-select>
+      <el-button type="primary" :icon="Search" @click="page = 1; load()">搜索</el-button>
+      <el-button :icon="Refresh" @click="resetFilters">重置</el-button>
+    </div>
+
+    <div class="eladmin-table-card">
+      <CrudToolbar
+        :show-add="superAdmin"
+        :show-edit="superAdmin"
+        :show-delete="superAdmin"
+        :selected-count="picked.length"
+        :loading="loading"
+        :show-search="showSearch"
+        @add="openCreate"
+        @edit="picked[0] && openEdit(picked[0])"
+        @delete="runDelete()"
+        @refresh="load()"
+        @toggle-search="showSearch = !showSearch"
+      >
+        <template #left>
+          <el-button v-if="superAdmin" size="small" :icon="Folder" @click="catDrawerOpen = true">商品分类</el-button>
+          <template v-if="superAdmin && picked.length">
+            <el-button size="small" type="success" plain @click="runBatch('ON_SALE')">上架</el-button>
+            <el-button size="small" type="warning" plain @click="runBatch('OFF_SALE')">下架</el-button>
+            <el-button size="small" type="danger" plain @click="runBatch('SET_HOT')">设爆火</el-button>
+            <el-button size="small" plain @click="runBatch('ADMIT_ANDROID')">安卓准入</el-button>
+          </template>
+        </template>
+      </CrudToolbar>
+
+      <el-table v-loading="loading" :data="items" border stripe @selection-change="(v: ProductRow[]) => picked = v">
+        <el-table-column v-if="superAdmin" type="selection" width="46" />
+        <el-table-column prop="clubName" label="俱乐部" min-width="140" show-overflow-tooltip />
+        <el-table-column prop="title" label="商品名称" min-width="180" show-overflow-tooltip />
+        <el-table-column prop="categoryName" label="分类" width="110" show-overflow-tooltip />
+        <el-table-column prop="platform" label="端别" width="80" align="center" />
+        <el-table-column label="价格" width="110" align="right">
+          <template #default="{ row }">
+            <strong>¥{{ formatCents(cents(String(row.priceCents || '0'))) }}</strong>/{{ row.unit || '单' }}
+          </template>
+        </el-table-column>
+        <el-table-column label="标签" width="150" align="center">
+          <template #default="{ row }">
+            <el-tag :type="Number(row.onSale) ? 'success' : 'info'" size="small">{{ Number(row.onSale) ? '在售' : '下架' }}</el-tag>
+            <el-tag v-if="Number(row.isHot)" type="danger" size="small" style="margin-left:4px">爆火</el-tag>
+            <el-tag v-if="Number(row.androidAdmitted)" type="primary" size="small" style="margin-left:4px">App</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="sortOrder" label="排序" width="70" align="center" />
+        <el-table-column v-if="superAdmin" label="操作" width="140" fixed="right" align="center">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" :icon="Edit" @click="openEdit(row)">编辑</el-button>
+            <el-button link type="danger" size="small" :icon="Delete" @click="runDelete([row])">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div class="eladmin-pager">
+        <el-pagination
+          v-model:current-page="page"
+          v-model:page-size="size"
+          :total="total"
+          :page-sizes="[20, 50, 100]"
+          layout="total, sizes, prev, pager, next"
+          @current-change="load()"
+          @size-change="page = 1; load()"
+        />
+      </div>
+    </div>
+
+    <el-dialog v-model="dialogOpen" :title="form.productId ? '编辑商品' : '新增商品'" width="560px" destroy-on-close>
+      <el-form label-width="96px">
+        <el-form-item label="所属俱乐部" required>
+          <el-select v-model="form.clubId" :disabled="!!form.productId" style="width:100%" @change="form.categoryId = ''">
+            <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="商品分类">
+          <el-select v-model="form.categoryId" placeholder="留空自动使用默认分类" clearable style="width:100%">
+            <el-option v-for="c in clubCategories" :key="c.categoryId" :label="c.name" :value="c.categoryId" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="商品名称" required>
+          <el-input v-model="form.title" maxlength="80" />
+        </el-form-item>
+        <el-form-item label="价格（元）" required>
+          <el-input v-model="form.priceYuan" placeholder="如 58 或 188.50" style="width:180px" />
+          <el-input v-model="form.unit" placeholder="单位：单/局/小时" style="width:120px;margin-left:10px" />
+        </el-form-item>
+        <el-form-item label="游戏与端别">
+          <el-input v-model="form.game" style="width:180px" />
+          <el-select v-model="form.platform" style="width:120px;margin-left:10px">
+            <el-option label="端游" value="端游" />
+            <el-option label="手游" value="手游" />
+            <el-option label="双端" value="双端" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="规格名称">
+          <el-input v-model="form.skuName" maxlength="32" />
+        </el-form-item>
+        <el-form-item label="商品简介">
+          <el-input v-model="form.description" type="textarea" :rows="3" maxlength="400" />
+        </el-form-item>
+        <el-form-item label="状态配置">
+          <el-switch v-model="form.onSale" active-text="在售" style="margin-right:16px" />
+          <el-switch v-model="form.isHot" active-text="爆火单" style="margin-right:16px" />
+          <el-switch v-model="form.approveAndroid" active-text="安卓端准入" />
+        </el-form-item>
+        <el-form-item label="排序权重">
+          <el-input-number v-model="form.sortOrder" :min="0" :max="9999" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="dialogOpen = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="submitProduct">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-drawer v-model="catDrawerOpen" title="商品分类管理" size="520px">
+      <el-form label-width="84px" style="margin-bottom:16px">
+        <el-form-item label="俱乐部">
+          <el-select v-model="catForm.clubId" style="width:100%">
+            <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="分类名">
+          <el-input v-model="catForm.name" maxlength="32" placeholder="如 端游护航 / 趣味娱乐" />
+        </el-form-item>
+        <el-form-item label="排序">
+          <el-input-number v-model="catForm.sortOrder" :min="0" :max="9999" />
+          <el-button type="primary" style="margin-left:12px" :loading="saving" @click="submitCategory">
+            {{ catForm.categoryId ? '保存修改' : '新增分类' }}
+          </el-button>
+        </el-form-item>
+      </el-form>
+      <el-table :data="categories" border size="small">
+        <el-table-column prop="clubName" label="俱乐部" min-width="110" show-overflow-tooltip />
+        <el-table-column prop="name" label="分类名称" min-width="100" />
+        <el-table-column prop="sortOrder" label="排序" width="60" align="center" />
+        <el-table-column label="操作" width="110" align="center">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="Object.assign(catForm, { clubId: row.clubId, categoryId: row.categoryId, name: row.name, sortOrder: row.sortOrder, active: Boolean(Number(row.active)) })">编辑</el-button>
+            <el-button link type="danger" size="small" @click="deleteCategory(row)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-drawer>
+  </div>
+</template>

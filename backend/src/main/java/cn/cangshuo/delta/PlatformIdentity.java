@@ -42,18 +42,20 @@ class PlatformIdentity {
     }
     @GetMapping("/auth/me")
     @PlatformAccess("SELF")
-    public Api<?> me() {return web.read("session",web::summary);}
+    public Api<?> me() {return web.touchAndSummary();}
 
     @PostMapping("/auth/logout")
     @PlatformAccess("LOGOUT")
     public Api<?> logout() {
-        return web.write("session",web.tokenDigest(),()->{
+        var res=web.write("session",web.tokenDigest(),()->{
             require(db.update("""
                 UPDATE plat_web_session SET revoked_at=UTC_TIMESTAMP(3)
                 WHERE actor=? AND token_digest=UNHEX(?) AND revoked_at IS NULL
                 """,web.actor(),web.tokenDigest())==1,40100);
             return Map.of("revoked",true);
         });
+        web.clearSessionCookie();
+        return res;
     }
 
     record PasswordChange(String currentPassword,String newPassword) {
@@ -69,6 +71,7 @@ class PlatformIdentity {
                 WHERE actor=? AND revision=? AND enabled=1 AND retired_at IS NULL AND identity_source='INDEPENDENT'
                 """,hash,web.actor(),web.revision())==1,40907);
             PlatformAdministration.revoke(db,web.actor());
+            web.clearSessionCookie();
             return Map.of("revoked",true);
         });
     }
@@ -102,6 +105,7 @@ class PlatformIdentity {
                     VALUES(?,?,?,UNHEX(?))
                     """,web.actor(),web.revision(),web.revision()+1,digest)==1,40907);
                 PlatformAdministration.revoke(db,web.actor());
+                web.clearSessionCookie();
                 return Map.of("revoked",true);
             });
     }

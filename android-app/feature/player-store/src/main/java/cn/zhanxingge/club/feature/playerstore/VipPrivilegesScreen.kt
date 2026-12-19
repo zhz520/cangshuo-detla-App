@@ -487,7 +487,7 @@ fun VipPrivilegesScreen(
                                     NobleCrestEmblem(level = 7, size = 22.dp, animated = false)
                                     Spacer(Modifier.height(2.dp))
                                 }
-                                UserAvatar(avatar = meta.first, size = if (isFirst) 58.dp else 46.dp)
+                                UserAvatar(avatar = meta.first, size = if (isFirst) 58.dp else 46.dp, nickname = name)
                                 Spacer(Modifier.height(5.dp))
                                 Text(name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, maxLines = 1)
                                 Box(
@@ -517,7 +517,7 @@ fun VipPrivilegesScreen(
                                     contentAlignment = Alignment.TopCenter
                                 ) {
                                     Text(
-                                        text = "${meta.third} 积分",
+                                        text = "${meta.third.removePrefix("¥")} 成长值",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = AppColors.InkSecondary,
@@ -543,31 +543,7 @@ fun VipPrivilegesScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                        .background(AppColors.BgInput, IosShapes.Pill)
-                        .tactileClickable(shape = IosShapes.Pill) {
-                            if (currentLevel < activeTier.level) {
-                                store.showToast("升级至 Lv.${activeTier.level} ${activeTier.title} 后解锁领取", ToastTone.INFO)
-                            } else if (claimedMonthly) {
-                                store.showToast("本月 ${activeTier.monthlyCoupon} 贵族礼券已领取", ToastTone.INFO)
-                            } else {
-                                claimedMonthly = true
-                                store.showToast("已领取本月 ${activeTier.monthlyCoupon} 贵族无门槛礼券", ToastTone.SUCCESS)
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (claimedMonthly && currentLevel >= activeTier.level) "本月礼券已领" else "领 ${activeTier.monthlyCoupon} 月度礼券",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = AppColors.InkPrimary
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(1.1f)
+                        .fillMaxWidth()
                         .height(44.dp)
                         .background(
                             Brush.horizontalGradient(listOf(Color(0xFF1F2430), Color(0xFF11141C))),

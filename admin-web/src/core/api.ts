@@ -76,6 +76,8 @@ function boundedInteger(value:string,min:bigint,max:bigint):boolean {
 }
 function validQuery(path:AdminPath,key:string,value:string):boolean {
   switch(key){
+    case 'days':
+      return path==='/ops/manage/analytics' && (value==='7'||value==='30')
     case 'clubId':
       if(path==='/ops/manage/app/banners'||path==='/ops/manage/app/notices')
         return value==='-1'||boundedInteger(value,0n,9223372036854775807n)
@@ -159,6 +161,7 @@ export function pathFor(method:'GET'|'POST',path:AdminPath,query?:Query):string 
       (typeof v==='number'&&!Number.isSafeInteger(v))||!validQuery(path,k,String(v)))throw new AdminApiError('protocol')
     q.append(k,String(v))
   }
+  if(path==='/ops/manage/analytics' && !q.has('days'))throw new AdminApiError('protocol')
   return prefix+path+(q.size?'?'+q.toString():'')
 }
 export const COOKIE_SESSION='__cookie__'

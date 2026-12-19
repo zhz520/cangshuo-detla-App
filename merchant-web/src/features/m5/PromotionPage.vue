@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useMerchant } from '../../core/context'
 import { ack, fileAck, label, positive, promotion } from './contracts'
 import { centsText, useAction, usePanel } from './useM5'
@@ -14,9 +14,14 @@ const codeInput=ref(''), codeMode=ref<'apply'|'bind'>('apply')
 const source=ref(''), value=ref(''), kind=ref<'rebate'|'invoice'>('rebate'), acknowledged=ref(false)
 const invoiceMediaId=ref<string|null>(null), doc=ref<File|null>(null)
 const eligible=computed(()=>dashboard.data.value?.clubs.filter(c=>positive(c.payableCents))??[])
+const selectedClub=computed(()=>eligible.value.find(item=>item.sourceClubId===source.value))
+const period=ref('')
+const statements=computed(()=>dashboard.data.value?.statements.filter(s=>!period.value||s.settleMonth===period.value)??[])
+watch([source,value,kind,invoiceMediaId],()=>{acknowledged.value=false})
+watch(source,()=>{invoiceMediaId.value=null;doc.value=null;value.value=''})
 const todayRequest=ref<string|null>(null)
 const canUpload=computed(()=>owner.value&&merchant.can('orders.read'))
-async function refresh(){await dashboard.load();if(dashboard.data.value)codeMode.value='bind'}
+async function refresh(){todayRequest.value=null;acknowledged.value=false;await dashboard.load();if(dashboard.data.value)codeMode.value='bind'}
 onMounted(refresh)
 function enterCode(){
   if(!action.beforeSubmit(owner.value))return
@@ -93,10 +98,14 @@ function postRebate(){
         </table></div><p v-else class="ui-empty">暂无已归属门店</p>
       </article>
       <article class="ui-panel">
-        <h2>推广月结</h2>
-        <div v-if="dashboard.data.value.statements.length" class="ui-table-wrap"><table class="ui-table">
+        <div class="ui-toolbar"><h2>推广月结</h2>
+          <select v-model="period" class="ui-input" aria-label="推广账期"><option value="">全部账期</option>
+            <option v-for="p in new Set(dashboard.data.value.statements.map(s=>s.settleMonth))" :key="p" :value="p">{{p}}</option>
+          </select>
+        </div>
+        <div v-if="statements.length" class="ui-table-wrap"><table class="ui-table">
           <thead><tr><th>账期</th><th>门店</th><th>佣金</th><th>退单扣减</th><th>违规扣罚</th><th>释放</th><th>净额</th></tr></thead>
-          <tbody><tr v-for="s in dashboard.data.value.statements" :key="s.sourceClubId+s.settleMonth">
+          <tbody><tr v-for="s in statements" :key="s.sourceClubId+s.settleMonth">
             <td>{{s.settleMonth}}</td><td>{{s.name}}</td><td>{{centsText(s.earnedCents)}}</td><td>{{centsText(s.refundCents)}}</td>
             <td>{{centsText(s.penaltyCents)}}</td><td>{{centsText(s.releaseCents)}}</td><td>{{centsText(s.netCents)}}</td>
           </tr></tbody>
@@ -105,13 +114,17 @@ function postRebate(){
       <form v-if="owner&&eligible.length" class="ui-panel" @submit.prevent="requestFunds">
         <h2>提交推广结算申请</h2>
         <div class="ui-toolbar">
-          <label>来源门店 <select v-model="source" class="ui-input" required><option value="" disabled>请选择</option>
+          <label>来源门店 <select v-model="source" class="ui-input" required :disabled="action.busy.value||action.canRetry.value"><option value="" disabled>请选择</option>
             <option v-for="c in eligible" :key="c.sourceClubId" :value="c.sourceClubId">{{c.name}} · {{centsText(c.payableCents)}}</option>
           </select></label>
           <label>申请金额（分） <input v-model.trim="value" class="ui-input" inputmode="numeric" maxlength="19" required></label>
+          <button type="button" v-if="selectedClub" class="ui-btn ui-btn--link" @click="value=selectedClub.payableCents">填入全部可申请金额</button>
           <label>用途 <select v-model="kind" class="ui-input"><option value="rebate">转商业折扣抵扣金</option><option v-if="canUpload" value="invoice">企业凭票申请</option></select></label>
         </div>
-        <div v-if="kind==='invoice'" class="ui-toolbar">
+        <p v-if="selectedClub && positive(value)" class="ui-caption">
+          {{ selectedClub.name }} · 申请 {{ centsText(value) }} / 可申请 {{ centsText(selectedClub.payableCents) }}
+        </p>
+        <div v-if="kind==='invoice'" :key="source" class="ui-toolbar">
           <label>私有发票凭证 <input type="file" accept="image/png,image/jpeg" class="ui-input" @change="chooseFile"></label>
           <button type="button" class="ui-btn" :disabled="!doc||!action.beforeSubmit(canUpload)" @click="upload">附加凭证</button>
           <span v-if="invoiceMediaId" class="ui-status">已附加凭证</span>

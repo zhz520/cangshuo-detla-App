@@ -6,7 +6,12 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -81,9 +86,7 @@ import cn.zhanxingge.club.core.designsystem.components.NavTabIconKind
 import cn.zhanxingge.club.core.designsystem.components.RoleSwitcherSheet
 import cn.zhanxingge.club.core.designsystem.components.UnifiedConfirmDialog
 import cn.zhanxingge.club.core.designsystem.components.modalDepthBlur
-import cn.zhanxingge.club.core.designsystem.components.tactileClickable
 import cn.zhanxingge.club.core.designsystem.theme.AppColors
-import cn.zhanxingge.club.core.designsystem.theme.IosRoundedShape
 import cn.zhanxingge.club.core.designsystem.theme.XingGeTheme
 import cn.zhanxingge.club.core.model.AccountRole
 import cn.zhanxingge.club.core.model.AppLiveStore
@@ -502,14 +505,21 @@ private fun SessionRoot(
             when {
                 policy != null -> EntryRoot(current, policy, agreement, oauth) { recheck() }
                 offerLogin || offerRecoveryLogin || resumeLogin -> EntryRoot(current, null, agreement, oauth) {
+                    fromLogin = null
                     offerLogin = false; offerRecoveryLogin = false; resumeLogin = false
                 }
                 showInviteEntryGate -> XingGeTheme {
-                    FirstLaunchEntryGateScreen(
-                        store = current,
-                        onEnterDemo = { enteredDemoFromGate = true },
-                        onNeedLogin = { offerLogin = true }
-                    )
+                    Box(Modifier.fillMaxSize()) {
+                        FirstLaunchEntryGateScreen(
+                            store = current,
+                            onEnterDemo = { enteredDemoFromGate = true },
+                            onNeedLogin = { fromLogin = current.resolvedInvite; offerLogin = true }
+                        )
+                        FrostedTopToastHost(toast = current.activeToast)
+                        LaunchedEffect(current.activeToast?.id) {
+                            if (current.activeToast != null) { delay(2400); current.dismissToast() }
+                        }
+                    }
                 }
                 // A new Activity must start at a fresh bootstrap, never a restored account's routes.
                 else -> CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
@@ -594,7 +604,8 @@ private fun LiveRoot(
     val visitedMerchantTabs = remember { mutableStateMapOf(AppRoutes.M1 to true) }
 
     // 普通详情和商店的系统栏样式相同，切换路由时无需重设窗口边衬。
-    val lightContent = store.isDarkTheme || currentRoute in AppRoutes.IMMERSIVE_ROUTES
+    val lightContent = store.isDarkTheme || (currentRoute in AppRoutes.IMMERSIVE_ROUTES &&
+        currentRoute !in setOf(AppRoutes.P03_A, AppRoutes.P03_B))
     LaunchedEffect(lightContent) { onUpdateStatusBarLightContent(lightContent) }
 
     LaunchedEffect(store.activeToast?.id) {
@@ -614,7 +625,7 @@ private fun LiveRoot(
             }
             if (work && !store.allows(AccountRole.TALENT) || staff && !store.allows(AccountRole.MERCHANT) ||
                 route == AppRoutes.PR1 && !store.allows(AccountRole.PROMOTER) ||
-                route == AppRoutes.T1_OFF && !store.demo) {
+                route == AppRoutes.T1_OFF && (!store.demo || !store.entryConfig.officialDemoEnabled || store.joinedClubs.isNotEmpty())) {
                 store.showToast("当前门店未开通该身份");return@nav
             }
             if(work)store.work()
@@ -714,7 +725,7 @@ private fun LiveRoot(
     }
 
     XingGeTheme(darkTheme = store.isDarkTheme) {
-    Box(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
+    Box(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding()) {
         // 导航只覆盖玩家页，不在详情返回时重建所有已访问的 LazyColumn。
         val inStore = currentRoute == SHELL_PLAYER
         val visibleEntries by navController.visibleEntries.collectAsState()
@@ -767,7 +778,7 @@ private fun LiveRoot(
                         }
                     }
                 }
-                StoreBottomBar(activePlayerTab, store.unreadMsg, navigateTo)
+                StoreBottomBar(activePlayerTab, store.unreadBadge(), navigateTo)
             }
         }
         // 过渡期间挡住触摸，防止事件穿透到下层商品。
@@ -849,7 +860,13 @@ private fun LiveRoot(
                     }, oauth = oauth)
                 }
                 composable(AppRoutes.P03_A) { OnboardGenderScreen(store, goBack, navigateTo) }
-                composable(AppRoutes.P03_B) { OnboardGamesScreen(store, goBack) { navigateTo(AppRoutes.T1) } }
+                composable(AppRoutes.P03_B) {
+                    OnboardGamesScreen(store, goBack) {
+                        if (navController.previousBackStackEntry?.destination?.route == AppRoutes.P03_A) {
+                            navController.popBackStack(AppRoutes.P03_A, true)
+                        } else goBack()
+                    }
+                }
                 composable(AppRoutes.P05) {
                     LaunchedEffect(Unit) { afterLogin(null) }
                     InviteCodeScreen(store, goBack) { route ->
@@ -860,7 +877,11 @@ private fun LiveRoot(
                 composable(AppRoutes.P06) { ClubSwitchScreen(store, goBack, navigateTo) }
                 composable(AppRoutes.P07) { ClubHomeScreen(store, goBack, navigateTo) }
                 composable(AppRoutes.P07_LIC) { ClubLicenseScreen(store, goBack) }
-                workspace(AppRoutes.T1_OFF, null) { OfficialExperienceScreen(store, navigateTo) }
+                workspace(AppRoutes.T1_OFF, null) {
+                    if (store.entryConfig.officialDemoEnabled && store.joinedClubs.isEmpty()) {
+                        OfficialExperienceScreen(store, navigateTo)
+                    } else LaunchedEffect(Unit) { navigateTo(AppRoutes.T1) }
+                }
 
                 // 玩家端二级交易与详情页
                 composable(AppRoutes.P09) { PriceSheetScreen(store, goBack, navigateTo) }
@@ -934,19 +955,16 @@ private fun LiveRoot(
                 workspace(AppRoutes.PR1, AccountRole.PROMOTER) { PromoterDashboardScreen(store, goBack, navigateTo) }
             }
 
-            // Three-Mode Native Bottom Bar:
-            // - Player Side: Bespoke 3D Glossy Tab Icons + Per-Tab Click Micro-Animations + Clean Halo Badge
-            // - Talent / Merchant Backends: Clean Minimalist Linear Icons
             when (currentRoute) {
                 AppRoutes.T1_OFF -> {
-                    StoreBottomBar(AppRoutes.T1, store.unreadMsg, navigateTo)
+                    StoreBottomBar(AppRoutes.T1, store.unreadBadge(), navigateTo)
                 }
                 SHELL_TALENT -> {
                     WorkbenchBottomBar(
                         items = listOf(
                             WorkbenchTabItem(AppRoutes.W1, "大厅", Icons.Rounded.Bolt, Icons.Rounded.Bolt, store.hallOrders.size.takeIf { it > 0 }?.toString()),
                             WorkbenchTabItem(AppRoutes.W2, "订单", Icons.AutoMirrored.Rounded.ListAlt, Icons.AutoMirrored.Rounded.ListAlt),
-                            WorkbenchTabItem(AppRoutes.W6, "消息", Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline),
+                            WorkbenchTabItem(AppRoutes.W6, "消息", Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline, store.unreadBadge()),
                             WorkbenchTabItem(AppRoutes.W7, "我的", Icons.Rounded.Person, Icons.Outlined.Person)
                         ),
                         activeRoute = activeTalentTab,
@@ -1083,94 +1101,21 @@ private fun PersistentTabContainer(
     }
 }
 
-@Composable
-private fun StoreBottomBar(activePlayerTab: String, unread: Boolean, navigateTo: (String) -> Unit) {
-    Player3DBottomBar(
-        items = listOf(
-            Player3DTabItem(AppRoutes.T1, "首页", NavTabIconKind.HOME),
-            Player3DTabItem(AppRoutes.T2, "分类", NavTabIconKind.CATEGORY),
-            Player3DTabItem(AppRoutes.T3, "达人", NavTabIconKind.TALENT),
-            Player3DTabItem(AppRoutes.T4, "消息", NavTabIconKind.MESSAGE, if (unread) "1" else null),
-            Player3DTabItem(AppRoutes.T5, "我的", NavTabIconKind.MINE)
-        ),
-        activeRoute = activePlayerTab,
-        onSelect = navigateTo
-    )
-}
-
-private data class Player3DTabItem(
-    val route: String,
-    val label: String,
-    val kind: NavTabIconKind,
-    val badge: String? = null
-)
+private fun AppLiveStore.unreadBadge(): String? =
+    recentChats.sumOf { it.unreadCount.coerceAtLeast(0).toLong() }.takeIf { it > 0 }?.toString()
 
 @Composable
-private fun Player3DBottomBar(
-    items: List<Player3DTabItem>,
-    activeRoute: String,
-    onSelect: (String) -> Unit
-) {
-    val haptic = LocalHapticFeedback.current
-    val tapTriggers = remember { mutableStateMapOf<String, Int>() }
-
-    Column(modifier = Modifier.fillMaxWidth().background(AppColors.BgCanvas).navigationBarsPadding()) {
-        HorizontalDivider(thickness = 0.6.dp, color = AppColors.BorderHairline)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            items.forEach { item ->
-                val active = item.route == activeRoute
-                val trigger = tapTriggers[item.route] ?: 0
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .tactileClickable(
-                            shape = IosRoundedShape(12.dp),
-                            pressedScale = 1f,
-                            hapticEnabled = false
-                        ) {
-                            tapTriggers[item.route] = trigger + 1
-                            if (!active) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelect(item.route)
-                        }
-                        .padding(vertical = 3.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    // Generous 48dp icon slot so badge NEVER overlaps/sticks onto the nav icon!
-                    Box(
-                        modifier = Modifier.width(48.dp).height(30.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        KookStyleNavIcon(
-                            kind = item.kind,
-                            active = active,
-                            trigger = trigger,
-                            size = AppIconSizes.NavTab,
-                            darkMode = AppColors.darkMode
-                        )
-                        if (!item.badge.isNullOrBlank()) {
-                            TabBadgePill(
-                                text = item.badge,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .offset(x = (-3).dp, y = (-2).dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = item.label,
-                        fontSize = 10.5.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = if (active) AppColors.InkPrimary else AppColors.InkMuted
-                    )
-                }
+private fun StoreBottomBar(activePlayerTab: String, unread: String?, navigateTo: (String) -> Unit) {
+    NavigationStrip() {
+        listOf(
+            Triple(AppRoutes.T1, "首页", NavTabIconKind.HOME),
+            Triple(AppRoutes.T2, "分类", NavTabIconKind.CATEGORY),
+            Triple(AppRoutes.T3, "达人", NavTabIconKind.TALENT),
+            Triple(AppRoutes.T4, "消息", NavTabIconKind.MESSAGE),
+            Triple(AppRoutes.T5, "我的", NavTabIconKind.MINE)
+        ).forEach { (route, label, kind) ->
+            NavigationItem(route == activePlayerTab, { navigateTo(route) }, label, if (route == AppRoutes.T4) unread else null) { active ->
+                KookStyleNavIcon(kind, active, trigger = 0, size = AppIconSizes.NavTab, darkMode = AppColors.darkMode)
             }
         }
     }
@@ -1190,68 +1135,61 @@ private fun WorkbenchBottomBar(
     activeRoute: String,
     onSelect: (String) -> Unit
 ) {
-    val haptic = LocalHapticFeedback.current
-    Column(modifier = Modifier.fillMaxWidth().background(AppColors.BgCanvas).navigationBarsPadding()) {
-        HorizontalDivider(thickness = 0.6.dp, color = AppColors.BorderHairline)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            items.forEach { item ->
-                val active = item.route == activeRoute
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .tactileClickable(
-                            shape = IosRoundedShape(12.dp),
-                            pressedScale = 0.92f,
-                            hapticEnabled = false
-                        ) {
-                            if (!active) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelect(item.route)
-                        }
-                        .padding(vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Box(
-                        modifier = Modifier.width(46.dp).height(28.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (active) item.selectedIcon else item.unselectedIcon,
-                            contentDescription = item.label,
-                            tint = if (active) AppColors.InkPrimary else AppColors.InkMuted,
-                            modifier = Modifier.size(AppIconSizes.NavTab)
-                        )
-                        if (!item.badge.isNullOrBlank()) {
-                            TabBadgePill(
-                                text = item.badge,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .offset(x = (-3).dp, y = (-2).dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = item.label,
-                        fontSize = 10.5.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = if (active) AppColors.InkPrimary else AppColors.InkMuted
-                    )
-                }
+    NavigationStrip {
+        items.forEach { item ->
+            NavigationItem(item.route == activeRoute, { onSelect(item.route) }, item.label, item.badge) { active ->
+                Icon(
+                    imageVector = if (active) item.selectedIcon else item.unselectedIcon,
+                    contentDescription = null, tint = if (active) AppColors.VoiceBlue else AppColors.InkMuted,
+                    modifier = Modifier.size(AppIconSizes.NavTab)
+                )
             }
         }
     }
 }
 
-/**
- * 大厂规范未读红点徽章：自带 1.5dp 纯白描边隔离圈 + 零字体上下留白偏移，绝不与底栏图标粘连。
- */
+@Composable
+private fun NavigationStrip(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().background(AppColors.BgSurface)) {
+        HorizontalDivider(thickness = 0.5.dp, color = AppColors.BorderHairline)
+        Row(
+            Modifier.fillMaxWidth().selectableGroup(),
+            verticalAlignment = Alignment.CenterVertically, content = content
+        )
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.NavigationItem(
+    active: Boolean, select: () -> Unit, label: String, count: String?,
+    icon: @Composable (Boolean) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    Column(
+        Modifier.weight(1f).heightIn(min = 58.dp)
+            .selectable(selected = active, role = Role.Tab,
+                interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                if (!active) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                select()
+            }
+            .padding(vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(Modifier.width(54.dp).height(30.dp), contentAlignment = Alignment.Center) {
+            icon(active)
+            if (!count.isNullOrBlank()) {
+                TabBadgePill(if ((count.toLongOrNull() ?: 0L) > 99) "99+" else count,
+                    Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp))
+            }
+        }
+        Text(label, fontSize = 12.sp, lineHeight = 17.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            color = if (active) AppColors.InkPrimary else AppColors.InkMuted,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 @Composable
 private fun TabBadgePill(
     text: String,

@@ -22,6 +22,17 @@ export function formatCents(v: string): string {
   const n = BigInt(cents(v)), m = n < 0n ? -n : n
   return (n < 0n ? '-' : '') + (m / 100n) + '.' + String(m % 100n).padStart(2, '0')
 }
+/** Missing or already-rounded amounts must not look like a genuine zero. */
+export function amountText(value: unknown): string {
+  try {
+    const raw = typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : value
+    return formatCents(cents(raw))
+  } catch { return '' }
+}
+export function moneyText(value: unknown): string {
+  const amount = amountText(value)
+  return amount ? '¥' + amount : '—'
+}
 export function bps(v: unknown): number {
   if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 10000) throw new TypeError('基点无效')
   return v
@@ -30,5 +41,5 @@ export function yuanToCents(raw: string): number {
   const s = raw.trim()
   if (!/^(?:0|[1-9][0-9]{0,7})(?:\.[0-9]{1,2})?$/.test(s)) return -1
   const [whole, frac = ''] = s.split('.')
-  return Number(whole) * 100 + Number(frac.padEnd(2, '0'))
+  return Number(BigInt(whole!) * 100n + BigInt(frac.padEnd(2, '0')))
 }

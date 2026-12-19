@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Check, Refresh } from '@element-plus/icons-vue'
 import { useAdmin } from '../../core/context.ts'
-import { platformClubScope } from '../../core/decimal.ts'
+import { adminId, platformClubScope } from '../../core/decimal.ts'
 import { readableError } from '../../core/api.ts'
 
 interface ClubOpt { clubId: string; clubName: string }
@@ -12,7 +12,7 @@ interface ShortcutSlot {
 }
 
 const { api, session, can } = useAdmin()
-const superAdmin = computed(() => session.value?.roles.includes('SUPER_ADMIN') === true)
+const superAdmin = computed(() => session.value?.roles.includes('SUPER_ADMIN') === true && can('A10.write'))
 const loading = ref(false)
 const saving = ref(false)
 const clubs = shallowRef<ClubOpt[]>([])
@@ -44,23 +44,33 @@ const actionOptions = [
   { label: '俱乐部主页', value: 'CLUB_HOME' },
 ]
 
-const defaults: ShortcutSlot[] = [
-  { slotNo: 1, title: '价目表', iconKey: 'PRICE', actionType: 'PRICE_SHEET', actionTarget: '', sortOrder: 1, enabled: true },
-  { slotNo: 2, title: '自助下单', iconKey: 'ORDER', actionType: 'CATEGORY', actionTarget: '', sortOrder: 2, enabled: true },
-  { slotNo: 3, title: '排行榜', iconKey: 'RANK', actionType: 'RANKING', actionTarget: '', sortOrder: 3, enabled: true },
-  { slotNo: 4, title: '售前客服', iconKey: 'PRESALE', actionType: 'PRESALE_CS', actionTarget: '', sortOrder: 4, enabled: true },
-  { slotNo: 5, title: '售后客服', iconKey: 'AFTERSALE', actionType: 'AFTERSALE_CS', actionTarget: '', sortOrder: 5, enabled: true },
-]
+const preview = computed(() => slots.value.filter(slot => slot.enabled)
+  .sort((a,b) => a.sortOrder - b.sortOrder || a.slotNo - b.slotNo))
+const inherited = ref(false)
+const ready = ref(false)
+let lookup: AbortController | undefined
 
-async function loadClubs() {
-  if (!session.value) return
+function addSlot() {
+  const n = [1,2,3,4,5].find(n => !slots.value.some(slot => slot.slotNo === n))
+  if (!n || !superAdmin.value || !ready.value) return
+  slots.value.push({ slotNo: n, title: '', iconKey: '', actionType: '', actionTarget: '', sortOrder: n, enabled: false })
+}
+
+async function loadClubs(q = '') {
+  lookup?.abort()
+  if (!session.value || !can('A3.read')) return
+  const signal = (lookup = new AbortController()).signal
   try {
-    const res = await api.get('/ops/manage/clubs', { query: { page: 1, size: 100 }, decode: v => v as { items: ClubOpt[] } })
-    clubs.value = res.items.map(c => ({ clubId: String(c.clubId), clubName: c.clubName }))
-  } catch { /* ignore */ }
+    const res = await api.get('/ops/manage/clubs', {
+      query: { page: 1, size: 100, q: q.trim().slice(0,64), status: 'ACTIVE' },
+      decode: v => v as { items: ClubOpt[] }, signal,
+    })
+    if (!signal.aborted) clubs.value = res.items.map(c => ({ clubId: adminId(String(c.clubId)), clubName: c.clubName }))
+  } catch (e) { if (!signal.aborted) ElMessage.error(readableError(e)) }
 }
 
 async function load() {
+  ready.value = false; inherited.value = false; slots.value = []
   ctrl?.abort(); ctrl = new AbortController()
   const signal = ctrl.signal
   loading.value = true
@@ -79,23 +89,33 @@ async function load() {
           bySlot.set(sn, {
             slotNo: sn,
             title: String(it.title || ''),
-            iconKey: String(it.iconKey || 'PRICE'),
-            actionType: String(it.actionType || 'PRICE_SHEET'),
+            iconKey: String(it.iconKey),
+            actionType: String(it.actionType),
             actionTarget: String(it.actionTarget || ''),
             sortOrder: Number(it.sortOrder ?? sn),
-            enabled: Boolean(Number(it.enabled ?? 1)),
+            enabled: Number(it.enabled) === 1,
           })
         }
       }
-      slots.value = defaults.map(d => bySlot.get(d.slotNo) ?? { ...d })
+      inherited.value = clubId.value !== '0' && res.items.some(it => String(it.clubId) === '0')
+      slots.value = Array.from(bySlot.values()).sort((a,b) => a.slotNo - b.slotNo)
+      ready.value = true
     }
   } catch (e) { if (!signal.aborted) ElMessage.error(readableError(e)) }
   finally { if (!signal.aborted) loading.value = false }
 }
 
 async function save() {
-  if (!superAdmin.value || saving.value) return
-  if (slots.value.some(s => !s.title.trim())) { ElMessage.warning('每个功能槽位均需填写名称'); return }
+  if (!superAdmin.value || !ready.value || !slots.value.length || saving.value) return
+  for (const s of slots.value) {
+    if (!s.title.trim() || !s.iconKey || !s.actionType || !Number.isInteger(s.sortOrder)) {
+      ElMessage.warning('请补全槽位 ' + s.slotNo + ' 的名称、图标、跳转功能和排序'); return
+    }
+    if (s.actionType === 'PRODUCT' || s.actionTarget.trim()) {
+      try { adminId(s.actionTarget.trim()) }
+      catch { ElMessage.warning('请检查槽位 ' + s.slotNo + ' 的跳转 ID'); return }
+    }
+  }
   saving.value = true
   try {
     await api.prepareWrite('POST', '/ops/manage/app/shortcuts/save', {
@@ -108,59 +128,77 @@ async function save() {
   finally { saving.value = false }
 }
 
-watch(() => session.value?.epoch, () => { void loadClubs(); void load() }, { immediate: true })
-onBeforeUnmount(() => ctrl?.abort())
+watch(() => session.value?.epoch, () => { clubId.value = '0'; clubs.value = []; void loadClubs(); void load() }, { immediate: true })
+onBeforeUnmount(() => { ctrl?.abort(); lookup?.abort() })
 </script>
 
 <template>
   <div class="eladmin-page">
     <div class="eladmin-search-card">
-      <el-select v-model="clubId" style="width:220px" @change="load()">
-        <el-option label="全局默认配置（所有俱乐部）" value="0" />
-        <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName + '（专属覆盖）'" :value="c.clubId" />
+      <el-select v-model="clubId" filterable remote :remote-method="loadClubs" :disabled="saving" style="width:260px" @change="load()">
+        <el-option label="全局默认" value="0" />
+        <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName + ' · ' + c.clubId" :value="c.clubId" />
       </el-select>
-      <el-button :icon="Refresh" :loading="loading" @click="load()">刷新</el-button>
-      <el-button v-if="superAdmin" type="primary" :icon="Check" :loading="saving" @click="save">保存五宫格</el-button>
+      <el-button :icon="Refresh" :loading="loading" :disabled="saving" @click="load()">刷新</el-button>
+      <el-button v-if="superAdmin && ready && slots.length < 5" :disabled="saving" @click="addSlot">新增入口</el-button>
+      <el-button v-if="superAdmin" :disabled="!ready || !slots.length" type="primary" :icon="Check" :loading="saving" @click="save">{{ clubId === '0' ? '保存全局配置' : '保存门店配置' }}</el-button>
     </div>
 
+    <section v-if="ready" class="eladmin-table-card">
+      <strong>{{ inherited ? '当前继承全局 · 保存后门店独立配置' : '首页入口预览' }}</strong>
+      <ol v-if="preview.length" class="shortcut-preview">
+        <li v-for="item in preview" :key="item.slotNo">
+          <b>{{ item.title || '未命名' }}</b>
+          <span>{{ actionOptions.find(o => o.value === item.actionType)?.label }} {{ item.actionTarget }}</span>
+        </li>
+      </ol>
+      <el-empty v-else description="未启用入口" :image-size="48" />
+    </section>
     <div class="eladmin-table-card">
       <el-table v-loading="loading" :data="slots" border>
         <el-table-column prop="slotNo" label="槽位" width="70" align="center" />
         <el-table-column label="显示名称" min-width="140">
           <template #default="{ row }">
-            <el-input v-model="row.title" maxlength="16" :disabled="!superAdmin" />
+            <el-input v-model="row.title" maxlength="16" :disabled="!superAdmin || saving" />
           </template>
         </el-table-column>
         <el-table-column label="图标标识" min-width="180">
           <template #default="{ row }">
-            <el-select v-model="row.iconKey" style="width:100%" :disabled="!superAdmin">
+            <el-select v-model="row.iconKey" style="width:100%" :disabled="!superAdmin || saving">
               <el-option v-for="o in iconOptions" :key="o.value" :label="o.label" :value="o.value" />
             </el-select>
           </template>
         </el-table-column>
         <el-table-column label="跳转功能" min-width="180">
           <template #default="{ row }">
-            <el-select v-model="row.actionType" style="width:100%" :disabled="!superAdmin">
+            <el-select v-model="row.actionType" @change="row.actionTarget = ''" style="width:100%" :disabled="!superAdmin || saving">
               <el-option v-for="o in actionOptions" :key="o.value" :label="o.label" :value="o.value" />
             </el-select>
           </template>
         </el-table-column>
-        <el-table-column label="附加参数（可选）" min-width="140">
+        <el-table-column label="跳转 ID" min-width="140">
           <template #default="{ row }">
-            <el-input v-model="row.actionTarget" maxlength="128" placeholder="商品 ID / 参数" :disabled="!superAdmin" />
+            <el-input v-if="row.actionType === 'PRODUCT' || row.actionType === 'NOTICE'" v-model="row.actionTarget" maxlength="19" :placeholder="row.actionType === 'PRODUCT' ? '必填商品 ID' : '可选公告 ID'" :disabled="!superAdmin || saving" />
+            <span v-else>—</span>
           </template>
         </el-table-column>
         <el-table-column label="排序" width="110" align="center">
           <template #default="{ row }">
-            <el-input-number v-model="row.sortOrder" :min="0" :max="99" size="small" controls-position="right" style="width:80px" :disabled="!superAdmin" />
+            <el-input-number v-model="row.sortOrder" :min="0" :max="99" size="small" controls-position="right" style="width:80px" :disabled="!superAdmin || saving" />
           </template>
         </el-table-column>
         <el-table-column label="显示" width="84" align="center">
           <template #default="{ row }">
-            <el-switch v-model="row.enabled" :disabled="!superAdmin" />
+            <el-switch v-model="row.enabled" :disabled="!superAdmin || saving" />
           </template>
         </el-table-column>
       </el-table>
     </div>
   </div>
 </template>
+
+<style scoped>
+.shortcut-preview { display: flex; gap: 12px; flex-wrap: wrap; margin: 16px 0 0; padding: 0; list-style: none; text-align: center; }
+.shortcut-preview li { flex: 1 1 112px; border-top: 2px solid var(--accent); padding: 14px 6px 4px; overflow-wrap: anywhere; }
+.shortcut-preview span { display: block; font-size: 12px; margin-top: 6px; color: var(--muted); }
+</style>

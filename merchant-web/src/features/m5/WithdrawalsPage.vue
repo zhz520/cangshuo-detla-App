@@ -4,6 +4,7 @@ import type { MerchantPath } from '../../core/api'
 import { useMerchant } from '../../core/context'
 import { ack, label, withdrawActions, withdrawals } from './contracts'
 import { centsText, failureText, timeText, useAction, usePanel } from './useM5'
+import WorkDialog from '../../ui/WorkDialog.vue'
 import PanelFeedback from './PanelFeedback.vue'
 import ActionFeedback from './ActionFeedback.vue'
 
@@ -11,6 +12,10 @@ const merchant=useMerchant()
 const allowed=()=>merchant.can('withdraw.approve')
 const queue=usePanel(signal=>merchant.api.get('/withdraws',{decode:withdrawals,signal}))
 const action=useAction()
+const keyword=ref(''),state=ref(''),method=ref('')
+const visible=computed(()=>queue.data.value?.filter(item=>
+  (!state.value||item.status===state.value)&&(!method.value||item.method===method.value)&&
+  [item.withdrawId,item.playerId].some(id=>id.includes(keyword.value.trim())))??[])
 type Row=ReturnType<typeof withdrawals>[number]
 type Intent='auto'|'claim'|'reject'|'verify'
 const selected=ref<string|null>(null),intent=ref<Intent|null>(null)
@@ -78,20 +83,31 @@ const titles:Record<Intent,string>={auto:'提交渠道提现',claim:'认领凭�
 <template>
   <section class="ui-page">
     <header class="ui-page-head"><h1>达人提现</h1><button type="button" class="ui-btn" @click="refresh">刷新</button></header>
-    <ActionFeedback v-bind="{error:action.error.value,note:action.note.value,canRetry:action.canRetry.value}" @retry="action.retry" @clear="action.clear"/>
+    <ActionFeedback v-if="!row" v-bind="{error:action.error.value,note:action.note.value,canRetry:action.canRetry.value}" @retry="action.retry" @clear="action.clear"/>
     <PanelFeedback :state="queue.state.value" :error="queue.error.value" @reload="refresh"/>
     <article v-if="queue.data.value?.length" class="ui-panel">
-      <div class="ui-table-wrap"><table class="ui-table">
+      <div class="ui-toolbar">
+        <input class="ui-input" type="search" v-model="keyword" maxlength="19" inputmode="numeric" autocomplete="off" placeholder="提现编号 / 达人 ID" aria-label="按提现编号或达人 ID 搜索">
+        <select class="ui-input" v-model="state" aria-label="提现状态"><option value="">全部状态</option>
+          <option v-for="s in new Set(queue.data.value.map(v=>v.status))" :key="s" :value="s">{{ label(s) }}</option></select>
+        <select class="ui-input" v-model="method" aria-label="提现方式"><option value="">全部方式</option>
+          <option v-for="m in new Set(queue.data.value.map(v=>v.method))" :key="m" :value="m">{{ label(m) }}</option></select>
+        <button type="button" class="ui-btn ui-btn--quiet" @click="state='';method='';keyword=''">重置</button>
+        <span>匹配 {{ visible.length }} / {{ queue.data.value.length }}</span>
+      </div>
+      <p v-if="!visible.length" class="ui-empty">没有符合条件的提现记录</p>
+      <div v-else class="ui-table-wrap"><table class="ui-table">
         <thead><tr><th>提现编号</th><th>达人 ID</th><th>申请金额</th><th>方式</th><th>状态</th><th>操作</th></tr></thead>
-        <tbody><tr v-for="item in queue.data.value" :key="item.withdrawId">
+        <tbody><tr v-for="item in visible" :key="item.withdrawId">
           <td>{{item.withdrawId}}</td><td>{{item.playerId}}</td><td>{{centsText(item.amountCents)}}</td>
           <td>{{label(item.method)}}</td><td>{{label(item.status)}}</td>
           <td><button class="ui-btn" type="button" :aria-pressed="selected===item.withdrawId" @click="select(item)">详情</button></td>
         </tr></tbody>
       </table></div>
     </article><p v-else-if="queue.state.value==='ready'" class="ui-empty">暂无提现记录</p>
-    <article v-if="row" class="ui-panel">
-      <div class="ui-toolbar"><h2>提现 {{row.withdrawId}}</h2><button class="ui-btn" type="button" @click="reset">关闭</button></div>
+    <WorkDialog v-if="row" :label="'提现 '+row.withdrawId" :busy="action.busy.value" @cancel="reset">
+      <ActionFeedback v-bind="{error:action.error.value,note:'',canRetry:action.canRetry.value}" @retry="action.retry" @clear="action.clear"/>
+      <h3>达人 ID {{ row.playerId }}</h3>
       <p>{{centsText(row.amountCents)}} · {{label(row.method)}} · {{label(row.status)}}</p>
       <p v-if="row.claimStaffId">认领员工 {{row.claimStaffId}} · {{timeText(row.claimedAt)}}</p>
       <p v-if="row.reviewStaffId">复核员工 {{row.reviewStaffId}}</p>
@@ -108,7 +124,7 @@ const titles:Record<Intent,string>={auto:'提交渠道提现',claim:'认领凭�
         <button class="ui-btn" :disabled="!file||!action.beforeSubmit(allowed())">上传待异人复核</button>
       </form>
       <img v-if="image" class="m5-voucher" :src="image" alt="本笔提现凭证">
-      <form v-if="intent" class="ui-panel" @submit.prevent="confirm">
+      <form v-if="intent" class="ui-panel withdraw-decision" @submit.prevent="confirm">
         <h3>{{titles[intent]}} · {{centsText(row.amountCents)}}</h3>
         <p v-if="intent==='claim'">认领后不可换人重付。此操作仅锁定凭证处理人。</p>
         <label v-if="intent!=='claim'">审核说明
@@ -118,9 +134,11 @@ const titles:Record<Intent,string>={auto:'提交渠道提现',claim:'认领凭�
         <button class="ui-btn" :disabled="!confirmed||!action.beforeSubmit(allowed())">确认</button>
         <button class="ui-btn" type="button" @click="intent=null">返回</button>
       </form>
-    </article>
+    </WorkDialog>
   </section>
 </template>
 <style scoped>
+.withdraw-decision { display:grid; gap:10px; margin-top:14px; }
+.ui-toolbar + form { margin-top:14px; }
 .m5-voucher { display:block; max-width:min(100%,42rem);max-height:32rem;object-fit:contain; }
 </style>

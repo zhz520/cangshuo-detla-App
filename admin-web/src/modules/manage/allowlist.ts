@@ -1,4 +1,5 @@
 const manageGets: Readonly<Record<string, readonly string[]>> = {
+  '/ops/manage/analytics': ['days'],
   '/ops/manage/users': ['q', 'status', 'ageStatus', 'clubId', 'page', 'size'],
   '/ops/manage/users/detail': ['userId'],
   '/ops/manage/orders': ['q', 'status', 'clubId', 'source', 'page', 'size'],

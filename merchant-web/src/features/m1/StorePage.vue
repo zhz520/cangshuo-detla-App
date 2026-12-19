@@ -12,6 +12,7 @@ const licenseStatus = useRead(signal => api.get(endpoints.license, { decode: lic
 const mediaOffset = ref(0)
 const assets = useRead(signal => api.get(endpoints.library, { decode: library, query: { offset: mediaOffset.value, limit: 30 }, signal }), () => can('catalog.read'))
 const action = useAction()
+const section=ref<'shop'|'banners'|'news'|'license'>('shop')
 const off = ref(''), shopName = ref(''), hours = ref(''), notice = ref(''), priceMedia = ref('')
 const uploadTarget = ref<'price' | 'banner'>('price')
 const uploadFile = ref<File>()
@@ -135,10 +136,16 @@ watch(() => session.value?.epoch, () => {
 <template>
   <section class="ui-page">
     <header class="ui-page-head"><div><h1>门店装修</h1><p>{{ session?.clubName }}</p></div></header>
+    <nav class="ui-toolbar" aria-label="装修内容">
+      <button class="ui-btn" :aria-pressed="section==='shop'" @click="section='shop';uploadTarget='price'">门头与价目图</button>
+      <button class="ui-btn" :aria-pressed="section==='banners'" @click="section='banners';uploadTarget='banner'">轮播图</button>
+      <button class="ui-btn" :aria-pressed="section==='news'" @click="section='news'">公告</button>
+      <button class="ui-btn" :aria-pressed="section==='license'" @click="section='license'">营业执照</button>
+    </nav>
     <p v-if="off || action.error.value" class="ui-error" role="alert">{{ off || action.error.value }}
       <button v-if="!off && action.canRetry.value" type="button" class="ui-btn" @click="action.retry">重试刚才操作</button></p>
     <p v-else-if="action.status.value" class="ui-status" role="status">{{ action.status.value }}</p>
-    <article class="ui-panel m1-compose">
+    <article v-show="section==='shop'" class="ui-panel m1-compose">
       <h2>门头与价目图</h2>
       <p v-if="shop.busy.value" class="ui-status">正在读取门店设置…</p>
       <p v-else-if="shop.error.value" class="ui-error">{{ shop.error.value }} <button class="ui-btn" type="button" @click="shop.refresh">重试</button></p>
@@ -164,7 +171,7 @@ watch(() => session.value?.epoch, () => {
         <img v-if="preview" :src="preview" class="m1-preview" alt="门店价目图">
       </form>
     </article>
-    <article v-if="can('catalog.write')" class="ui-panel m1-compose">
+    <article v-if="can('catalog.write')" v-show="section==='shop'||section==='banners'" class="ui-panel m1-compose">
       <h2>选择或上传门店图片</h2>
       <div class="ui-toolbar">
         <button type="button" class="ui-btn" :disabled="mediaOffset === 0 || assets.busy.value" @click="changeMediaPage(-1)">上一页</button>
@@ -180,9 +187,12 @@ watch(() => session.value?.epoch, () => {
         <button class="ui-btn" :disabled="!uploadFile || action.busy.value">上传并选中</button>
       </form>
       <p>上传后还需保存相应设置才会展示。</p>
+      <button v-if="uploadTarget==='banner' && section!=='banners'" class="ui-btn ui-btn--link" @click="section='banners'">前往轮播图</button>
+      <button v-if="uploadTarget==='price' && section!=='shop'" class="ui-btn ui-btn--link" @click="section='shop'">前往门头与价目图</button>
     </article>
-    <div v-if="contents.error.value" class="ui-error">{{ contents.error.value }} <button class="ui-btn" type="button" @click="contents.refresh">重新读取</button></div>
-    <article v-if="contents.value.value" class="ui-panel m1-compose">
+    <p v-if="(section==='banners'||section==='news') && contents.busy.value" class="ui-skeleton" role="status">正在读取门店内容…</p>
+    <div v-if="contents.error.value && (section==='banners'||section==='news')" class="ui-error">{{ contents.error.value }} <button class="ui-btn" type="button" @click="contents.refresh">重新读取</button></div>
+    <article v-if="contents.value.value" v-show="section==='banners'" class="ui-panel m1-compose">
       <h2>轮播图</h2>
       <div v-if="contents.value.value.banners.length" class="ui-table-wrap"><table class="ui-table">
         <thead><tr><th>标题</th><th>跳转商品</th><th>顺序</th><th>状态</th><th v-if="can('catalog.write')">操作</th></tr></thead>
@@ -209,7 +219,7 @@ watch(() => session.value?.epoch, () => {
           <button v-if="bannerId" type="button" class="ui-btn" :disabled="action.busy.value" @click="editBanner()">取消编辑</button></div>
       </form>
     </article>
-    <article v-if="contents.value.value" class="ui-panel m1-compose">
+    <article v-if="contents.value.value" v-show="section==='news'" class="ui-panel m1-compose">
       <h2>门店公告</h2>
       <div v-if="contents.value.value.announcements.length" class="ui-table-wrap"><table class="ui-table">
         <thead><tr><th>标题</th><th>摘要</th><th>状态</th><th v-if="can('catalog.write')">操作</th></tr></thead>
@@ -230,7 +240,7 @@ watch(() => session.value?.epoch, () => {
         <p>发布到门店公告栏，不会另发短信或消息推送。</p>
       </form>
     </article>
-    <article class="ui-panel m1-compose">
+    <article v-show="section==='license'" class="ui-panel m1-compose">
       <h2>营业执照公示</h2>
       <p v-if="licenseStatus.busy.value" class="ui-status">正在读取公示状态…</p>
       <p v-else-if="licenseStatus.error.value" class="ui-error">{{ licenseStatus.error.value }}
@@ -253,7 +263,7 @@ watch(() => session.value?.epoch, () => {
 </template>
 
 <style scoped>
-.m1-compose { display: grid; gap: 1rem; }
+.m1-compose { display:grid; grid-template-columns:minmax(0,1fr); gap: 1rem; }
 .m1-compose label:not(.ui-toolbar label) { display: grid; gap: .38rem; }
 .m1-preview { max-width: min(100%, 540px); max-height: 420px; object-fit: contain; object-position: left; }
 </style>

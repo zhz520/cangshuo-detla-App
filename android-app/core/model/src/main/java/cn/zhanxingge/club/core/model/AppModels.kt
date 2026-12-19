@@ -190,7 +190,8 @@ data class TalentItem(
     val designationBps: Int = 0,
     val avatarUrl: String = "",
     val coverImageUrl: String = "",
-    val serviceTypes: String = "", val voiceUrl:String=""
+    val serviceTypes: String = "", val voiceUrl:String="",
+    val album: List<String> = emptyList()
 ) {
     val assignable get() = availability == "IDLE"
     val status get() = when (availability) {
@@ -211,7 +212,10 @@ data class ConversationPreview(
     val time: String,
     val unreadCount: Int = 0,
     val online: Boolean = true,
-    val avatarUrl: String = ""
+    val avatarUrl: String = "",
+    val channel: String = "",
+    val orderId: String = "",
+    val closed: Boolean = false
 )
 
 @Immutable
@@ -261,8 +265,16 @@ data class OrderItem(
     val status: String,
     val progress: String, val refundable:Boolean,
     val image: ImageKey,
-    val imageUrl: String = ""
-)
+    val imageUrl: String = "",
+    val orderNo: String = "",
+    val paidAt: String = ""
+) {
+    fun inTab(tab: String) = when (tab) {
+        "全部" -> true
+        "售后" -> status == "售后" || status.contains("退款")
+        else -> status == tab
+    }
+}
 
 @Immutable
 data class ChatMessage(
@@ -346,6 +358,9 @@ data class LoginDevice(
     val current: Boolean
 )
 
+data class RankingEntry(val position: Long, val name: String, val avatarUrl: String, val score: String)
+data class RankingSnapshot(val rows: List<RankingEntry>, val mine: RankingEntry?, val updatedAt: String)
+
 data class LiveBanner(val title:String,val imageUrl:String,val productId:String)
-data class Sku(val id:Long,val name:String,val cents:Long)
+data class Sku(val id:Long,val name:String,val cents:Long, val unit: String = "")
 data class Detail(val id:String,val skus:List<Sku>,val photos:List<String>,val extras:List<Sku>)

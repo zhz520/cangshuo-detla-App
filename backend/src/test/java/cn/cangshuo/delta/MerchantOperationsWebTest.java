@@ -92,6 +92,29 @@ class MerchantOperationsWebTest extends HttpSuite {
         postWeb(peer,M+"cs-locks",Map.of("bossShortId","4893512"),key(),40902);
         long first=pay(owner,buyer);
         assertNotEquals(first,pay(owner,buyer));
+        // Two purchases by one current member count as one conversion. A club 3
+        // binding carrying the same source string must never enter this cohort.
+        var joinedAt=db.one("SELECT joined_at FROM club_member_binding WHERE club_id=2 AND user_id=107").get("joined_at");
+        db.update("UPDATE club_member_binding SET source_invite_code='潮汐AB8' WHERE (club_id=2 AND user_id IN (104,107)) OR (club_id=3 AND user_id=108)");
+        try {
+            var channel=only(read(owner,M+"invite-codes",200),"code","潮汐Ab8");
+            assertEquals(2,channel.required("currentMembers").asInt());
+            assertEquals(1,channel.required("paidMembers").asInt());
+            assertEquals(5000,channel.required("conversionBps").asInt());
+            db.update("UPDATE club_member_binding SET joined_at=UTC_TIMESTAMP(3) WHERE club_id=2 AND user_id=107");
+            assertEquals(0,only(read(owner,M+"invite-codes",200),"code","潮汐Ab8").required("paidMembers").asInt());
+        } finally {
+            db.update("UPDATE club_member_binding SET joined_at=? WHERE club_id=2 AND user_id=107",joinedAt);
+            db.update("UPDATE club_member_binding SET source_invite_code='' WHERE source_invite_code='潮汐AB8' AND user_id IN (104,107,108)");
+        }
+        assertTrue(only(read(owner,M+"invite-codes",200),"code","潮汐Ab8").required("conversionBps").isNull());
+        var grants=db.one("SELECT permissions_json FROM club_role WHERE club_id=2 AND role_id=302").get("permissions_json");
+        db.update("UPDATE club_role SET permissions_json=JSON_ARRAY('catalog.read') WHERE club_id=2 AND role_id=302");
+        try {
+            assertFalse(only(read(peer,M+"invite-codes",200),"code","潮汐Ab8").has("paidMembers"));
+        } finally {
+            db.update("UPDATE club_role SET permissions_json=? WHERE club_id=2 AND role_id=302",grants);
+        }
         long rid=post(buyer,"/api/v1/orders/"+first+"/refunds",Map.of("amountCents",100,"reason","部分退费"))
             .required("refundId").asLong();
         var approve=Map.of("approve",true);

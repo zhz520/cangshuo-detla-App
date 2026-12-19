@@ -53,6 +53,9 @@ export function merchantRequestAllowed(method:string|undefined,url:string|undefi
     if(query!==undefined&&(method!=='GET'||!/^page=[1-9][0-9]{0,5}$/.test(query)))return false
   }
   const hasSessionCookie=typeof h.cookie==='string'&&merchCookie.test(h.cookie.trim())
+  if(path==='/reports/analytics' && (method!=='GET' || !hasSessionCookie || h.authorization!==undefined ||
+    typeof h['x-club-id']!=='string' || !/^[1-9][0-9]{0,18}$/.test(h['x-club-id']) ||
+    BigInt(h['x-club-id'])>9223372036854775807n))return false
   if(h.cookie!==undefined&&!hasSessionCookie)return false
   if(h.authorization!==undefined&&!/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(h.authorization))return false
   const length=h['content-length']??'0'

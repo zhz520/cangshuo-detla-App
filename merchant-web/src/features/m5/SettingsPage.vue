@@ -19,6 +19,11 @@ const action=useAction()
 const enabled=ref(false),dnd=ref(false),start=ref(''),end=ref('')
 type Settings=ReturnType<typeof preferences>
 const chat=ref<Settings['categories'][string]|''>(''), dispatch=ref<Settings['categories'][string]|''>('')
+const changed=computed(()=>{
+  const p=pref.data.value
+  return p && (p.enabled!==enabled.value || p.dnd!==dnd.value || p.start!==start.value || p.end!==end.value ||
+    (p.categories.chat??'')!==chat.value || (p.categories.dispatch??'')!==dispatch.value)
+})
 const ready=()=>canPush.value&&pref.state.value==='ready'
 async function refreshPref(){
   await pref.load()
@@ -62,8 +67,8 @@ onMounted(()=>{
       <PanelFeedback :state="pref.state.value" :error="pref.error.value" @reload="refreshPref"/>
       <form v-if="pref.data.value" @submit.prevent="save">
         <fieldset><legend>通知</legend>
-          <label><input v-model="enabled" type="checkbox"> 接收通知</label>
-          <label><input v-model="dnd" type="checkbox"> 免打扰</label>
+          <label><input v-model="enabled" type="checkbox" role="switch"> 接收通知</label>
+          <label><input v-model="dnd" type="checkbox" role="switch"> 免打扰</label>
           <div class="ui-toolbar">
             <label>开始（北京时间） <input class="ui-input" v-model="start" type="time" required></label>
             <label>结束（北京时间） <input class="ui-input" v-model="end" type="time" required></label>
@@ -77,7 +82,10 @@ onMounted(()=>{
             <select class="ui-input" v-model="dispatch"><option v-for="item in alerts" :key="item.value" :value="item.value">{{item.name}}</option></select>
           </label>
         </div>
-        <button class="ui-btn" :disabled="!action.beforeSubmit(ready())">保存偏好</button>
+        <div class="ui-toolbar">
+          <button class="ui-btn ui-btn--primary" :disabled="!changed || !action.beforeSubmit(ready())">保存偏好</button>
+          <span v-if="changed" class="ui-caption">更改尚未保存</span>
+        </div>
       </form>
     </article>
     <MerchantClosureConsent v-if="canConsent"/>
@@ -97,6 +105,8 @@ onMounted(()=>{
   </section>
 </template>
 <style scoped>
+form { display:grid; gap:14px; }
+fieldset .ui-toolbar { margin-top:12px; }
 fieldset { border:0; padding: .5rem 0; }
 fieldset > label { margin-inline-end:1rem; }
 </style>

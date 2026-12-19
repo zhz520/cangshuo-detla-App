@@ -3,7 +3,8 @@
 多俱乐部私域入驻电竞服务平台，包含 **Java 21 后端 + MySQL 8 数据库**、**安卓全原生三合一 App（玩家消费 / 达人工作台 / 商家工作台）**、**平台 PC 后台** 与 **商家 PC 工作台**。
 
 - **GitHub 仓库**：https://github.com/zhz520/cangshuo-detla-App.git
-- **线上入口（V055 常规运营）**：主站/API `https://club.idcgov.cn` · 商家 PC `https://merchant.idcgov.cn` · 平台 PC `https://admin.idcgov.cn`
+- **线上入口（V057 基线）**：主站/API `https://club.idcgov.cn` · 商家 PC `https://merchant.idcgov.cn` · 平台 PC `https://admin.idcgov.cn`
+- **本地候选，未上线**：[体验调研与页面验收](./docs/UX_REVIEW.md) · [双后台路由与上线门禁](./docs/DEPLOY_AND_UPDATE.md)
 - **工程必读规范**：[AGENTS.md](./AGENTS.md)
 - **开发路线与协作指南**：[VIBECODING.md](./VIBECODING.md)
 
@@ -12,7 +13,7 @@
 ## 仓库目录
 
 ### 核心工程
-- [backend/](./backend/README.md) — Java 21 + Spring Boot 3.5 + MyBatis-Plus + Flyway（V001–V055 迁移，167 个主源文件 / 84 个实库实 HTTP 测试套件）。另含 [SMS](./backend/SMS.md)、[PUSH](./backend/PUSH.md)、[微信支付与对账/分账](./backend/WECHAT_SETTLEMENT.md) 专题文档。
+- [backend/](./backend/README.md) — Java 21 + Spring Boot 3.5 + MyBatis-Plus + Flyway（V001–V057）。另含 [SMS](./backend/SMS.md)、[PUSH](./backend/PUSH.md)、[微信支付与对账/分账](./backend/WECHAT_SETTLEMENT.md) 专题文档。
 - `android-app/` — Kotlin + Jetpack Compose 多模块工程（`app` + `core:model/network/designsystem` + 5 个业务 `feature` 模块）。
 - [admin-web/](./admin-web/README.md) — 平台 PC 管理后台（Vue 3 + TypeScript + Vite，A1–A15 与合规/风控/财务/目录/生命周期模块）。
 - [merchant-web/](./merchant-web/README.md) — 商家 PC 工作台（Vue 3 + TypeScript + Vite，M1–M5 门店/订单/客服/商品/财务模块）。

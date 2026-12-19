@@ -21,10 +21,15 @@ interface UserDetail {
   sessions: Array<{ sessionId: string; clientType: string; loginMethod: string; loginAt: string; expiresAt: string }>
 }
 
+const optionalColumns = ['手机号', '实名', '加店', '在线', '三方登录', '注册时间']
+const tableSize = ref<'default'|'small'|'large'>('default')
+const visible = ref([...optionalColumns])
 const { api, session, can, navigate } = useAdmin()
 const superAdmin = computed(() => session.value?.roles.includes('SUPER_ADMIN') === true)
 const showSearch = ref(true)
 const loading = ref(false)
+const listError = ref('')
+const table = ref<{ clearSelection(): void }>()
 const saving = ref(false)
 const clubs = shallowRef<ClubOpt[]>([])
 const filters = reactive({ q: '', status: '', ageStatus: '', clubId: '' })
@@ -42,6 +47,9 @@ const combinedChange = computed(() => combinesStatusAndReset(!!form.userId, form
 const detailOpen = ref(false)
 const detailLoading = ref(false)
 const detail = shallowRef<UserDetail | null>(null)
+const detailError = ref('')
+const selectedUser = shallowRef<UserRow>()
+let detailCtrl: AbortController | undefined
 
 const statusLabel: Record<string, string> = { ACTIVE: '正常', FROZEN: '已冻结', PLAT_PAUSED: '平台限制', PLAT_BANNED: '平台封禁', DELETED: '已注销' }
 const ageLabel: Record<string, string> = { UNKNOWN: '未认证', MINOR: '未成年', ADULT_VERIFIED: '已成年' }
@@ -58,14 +66,17 @@ async function load() {
   ctrl?.abort(); ctrl = new AbortController()
   const signal = ctrl.signal
   loading.value = true; picked.value = []
+  listError.value = ''
+  items.value = []
   try {
     if (!session.value || !can('A1.read')) return
     const q = filters.q.trim()
     if (mainlandPhone.test(q)) {
-      filters.q = ''; items.value = []; total.value = 0
-      ElMessage.warning(canPhoneLookup.value ? '本页仅查询短 ID 或用户 ID，查手机号请点击「手机号安全查询」' : '本页仅查询短 ID 或用户 ID')
+      filters.q = ''
+      listError.value = canPhoneLookup.value ? '本页仅查询短 ID 或用户 ID，查手机号请点击「手机号安全查询」' : '本页仅查询短 ID 或用户 ID'
       return
     }
+    if (!/^[0-9]{0,19}$/.test(q)) { listError.value = '短 ID 或用户 ID 只能包含数字'; return }
     const query: Record<string, string | number> = { q, status: filters.status, ageStatus: filters.ageStatus, page: page.value, size: size.value }
     if (filters.clubId) query.clubId = filters.clubId
     const res = await api.get('/ops/manage/users', {
@@ -75,8 +86,9 @@ async function load() {
       items.value = res.items.map(u => ({ ...u, userId: String(u.userId) }))
       total.value = Number(res.total ?? res.items.length)
     }
-  } catch (e) { if (!signal.aborted) ElMessage.error(readableError(e)) }
-  finally { if (!signal.aborted) loading.value = false }
+  } catch (e) {
+    if (!signal.aborted) listError.value = readableError(e)
+  } finally { if (!signal.aborted) loading.value = false }
 }
 
 function resetFilters() {
@@ -98,12 +110,26 @@ function openEdit(u: UserRow) {
 }
 
 async function openDetail(u: UserRow) {
+  if (!can('A1.read')) return
+  detailCtrl?.abort()
+  const signal = (detailCtrl = new AbortController()).signal
+  selectedUser.value = u
   detailOpen.value = true; detailLoading.value = true; detail.value = null
+  detailError.value = ''
   try {
-    detail.value = await api.get('/ops/manage/users/detail', { query: { userId: u.userId }, decode: v => v as UserDetail })
-  } catch (e) { ElMessage.error(readableError(e)) }
-  finally { detailLoading.value = false }
+    const data = await api.get('/ops/manage/users/detail', { query: { userId: u.userId }, signal, decode: v => v as UserDetail })
+    if (String(data.userId) !== u.userId) throw new TypeError()
+    if (!signal.aborted) detail.value = data
+  } catch (e) { if (!signal.aborted) detailError.value = readableError(e) }
+  finally { if (!signal.aborted) detailLoading.value = false }
 }
+
+watch(detailOpen, open => {
+  if (open) return
+  detailCtrl?.abort()
+  selectedUser.value = undefined
+  detail.value = null
+})
 
 async function submitUser() {
   if (!superAdmin.value || saving.value) return
@@ -168,14 +194,14 @@ watch(() => session.value?.epoch, () => {
   clearForm(); detailOpen.value = false; showClosureLink.value = false; page.value = 1
   void loadClubs(); void load()
 }, { immediate: true })
-onBeforeUnmount(() => { ctrl?.abort(); clearForm() })
+onBeforeUnmount(() => { ctrl?.abort(); detailCtrl?.abort(); clearForm() })
 </script>
 
 <template>
   <div class="eladmin-page">
     <div v-if="showSearch" class="eladmin-search-card">
-      <el-input v-model="filters.q" placeholder="短 ID / 用户 ID" clearable maxlength="19" style="width:180px" @keyup.enter="page = 1; load()" />
-      <el-select v-model="filters.clubId" placeholder="按俱乐部筛选" clearable style="width:180px" @change="page = 1; load()">
+      <el-input v-model="filters.q" autocomplete="off" @clear="page = 1; load()" placeholder="短 ID / 用户 ID" clearable maxlength="19" style="width:180px" @keyup.enter="page = 1; load()" />
+      <el-select v-model="filters.clubId" filterable placeholder="按俱乐部筛选" clearable style="width:180px" @change="page = 1; load()">
         <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
       </el-select>
       <el-select v-model="filters.status" placeholder="账号状态" clearable style="width:130px" @change="page = 1; load()">
@@ -194,6 +220,10 @@ onBeforeUnmount(() => { ctrl?.abort(); clearForm() })
 
     <div class="eladmin-table-card">
       <CrudToolbar
+        v-model:table-size="tableSize" v-model:visible="visible" :optional-columns="optionalColumns"
+        title="用户列表"
+        :error="listError"
+        @clear-selection="table?.clearSelection()"
         :show-add="superAdmin"
         :show-edit="superAdmin"
         :selected-count="picked.length"
@@ -214,12 +244,18 @@ onBeforeUnmount(() => { ctrl?.abort(); clearForm() })
         </template>
       </CrudToolbar>
 
-      <el-table v-loading="loading" :data="items" border stripe @selection-change="(v: UserRow[]) => picked = v">
+      <el-table ref="table" :size="tableSize" v-loading="loading" :data="items" stripe max-height="max(320px, 64dvh)"
+        :empty-text="loading ? '加载中…' : listError ? '列表不可用' : '暂无匹配记录'"
+        @selection-change="(v: UserRow[]) => picked = v">
         <el-table-column v-if="superAdmin" type="selection" width="46" :selectable="(r: UserRow) => r.status !== 'DELETED'" />
-        <el-table-column prop="phone" label="手机号" width="135">
+        <el-table-column v-if="visible.includes('手机号')" key="手机号" prop="phone" label="手机号" width="135">
           <template #default="{ row }"><strong>{{ row.phone || '未绑定' }}</strong></template>
         </el-table-column>
-        <el-table-column prop="shortId" label="短 ID" width="105" />
+        <el-table-column label="短 ID" width="105">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="openDetail(row)">{{ row.shortId }}</el-button>
+          </template>
+        </el-table-column>
         <el-table-column label="状态" width="100" align="center">
           <template #default="{ row }">
             <el-tag :type="row.status === 'ACTIVE' ? 'success' : row.status === 'FROZEN' ? 'warning' : 'danger'" size="small">
@@ -227,13 +263,13 @@ onBeforeUnmount(() => { ctrl?.abort(); clearForm() })
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="实名" width="90" align="center">
+        <el-table-column v-if="visible.includes('实名')" key="实名" label="实名" width="90" align="center">
           <template #default="{ row }">{{ ageLabel[row.ageStatus] ?? row.ageStatus }}</template>
         </el-table-column>
-        <el-table-column prop="clubCount" label="加店" width="70" align="center" />
-        <el-table-column prop="activeSessions" label="在线" width="70" align="center" />
-        <el-table-column prop="oauthProviders" label="三方登录" min-width="100" />
-        <el-table-column label="注册时间" width="155">
+        <el-table-column v-if="visible.includes('加店')" key="加店" prop="clubCount" label="加店" width="70" align="center" />
+        <el-table-column v-if="visible.includes('在线')" key="在线" prop="activeSessions" label="在线" width="70" align="center" />
+        <el-table-column v-if="visible.includes('三方登录')" key="三方登录" prop="oauthProviders" label="三方登录" min-width="100" />
+        <el-table-column v-if="visible.includes('注册时间')" key="注册时间" label="注册时间" width="155">
           <template #default="{ row }">{{ row.createdAt.slice(0, 16).replace('T', ' ') }}</template>
         </el-table-column>
         <el-table-column label="操作" width="210" fixed="right" align="center">
@@ -249,10 +285,12 @@ onBeforeUnmount(() => { ctrl?.abort(); clearForm() })
         </el-table-column>
       </el-table>
 
-      <div class="eladmin-pager">
+      <div v-if="!listError" class="eladmin-pager">
         <el-pagination
           v-model:current-page="page"
           v-model:page-size="size"
+          :disabled="loading"
+          :pager-count="5"
           :total="total"
           :page-sizes="[20, 50, 100]"
           layout="total, sizes, prev, pager, next"
@@ -262,7 +300,7 @@ onBeforeUnmount(() => { ctrl?.abort(); clearForm() })
       </div>
     </div>
 
-    <el-dialog v-model="dialogOpen" :title="form.userId ? '编辑用户 · ' + form.shortId : '新增用户'" width="480px" destroy-on-close>
+    <el-dialog v-model="dialogOpen" @close="clearForm" :title="form.userId ? '编辑用户 · ' + form.shortId : '新增用户'" width="480px" destroy-on-close>
       <el-form label-width="116px" @submit.prevent="submitUser">
         <el-form-item v-if="!form.userId" label="手机号" required>
           <el-input v-model.trim="form.phone" maxlength="11" placeholder="11 位中国大陆手机号" />
@@ -291,7 +329,11 @@ onBeforeUnmount(() => { ctrl?.abort(); clearForm() })
     </el-dialog>
 
     <el-drawer v-model="detailOpen" title="用户详情" size="560px">
-      <div v-loading="detailLoading">
+      <el-skeleton v-if="detailLoading" :rows="5" animated />
+      <div v-else-if="detailError" class="ui-error" role="alert">
+        {{ detailError }} <button class="ui-btn ui-btn--link" @click="selectedUser && openDetail(selectedUser)">重试</button>
+      </div>
+      <div v-else>
         <template v-if="detail">
           <el-descriptions :column="2" border size="small">
             <el-descriptions-item label="用户 ID">{{ detail.userId }}</el-descriptions-item>

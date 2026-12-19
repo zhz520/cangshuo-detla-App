@@ -29,6 +29,24 @@ test('merchant HTTP keeps login, same-club requests and public media separate fr
     assert.equal(merchantRequestAllowed('GET',path,read,4177),false)
 })
 
+test('analytics permits only canonical merchant-cookie GET windows within a selected club',()=>{
+  const headers={...read,cookie:'delta_merch_sid=a.b.c','x-club-id':auth['x-club-id']}
+  const path='/reports/analytics'
+  for(const days of [7,30])assert.equal(permit('GET',path+'?days='+days,headers),true)
+  for(const suffix of ['', '?days=07','?days=31','?days=7&days=30','?days=7&clubId=2','?days=%37',
+    '?DAYS=7','/extra?days=7','.csv?days=7','/?days=7']){
+    assert.equal(permit('GET',path+suffix,headers),false,suffix)
+  }
+  const url=path+'?days=7'
+  for(const h of [{...read,...auth},{...headers,...auth},{...headers,cookie:undefined},
+    {...headers,'x-club-id':undefined},{...headers,'x-club-id':'9223372036854775808'},
+    {...headers,'x-client-type':'APP_ANDROID'},{...headers,'x-workspace-mode':'PLATFORM_MODE'}]){
+    assert.equal(permit('GET',url,h),false)
+  }
+  for(const method of ['POST','PUT','DELETE','PATCH','HEAD'])
+    assert.equal(permit(method,url,{...headers,...login}),false)
+})
+
 test('real owner consent sends only its two exact paths and bounded same-origin JSON',()=>{
   const write={...login,...auth}
   assert.equal(permit('GET','/web/closure-ticket',{...read,...auth}),true)

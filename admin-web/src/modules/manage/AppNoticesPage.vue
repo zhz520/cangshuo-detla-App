@@ -14,10 +14,15 @@ interface NoticeRow {
   enabled: boolean | number; sortOrder: number; updatedAt: string
 }
 
+const optionalColumns = ['形式', '更新时间']
+const tableSize = ref<'default'|'small'|'large'>('default')
+const visible = ref([...optionalColumns])
 const { api, session, can } = useAdmin()
 const superAdmin = computed(() => session.value?.roles.includes('SUPER_ADMIN') === true)
 const showSearch = ref(true)
 const loading = ref(false)
+const listError = ref('')
+const table = ref<{ clearSelection(): void }>()
 const saving = ref(false)
 const clubs = shallowRef<ClubOpt[]>([])
 const items = shallowRef<NoticeRow[]>([])
@@ -44,6 +49,8 @@ async function load() {
   ctrl?.abort(); ctrl = new AbortController()
   const signal = ctrl.signal
   loading.value = true; picked.value = []
+  listError.value = ''
+  items.value = []
   try {
     if (!session.value || !can('A10.read')) return
     const res = await api.get('/ops/manage/app/notices', {
@@ -54,8 +61,9 @@ async function load() {
     if (!signal.aborted) {
       items.value = res.items.map(r => ({ ...r, noticeId: String(r.noticeId), clubId: String(r.clubId) }))
     }
-  } catch (e) { if (!signal.aborted) ElMessage.error(readableError(e)) }
-  finally { if (!signal.aborted) loading.value = false }
+  } catch (e) {
+    if (!signal.aborted) listError.value = readableError(e)
+  } finally { if (!signal.aborted) loading.value = false }
 }
 
 function openCreate() {
@@ -115,7 +123,7 @@ onBeforeUnmount(() => ctrl?.abort())
 <template>
   <div class="eladmin-page">
     <div v-if="showSearch" class="eladmin-search-card">
-      <el-select v-model="filterClubId" style="width:200px" @change="load()">
+      <el-select v-model="filterClubId" filterable style="width:200px" @change="load()">
         <el-option label="全部范围" value="-1" />
         <el-option label="全平台公告" value="0" />
         <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
@@ -126,6 +134,10 @@ onBeforeUnmount(() => ctrl?.abort())
 
     <div class="eladmin-table-card">
       <CrudToolbar
+        v-model:table-size="tableSize" v-model:visible="visible" :optional-columns="optionalColumns"
+        title="公告列表"
+        :error="listError"
+        @clear-selection="table?.clearSelection()"
         :show-add="superAdmin"
         :show-edit="superAdmin"
         :show-delete="superAdmin"
@@ -146,10 +158,12 @@ onBeforeUnmount(() => ctrl?.abort())
         </template>
       </CrudToolbar>
 
-      <el-table v-loading="loading" :data="items" border stripe @selection-change="(v: NoticeRow[]) => picked = v">
+      <el-table ref="table" :size="tableSize" v-loading="loading" :data="items" stripe max-height="max(320px, 64dvh)"
+        :empty-text="loading ? '加载中…' : listError ? '列表不可用' : '暂无匹配记录'"
+        @selection-change="(v: NoticeRow[]) => picked = v">
         <el-table-column v-if="superAdmin" type="selection" width="46" />
         <el-table-column prop="clubName" label="范围" width="140" show-overflow-tooltip />
-        <el-table-column label="形式" width="110" align="center">
+        <el-table-column v-if="visible.includes('形式')" key="形式" label="形式" width="110" align="center">
           <template #default="{ row }">
             <el-tag size="small">{{ displayLabels[row.displayType] ?? row.displayType }}</el-tag>
           </template>
@@ -161,7 +175,7 @@ onBeforeUnmount(() => ctrl?.abort())
             <el-tag v-if="Number(row.pinned)" type="danger" size="small" style="margin-left:4px">置顶</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="updatedAt" label="更新时间" width="170" />
+        <el-table-column v-if="visible.includes('更新时间')" key="更新时间" prop="updatedAt" label="更新时间" width="170" />
         <el-table-column v-if="superAdmin" label="操作" width="130" fixed="right" align="center">
           <template #default="{ row }">
             <el-button link type="primary" size="small" :icon="Edit" @click="openEdit(row)">编辑</el-button>

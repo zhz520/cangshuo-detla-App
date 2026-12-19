@@ -37,7 +37,8 @@ fun SearchScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -
     val state by lifecycle.currentStateAsState()
     if (state != Lifecycle.State.RESUMED || store.accountRole != AccountRole.PLAYER) return
     val focus = LocalFocusManager.current
-    var bracket by remember(store) { mutableStateOf("不限") }
+    val bracket = store.p10PriceFilter
+    val playerFilter = store.p10PlayerFilter
     var revision by remember(store) { mutableIntStateOf(0) }
     var submitted by remember(store) { mutableStateOf<String?>(null) }
     fun submit(value: String) {
@@ -85,7 +86,7 @@ fun SearchScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -
             var historyError by remember { mutableStateOf(false) }
             var opening by remember { mutableStateOf(false) }
             val scope = rememberCoroutineScope()
-            fun current() = scope.isActive && revision == activeRevision && bracket == activeBracket &&
+            fun current() = scope.isActive && revision == activeRevision && store.p10PriceFilter == activeBracket &&
                 lifecycle.currentState == Lifecycle.State.RESUMED &&
                 store.accountRole == AccountRole.PLAYER && store.searchQuery.trim() == term &&
                 store.p10SortMode == sort && store.p10PlatformFilter == platform
@@ -137,7 +138,7 @@ fun SearchScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -
                     products = (products + result.products.map { item ->
                         ServiceItem(item.str("productId"), item.str("game"), item.str("platform"), item.str("title"),
                             item.str("description"), item.num("priceCents"), ImageKey.AVATAR_DOODLE,
-                            imageUrl = item.str("imageUrl"))
+                            platform = item.str("platform"), imageUrl = item.str("imageUrl"))
                     }).distinctBy { it.id }
                     players = (players + result.players).distinctBy { it.str("playerId") }
                     morePlayers = result.morePlayers
@@ -153,24 +154,48 @@ fun SearchScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -
                 }
             }
             fun open(id: String, player: Boolean) {
-                if (!current() || opening || loading) return
+                if (!current() || opening || loading || !store.api.policyActive) return
                 opening = true
                 focus.clearFocus()
                 scope.launch {
                     try {
-                        if (player) store.openSearchTalent(id) { if (current() && store.searchPlayers) onNavigate(AppRoutes.P18) }
+                        if (player) store.openSearchTalent(id) {
+                            if (current() && store.searchPlayers && store.p10PlayerFilter == playerFilter) onNavigate(AppRoutes.P18)
+                        }
                         else store.openSearchProduct(id) { if (current() && !store.searchPlayers) onNavigate(AppRoutes.P11) }
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (e: Exception) {
                         ensureActive()
-                        discard()
-                        error = (e as? Rejected)?.message ?: "详情暂不可用"
+                        if (e is Rejected && e.code in setOf(40100, 40301, 40302, 40907, 50300)) {
+                            discard()
+                            error = e.message
+                        } else store.showToast((e as? Rejected)?.message ?: "详情暂不可用", ToastTone.WARN)
                     } finally { opening = false }
                 }
             }
 
             val showingPlayers = store.searchPlayers
+            val visiblePlayers = remember(players, playerFilter) {
+                // The search API pages both sections together. Never filter the paging source itself.
+                players.filter { player ->
+                    when (playerFilter) {
+                        "在线" -> player.str("status") == "IDLE"
+                        "忙碌" -> player.str("status") == "BUSY"
+                        "离线" -> player.str("status") == "OFF_DUTY"
+                        else -> true
+                    }
+                }
+            }
+            val filtered = platform != "全部端" || bracket != "不限" || sort != ServiceSortMode.RECOMMEND
+            fun resetFilters() {
+                if (showingPlayers) store.p10PlayerFilter = "全部"
+                else {
+                    store.p10PlatformFilter = "全部端"
+                    store.p10SortMode = ServiceSortMode.RECOMMEND
+                    store.p10PriceFilter = "不限"
+                }
+            }
             fun label(name: String, size: Int, more: Boolean) =
                 if (historyScope == null) name else "$name $size" + if (more) "+" else ""
             val tabs = listOf(label("商品", products.size, moreProducts), label("达人", players.size, morePlayers))
@@ -179,15 +204,18 @@ fun SearchScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -
             if (!showingPlayers) ServiceFilterSortBar(
                 sortMode = sort, onSortChange = { store.p10SortMode = it },
                 platform = platform, onPlatformChange = { store.p10PlatformFilter = it },
-                priceBracket = bracket, onPriceBracketChange = { bracket = it }, resultCount = products.size,
+                priceBracket = bracket, onPriceBracketChange = { store.p10PriceFilter = it }, resultCount = products.size,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                 trailing = { GridListMorphToggle(store.p10GridMode, onToggle = { store.p10GridMode = it }) }
             )
+            if (showingPlayers) Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                ChoiceStrip(listOf("全部", "在线", "忙碌", "离线"), playerFilter) { store.p10PlayerFilter = it }
+            }
             OnDemandRefreshBox(isRefreshing = loading && revision > 0 && page == 1,
                 onRefresh = { revision++ }, modifier = Modifier.weight(1f)) {
                 val limit = remember(products.size) { mutableIntStateOf(products.size) }
                 val namespace = historyScope
-                key(showingPlayers) {
+                key(showingPlayers, playerFilter) {
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (term.isEmpty() && namespace != null && (history.isNotEmpty() || historyError)) {
@@ -197,7 +225,10 @@ fun SearchScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -
                                         color = AppColors.InkPrimary, modifier = Modifier.weight(1f))
                                     Text("清空", color = AppColors.InkMuted, fontSize = 13.sp,
                                         modifier = Modifier.clickable {
-                                            scope.launch { local { store.searchHistory.clear(namespace) } }
+                                            store.showConfirm("清空本店搜索历史？", "只清除当前账号在本机的本店记录。",
+                                                confirmText = "清空", danger = true) {
+                                                if (current()) scope.launch { local { store.searchHistory.clear(namespace) } }
+                                            }
                                         }.padding(8.dp))
                                 }
                                 Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
@@ -214,11 +245,21 @@ fun SearchScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -
                                 }
                             }
                         }
-                        val playerHints = players.take(3).map { true to it.str("name") }
+                        val games = (products.map { it.game } + players.map { it.str("game") })
+                            .filter { it.isNotBlank() && validSearchTerm(it) }.distinct().take(8)
+                        if (term.isEmpty() && games.isNotEmpty()) item {
+                            Text("本店游戏", fontSize = 15.sp, color = AppColors.InkPrimary, fontWeight = FontWeight.Bold)
+                            ChoiceStrip(games, "") { submit(it) }
+                        }
+                        if (!showingPlayers && filtered) item {
+                            Text("重置筛选", fontSize = 14.sp, color = AppColors.VoiceBlue,
+                                modifier = Modifier.clickable { resetFilters() }.padding(vertical = 6.dp))
+                        }
+                        val playerHints = visiblePlayers.take(3).map { true to it.str("name") }
                         val productHints = products.take(3).map { false to it.title }
                         val hints = (if (showingPlayers) playerHints + productHints else productHints + playerHints)
                             .distinct().filter { it.second != term && validSearchTerm(it.second) }
-                        if (hints.isNotEmpty()) item {
+                        if (term.isNotEmpty() && hints.isNotEmpty()) item {
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                 hints.forEach { (player, name) ->
                                     Text((if (player) "达人 · " else "商品 · ") + name, fontSize = 13.sp,
@@ -230,20 +271,32 @@ fun SearchScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -
                                 }
                             }
                         }
-                        if (showingPlayers) items(players, key = { it.str("playerId") }) { player ->
+                        if (showingPlayers) items(visiblePlayers, key = { it.str("playerId") }) { player ->
                             SearchPlayerRow(player) { open(player.str("playerId"), true) }
                         } else serviceMorphRows(products, limit, store.p10GridMode,
                             onServiceClick = { open(it.id, false) }, savedIds = store.likedServices,
                             onSwipeToggle = { store.p10GridMode = it })
                         val more = if (showingPlayers) morePlayers else moreProducts
-                        val empty = if (showingPlayers) players.isEmpty() else products.isEmpty()
+                        val empty = if (showingPlayers) visiblePlayers.isEmpty() else products.isEmpty()
+                        val narrowed = if (showingPlayers) playerFilter != "全部" else filtered
                         item {
+                            if (empty && loading && page == 1) {
+                                InlineRegionSkeleton(count = 3)
+                                return@item
+                            }
+                            if (empty && !more && error == null && !loading) {
+                                EmptyResult(if (showingPlayers) "本店暂无匹配达人" else "本店暂无匹配商品",
+                                    action = if (narrowed) "重置筛选" else if (term.isNotEmpty()) "清空关键词" else "刷新") {
+                                    if (narrowed) resetFilters() else submit("")
+                                }
+                                return@item
+                            }
                             val hint = when {
                                 opening -> "正在核对详情…"
                                 loading -> "正在搜索…"
                                 error != null -> error + "，点此重试"
-                                empty -> if (showingPlayers) "本店暂无匹配达人" else "本店暂无匹配商品"
                                 more && page == 100 -> "匹配较多，请增加关键词"
+                                empty && more -> "已加载的达人中没有匹配项，继续查找"
                                 more -> "查看更多"
                                 else -> null
                             }
@@ -278,6 +331,7 @@ private fun SearchPlayerRow(player: JsonObject, open: () -> Unit) {
             "OFF_DUTY" -> "离线"
             else -> "暂不可约"
         }
-        Text(status, fontSize = 13.sp, color = AppColors.InkSecondary)
+        Text(status, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+            color = if (player.str("status") == "IDLE") AppColors.EmeraldText else AppColors.InkSecondary)
     }
 }

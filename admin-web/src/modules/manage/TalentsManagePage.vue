@@ -4,7 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, Refresh, Search } from '@element-plus/icons-vue'
 import { useAdmin } from '../../core/context.ts'
 import { readableError } from '../../core/api.ts'
-import { cents, formatCents, yuanToCents } from '../../core/decimal.ts'
+import { amountText, yuanToCents } from '../../core/decimal.ts'
 import CrudToolbar from '../../components/eladmin/CrudToolbar.vue'
 import CatalogPicker from '../../features/a3b/CatalogPicker.vue'
 
@@ -16,10 +16,15 @@ interface TalentRow {
   status: string; dutyStatus: string; orderCount: number; isDemo: boolean | number
 }
 
+const optionalColumns = ['分组/头衔', '专长', '接单数']
+const tableSize = ref<'default'|'small'|'large'>('default')
+const visible = ref([...optionalColumns])
 const { api, session, can } = useAdmin()
 const superAdmin = computed(() => session.value?.roles.includes('SUPER_ADMIN') === true)
 const showSearch = ref(true)
 const loading = ref(false)
+const listError = ref('')
+const table = ref<{ clearSelection(): void }>()
 const saving = ref(false)
 const clubs = shallowRef<ClubOpt[]>([])
 const items = shallowRef<TalentRow[]>([])
@@ -28,6 +33,10 @@ const total = ref(0)
 const page = ref(1)
 const size = ref(20)
 const filters = reactive({ clubId: '', q: '', status: '' })
+const statusLabels: Record<string, string> = {
+  PUBLISHED: '已上架', OFFLINE: '已下架', APPROVED: '已通过', PENDING: '待审核',
+  REJECTED: '已驳回', FROZEN: '已冻结', TERMINATED: '已终止',
+}
 
 const dialogOpen = ref(false)
 const form = reactive({
@@ -51,6 +60,8 @@ async function load() {
   ctrl?.abort(); ctrl = new AbortController()
   const signal = ctrl.signal
   loading.value = true; picked.value = []
+  listError.value = ''
+  items.value = []
   try {
     if (!session.value || !can('A1.read')) return
     const res = await api.get('/ops/manage/talents', {
@@ -60,12 +71,13 @@ async function load() {
     })
     if (!signal.aborted) {
       items.value = res.items.map(r => ({
-        ...r, clubId: String(r.clubId), talentId: String(r.talentId), priceCents: String(r.priceCents ?? '0'),
+        ...r, clubId: String(r.clubId), talentId: String(r.talentId),
       }))
       total.value = Number(res.total ?? res.items.length)
     }
-  } catch (e) { if (!signal.aborted) ElMessage.error(readableError(e)) }
-  finally { if (!signal.aborted) loading.value = false }
+  } catch (e) {
+    if (!signal.aborted) listError.value = readableError(e)
+  } finally { if (!signal.aborted) loading.value = false }
 }
 
 function resetFilters() {
@@ -89,8 +101,8 @@ function openEdit(row: TalentRow) {
     clubId: String(row.clubId), talentId: String(row.talentId), userAccount: row.userShortId || '', avatarMediaId: '',
     stageNickname: row.stageNickname, game: row.game || '三角洲行动',
     groupName: row.groupName || '', specialty: row.specialty || '', bio: row.bio || '',
-    priceYuan: formatCents(cents(String(row.priceCents || '0'))),
-    designationBps: Number(row.designationBps || 0), commissionShareBps: Number(row.commissionShareBps || 8000),
+    priceYuan: amountText(row.priceCents),
+    designationBps: Number(row.designationBps || 0), commissionShareBps: Number(row.commissionShareBps ?? 8000),
     dutyStatus: row.dutyStatus || 'ON_DUTY', status: row.status || 'APPROVED',
   })
   dialogOpen.value = true
@@ -103,9 +115,8 @@ async function submitTalent() {
     ElMessage.warning('私域打手需填写关联用户的手机号或短 ID'); return
   }
   if (!isDemoClub.value && !form.talentId && !form.avatarMediaId) { ElMessage.warning('请选择当前俱乐部审核通过的达人头像'); return }
-  const parsed = yuanToCents(form.priceYuan || '0')
-  if (!isDemoClub.value && (parsed < 0 || parsed > 10000000)) { ElMessage.warning('参考价须在 0 至 100,000 元之间，最多两位小数'); return }
-  const priceCents = parsed < 0 ? 0 : parsed
+  const priceCents = yuanToCents(isDemoClub.value && !form.priceYuan ? '0' : form.priceYuan)
+  if (priceCents < 0 || (!isDemoClub.value && priceCents > 10000000)) { ElMessage.warning('参考价须在 0 至 100,000 元之间，最多两位小数'); return }
   saving.value = true
   try {
     const body: Record<string, unknown> = {
@@ -159,16 +170,23 @@ onBeforeUnmount(() => ctrl?.abort())
 <template>
   <div class="eladmin-page">
     <div v-if="showSearch" class="eladmin-search-card">
-      <el-select v-model="filters.clubId" placeholder="全部俱乐部" clearable style="width:190px" @change="page = 1; load()">
+      <el-select v-model="filters.clubId" filterable placeholder="全部俱乐部" clearable style="width:190px" @change="page = 1; load()">
         <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
       </el-select>
-      <el-input v-model="filters.q" placeholder="艺名 / 游戏 / 短 ID" clearable style="width:200px" @keyup.enter="page = 1; load()" />
+      <el-select v-model="filters.status" clearable placeholder="达人状态" style="width:140px" @change="page = 1; load()">
+        <el-option v-for="(text, code) in statusLabels" :key="code" :label="text" :value="code" />
+      </el-select>
+      <el-input v-model="filters.q" maxlength="64" autocomplete="off" @clear="page = 1; load()" placeholder="艺名 / 游戏 / 短 ID" clearable style="width:200px" @keyup.enter="page = 1; load()" />
       <el-button type="primary" :icon="Search" @click="page = 1; load()">搜索</el-button>
       <el-button :icon="Refresh" @click="resetFilters">重置</el-button>
     </div>
 
     <div class="eladmin-table-card">
       <CrudToolbar
+        v-model:table-size="tableSize" v-model:visible="visible" :optional-columns="optionalColumns"
+        title="达人列表"
+        :error="listError"
+        @clear-selection="table?.clearSelection()"
         :show-add="superAdmin"
         :show-edit="superAdmin"
         :show-delete="superAdmin"
@@ -191,23 +209,25 @@ onBeforeUnmount(() => ctrl?.abort())
         </template>
       </CrudToolbar>
 
-      <el-table v-loading="loading" :data="items" border stripe @selection-change="(v: TalentRow[]) => picked = v">
+      <el-table ref="table" :size="tableSize" v-loading="loading" :data="items" stripe max-height="max(320px, 64dvh)"
+        :empty-text="loading ? '加载中…' : listError ? '列表不可用' : '暂无匹配记录'"
+        @selection-change="(v: TalentRow[]) => picked = v">
         <el-table-column v-if="superAdmin" type="selection" width="46" />
         <el-table-column prop="clubName" label="俱乐部" min-width="140" show-overflow-tooltip />
         <el-table-column prop="stageNickname" label="达人艺名" min-width="140" show-overflow-tooltip />
-        <el-table-column prop="groupName" label="分组/头衔" width="110" show-overflow-tooltip />
-        <el-table-column prop="specialty" label="专长" width="120" show-overflow-tooltip />
+        <el-table-column v-if="visible.includes('分组/头衔')" key="分组/头衔" prop="groupName" label="分组/头衔" width="110" show-overflow-tooltip />
+        <el-table-column v-if="visible.includes('专长')" key="专长" prop="specialty" label="专长" width="120" show-overflow-tooltip />
         <el-table-column label="状态" width="140" align="center">
           <template #default="{ row }">
             <el-tag :type="row.dutyStatus === 'ON_DUTY' ? 'success' : 'info'" size="small">
               {{ row.dutyStatus === 'ON_DUTY' ? '在线' : '离线' }}
             </el-tag>
             <el-tag :type="row.status === 'PUBLISHED' || row.status === 'APPROVED' ? 'primary' : 'warning'" size="small" style="margin-left:4px">
-              {{ row.status }}
+              {{ statusLabels[row.status] ?? row.status }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="orderCount" label="接单数" width="80" align="center" />
+        <el-table-column v-if="visible.includes('接单数')" key="接单数" prop="orderCount" label="接单数" width="80" align="center" />
         <el-table-column v-if="superAdmin" label="操作" width="140" fixed="right" align="center">
           <template #default="{ row }">
             <el-button link type="primary" size="small" :icon="Edit" @click="openEdit(row)">编辑</el-button>
@@ -216,10 +236,12 @@ onBeforeUnmount(() => ctrl?.abort())
         </el-table-column>
       </el-table>
 
-      <div class="eladmin-pager">
+      <div v-if="!listError" class="eladmin-pager">
         <el-pagination
           v-model:current-page="page"
           v-model:page-size="size"
+          :disabled="loading"
+          :pager-count="5"
           :total="total"
           :page-sizes="[20, 50, 100]"
           layout="total, sizes, prev, pager, next"

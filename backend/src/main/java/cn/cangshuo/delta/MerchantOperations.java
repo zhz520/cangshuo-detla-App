@@ -3,6 +3,7 @@ package cn.cangshuo.delta;
 import java.util.*;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import static cn.cangshuo.delta.Access.Scope.*;
 import static cn.cangshuo.delta.Api.*;
@@ -64,14 +65,45 @@ class MerchantOperations {
         @Min(0) @Max(3650) int validDays,boolean active){}
 
     @GetMapping("/invite-codes") @Access(value=MERCHANT,permission="catalog.read")
-    Api<?> invites(){
-        return ok(db.list("""
+    @Transactional(timeout=10)
+    public Api<?> invites(){
+        boolean metrics="MERCHANT_WEB".equals(s.client()) && s.permissions().contains("orders.read") && db.find(
+            "SELECT 1 FROM club_tenant WHERE club_id=? AND is_official_demo=0",s.club())!=null;
+        if(metrics) MerchantOperationsController.grant(db,s,false,"catalog.read","orders.read");
+        var codes=db.list("""
             SELECT code_id codeId,invite_code_display code,target_role target,channel_label channel,
                 joined_count joined,max_uses maxUses,expires_at expiresAt,status active,
                 (status=1 AND (expires_at IS NULL OR expires_at>UTC_TIMESTAMP(3))
                 AND (max_uses=0 OR joined_count<max_uses)) usable
             FROM club_invite_code WHERE club_id=? ORDER BY created_at DESC,code_id DESC
-            """,s.club()));
+            """,s.club());
+        if(!metrics) return ok(codes);
+        // A rejoin replaces the source; do not credit the new code for earlier purchases.
+        // Count people, not orders. The historical joined_count includes repeat visits.
+        var byCode=new HashMap<Long,Map<String,Object>>();
+        for(var row:db.list("""
+            SELECT i.code_id codeId,COUNT(*) members,SUM(EXISTS(
+                SELECT 1 FROM trd_order o JOIN payment_attempt a USING(club_id,order_id)
+                WHERE o.club_id=b.club_id AND o.customer_user_id=b.user_id
+                  AND o.paid_at>=b.joined_at AND o.paid_at<=UTC_TIMESTAMP(3)
+                  AND a.attempt_no=o.paid_attempt_no AND BINARY a.attempt_no=BINARY o.paid_attempt_no
+                  AND a.state='PAID_CONFIRMED' AND a.amount_cents=o.pay_amount_cents
+            )) buyers
+            FROM club_member_binding b JOIN club_invite_code i
+              ON i.club_id=b.club_id AND i.invite_code_norm=b.source_invite_code
+            WHERE b.club_id=? AND b.member_status='JOINED' AND i.target_role='CUSTOMER'
+            GROUP BY i.code_id
+            """,s.club())) byCode.put(num(row,"codeId"),row);
+        for(var code:codes) {
+            if(!"CUSTOMER".equals(code.get("target"))) continue;
+            var cohort=byCode.get(num(code,"codeId"));
+            long members=cohort==null?0:num(cohort,"members");
+            long paid=cohort==null?0:num(cohort,"buyers");
+            code.put("currentMembers",members);
+            code.put("paidMembers",paid);
+            code.put("conversionBps",members==0?null:Money.ratio(10000,paid,members));
+        }
+        return ok(codes);
     }
     @PostMapping("/invite-codes") @Access(value=MERCHANT,permission="catalog.write",write=true)
     Api<?> createInvite(@Valid @RequestBody Invite v){return saveInvite(0,v);}

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,reactive,ref,shallowRef,watch} from 'vue'
+import WorkDialog from '../../ui/WorkDialog.vue'
 import {useMerchant} from '../../core/context'
 import {formatCents} from '../../core/decimal'
 import {confirmationScope,mayDispatch,type Confirmation} from '../../core/confirmation'
@@ -29,9 +30,60 @@ const cards=shallowRef<ProfileReview[]>([])
 const rules=shallowRef<ReturnType<typeof playerTerms>>()
 const depositsList=shallowRef<ReturnType<typeof deposits>>([])
 const selected=ref<string[]>([])
-const filter=ref('')
-const shown=computed(()=>catalog.value?.products.filter(p=>!filter.value.trim()||
-    p.title.includes(filter.value.trim())||p.productId===filter.value.trim())??[])
+const filter=ref(''), categoryFilter=ref(''), saleFilter=ref(''), skuFilter=ref('')
+const productPage=ref(1), pageSize=12
+function byProduct<T extends {productId:string}>(items:T[]){
+    const groups=new Map<string,T[]>()
+    for(const item of items){
+        const rows=groups.get(item.productId)
+        if(rows)rows.push(item)
+        else groups.set(item.productId,[item])
+    }
+    return groups
+}
+const products=computed(()=>{
+    const data=catalog.value
+    if(!data)return []
+    const skus=byProduct(data.skus), extras=byProduct(data.addons)
+    const categories=new Map(data.categories.map(c=>[c.categoryId,c.name]))
+    return data.products.map(p=>({...p,category:categories.get(p.categoryId),skus:skus.get(p.productId)??[],extras:extras.get(p.productId)??[]}))
+})
+const shown=computed(()=>products.value.filter(p=>{
+    if(categoryFilter.value && p.categoryId!==categoryFilter.value)return false
+    if(saleFilter.value && p.onSale!==(saleFilter.value==='on'))return false
+    if(skuFilter.value==='missing' && p.skus.length)return false
+    if(skuFilter.value==='pending' && !p.skus.some(s=>s.onSale&&!s.approved))return false
+    if(skuFilter.value==='live' && !p.skus.some(s=>s.onSale&&s.approved))return false
+    const q=filter.value.trim().toLowerCase()
+    return !q || [p.title,p.productId,p.game,p.platform].some(v=>v.toLowerCase().includes(q)) ||
+        p.skus.some(s=>s.skuId===q||s.name.toLowerCase().includes(q)) || p.extras.some(a=>a.name.toLowerCase().includes(q))
+}))
+const pageCount=computed(()=>Math.max(1,Math.ceil(shown.value.length/pageSize)))
+const visibleProducts=computed(()=>shown.value.slice((productPage.value-1)*pageSize,productPage.value*pageSize))
+const chosenProducts=computed(()=>products.value.filter(p=>selected.value.includes(p.productId)))
+const onPage=computed(()=>visibleProducts.value.every(p=>selected.value.includes(p.productId)))
+watch([filter,categoryFilter,saleFilter,skuFilter],()=>{productPage.value=1})
+function togglePage(){
+    const ids=visibleProducts.value.map(p=>p.productId)
+    if(onPage.value)selected.value=selected.value.filter(id=>!ids.includes(id))
+    else {
+        const next=[...new Set([...selected.value,...ids])]
+        if(next.length>50){warning.value='一次最多可选 50 个商品。';return}
+        selected.value=next
+    }
+}
+const dutyFilter=ref(''),playerState=ref(''),playerSearch=ref(''),grabsFirst=ref(false)
+const playerLabels:Record<string,string>={PENDING:'待审',APPROVED:'已通过',REJECTED:'未通过',FROZEN:'已冻结',ON_DUTY:'在岗',OFF_DUTY:'休息'}
+const playerLabel=(key:string)=>Object.hasOwn(playerLabels,key)?playerLabels[key]:key
+const matchPlayer=(p:{playerId:string;name:string;game?:string})=>
+    [p.playerId,p.name,p.game].some(v=>v?.toLowerCase().includes(playerSearch.value.trim().toLowerCase()))
+const filteredPlayers=computed(()=>roster.value.filter(p=>matchPlayer(p)&&(!dutyFilter.value||p.duty===dutyFilter.value)
+    &&(!playerState.value||p.status===playerState.value)))
+const termsRows=computed(()=>{
+    const page=rules.value?.items.filter(matchPlayer)??[]
+    return grabsFirst.value?page.sort((a,b)=>b.grabsLastHour-a.grabsLastHour):page
+})
+const pricePreview=(v:string)=>{try{return '¥'+formatCents(price(v))}catch{return ''}}
 const operation=ref<BatchOp>('OFF'),newCategory=ref(''),newPrice=ref('')
 const busy=ref(false),submitting=ref(false),notice=ref(''),warning=ref(''),readError=ref('')
 const mediaOffset=ref(0),termsPage=ref(1)
@@ -78,7 +130,11 @@ async function read(){
                 api.get('/catalog',{decode:readCatalog,signal}),
                 api.get('/media/library',{decode:media,signal,query:{limit:50}})
             ])
-            if(keep()){catalog.value=a;assets.value=b;selected.value=selected.value.filter(id=>a.products.some(p=>p.productId===id))}
+            if(keep()){
+                catalog.value=a;assets.value=b
+                selected.value=selected.value.filter(id=>a.products.some(p=>p.productId===id))
+                productPage.value=Math.min(productPage.value,pageCount.value)
+            }
         }else if(view.value==='m4.media'){
             assets.value=undefined
             const a=await api.get('/media/library',{decode:media,signal,query:{offset:mediaOffset.value,limit:30}})
@@ -101,6 +157,7 @@ async function read(){
 }
 watch(scope,()=>{
     writes?.abort();submitting.value=false;cancel();replacement.value=undefined;selected.value=[];notice.value='';filter.value=''
+    categoryFilter.value='';saleFilter.value='';skuFilter.value='';playerSearch.value='';dutyFilter.value='';playerState.value=''
     product.mediaId='';mediaOffset.value=0;termsPage.value=1;void read()
 },{immediate:true})
 onBeforeUnmount(()=>{fetcher?.abort();writes?.abort();wipePreview();sequence++})
@@ -157,10 +214,13 @@ function editProduct(p?:Catalog['products'][number]){
     cancel();editing.value='product'
     Object.assign(product,p?{...p,mediaId:p.mediaId??''}:{productId:'',categoryId:'',title:'',description:'',game:'',platform:'',mediaId:'',onSale:false})
 }
-function editSku(pid:string,p?:Catalog['skus'][number]){
+function editSku(pid:string,p?:Catalog['skus'][number],copy=false){
     cancel();editing.value='sku'
     Object.assign(sku,p??{skuId:'',productId:pid,name:'',unit:'',priceCents:'',onSale:false})
+    if(copy){sku.skuId='';sku.name='';sku.onSale=false}
 }
+const skuProduct=computed(()=>products.value.find(p=>p.productId===sku.productId))
+const originalSku=computed(()=>skuProduct.value?.skus.find(s=>s.skuId===sku.skuId))
 function editAddon(pid:string,p?:Catalog['addons'][number]){
     cancel();editing.value='addon'
     Object.assign(addon,p??{addonId:'',productId:pid,name:'',priceCents:'',active:false})
@@ -184,7 +244,9 @@ function save(){
         }else if(editing.value==='sku'){
             write('PUT','/skus','catalog.write',{...(sku.skuId?{skuId:key(sku.skuId)}:{}),
                 productId:key(sku.productId),name:asText(sku.name,80),unit:asText(sku.unit,12),priceCents:price(sku.priceCents),onSale:sku.onSale
-            },'保存 SKU',[sku.name+' · '+money(sku.priceCents),note],mutationValue,()=> '规格已保存。')
+            },sku.skuId?'更新 SKU':'新建 SKU',[skuProduct.value?.title+' · '+sku.name,
+                (originalSku.value?money(originalSku.value.priceCents)+' → ':'')+money(sku.priceCents)+' / '+sku.unit,
+                sku.onSale?'在售':'停售',note],mutationValue,()=> '规格已保存。')
         }else if(editing.value==='addon'){
             write('PUT','/addons','catalog.write',{...(addon.addonId?{addonId:key(addon.addonId)}:{}),
                 productId:key(addon.productId),name:asText(addon.name,64),priceCents:price(addon.priceCents),active:addon.active
@@ -228,7 +290,8 @@ function bulk(){submit(()=>{
         operation.value==='ON'?'上架不代表已通过任何渠道准入。':'以服务端最新门店状态为准。'
     const detail=operation.value==='PRICE'?'新价格 '+money(newPrice.value):operation.value==='CATEGORY'?'新分类 '+(catalog.value.categories.find(x=>x.categoryId===newCategory.value)?.name??''):''
     write('POST','/products/batch','catalog.write',body,'确认'+batchNames[operation.value],
-        ['选中 '+selected.value.length+' 个商品',...(detail?[detail]:[]),info],batchResult,result=>{
+        ['选中 '+selected.value.length+' 个商品',...(detail?[detail]:[]),info,
+            ...chosenProducts.value.map(p=>p.title+' · '+p.productId)],batchResult,result=>{
             selected.value=[];return '处理 '+result.count+' 个商品。'+(result.copies.length?' 下架副本：'+result.copies.join('、'):'')
         })
 })}
@@ -268,7 +331,9 @@ function reviewDeposit(no:string,approve:boolean){submit(()=>{
 <template>
 <section class="ui-page m4">
     <header class="ui-page-head"><div><h1>{{ tabs.find(p=>p.id===view)?.name??'商品与达人' }}</h1>
-        <p v-if="session">当前门店：{{ session.clubName }}</p></div></header>
+        <p v-if="session">{{ session.clubName }}</p></div>
+        <button v-if="session && !session.official" class="ui-btn" :disabled="blocked" @click="read">刷新</button>
+    </header>
     <p v-if="!session||session.official" class="ui-empty">请进入已授权的私域门店处理商品与达人业务。</p>
     <template v-else>
         <nav class="ui-toolbar" aria-label="商品与达人">
@@ -278,51 +343,83 @@ function reviewDeposit(no:string,approve:boolean){submit(()=>{
         <p v-if="busy" class="ui-skeleton" role="status">正在读取本店数据…</p>
         <p v-if="readError" class="ui-error" role="alert">{{ readError }}</p>
         <p v-if="notice" class="ui-status" role="status">{{ notice }}</p>
-        <p v-if="warning" class="ui-error" role="alert">{{ warning }}</p>
+        <p v-if="warning && !editing && !pending" class="ui-error" role="alert">{{ warning }}</p>
         <button v-if="(readError||warning)&&!pending" class="ui-btn" :disabled="busy" @click="read()">重新读取最新记录</button>
 
         <p v-if="view==='m4.catalog'&&!can('catalog.read')" class="ui-empty">你没有商品读权限，可切换至已获授权的达人或退押模块。</p>
         <template v-if="view==='m4.catalog'&&catalog&&can('catalog.read')">
-            <div class="ui-toolbar">
-                <label>筛选商品<input v-model="filter" class="ui-input" placeholder="商品名或完整编号" /></label>
+            <div class="ui-filter-bar">
+                <div class="ui-toolbar">
+                    <input v-model="filter" class="ui-input" type="search" autocomplete="off" placeholder="商品 / SKU / 加购 / 游戏" aria-label="搜索商品或规格" />
+                    <select class="ui-input" v-model="categoryFilter" aria-label="分类筛选"><option value="">全部分类</option>
+                        <option v-for="c in catalog.categories" :key="c.categoryId" :value="c.categoryId">{{ c.name }}</option></select>
+                    <select class="ui-input" v-model="saleFilter" aria-label="上架状态"><option value="">全部商品</option><option value="on">已上架</option><option value="off">已下架</option></select>
+                    <select class="ui-input" v-model="skuFilter" aria-label="规格筛选"><option value="">全部规格</option><option value="missing">缺少 SKU</option>
+                        <option value="pending">有在售未准入 SKU</option><option value="live">有在售已准入 SKU</option></select>
+                    <button class="ui-btn ui-btn--quiet" @click="filter='';categoryFilter='';saleFilter='';skuFilter=''">重置</button>
+                </div>
+                <div class="ui-toolbar">
                 <button v-if="can('catalog.write')" class="ui-btn ui-btn--primary" :disabled="blocked" @click="editProduct()">新建商品</button>
                 <button v-if="can('catalog.write')" class="ui-btn" :disabled="blocked" @click="editCategory()">新建分类</button>
+                </div>
             </div>
-            <section class="ui-panel"><h2>分类与下单字段</h2>
+            <details class="ui-panel"><summary>分类与下单字段 · {{ catalog.categories.length }}</summary>
                 <p v-if="!catalog.categories.length">暂无分类。</p>
                 <ul><li v-for="c in catalog.categories" :key="c.categoryId">
                     {{ c.name }} · {{ c.usesDefault?'店铺默认字段（选填）':c.orderFields.map(v=>fieldNames[v]).join('、')||'不要求字段' }}
                     <button v-if="can('catalog.write')" class="ui-btn" :disabled="blocked" @click="editCategory(c)">编辑分类</button>
                 </li></ul>
-            </section>
+            </details>
             <form v-if="can('catalog.write')" class="ui-toolbar ui-panel" @submit.prevent="bulk">
+                <button type="button" class="ui-btn" :disabled="!visibleProducts.length" @click="togglePage">{{ onPage && visibleProducts.length?'取消本页':'全选本页' }}</button>
+                <button v-if="selected.length" type="button" class="ui-btn ui-btn--link" @click="selected=[]">清空跨页选择</button>
                 <label>批量操作<select v-model="operation" class="ui-input"><option v-for="o in batchOps" :value="o" :key="o">{{ batchNames[o] }}</option></select></label>
                 <label v-if="operation==='CATEGORY'">目标分类<select v-model="newCategory" class="ui-input" required>
                     <option value="">请选择</option><option v-for="c in catalog.categories" :key="c.categoryId" :value="c.categoryId">{{ c.name }}</option></select></label>
-                <label v-if="operation==='PRICE'">新价格（分）<input v-model.trim="newPrice" class="ui-input" inputmode="numeric" maxlength="10" required /></label>
+                <label v-if="operation==='PRICE'">新价格（分）<input v-model.trim="newPrice" class="ui-input" inputmode="numeric" maxlength="10" required />{{ pricePreview(newPrice) }}</label>
                 <button class="ui-btn ui-btn--primary" :disabled="blocked||selected.length<1||selected.length>50">
                     核对 {{ selected.length }} 个选中商品</button>
             </form>
             <p v-if="!shown.length" class="ui-empty">没有符合当前筛选的商品。</p>
-            <article v-for="p in shown" :key="p.productId" class="ui-panel">
-                <h2><label v-if="can('catalog.write')"><input v-model="selected" :value="p.productId" :aria-label="'选择 '+p.title" type="checkbox" />{{ p.title }}</label><span v-else>{{ p.title }}</span></h2>
-                <p>{{ p.productId }} · {{ p.onSale?'上架':'下架' }} · {{ modeNames[p.purchaseMode] }} · {{ p.game }} / {{ p.platform }}</p>
-                <p>{{ p.description }}</p>
-                <div v-if="can('catalog.write')" class="ui-toolbar">
-                    <button class="ui-btn" :disabled="blocked" @click="editProduct(p)">编辑商品和封面</button>
-                    <button class="ui-btn" :disabled="blocked" @click="editSku(p.productId)">新增 SKU</button>
-                    <button class="ui-btn" :disabled="blocked" @click="editAddon(p.productId)">新增加购</button>
+            <div v-else class="ui-pager">
+                <span>匹配 {{ shown.length }} / {{ products.length }} 个商品</span>
+                <div class="ui-toolbar">
+                    <button class="ui-btn" :disabled="productPage===1" @click="productPage--">上一页</button>
+                    {{ productPage }} / {{ pageCount }}
+                    <button class="ui-btn" :disabled="productPage===pageCount" @click="productPage++">下一页</button>
                 </div>
-                <ul>
-                    <li v-for="s in catalog.skus.filter(x=>x.productId===p.productId)" :key="s.skuId">
-                        {{ s.name }} · {{ money(s.priceCents) }} / {{ s.unit }} · {{ s.onSale?'在售':'停售' }} · {{ s.approved?'Android 已准入':'Android 未准入' }}
-                        <button v-if="can('catalog.write')" class="ui-btn" :disabled="blocked" @click="editSku(p.productId,s)">编辑规格</button>
-                    </li>
-                    <li v-for="a in catalog.addons.filter(x=>x.productId===p.productId)" :key="a.addonId">
-                        加购 {{ a.name }} · {{ money(a.priceCents) }} · {{ a.active?'启用':'停用' }}
-                        <button v-if="can('catalog.write')" class="ui-btn" :disabled="blocked" @click="editAddon(p.productId,a)">编辑加购</button>
-                    </li>
-                </ul>
+            </div>
+            <article v-for="p in visibleProducts" :key="p.productId" class="ui-panel product-card">
+                <header class="ui-page-head">
+                <h2><label v-if="can('catalog.write')"><input v-model="selected" :value="p.productId" :aria-label="'选择 '+p.title" type="checkbox" :disabled="selected.length>=50&&!selected.includes(p.productId)" />{{ p.title }}</label><span v-else>{{ p.title }}</span></h2>
+                <span class="ui-badge" :class="p.onSale?'ui-badge--ok':'ui-badge--orange'">{{ p.onSale?'已上架':'已下架' }}</span>
+                </header>
+                <p>{{ p.productId }} · {{ p.category }} · {{ modeNames[p.purchaseMode] }} · {{ p.game }} / {{ p.platform }}</p>
+                <details><summary>商品说明</summary>{{ p.description }}</details>
+                <div v-if="can('catalog.write')" class="ui-toolbar">
+                    <button class="ui-btn ui-btn--primary" :disabled="blocked" @click="editSku(p.productId)">新增 SKU</button>
+                    <button class="ui-btn" :disabled="blocked" @click="editAddon(p.productId)">新增加购</button>
+                    <button class="ui-btn" :disabled="blocked" @click="editProduct(p)">编辑商品和封面</button>
+                </div>
+                <div v-if="p.skus.length" class="ui-table-wrap">
+                  <table class="ui-table"><thead><tr><th>SKU / 编号</th><th>单价</th><th>销售状态</th><th>Android 准入</th><th v-if="can('catalog.write')">操作</th></tr></thead>
+                    <tbody><tr v-for="s in p.skus" :key="s.skuId">
+                        <td>{{ s.name }}<br><small>{{ s.skuId }}</small></td>
+                        <td><strong>{{ money(s.priceCents) }}</strong> / {{ s.unit }}</td>
+                        <td>{{ s.onSale?'在售':'停售' }}</td>
+                        <td><span class="ui-badge" :class="s.approved?'ui-badge--ok':'ui-badge--orange'">{{ s.approved?'已准入':'未准入' }}</span></td>
+                        <td v-if="can('catalog.write')"><div class="ui-toolbar">
+                            <button class="ui-btn ui-btn--link" :disabled="blocked" @click="editSku(p.productId,s)">编辑规格</button>
+                            <button class="ui-btn ui-btn--link" :disabled="blocked" @click="editSku(p.productId,s,true)">复制为停售规格</button>
+                        </div></td>
+                    </tr></tbody>
+                  </table>
+                </div>
+                <p v-else class="ui-caption">尚未设置 SKU</p>
+                <div v-for="a in p.extras" :key="a.addonId" class="ui-toolbar">
+                    加购 {{ a.name }} · {{ money(a.priceCents) }} · {{ a.active?'启用':'停用' }}
+                    <button v-if="can('catalog.write')" class="ui-btn ui-btn--link" :disabled="blocked" @click="editAddon(p.productId,a)">编辑加购</button>
+                </div>
             </article>
         </template>
         <template v-if="view==='m4.media'&&assets">
@@ -353,8 +450,18 @@ function reviewDeposit(no:string,approve:boolean){submit(()=>{
         </template>
         <template v-if="view==='m4.players'&&!busy&&!readError">
             <p v-if="!roster.length" class="ui-empty">当前没有可查看的达人档案。</p>
-            <article v-for="p in roster" :key="p.playerId" class="ui-panel">
-                <h2>{{ p.name }}</h2><p>{{ p.playerId }} · {{ p.game }} · {{ p.status }} · {{ p.duty }} · 等级 {{ p.levelId==='0'?'未设置':p.levelId }}</p>
+            <div v-else class="ui-filter-bar">
+                <div class="ui-toolbar">
+                    <input v-model="playerSearch" class="ui-input" type="search" placeholder="达人 / 编号 / 游戏" aria-label="搜索达人" autocomplete="off">
+                    <select v-model="playerState" class="ui-input" aria-label="审核状态"><option value="">所有审核状态</option>
+                        <option v-for="s in new Set(roster.map(p=>p.status))" :key="s" :value="s">{{ playerLabel(s) }}</option></select>
+                    <select v-model="dutyFilter" class="ui-input" aria-label="在岗状态"><option value="">所有在岗状态</option>
+                        <option v-for="s in new Set(roster.map(p=>p.duty))" :key="s" :value="s">{{ playerLabel(s) }}</option></select>
+                </div>
+                <span>当前列表 · 在岗 {{ roster.filter(p=>p.duty==='ON_DUTY').length }} · 待审 {{ roster.filter(p=>p.status==='PENDING').length }} · 匹配 {{ filteredPlayers.length }}</span>
+            </div>
+            <article v-for="p in filteredPlayers" :key="p.playerId" class="ui-panel">
+                <h2>{{ p.name }}</h2><p>{{ p.playerId }} · {{ p.game }} · {{ playerLabel(p.status) }} · <span class="ui-badge" :class="p.duty==='ON_DUTY'?'ui-badge--ok':''">{{ playerLabel(p.duty) }}</span> · 等级 {{ p.levelId==='0'?'未设置':p.levelId }}</p>
                 <p v-if="p.rankLabel">申请段位：{{ p.rankLabel }}</p>
                 <div class="ui-toolbar"><button v-if="p.hasProof" class="ui-btn" @click="image(`/players/${p.playerId}/proof`)">查看本店申请证明</button>
                     <button v-for="a in allowedPlayerActions(p)" :key="a" class="ui-btn" :class="a==='TERMINATE'?'ui-btn--danger':undefined"
@@ -374,12 +481,19 @@ function reviewDeposit(no:string,approve:boolean){submit(()=>{
             </article>
         </template>
         <template v-if="view==='m4.terms'&&rules">
-            <p class="ui-status">这些是当前真实账务和成功抢单记录，不是限额、违规判断或白名单。</p>
+            <div class="ui-filter-bar">
+                <div class="ui-toolbar">
+                    <input v-model="playerSearch" class="ui-input" type="search" placeholder="本页达人 / 编号" aria-label="搜索本页达人" autocomplete="off">
+                    <button class="ui-btn" :aria-pressed="grabsFirst" @click="grabsFirst=!grabsFirst">本页抢单量优先</button>
+                </div>
+                <span>第 {{ termsPage }} 页 · {{ termsRows.length }} 人</span>
+            </div>
             <p v-if="!rules.items.length" class="ui-empty">暂无达人账务投影。</p>
+            <p v-else-if="!termsRows.length" class="ui-empty">本页没有符合条件的达人。</p>
             <div v-else class="ui-table-wrap"><table class="ui-table"><thead><tr>
                 <th>达人</th><th>等级</th><th>分成</th><th>押金（已缴／应缴）</th><th>近一小时成功抢单</th>
-            </tr></thead><tbody><tr v-for="r in rules.items" :key="r.playerId">
-                <td>{{ r.name }}</td><td>{{ r.levelId==='0'?'未设置':r.levelId }}</td><td>{{ r.shareBps }} bps</td>
+            </tr></thead><tbody><tr v-for="r in termsRows" :key="r.playerId">
+                <td>{{ r.name }}<br><small>{{ r.playerId }}</small></td><td>{{ r.levelId==='0'?'未设置':r.levelId }}</td><td>{{ formatCents(String(r.shareBps)) }}%</td>
                 <td>{{ money(r.paidDepositCents) }} / {{ money(r.requiredDepositCents) }}<br />
                     门店默认 {{ money(r.defaultDepositCents) }}<span v-if="r.overrideDepositCents!==null"> · 单人覆盖 {{ money(r.overrideDepositCents) }}</span></td>
                 <td>{{ r.grabsLastHour }}</td>
@@ -397,7 +511,8 @@ function reviewDeposit(no:string,approve:boolean){submit(()=>{
                     <button class="ui-btn ui-btn--primary" :disabled="blocked" @click="reviewDeposit(d.depositNo,true)">核对原路退押</button>
                 </div><p v-else>当前账号不能审核此笔，需由有权的独立员工处理。</p></article>
         </template>
-        <form v-if="editing&&!pending" class="ui-panel m4-form" @submit.prevent="save">
+        <WorkDialog v-if="editing&&!pending" label="编辑与审核" @cancel="cancel">
+        <form class="m4-form" @submit.prevent="save">
             <template v-if="editing==='product'">
                 <h2>商品资料</h2><label>商品名<input v-model="product.title" class="ui-input" required maxlength="100" /></label>
                 <label>说明<textarea v-model="product.description" class="ui-input" required maxlength="4000" /></label>
@@ -414,14 +529,15 @@ function reviewDeposit(no:string,approve:boolean){submit(()=>{
                 <label><input v-model="product.onSale" type="checkbox" />上架（不替代 Android 准入）</label>
             </template>
             <template v-else-if="editing==='sku'">
-                <h2>规格</h2><label>名称<input v-model="sku.name" class="ui-input" maxlength="80" required /></label>
+                <h2>{{ sku.skuId?'编辑规格':'新建规格' }} · {{ skuProduct?.title }}</h2><label>名称<input v-model="sku.name" class="ui-input" maxlength="80" required /></label>
                 <label>单位<input v-model="sku.unit" class="ui-input" maxlength="12" required /></label>
-                <label>价格（分）<input v-model.trim="sku.priceCents" class="ui-input" inputmode="numeric" maxlength="10" required /></label>
+                <label>价格（分）<input v-model.trim="sku.priceCents" class="ui-input" inputmode="numeric" pattern="[1-9][0-9]*" maxlength="10" required />
+                    <strong>{{ pricePreview(sku.priceCents) }}</strong></label>
                 <label><input v-model="sku.onSale" type="checkbox" />在售</label>
             </template>
             <template v-else-if="editing==='addon'">
                 <h2>加购</h2><label>名称<input v-model="addon.name" class="ui-input" maxlength="64" required /></label>
-                <label>价格（分）<input v-model.trim="addon.priceCents" class="ui-input" inputmode="numeric" maxlength="10" required /></label>
+                <label>价格（分）<input v-model.trim="addon.priceCents" class="ui-input" inputmode="numeric" pattern="[1-9][0-9]*" maxlength="10" required />{{ pricePreview(addon.priceCents) }}</label>
                 <label><input v-model="addon.active" type="checkbox" />启用</label>
             </template>
             <template v-else-if="editing==='category'">
@@ -443,24 +559,29 @@ function reviewDeposit(no:string,approve:boolean){submit(()=>{
                 <label>审核说明<textarea v-model="reason" class="ui-input" maxlength="255" required /></label>
                 <p>待结清款项、未决投诉、现有履约或本人申请会受到对应的服务端拦截。</p>
             </template>
+            <p v-if="warning" class="ui-error" role="alert">{{ warning }}</p>
             <div class="ui-toolbar"><button class="ui-btn" type="button" @click="cancel">取消</button>
                 <button class="ui-btn ui-btn--primary" :disabled="blocked" type="submit">检查后继续</button></div>
         </form>
-        <section v-if="pending" class="ui-panel" aria-label="确认操作">
-            <h2>{{ pending.title }}</h2><ul><li v-for="(s,n) in pending.details" :key="n">{{ s }}</li></ul>
+        </WorkDialog>
+        <WorkDialog v-if="pending" :label="pending.title" :busy="submitting" @cancel="cancel">
+            <p v-if="warning" class="ui-error" role="alert">{{ warning }}</p><ul><li v-for="(s,n) in pending.details" :key="n">{{ s }}</li></ul>
             <div class="ui-toolbar"><button class="ui-btn" :disabled="submitting" @click="cancel">取消</button>
                 <button class="ui-btn ui-btn--primary" :disabled="submitting" @click="commit">{{ submitting?'提交中…':'确认提交' }}</button></div>
-        </section>
-        <section v-if="preview" class="ui-panel" aria-label="受限图片预览">
-            <button class="ui-btn" @click="wipePreview">关闭预览</button>
+        </WorkDialog>
+        <WorkDialog v-if="preview" label="受限媒体预览" @cancel="wipePreview">
             <audio v-if="previewVoice" :src="preview" controls preload="none" aria-label="申请人提交的待审语音"></audio>
             <img v-else class="m4-photo" :src="preview" alt="当前授权的门店图片" />
-        </section>
+        </WorkDialog>
     </template>
 </section>
 </template>
 <style scoped>
-.m4 .ui-toolbar { flex-wrap: wrap; }
+.product-card h2 { margin:0; }
+.product-card details { font-size:13px; margin-block:8px 14px; color:var(--ui-text-secondary); }
+.product-card .ui-table-wrap { margin-block:12px; }
+.product-card td strong { white-space:nowrap; }
+.m4 small { color:var(--ui-muted); }
 .m4 label { display: inline-flex; align-items:center; flex-wrap:wrap; gap:.4rem .65rem; }
 .m4-form { display:grid; gap:.8rem; }
 .m4-form fieldset { display:flex; flex-wrap:wrap; gap:1rem; }

@@ -56,6 +56,8 @@ export function pathFor(path: MerchantPath, query?: Query, binary=false): string
     if (!segment.test(k)||isPublic||!['number','string','boolean'].includes(typeof v)||(typeof v==='number'&&!Number.isSafeInteger(v))) throw new ApiError('protocol')
     q.append(k,String(v))
   }
+  if (relative.toLowerCase().startsWith(prefix+'/reports/analytics') &&
+      (binary || relative!==prefix+'/reports/analytics' || !/^days=(7|30)$/.test(q.toString()))) throw new ApiError('protocol')
   return relative + (q.size ? '?'+q.toString() : '')
 }
 interface RequestBinding {token?: string; clubId?: MerchantId; signal?: AbortSignal}
@@ -179,10 +181,11 @@ export function createMerchantApi(deps:ApiDependencies):MerchantApi {
     async get(path,o) {
       const s=deps.capture(), url=pathFor(path,o.query)
       guard(url)
+      if(path==='/reports/analytics' && s.token!==COOKIE_SESSION) throw new ApiError('scope')
       return scoped(s,()=>wire(url,'GET',{binding:s,signal:o.signal,fetcher:deps.fetcher},r=>decodeResponse(r,o.decode)))
     },
     prepareWrite<T>(method:MutationMethod,path:MerchantPath,o:WriteOptions<T>) {
-      if(!methods.has(method)) throw new ApiError('protocol')
+      if(!methods.has(method) || path.startsWith('/reports/analytics')) throw new ApiError('protocol')
       const s=deps.capture(), url=pathFor(path,o.query), key=crypto.randomUUID(), body=freezeBody(o.body), decode=o.decode
       guard(url)
       let pending:Promise<T>|undefined

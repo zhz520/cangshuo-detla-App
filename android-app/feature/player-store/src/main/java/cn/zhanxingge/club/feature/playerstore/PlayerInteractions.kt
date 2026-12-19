@@ -45,8 +45,9 @@ internal fun JsonElement.values(key:String) =
 @Composable
 internal fun ServicePhoto(store:AppLiveStore,url:String,modifier:Modifier) {
     if(url.isBlank())return
-    var expand by remember(url) { mutableStateOf(false) }
+    var expand by remember(store.api, url) { mutableStateOf(false) }
     val bitmap by produceState<ImageBitmap?>(null,store.api,url,expand) {
+        value = null
         try {
             value=withContext(Dispatchers.IO) {
                 val data=store.api.media(url)
@@ -107,26 +108,75 @@ internal fun PhotoUpload(store:AppLiveStore,scopeName:String,label:String,done:(
 
 @Composable
 internal fun PublishedReviews(store:AppLiveStore,kind:String,id:String) {
-    var rows by remember(kind,id) { mutableStateOf<List<JsonObject>?>(null) }
-    var count by remember(kind,id) { mutableIntStateOf(3) }
-    LaunchedEffect(kind,id) {store.request { rows=store.api.get(API+"$kind/$id/reviews").rows() }}
-    Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        if(kind=="products") Text("服务评价",fontWeight=FontWeight.Bold,fontSize=15.sp)
-        val entries=rows ?: return@Column
-        if(entries.isEmpty()) Text("暂无评价",color=AppColors.InkMuted,fontSize=13.sp)
-        entries.take(count).forEach { review ->
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                Text(review.str("nickname"),fontSize=13.sp,color=AppColors.InkSecondary)
-                Text("★".repeat(review.num("stars").toInt().coerceIn(1,5)),color=AppColors.Crimson)
-            }
-            if(review.values("tags").isNotEmpty()) Text(review.values("tags").joinToString(" · "),fontSize=12.sp,color=AppColors.VoiceBlue)
-            if(review.str("body").isNotBlank()) Text(review.str("body"),fontSize=14.sp)
-            if(review.values("photos").isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                review.values("photos").forEach { ServicePhoto(store,it,Modifier.size(76.dp)) }
-            }
-            HorizontalDivider(color=AppColors.DividerSubtle)
+    var revision by remember(store, kind, id) { mutableIntStateOf(0) }
+    var rows by remember(store, kind, id, revision) { mutableStateOf<List<JsonObject>?>(null) }
+    var failed by remember(store, kind, id, revision) { mutableStateOf(false) }
+    var filter by remember(store, kind, id) { mutableStateOf("全部") }
+    var count by remember(store, kind, id, filter) { mutableIntStateOf(3) }
+    LaunchedEffect(store, kind, id, revision) {
+        store.request {
+            val data = store.api.get(API + "$kind/$id/reviews")
+            ensureActive()
+            if (data !is JsonArray || !store.api.policyActive) throw Rejected(50000)
+            rows = data.rows()
         }
-        if(entries.size>count)Text("查看更多",color=AppColors.VoiceBlue,modifier=Modifier.clickable { count+=5 })
+        failed = rows == null
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val entries = rows
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (kind == "products") "服务评价" else "玩家评价", fontWeight = FontWeight.Bold,
+                fontSize = 16.sp, color = AppColors.InkPrimary, modifier = Modifier.weight(1f))
+            if (!entries.isNullOrEmpty()) Text("最近 ${entries.size} 条", color = AppColors.InkMuted, fontSize = 13.sp)
+        }
+        if (entries == null) {
+            if (failed) EmptyResult("评价加载失败", action = "重试") { revision++ }
+            else InlineRegionSkeleton(count = 1)
+            return@Column
+        }
+        if (entries.isEmpty()) {
+            Text("暂无公开评价", color = AppColors.InkMuted, fontSize = 14.sp)
+            return@Column
+        }
+        val choices = remember(entries) {
+            buildList {
+                add("全部")
+                if (entries.any { it.values("photos").isNotEmpty() }) add("有图")
+                if (entries.any { it.num("stars") == 5L }) add("五星")
+                if (entries.any { it.num("stars") in 1L..3L }) add("三星及以下")
+            }
+        }
+        if (choices.size > 1) ChoiceStrip(choices, filter) { filter = it }
+        val filtered = entries.filter {
+            when (filter) {
+                "有图" -> it.values("photos").isNotEmpty()
+                "五星" -> it.num("stars") == 5L
+                "三星及以下" -> it.num("stars") in 1L..3L
+                else -> true
+            }
+        }
+        filtered.take(count).forEach { review ->
+            key(review) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(review.str("nickname"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                        color = AppColors.InkPrimary, modifier = Modifier.weight(1f))
+                    Text("★".repeat(review.num("stars").toInt().coerceIn(0, 5)), fontSize = 13.sp, color = AppColors.GoldText)
+                    Text(review.str("publishedAt").take(10), fontSize = 12.sp, color = AppColors.InkMuted,
+                        modifier = Modifier.padding(start = 10.dp))
+                }
+                val tags = review.values("tags")
+                if (tags.isNotEmpty()) Text(tags.joinToString(" · "), fontSize = 13.sp, color = AppColors.VoiceBlue)
+                if (review.str("body").isNotBlank()) Text(review.str("body"), fontSize = 14.sp, lineHeight = 21.sp, color = AppColors.InkPrimary)
+                val photos = review.values("photos")
+                if (photos.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    photos.forEach { ServicePhoto(store, it, Modifier.size(84.dp)) }
+                }
+                HorizontalDivider(color = AppColors.DividerSubtle)
+            }
+        }
+        if (filtered.size > 3) Text(if (filtered.size > count) "查看更多评价（${filtered.size - count}）" else "收起评价",
+            color = AppColors.VoiceBlue, fontSize = 14.sp,
+            modifier = Modifier.clickable { count = if (filtered.size > count) count + 5 else 3 }.padding(vertical = 8.dp))
     }
 }
 
@@ -284,12 +334,77 @@ private fun OrderPaymentRecord(store: AppLiveStore, order: OrderItem, detail: Js
     }
 }
 
+private fun progressLabel(type: String): String = when (type) {
+    "WAIT_PAY" -> "待支付"
+    "WAIT_GRAB" -> "等待接单"
+    "SERVING" -> "服务中"
+    "WAIT_ACCEPT", "WAIT_CONFIRM", "COMPLETE" -> "等待验收"
+    "COMPLETED" -> "已完成"
+    "AUTO_ACCEPT" -> "自动验收"
+    "PROGRESS" -> "服务进度"
+    "REPLACED" -> "换人处理"
+    "CANCELLED" -> "已取消"
+    "REFUNDED" -> "已退款"
+    "WAIT_CS_REVIEW", "PENDING_FIRST" -> "退款待初审"
+    "WAIT_MANAGER_APPROVE", "PENDING_FINAL" -> "退款待复核"
+    "PROCESSING_ONLINE" -> "渠道退款中"
+    "SUCCEEDED", "RETURNED" -> "已退回"
+    "FAILED" -> "退款失败"
+    "REJECTED" -> "退款已驳回"
+    else -> type
+}
+
+@Composable
+private fun OrderTimeline(store: AppLiveStore, snapshot: JsonElement) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(progressLabel(snapshot.str("status")), color = AppColors.VoiceBlue, fontWeight = FontWeight.Bold,
+            fontSize = 17.sp, modifier = Modifier.weight(1f))
+        Text("¥${snapshot.num("amountCents").toYuan()}", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+    }
+    val refunds = snapshot.rows("refunds")
+    if (refunds.isNotEmpty()) {
+        Text(if (store.demo) "模拟退款记录" else "原路退款记录", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        refunds.forEach { refund ->
+            Row(Modifier.fillMaxWidth()) {
+                Text(progressLabel(refund.str("status")), color = AppColors.InkSecondary,
+                    modifier = Modifier.weight(1f), fontSize = 14.sp)
+                Text("¥${refund.num("amountCents").toYuan()}", fontSize = 14.sp, color = AppColors.Crimson)
+            }
+        }
+        HorizontalDivider(color = AppColors.DividerSubtle)
+    }
+    val events = snapshot.rows("progress")
+    if (events.isEmpty() && snapshot.str("paidAt").isBlank())
+        Text("暂无服务记录", fontSize = 14.sp, color = AppColors.InkMuted)
+    Column {
+        events.asReversed().forEachIndexed { index, event ->
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.width(12.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Spacer(Modifier.height(5.dp))
+                    Box(Modifier.size(10.dp).background(if (index == 0) AppColors.VoiceBlue else AppColors.BorderHairline,
+                        androidx.compose.foundation.shape.CircleShape))
+                    if (index < events.lastIndex) Box(Modifier.width(1.dp).weight(1f).background(AppColors.BorderHairline))
+                }
+                Column(Modifier.weight(1f).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(progressLabel(event.str("type")), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text(event.str("createdAt").take(19).replace("T", " "), fontSize = 12.sp, color = AppColors.InkMuted)
+                    if (event.str("detail").isNotBlank()) Text(event.str("detail"), fontSize = 14.sp, lineHeight = 21.sp)
+                    ServicePhoto(store, event.str("imageUrl"), Modifier.fillMaxWidth().height(148.dp))
+                }
+            }
+        }
+    }
+    val paid = snapshot.str("paidAt")
+    if (paid.isNotBlank()) Text("支付时间  " + paid.take(19).replace("T", " "), fontSize = 13.sp, color = AppColors.InkSecondary)
+}
+
 @Composable
 internal fun ServiceSheet(store:AppLiveStore,order:OrderItem,onDismiss:()->Unit,onNavigate:(String)->Unit) {
     val path=API+(if(store.demo)"demo/" else "")+"orders/${order.id}"
     var refresh by remember { mutableIntStateOf(0) }
     var details by remember(store.api, order.id, refresh) { mutableStateOf<JsonElement?>(null) }
-    var service by remember(order.id){mutableStateOf<JsonElement?>(null)}
+    var service by remember(store.api, order.id, refresh) { mutableStateOf<JsonElement?>(null) }
+    var loadFailed by remember(store.api, order.id, refresh) { mutableStateOf(false) }
     var step by remember {mutableStateOf("")}
     val scope=rememberCoroutineScope()
     var busy by remember {mutableStateOf(false)}
@@ -303,9 +418,15 @@ internal fun ServiceSheet(store:AppLiveStore,order:OrderItem,onDismiss:()->Unit,
 
     LaunchedEffect(store.api,order.id,refresh) {
         store.request {
-            details=store.api.get(path)
-            service=store.api.get("$path/service")
+            val snapshot = store.api.get(path)
+            if (snapshot.str("orderId") != order.id) throw Rejected(40301)
+            val state = store.api.get("$path/service")
+            ensureActive()
+            if (!store.api.policyActive || snapshot.str("status") != state.str("status")) throw Rejected(40907)
+            details = snapshot
+            service = state
         }
+        loadFailed = details == null
     }
     fun submit(data:JsonObject) {
         if(busy)return
@@ -325,7 +446,8 @@ internal fun ServiceSheet(store:AppLiveStore,order:OrderItem,onDismiss:()->Unit,
     val title=when(step) { "reviews"->"评价本次服务";"complaints"->"投诉维权";"replace"->"申请换人";else->"订单详情" }
     AppBottomSheet(title,onDismiss={if(!busy)onDismiss()}) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            Text(order.title+" · "+order.status,fontWeight=FontWeight.Bold)
+            Text(order.title, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = AppColors.InkPrimary)
+            if (order.sku.isNotBlank()) Text(order.sku, color = AppColors.InkSecondary, fontSize = 14.sp)
             if(step.isNotEmpty()) Text("返回订单详情",color=AppColors.VoiceBlue,modifier=Modifier.clickable(enabled=!busy){step=""})
             when(step) {
                 "reviews" -> {
@@ -365,7 +487,16 @@ internal fun ServiceSheet(store:AppLiveStore,order:OrderItem,onDismiss:()->Unit,
                     })
                 }
                 else -> {
-                    Text("订单号  ${order.id}",color=AppColors.InkMuted,fontSize=12.sp)
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text("订单号  ${order.orderNo.ifBlank { order.id }}", color = AppColors.InkMuted, fontSize = 13.sp)
+                    }
+                    if (store.demo) Text(store.simulation, color = AppColors.Crimson, fontSize = 13.sp)
+                    val snapshot = details
+                    if (snapshot == null) {
+                        if (loadFailed) EmptyResult("订单信息未更新", action = "重新查询") { refresh++ }
+                        else InlineRegionSkeleton(count = 2)
+                        return@Column
+                    }
                     if (!store.demo && store.accountRole == AccountRole.PLAYER) {
                         details?.let { OrderPaymentRecord(store, order, it) }
                     }
@@ -373,30 +504,16 @@ internal fun ServiceSheet(store:AppLiveStore,order:OrderItem,onDismiss:()->Unit,
                         Text("服务进度",fontWeight=FontWeight.Bold)
                         Text("刷新",color=AppColors.VoiceBlue,modifier=Modifier.clickable { refresh++ })
                     }
-                    val events=details?.rows("progress").orEmpty()
-                    if(details!=null && events.isEmpty()) Text("暂无进度记录",fontSize=14.sp,color=AppColors.InkMuted)
-                    val names=mapOf("WAIT_PAY" to "已下单","WAIT_GRAB" to "等待接单","SERVING" to "已接单",
-                        "WAIT_ACCEPT" to "等待验收","COMPLETED" to "已验收","CANCELLED" to "已取消","PROGRESS" to "服务进度",
-                        "COMPLETE" to "提交验收","PENDING_FIRST" to "退款申请","PENDING_FINAL" to "退款复核",
-                        "RETURNED" to "已退回","REJECTED" to "申请驳回")
-                    events.forEach { e ->
-                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            Text("●",color=AppColors.VoiceBlue,fontSize=11.sp)
-                            Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                                Text((names[e.str("type")] ?: e.str("type"))+"  "+e.str("createdAt").take(16).replace("T"," "),fontSize=13.sp,color=AppColors.InkSecondary)
-                                if(e.str("detail").isNotBlank()) Text(e.str("detail"),fontSize=14.sp)
-                                ServicePhoto(store,e.str("imageUrl"),Modifier.fillMaxWidth().height(148.dp))
-                            }
-                        }
-                    }
+                    OrderTimeline(store, snapshot)
                     service?.let { state->
-                        if(state.str("status")=="SERVING") {
+                        if(state.str("status")=="SERVING" && state.num("held") == 0L) {
                             if(state.child("replacement").isNotEmpty()) Text("换人申请审核中")
                             else SettingRowItem("申请换人",onClick={ step="replace" })
                         }
                         if(state.str("status")=="COMPLETED") {
                             if(state.flag("reviewed")) Text("已评价")
-                            else SettingRowItem("评价本次服务",onClick={step="reviews"})
+                            else if (state.str("paidAt").isNotBlank() && state.num("held") == 0L)
+                                SettingRowItem("评价本次服务",onClick={step="reviews"})
                         }
                         if(state.str("paidAt").isNotBlank()) {
                             val complaint=state.child("complaint")
@@ -423,6 +540,7 @@ internal class Room(private val store:AppLiveStore,private val target:ChatTarget
     val name = target?.title ?: "会话"
     var info by mutableStateOf<JsonElement?>(null)
     var issue by mutableStateOf("")
+    var syncing by mutableStateOf(false)
     var revision by mutableIntStateOf(0)
     var working by mutableStateOf(false)
     val messages=mutableStateListOf<JsonObject>()
@@ -458,13 +576,32 @@ internal class Room(private val store:AppLiveStore,private val target:ChatTarget
     }
     suspend fun update() {
         if(id.isBlank())return
+        syncing = true
+        issue = ""
+        try {
+            syncMessages()
+        } finally {
+            if (currentCoroutineContext().isActive) syncing = false
+        }
+    }
+    private suspend fun syncMessages() {
+        var success = false
         authorized {
-            info=store.api.get(path)
+            val snapshot = store.api.get(path)
+            currentCoroutineContext().ensureActive()
+            if (snapshot.str("channel") !in setOf("ORDER", "DIRECT", "PRESALE", "AFTERSALE")) throw Rejected(40907)
+            info = snapshot
             val before=messages.lastOrNull()?.num("messageId") ?: 0L
             var cursor=before
             do {
-                val batch=store.api.get("$path/messages?after=$cursor").rows()
+                val data = store.api.get("$path/messages?after=$cursor")
+                currentCoroutineContext().ensureActive()
+                if (data !is JsonArray || !store.api.policyActive) throw Rejected(40301)
+                val batch = data.rows()
                 if(batch.isNotEmpty()){
+                    if (batch.first().num("messageId") <= cursor || batch.zipWithNext().any { (a, b) ->
+                            a.num("messageId") >= b.num("messageId")
+                        }) throw Rejected(40907)
                     cursor=batch.last().num("messageId")
                     messages.addAll(batch)
                 }
@@ -473,7 +610,9 @@ internal class Room(private val store:AppLiveStore,private val target:ChatTarget
                 store.api.write("$path/read",body("messageId" to cursor),key="read-$id-$cursor")
                 store.inbox()
             }
+            success = true
         }
+        if (!success && issue.isBlank()) issue = "消息同步失败"
     }
     suspend fun act(step:String,data:JsonObject=body(),done:()->Unit={}) {
         if(id.isBlank() || working)return
@@ -492,21 +631,43 @@ internal class Room(private val store:AppLiveStore,private val target:ChatTarget
 @Composable
 internal fun RoomCards(store:AppLiveStore,room:Room,close:()->Unit) {
     val scope=rememberCoroutineScope()
+    var tab by remember(room) { mutableStateOf(if (room.service) "我的订单" else "本店商品") }
+    var query by remember(room, tab) { mutableStateOf("") }
+    val term = query.trim()
+    val orders = store.orders.filter { it.title.contains(term, true) || it.orderNo.contains(term, true) || it.id.contains(term) }
+    val products = store.services.filter { it.title.contains(term, true) || it.tag.contains(term, true) }
+    LaunchedEffect(room) { if (room.service) store.loadOrders() }
     AppBottomSheet("发送卡片",onDismiss=close) {
-        LazyColumn {
-            if(room.service) {
-                item {Text("我的订单",fontWeight=FontWeight.Bold)}
-                items(store.orders,key={"order"+it.id}) { order->
-                    SettingRowItem(order.title,subtitle="${order.status} · ${order.id}",onClick={
+        if (room.service) ChoiceStrip(listOf("我的订单", "本店商品"), tab) { tab = it }
+        SearchPillField(query, { query = it.take(64) }, if (tab == "我的订单") "搜索订单号或商品" else "搜索商品或游戏", {},
+            modifier = Modifier.padding(vertical = 8.dp))
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp).imePadding()) {
+            if (room.service && tab == "我的订单") {
+                if (orders.isEmpty()) item {
+                    when {
+                        store.ordersLoading -> InlineRegionSkeleton(count = 2)
+                        store.ordersFailed -> EmptyResult("订单加载失败", action = "重试") { store.loadOrders() }
+                        else -> EmptyResult("暂无匹配订单")
+                    }
+                }
+                items(orders,key={"order"+it.id}) { order->
+                    SettingRowItem(order.title,subtitle="${order.status} · ${order.orderNo.ifBlank { order.id }}",onClick={
                         scope.launch { room.act("messages",body("orderId" to order.id.toLong()),close) }
                     })
                 }
-            }
-            item { Text("本店商品",fontWeight=FontWeight.Bold) }
-            items(store.services,key={"product"+it.id}) { p->
-                SettingRowItem(p.title,subtitle="¥${p.price.toYuan()}",onClick={
-                    scope.launch {room.act("messages",body("productId" to p.id.toLong()),close)}
-                })
+            } else {
+                if (products.isEmpty()) item {
+                    when {
+                        store.catalogLoading -> InlineRegionSkeleton(count = 2)
+                        store.catalogFailed -> EmptyResult("商品加载失败", action = "重试") { store.refreshCatalog() }
+                        else -> EmptyResult("暂无匹配商品")
+                    }
+                }
+                items(products,key={"product"+it.id}) { p->
+                    SettingRowItem(p.title,subtitle="¥${p.price.toYuan()}",onClick={
+                        scope.launch {room.act("messages",body("productId" to p.id.toLong()),close)}
+                    })
+                }
             }
         }
     }

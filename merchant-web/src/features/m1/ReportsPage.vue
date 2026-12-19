@@ -30,6 +30,11 @@ onScopeDispose(clearExport)
 const state = useRead(signal => api.get(endpoints.reports, {
   decode: reports, query: { ...applied.value, offset: offset.value, limit: size }, signal,
 }), () => can('finance.read') && !session.value?.official)
+function range(days:number) {
+  to.value=finishedDays().to
+  from.value=new Date(Date.parse(to.value+'T00:00:00Z')-(days-1)*86400000).toISOString().slice(0,10)
+  search()
+}
 function search() {
   try { applied.value = validateRange(from.value, to.value); offset.value = 0; error.value = ''; void state.refresh() }
   catch (problem) { error.value = message(problem) }
@@ -69,9 +74,10 @@ const reasonNames: Record<string, string> = { COMPLAINT: '投诉', PLAYER_REQUES
     <p v-if="session?.official" class="ui-empty">官方体验空间不生成实际营收报告。</p>
     <template v-else>
       <form class="ui-toolbar ui-panel" @submit.prevent="search">
+        <button type="button" v-for="n in [1,7,30]" :key="n" class="ui-btn" :disabled="state.busy.value || exporting" @click="range(n)">{{ n===1?'昨日':'最近 '+n+' 个完整日' }}</button>
         <label>起始日期 <input v-model="from" class="ui-input" type="date" required></label>
         <label>截止日期 <input v-model="to" class="ui-input" type="date" required></label>
-        <button class="ui-btn ui-btn--primary" :disabled="state.busy.value">查询</button>
+        <button class="ui-btn ui-btn--primary" :disabled="state.busy.value || exporting">查询</button>
         <button type="button" class="ui-btn" :disabled="!selected || state.busy.value || !state.value.value || exporting" @click="exportCsv">
           {{ exporting ? '正在导出…' : '导出 CSV' }}
         </button>

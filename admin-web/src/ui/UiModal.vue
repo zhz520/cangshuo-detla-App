@@ -45,11 +45,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 <style scoped>
 .ui-modal-mask{position:fixed;inset:0;z-index:1100;background:rgba(29,33,41,.45);display:grid;place-items:center;padding:16px}
-.ui-modal-box{width:min(420px,92vw);background:#ffffff;border-radius:8px;border:1px solid var(--ui-line);box-shadow:var(--ui-shadow-md);padding:20px;display:grid;gap:14px}
+.ui-modal-box{width:min(420px,100%);max-height:90dvh;overflow:auto;background:var(--surface);border-radius:var(--radius);border:1px solid var(--ui-line);box-shadow:var(--ui-shadow-md);padding:20px;display:grid;gap:14px}
 .ui-modal-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .ui-modal-head h3{font-size:15.5px;font-weight:600;color:var(--ui-text);margin:0}
-.ui-modal-msg{font-size:13.5px;color:var(--ui-text-secondary);line-height:1.6;white-space:pre-line}
-.ui-modal-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+.ui-modal-msg{margin:0;font-size:13.5px;color:var(--ui-text-secondary);line-height:1.6;white-space:pre-line}
+.ui-modal-foot{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:4px}
 .ui-modal-enter-active,.ui-modal-leave-active{transition:opacity 150ms ease}
 .ui-modal-enter-from,.ui-modal-leave-to{opacity:0}
 </style>

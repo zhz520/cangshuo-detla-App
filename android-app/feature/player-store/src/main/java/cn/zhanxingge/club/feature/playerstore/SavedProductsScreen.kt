@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.zhanxingge.club.core.designsystem.components.AppImage
 import cn.zhanxingge.club.core.designsystem.components.AppTopBar
+import cn.zhanxingge.club.core.designsystem.components.EmptyResult
+import cn.zhanxingge.club.core.designsystem.components.InlineRegionSkeleton
 import cn.zhanxingge.club.core.designsystem.theme.AppColors
 import cn.zhanxingge.club.core.designsystem.theme.IosRoundedShape
 import cn.zhanxingge.club.core.model.AppLiveStore
@@ -42,26 +44,27 @@ fun SavedProductsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (St
                     store.favorites()
                 }.padding(8.dp))
         })
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("商品", modifier = Modifier.weight(1f), color = AppColors.InkPrimary,
                         fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                    Text("关注达人 ${store.likedTalents.size} ›", color = AppColors.FocusBlue, fontSize = 14.sp,
+                    Text(if (store.favoritesFailed) "重试同步关注" else if (store.favoritesLoading) "同步中…" else "关注达人 ${store.likedTalents.size} ›", color = AppColors.FocusBlue, fontSize = 14.sp,
                         modifier = Modifier.clickable {
-                            store.t3Filter = "已关注"
-                            onNavigate(AppRoutes.T3)
+                            if (store.favoritesFailed) store.favorites() else {
+                                store.t3Filter = "已关注"
+                                onNavigate(AppRoutes.T3)
+                            }
                         }.padding(vertical = 10.dp))
                 }
             }
             if (products.isEmpty()) item {
-                val hint = when {
-                    store.savedProductsLoading -> "正在同步收藏…"
-                    store.savedProductsFailed -> "收藏加载失败，请刷新重试"
-                    else -> "暂无在售的收藏商品"
+                when {
+                    store.savedProductsLoading -> InlineRegionSkeleton(count = 2)
+                    store.savedProductsFailed -> EmptyResult("收藏加载失败", action = "重试") { store.refreshSavedProducts() }
+                    else -> EmptyResult("暂无在售的收藏商品", action = "去选服务") { onNavigate(AppRoutes.T2) }
                 }
-                Text(hint, modifier = Modifier.padding(vertical = 16.dp), color = AppColors.InkMuted)
             }
             items(products, key = { it.id }) { SavedProductRow(store, it, onNavigate) }
         }

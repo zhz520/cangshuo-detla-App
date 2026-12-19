@@ -13,8 +13,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,6 +31,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -119,6 +119,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.zhanxingge.club.core.designsystem.components.AppImage
 import cn.zhanxingge.club.core.designsystem.components.AppTopBar
+import cn.zhanxingge.club.core.designsystem.components.ChoiceStrip
+import cn.zhanxingge.club.core.designsystem.components.EmptyResult
+import cn.zhanxingge.club.core.designsystem.components.SearchPillField
+import cn.zhanxingge.club.core.model.ServiceSortMode
 import cn.zhanxingge.club.core.designsystem.components.Client3DIcon
 import cn.zhanxingge.club.core.designsystem.components.Client3DIconType
 import cn.zhanxingge.club.core.designsystem.components.CompactOrderButton
@@ -175,7 +179,6 @@ private data class HomeBannerSlide(
 fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: LazyListState) {
     val active = LocalTabActive.current
     val homeVisible by rememberUpdatedState(active)
-    var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     fun openHomeProduct(id: String) {
         scope.launch {
@@ -267,7 +270,7 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = store.clubProfile.name.ifBlank { "官方直营体验空间" },
+                            text = store.clubProfile.name.ifBlank { if (store.demo) store.entryConfig.officialDemoCardTitle else "俱乐部" },
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             color = AppColors.InkPrimary,
@@ -300,54 +303,26 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                     }
                 }
                 Spacer(Modifier.width(8.dp))
-                // Uniform 22dp animated SVG Search & Bell icons inside 40dp tactile targets (ZERO grey boxes!)
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .tactileClickable(shape = CircleShape, pressedScale = 0.90f) {
-                                iconTriggers["search"] = (iconTriggers["search"] ?: 0) + 1
-                                store.beginSearch()
-                                onNavigate(AppRoutes.P10)
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Client3DIcon(Client3DIconType.SEARCH, AppIconSizes.TopBar, trigger = iconTriggers["search"] ?: 0)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(44.dp).clickable(onClickLabel = "购物车") { onNavigate(AppRoutes.P12) },
+                        contentAlignment = Alignment.Center) {
+                        Client3DIcon(Client3DIconType.CART, AppIconSizes.TopBar)
+                        val qty = store.cart.sumOf { it.qty }
+                        if (qty > 0) Text(if (qty > 99) "99+" else qty.toString(), color = Color.White, fontSize = 10.sp,
+                            modifier = Modifier.align(Alignment.TopEnd).background(AppColors.Crimson, IosShapes.Pill)
+                                .padding(horizontal = 4.dp))
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .tactileClickable(shape = CircleShape, pressedScale = 0.90f) {
-                                iconTriggers["bell"] = (iconTriggers["bell"] ?: 0) + 1
-                                onNavigate(AppRoutes.P23)
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Client3DIcon(Client3DIconType.BELL, AppIconSizes.TopBar, trigger = iconTriggers["bell"] ?: 0)
-                        if (store.unreadMsg) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(top = 6.dp, end = 6.dp)
-                                    .size(7.5.dp)
-                                    .clip(CircleShape)
-                                    .background(AppColors.Crimson)
-                                    .border(1.3.dp, AppColors.BgCanvas, CircleShape)
-                            )
-                        }
+                    Box(Modifier.size(44.dp).clickable(onClickLabel = "公告") { onNavigate(AppRoutes.P23) },
+                        contentAlignment = Alignment.Center) {
+                        Client3DIcon(Client3DIconType.BELL, AppIconSizes.TopBar)
                     }
                 }
             }
 
+            StoreSearchEntry(store, onNavigate)
             OnDemandRefreshBox(
-                isRefreshing = refreshing,
-                onRefresh = {
-                    scope.launch {
-                        refreshing = true; store.refresh()
-                        delay(680)
-                        refreshing = false
-                    }
-                },
+                isRefreshing = store.catalogLoading && store.services.isNotEmpty(),
+                onRefresh = { store.refresh() },
                 modifier = Modifier.weight(1f)
             ) {
                 LazyColumn(
@@ -464,7 +439,7 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 18.dp, vertical = 2.dp)
+                                        .padding(horizontal = 16.dp, vertical = 2.dp)
                                         .tactileClickable(shape = IosShapes.Chip) {
                                             store.currentAnnouncementId = activeAnn.id
                                             onNavigate(AppRoutes.P23_DETAIL)
@@ -482,8 +457,7 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                                     AnimatedContent(
                                         targetState = activeAnn.title,
                                         transitionSpec = {
-                                            (slideInVertically(tween(340)) { it } + fadeIn(tween(260)))
-                                                .togetherWith(slideOutVertically(tween(260)) { -it } + fadeOut(tween(200)))
+                                            fadeIn(tween(160)) togetherWith fadeOut(tween(120))
                                         },
                                         modifier = Modifier.weight(1f),
                                         label = "homeNoticeTicker"
@@ -602,7 +576,7 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
-                                                "立即抢",
+                                                "选规格",
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = if (isDark) AppColors.ObsidianOnDark else Color(0xFFF7E4B8),
@@ -645,6 +619,14 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
                     )
                 }
 
+                if (filteredServices.isEmpty() || store.catalogFailed) item(key = "catalog_state") {
+                    CatalogState(store) {
+                        store.homeGameFilter = "全部"
+                        store.homePlatformFilter = "全部端"
+                        store.homePriceFilter = "不限"
+                        store.homeSortMode = ServiceSortMode.RECOMMEND
+                    }
+                }
                 // Keep list mounted during pull-to-refresh so scroll position never resets or jumps!
                 if (filteredServices.isNotEmpty()) {
                     serviceMorphRows(
@@ -664,6 +646,32 @@ fun HomeTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, homeList: L
             }
         }
     }
+    }
+}
+
+@Composable
+private fun StoreSearchEntry(store: AppLiveStore, onNavigate: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(44.dp)
+        .clip(IosShapes.Pill).border(1.dp, AppColors.BorderHairline, IosShapes.Pill)
+        .clickable(onClickLabel = "搜索本店") {
+            store.beginSearch()
+            onNavigate(AppRoutes.P10)
+        }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(Icons.Rounded.Search, null, tint = AppColors.InkMuted, modifier = Modifier.size(18.dp))
+        Text("搜本店商品、游戏或达人", fontSize = 14.sp, color = AppColors.InkMuted, modifier = Modifier.weight(1f))
+        Text("搜索", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = AppColors.VoiceBlue)
+    }
+    Spacer(Modifier.height(8.dp))
+}
+
+@Composable
+private fun CatalogState(store: AppLiveStore, reset: () -> Unit) {
+    when {
+        store.catalogLoading -> InlineRegionSkeleton(count = 2, modifier = Modifier.padding(16.dp))
+        store.catalogFailed -> EmptyResult("商品列表未能更新", action = "重试") { store.refreshCatalog() }
+        store.services.isEmpty() -> EmptyResult("本店暂无在售商品", action = "刷新") { store.refreshCatalog() }
+        else -> EmptyResult("没有符合条件的商品", action = "重置筛选", onAction = reset)
     }
 }
 
@@ -728,8 +736,6 @@ fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
 
     val cartCount = store.cart.sumOf { it.qty }
     val productLimit = rememberProductLimit(list)
-    var refreshing by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
     val isDark = AppColors.darkMode
 
     val catTriggers = remember { mutableStateMapOf<String, Int>() }
@@ -809,26 +815,7 @@ fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                     }
                 }
 
-                // Crisp Clean Search Bar directly on pure white
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .height(38.dp)
-                        .background(AppColors.BgInput, IosShapes.Pill)
-                        .tactileClickable(shape = IosShapes.Pill, pressedScale = 0.985f) {
-                            store.beginSearch()
-                            onNavigate(AppRoutes.P10)
-                        }
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = AppColors.InkMuted, modifier = Modifier.size(16.dp))
-                    Text("搜索游戏 / 服务 / 商品", fontSize = 13.sp, color = AppColors.InkMuted, modifier = Modifier.weight(1f))
-                }
-
-                Spacer(Modifier.height(6.dp))
+                StoreSearchEntry(store, onNavigate)
 
                 // 2. Top Level-1 Categories: Single clean full-width tab strip (NO expand/collapse toggle!)
                 SlidingUnderlineTabs(
@@ -844,14 +831,8 @@ fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
 
         // 3. Full-Width Content Showcase: Compact Recommended Carousel + Filter Bar + Full-Width Products
         OnDemandRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = {
-                scope.launch {
-                    refreshing = true; store.refresh()
-                    delay(680)
-                    refreshing = false
-                }
-            },
+            isRefreshing = store.catalogLoading && store.services.isNotEmpty(),
+            onRefresh = { store.refresh() },
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
             LazyColumn(
@@ -1023,6 +1004,14 @@ fun CategoryTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                     )
                 }
 
+                if (list.isEmpty() || store.catalogFailed) item(key = "category_state") {
+                    CatalogState(store) {
+                        store.t2Game = "全部"
+                        store.t2PlatformFilter = "全部端"
+                        t2PriceBracket = "不限"
+                        store.t2SortMode = ServiceSortMode.RECOMMEND
+                    }
+                }
                 if (list.isNotEmpty()) {
                     serviceMorphRows(
                         savedIds = store.likedServices,
@@ -1079,9 +1068,7 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, preparedR
         }
     }
     val t3Triggers = remember { mutableStateMapOf<String, Int>() }
-    var refreshing by remember { mutableStateOf(false) }
-    var assigningTalent by remember { mutableStateOf<TalentItem?>(null) }
-    val scope = rememberCoroutineScope()
+    var assigningTalent by remember(store) { mutableStateOf<TalentItem?>(null) }
     Box(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         Column(modifier = Modifier.fillMaxSize()) {
             AppTopBar(
@@ -1114,13 +1101,10 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, preparedR
                 )
             }
             OnDemandRefreshBox(
-                isRefreshing = refreshing,
+                isRefreshing = store.rosterLoading && list.isNotEmpty(),
                 onRefresh = {
-                    scope.launch {
-                        refreshing = true; store.refresh()
-                        delay(680)
-                        refreshing = false
-                    }
+                    store.refreshTalents()
+                    store.favorites()
                 },
                 modifier = Modifier.weight(1f)
             ) {
@@ -1130,7 +1114,16 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, preparedR
                     contentPadding = PaddingValues(bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
-                    if (following && (store.rosterLoading || store.rosterFailed || list.isEmpty() ||
+                    if (following && store.favoritesFailed) item {
+                        EmptyResult("关注列表加载失败", action = "重试") { store.favorites() }
+                    } else if (!following && list.isEmpty()) item {
+                        when {
+                            store.rosterLoading -> InlineRegionSkeleton(modifier = Modifier.padding(16.dp))
+                            store.rosterFailed -> EmptyResult("达人加载失败", action = "重新加载") { store.refreshTalents() }
+                            store.t3Filter != "全部" -> EmptyResult("暂无匹配达人", action = "查看全部") { store.t3Filter = "全部" }
+                            else -> EmptyResult("本店暂无达人", action = "刷新") { store.refreshTalents() }
+                        }
+                    } else if (following && (store.rosterLoading || store.rosterFailed || list.isEmpty() ||
                             list.size < store.likedTalents.size)) item {
                         val hint = when {
                             store.rosterFailed -> "达人加载失败，请下拉重试"
@@ -1148,7 +1141,7 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, preparedR
                             liked = liked,
                             playing = store.playingVoiceId == "t3-${t.id}",
                             onToggleLike = {
-                                store.favorite(t.id)
+                                if (store.api.signedIn) store.favorite(t.id) else onNavigate(AppRoutes.P03)
                             },
                             onToggleVoice = { store.toggleVoice("t3-${t.id}") },
                             onOpenProfile = {
@@ -1157,7 +1150,8 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, preparedR
                             },
                             onAssign = {
                                 store.currentTalentId = t.id
-                                assigningTalent = t
+                                if (store.services.any { it.tag == t.game && it.onSale && it.skuId > 0 }) assigningTalent = t
+                                else onNavigate(AppRoutes.P18)
                             },
                             modifier = Modifier.scrollReveal("t3_${t.id}", idx)
                         )
@@ -1177,12 +1171,12 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, preparedR
             val target = store.talents.find { it.id == selected.id && it.assignable } ?: return@let
             AssignTalentServicePickerSheet(
                 talent = target,
-                services = store.services,
+                services = store.services.filter { it.onSale && it.tag == target.game && it.skuId > 0 },
                 onDismiss = { assigningTalent = null },
                 onSelectService = { s ->
                     assigningTalent = null
-                    store.checkout=CheckoutDraft(s.title,s.platform,s.image,s.price,talentName=target.name,imageUrl=s.imageUrl,skuId=s.skuId,playerId=target.id.toLong())
-                    onNavigate(AppRoutes.P13)
+                    store.designate(target, s)
+                    onNavigate(AppRoutes.P11)
                 }
             )
         }
@@ -1419,52 +1413,60 @@ private fun TalentFeedRow(
 /* ==================== T4 消息（纯白平铺 + 透明无底色 SVG 动画图标 + 真实达人私聊流） ==================== */
 @Composable
 fun MessageTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
-    var refreshing by remember { mutableStateOf(false) }
+    val active = LocalTabActive.current
+    val signedIn = store.api.signedIn
     val msgTriggers = remember { mutableStateMapOf<String, Int>() }
-    val scope = rememberCoroutineScope()
-
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar(
-            title = "消息",
-            largeTitle = true,
-            bordered = true,
-            trailing = {
-                Text(
-                    "全部已读",
-                    fontSize = 13.sp,
-                    color = AppColors.InkMuted,
-                    modifier = Modifier
-                        .tactileClickable(shape = IosShapes.Pill) {
-                            store.markAllRead()
-                        }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                )
+    var query by remember(store) { mutableStateOf("") }
+    var tab by remember(store) { mutableStateOf("全部") }
+    val state = rememberLazyListState()
+    val chats = store.recentChats.toList()
+    val term = query.trim()
+    val unread = chats.sumOf { it.unreadCount.toLong() }
+    val results = remember(chats, tab, term) {
+        chats.filter { chat ->
+            val matches = when (tab) {
+                "未读" -> chat.unreadCount > 0
+                "订单群" -> chat.channel == "ORDER"
+                "客服" -> chat.channel in setOf("PRESALE", "AFTERSALE")
+                "私聊" -> chat.channel == "DIRECT"
+                else -> true
             }
-        )
+            matches && (term.isEmpty() || listOf(chat.name, chat.preview, chat.orderId).any { it.contains(term, true) })
+        }
+    }
+    LaunchedEffect(active, store) { if (active && signedIn) store.inbox() }
+    LaunchedEffect(tab, term) { state.scrollToItem(0) }
+
+    Column(Modifier.fillMaxSize().background(AppColors.BgCanvas).imePadding()) {
+        AppTopBar(if (unread > 0) "消息（$unread）" else "消息", largeTitle = true, bordered = false, trailing = {
+            if (signedIn && unread > 0) Text("全部已读", fontSize = 14.sp, color = AppColors.VoiceBlue,
+                modifier = Modifier.clickable {
+                    store.showConfirm("将本店所有会话标为已读？", "包括筛选外的会话。", confirmText = "全部已读") {
+                        store.markAllRead()
+                    }
+                }.padding(vertical = 10.dp))
+        })
+        if (signedIn) Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SearchPillField(query, { query = it.take(64) }, "搜索会话、最近消息或订单 ID", {})
+            ChoiceStrip(listOf("全部", "未读", "订单群", "客服", "私聊"), tab) { tab = it }
+        }
         OnDemandRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = {
-                scope.launch {
-                    refreshing = true; store.refresh()
-                    delay(680)
-                    refreshing = false
-                }
-            },
+            isRefreshing = store.inboxLoading && chats.isNotEmpty(),
+            onRefresh = { if (signedIn) store.inbox() else store.refreshCatalog() },
             modifier = Modifier.weight(1f)
         ) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas),
-                contentPadding = PaddingValues(bottom = 20.dp)
-            ) {
+            LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
+                if (term.isEmpty() && tab == "全部")
                 item(key = "msg_official") {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             MsgSvgChannelRow(
                                 iconType = Client3DIconType.MSG_CS,
                                 trigger = msgTriggers["cs"] ?: 0,
                                 title = "售前客服",
-                                preview = store.clubProfile.notice,
+                                preview = chats.firstOrNull { it.channel == "PRESALE" && !it.closed }?.preview
+                                    ?.takeIf(String::isNotBlank) ?: "选服务、问价格",
                                 time = "",
-                                unread = store.recentChats.any { it.name=="售前客服" && it.unreadCount>0 }
+                                unread = chats.any { it.channel == "PRESALE" && !it.closed && it.unreadCount > 0 }
                             ) {
                                 msgTriggers["cs"] = (msgTriggers["cs"] ?: 0) + 1
                                 store.chatTarget = ChatTarget.Presale
@@ -1475,9 +1477,11 @@ fun MessageTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                                 iconType = Client3DIconType.MSG_GUARD,
                                 trigger = msgTriggers["guard"] ?: 0,
                                 title = "售后保障中心",
-                                preview = if(store.demo)store.simulation else store.clubProfile.notice,
+                                preview = if (store.demo) store.simulation else chats.firstOrNull {
+                                    it.channel == "AFTERSALE" && !it.closed
+                                }?.preview?.takeIf(String::isNotBlank) ?: "咨询订单与退款进度",
                                 time = "",
-                                unread = store.recentChats.any { it.name=="售后客服" && it.unreadCount>0 }
+                                unread = chats.any { it.channel == "AFTERSALE" && !it.closed && it.unreadCount > 0 }
                             ) {
                                 msgTriggers["guard"] = (msgTriggers["guard"] ?: 0) + 1
                                 store.chatTarget = ChatTarget.Aftersale
@@ -1499,81 +1503,61 @@ fun MessageTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                         }
                     }
 
-                    items(store.recentChats.size, key = { store.recentChats[it].id }) { idx ->
-                        val c = store.recentChats[idx]
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .scrollReveal("msg_${c.id}", idx)
-                                .tactileClickable(shape = IosRoundedShape(0.dp), pressedScale = 0.988f) {
-                                    store.chatTarget = ChatTarget.Existing(c.id.toLong(), c.name)
-                                    onNavigate(AppRoutes.P22)
-                                }
-                                .padding(horizontal = 16.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(modifier = Modifier.size(44.dp)) {
-                                UserAvatar(avatar = c.avatar, imageUrl = c.avatarUrl.ifBlank { null }, size = 44.dp, nickname = c.name)
-                                if (c.online) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .size(11.dp)
-                                            .clip(CircleShape)
-                                            .background(AppColors.Emerald)
-                                            .border(1.8.dp, AppColors.BgCanvas, CircleShape)
-                                    )
-                                }
+                if (!signedIn) item {
+                    EmptyResult("登录后查看本店会话", action = "登录") { onNavigate(AppRoutes.P03) }
+                } else {
+                    if (store.inboxFailed) item {
+                        EmptyResult("会话未能更新", action = "重试") { store.inbox() }
+                    }
+                    if (results.isEmpty() && !store.inboxFailed) item {
+                        when {
+                            store.inboxLoading -> InlineRegionSkeleton(count = 2, modifier = Modifier.padding(16.dp))
+                            term.isNotEmpty() || tab != "全部" -> EmptyResult(
+                                if (tab == "未读" && term.isEmpty()) "没有未读消息" else "暂无匹配会话", action = "查看全部"
+                            ) { query = ""; tab = "全部" }
+                            else -> EmptyResult("暂无会话", action = "咨询售前") {
+                                store.chatTarget = ChatTarget.Presale
+                                onNavigate(AppRoutes.P22)
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(c.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = AppColors.InkPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(c.time, fontSize = 11.5.sp, color = AppColors.InkMuted)
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        c.preview,
-                                        fontSize = 12.5.sp,
-                                        color = AppColors.InkMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
-                                    )
-                                    if (c.unreadCount > 0) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(17.dp)
-                                                .clip(CircleShape)
-                                                .background(AppColors.Crimson),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = "${c.unreadCount}",
-                                                style = TextStyle(
-                                                    fontSize = 9.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color.White,
-                                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                                )
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (idx < store.recentChats.lastIndex) {
-                            HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle, modifier = Modifier.padding(start = 72.dp, end = 16.dp))
                         }
                     }
+                    items(results, key = { it.id }) { c ->
+                        Row(Modifier.fillMaxWidth().clickable {
+                            store.chatTarget = ChatTarget.Existing(c.id.toLong(), c.name)
+                            onNavigate(AppRoutes.P22)
+                        }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            when (c.channel) {
+                                "PRESALE" -> Client3DIcon(Client3DIconType.MSG_CS, 44.dp)
+                                "AFTERSALE" -> Client3DIcon(Client3DIconType.MSG_GUARD, 44.dp)
+                                "ORDER" -> Client3DIcon(Client3DIconType.ORDER, 44.dp)
+                                else -> UserAvatar(c.avatar, imageUrl = c.avatarUrl.ifBlank { null }, size = 44.dp, nickname = c.name)
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(c.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = AppColors.InkPrimary,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Text(c.time, fontSize = 12.sp, color = AppColors.InkMuted)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    val prefix = when {
+                                        c.closed && c.channel == "ORDER" -> "已归档 · "
+                                        c.closed -> "已结束 · "
+                                        c.channel == "ORDER" && c.orderId.isNotBlank() -> "订单 ${c.orderId.takeLast(6)} · "
+                                        else -> ""
+                                    }
+                                    Text(prefix + c.preview.ifBlank { "暂无消息" }, fontSize = 14.sp,
+                                        color = if (c.unreadCount > 0) AppColors.InkPrimary else AppColors.InkMuted,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp))
+                                    if (c.unreadCount > 0) Text(if (c.unreadCount > 99) "99+" else c.unreadCount.toString(),
+                                        fontSize = 12.sp, color = Color.White,
+                                        modifier = Modifier.background(AppColors.Crimson, IosShapes.Pill).padding(horizontal = 7.dp, vertical = 2.dp))
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = AppColors.DividerSubtle, modifier = Modifier.padding(start = 72.dp, end = 16.dp))
+                    }
+                }
             }
         }
     }
@@ -1639,8 +1623,7 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
     val mineActive = LocalTabActive.current
     var merchantEntry by remember(store.api) { mutableStateOf("") }
     var themeBtnOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset(-1f, -1f)) }
-    var refreshing by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    val refreshing = store.catalogLoading || store.ordersLoading || store.savedProductsLoading || store.favoritesLoading
     val runningOrders = store.orders.count { it.status == "进行中" || it.status == "待验收" || it.status == "待支付" }
     LaunchedEffect(store.api, mineActive, refreshing) {
         merchantEntry = ""
@@ -1706,14 +1689,8 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
         }
 
         OnDemandRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = {
-                scope.launch {
-                    refreshing = true; store.refresh()
-                    delay(680)
-                    refreshing = false
-                }
-            },
+            isRefreshing = refreshing && mineActive,
+            onRefresh = { store.refresh() },
             modifier = Modifier.weight(1f)
         ) {
             Column(
@@ -1734,7 +1711,8 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                     UserAvatar(avatar = u.avatar, imageUrl = u.avatarUrl, size = 64.dp, nickname = u.nick.ifBlank { "用户" })
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(if(store.api.signedIn)u.nick else "点击登录", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.InkPrimary)
+                            Text(if (store.api.signedIn) u.nick else "点击登录", fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                                color = AppColors.InkPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
                             if(store.level>0) NobleInlineRibbonBadge(level = store.level, text = "Lv.${store.level}")
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1749,39 +1727,41 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                             )
                         }
                     }
-                    Text("个人主页 ›", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = AppColors.InkMuted)
+                    if (store.api.signedIn) Text("个人主页 ›", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = AppColors.InkMuted)
                 }
 
                 // 3. 4-Column Personal Assets Strip (Zero duplication with shortcuts below!)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 12.dp)
-                        .scrollReveal("mine_metrics", 0),
+                        .padding(16.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     listOf(
-                        Triple(store.cart.sumOf { it.qty }.toString(),"购物车",AppRoutes.P12),
-                        Triple(if (store.savedProductsFailed) "—" else (store.likedTalents.size + store.likedServices.size).toString(),
+                        Triple(if (store.cartReady) store.cart.sumOf { it.qty }.toString() else "—","购物车",AppRoutes.P12),
+                        Triple(if (store.savedProductsFailed || store.favoritesFailed || store.savedProductsLoading || store.favoritesLoading) "—" else (store.likedTalents.size + store.likedServices.size).toString(),
                             "收藏与关注",AppRoutes.P26_FAV),
-                        Triple(store.orders.size.toString(),"订单",AppRoutes.P17),
+                        Triple(if (store.ordersFailed || store.ordersLoading) "—" else store.orders.size.toString(),"近期订单",AppRoutes.P17),
                         Triple(store.points.toString(),"成长值",AppRoutes.P25_VIP)
                     ).forEach { (num, lbl, dest) ->
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .weight(1f)
-                                .tactileClickable(shape = IosRoundedShape(10.dp), pressedScale = 0.94f) { onNavigate(dest) }
+                                .clickable {
+                                    if (dest == AppRoutes.P17) store.p17Tab = "全部"
+                                    onNavigate(dest)
+                                }
                                 .padding(vertical = 4.dp)
                         ) {
-                            Text(num, fontSize = 17.5.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.InkPrimary)
+                            Text(if (store.api.signedIn) num else "—", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.InkPrimary)
                             Text(lbl, fontSize = 11.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 2.dp))
                         }
                     }
                 }
 
                 // 4. Sleek Borderless VIP Progress Strip
-                NobleVipBannerCard(
+                if (store.api.signedIn) NobleVipBannerCard(
                     currentLevel = store.level,
                     currentExp = store.points,
                     nextLevelExp = store.nextLevel.coerceAtLeast(1),
@@ -1827,11 +1807,7 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                             Triple(Client3DIconType.ORD_RATE, "已完成", "已完成"),
                             Triple(Client3DIconType.ORD_REFUND, "售后", "售后")
                         ).forEach { (ico, lbl, tab) ->
-                            val count = if (tab == "售后") {
-                                store.orders.count { it.status in setOf("售后", "退款中", "已退款") }
-                            } else {
-                                store.orders.count { it.status == tab }
-                            }
+                            val count = store.orders.count { it.inTab(tab) }
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
@@ -1845,31 +1821,38 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                             ) {
                                 Box(modifier = Modifier.size(34.dp), contentAlignment = Alignment.Center) {
                                     Client3DIcon(ico, AppIconSizes.Shortcut, trigger = mineTriggers["ord_$lbl"] ?: 0)
-                                    if (count > 0 && (tab == "待支付" || tab == "进行中" || tab == "待验收" || tab == "售后")) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .size(15.dp)
-                                                .clip(CircleShape)
-                                                .background(AppColors.Crimson)
-                                                .border(1.2.dp, AppColors.BgCanvas, CircleShape),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = "$count",
-                                                style = TextStyle(
-                                                    fontSize = 8.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color.White,
-                                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                                )
-                                            )
-                                        }
+                                    if (count > 0 && tab != "已完成") {
+                                        Text(if (count > 99) "99+" else count.toString(),
+                                            color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.align(Alignment.TopEnd)
+                                                .background(AppColors.Crimson, IosShapes.Pill).padding(horizontal = 5.dp))
                                     }
                                 }
                                 Spacer(Modifier.height(5.dp))
                                 Text(lbl, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = AppColors.InkSecondary)
                             }
+                        }
+                    }
+                    val pending = store.orders.firstOrNull { it.status == "待支付" || it.status == "待验收" }
+                        ?: store.orders.firstOrNull { it.status == "进行中" }
+                    if (store.ordersFailed) {
+                        Text("订单未更新，点击重试", color = AppColors.VoiceBlue, fontSize = 14.sp,
+                            modifier = Modifier.fillMaxWidth().clickable { store.loadOrders() }.padding(vertical = 12.dp))
+                    } else if (pending != null) {
+                        HorizontalDivider(color = AppColors.DividerSubtle, modifier = Modifier.padding(top = 12.dp))
+                        Row(Modifier.fillMaxWidth().clickable {
+                            store.p17Tab = pending.status
+                            store.orderFocus = pending.id
+                            onNavigate(AppRoutes.P17)
+                        }.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(pending.title, color = AppColors.InkPrimary, fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(listOf(pending.sku, "¥${pending.amount.toYuan()}").filter(String::isNotBlank).joinToString(" · "),
+                                    fontSize = 13.sp, color = AppColors.InkSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text("${pending.progress} ›", color = AppColors.VoiceBlue, fontSize = 14.sp)
                         }
                     }
                 }

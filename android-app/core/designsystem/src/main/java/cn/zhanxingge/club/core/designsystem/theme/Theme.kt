@@ -27,8 +27,8 @@ object AppColors {
 
     val BgSurface: Color get() = if (darkMode) Color(0xFF171A21) else Color(0xFFFFFFFF)
     val BgCanvas: Color get() = if (darkMode) Color(0xFF0D0F14) else Color(0xFFFFFFFF)
-    val BgInput: Color get() = if (darkMode) Color(0xFF20242E) else Color(0xFFF2F3F5)
-    val BgSoftField: Color get() = if (darkMode) Color(0xFF1D212B) else Color(0xFFF2F3F5)
+    val BgInput: Color get() = if (darkMode) Color(0xFF20242E) else Color(0xFFF6F8FB)
+    val BgSoftField: Color get() = if (darkMode) Color(0xFF1D212B) else Color(0xFFF6F8FB)
     val CardRimTop: Color get() = if (darkMode) Color(0x28FFFFFF) else Color(0xFFFFFFFF)
     val CardRimBottom: Color get() = if (darkMode) Color(0x0AFFFFFF) else Color(0x1418223A)
     val CardShadow: Color get() = if (darkMode) Color(0x66000000) else Color(0x1C1C274C)
@@ -37,7 +37,7 @@ object AppColors {
 
     val InkPrimary: Color get() = if (darkMode) Color(0xFFF4F6FA) else Color(0xFF14161A)
     val InkSecondary: Color get() = if (darkMode) Color(0xFFB3BBC9) else Color(0xFF555C69)
-    val InkMuted: Color get() = if (darkMode) Color(0xFF7D8596) else Color(0xFF8E96A4)
+    val InkMuted: Color get() = if (darkMode) Color(0xFF7D8596) else Color(0xFF697487)
 
     val Obsidian: Color get() = if (darkMode) Color(0xFFE5C07B) else Color(0xFF15171C)
     val ObsidianOnDark = Color(0xFF15171C)
@@ -46,10 +46,10 @@ object AppColors {
     val GoldSoft = Color(0xFFF3D79B)
     val GoldText: Color get() = if (darkMode) Color(0xFFF3D79B) else Color(0xFF9A6E1F)
 
-    val Crimson = Color(0xFFE53935)
+    val Crimson = Color(0xFFD02E40)
     val Emerald = Color(0xFF16A34A)
     val EmeraldText: Color get() = if (darkMode) Color(0xFF4ADE80) else Color(0xFF15803D)
-    val FocusBlue = Color(0xFF4C84FF)
+    val FocusBlue = Color(0xFF2861DB)
     val VoiceBlue: Color get() = if (darkMode) Color(0xFF60A5FA) else Color(0xFF2563EB)
     val Amber = Color(0xFFD97706)
     val AmberText: Color get() = if (darkMode) Color(0xFFFBBF24) else Color(0xFFB45309)
@@ -60,22 +60,22 @@ object AppColors {
     val TintAmber: Color get() = if (darkMode) Color(0x2AF59E0B) else Color(0xFFFFF7E6)
     val TintGold = Color(0x30E5C07B)
 
-    val BorderHairline: Color get() = if (darkMode) Color(0x1FFFFFFF) else Color(0xFFEBECEF)
-    val DividerSubtle: Color get() = if (darkMode) Color(0x16FFFFFF) else Color(0xFFF0F1F4)
+    val BorderHairline: Color get() = if (darkMode) Color(0x1FFFFFFF) else Color(0xFFE4E8EF)
+    val DividerSubtle: Color get() = if (darkMode) Color(0x16FFFFFF) else Color(0xFFEBEEF3)
 }
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF15171C),
     onPrimary = Color.White,
-    secondary = Color(0xFF4C84FF),
+    secondary = Color(0xFF2861DB),
     onSecondary = Color.White,
     background = Color.White,
     onBackground = Color(0xFF14161A),
     surface = Color.White,
     onSurface = Color(0xFF14161A),
-    surfaceVariant = Color(0xFFF2F3F5),
+    surfaceVariant = Color(0xFFF6F8FB),
     onSurfaceVariant = Color(0xFF555C69),
-    error = Color(0xFFE53935),
+    error = Color(0xFFD02E40),
     onError = Color.White,
     outline = Color(0xFFEBECEF)
 )
@@ -103,13 +103,13 @@ fun XingGeTheme(
 ) {
     AppColors.darkMode = darkTheme
     val typography = Typography(
-        titleLarge = TextStyle(fontSize = 21.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, letterSpacing = (-0.4).sp),
-        titleMedium = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary),
-        titleSmall = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = AppColors.InkPrimary),
-        bodyMedium = TextStyle(fontSize = 14.5.sp, fontWeight = FontWeight.Normal, color = AppColors.InkPrimary, lineHeight = 21.sp),
+        titleLarge = TextStyle(fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, letterSpacing = (-0.4).sp),
+        titleMedium = TextStyle(fontSize = 18.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary),
+        titleSmall = TextStyle(fontSize = 16.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold, color = AppColors.InkPrimary),
+        bodyMedium = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Normal, color = AppColors.InkPrimary, lineHeight = 22.sp),
         bodySmall = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Normal, color = AppColors.InkSecondary, lineHeight = 19.sp),
-        labelMedium = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, color = AppColors.InkSecondary),
-        labelSmall = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, color = AppColors.InkMuted)
+        labelMedium = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = AppColors.InkSecondary),
+        labelSmall = TextStyle(fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, color = AppColors.InkMuted)
     )
     MaterialTheme(
         colorScheme = if (darkTheme) DarkColors else LightColors,

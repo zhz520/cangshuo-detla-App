@@ -4,7 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, Folder, Refresh, Search } from '@element-plus/icons-vue'
 import { useAdmin } from '../../core/context.ts'
 import { readableError } from '../../core/api.ts'
-import { cents, formatCents, yuanToCents } from '../../core/decimal.ts'
+import { amountText, moneyText, yuanToCents } from '../../core/decimal.ts'
 import CrudToolbar from '../../components/eladmin/CrudToolbar.vue'
 import CatalogPicker from '../../features/a3b/CatalogPicker.vue'
 
@@ -18,10 +18,15 @@ interface ProductRow {
   createdAt: string
 }
 
+const optionalColumns = ['分类', '端别', '标签', '排序']
+const tableSize = ref<'default'|'small'|'large'>('default')
+const visible = ref([...optionalColumns])
 const { api, session, can } = useAdmin()
 const superAdmin = computed(() => session.value?.roles.includes('SUPER_ADMIN') === true)
 const showSearch = ref(true)
 const loading = ref(false)
+const listError = ref('')
+const table = ref<{ clearSelection(): void }>()
 const saving = ref(false)
 const clubs = shallowRef<ClubOpt[]>([])
 const categories = shallowRef<CategoryRow[]>([])
@@ -61,6 +66,8 @@ async function load() {
   ctrl?.abort(); ctrl = new AbortController()
   const signal = ctrl.signal
   loading.value = true; picked.value = []
+  listError.value = ''
+  items.value = []
   try {
     if (!session.value || !can('A1.read')) return
     const query: Record<string, string | number> = {
@@ -73,12 +80,13 @@ async function load() {
     if (!signal.aborted) {
       items.value = res.items.map(r => ({
         ...r, clubId: String(r.clubId), productId: String(r.productId),
-        categoryId: String(r.categoryId ?? ''), priceCents: String(r.priceCents ?? '0'),
+        categoryId: String(r.categoryId ?? ''),
       }))
       total.value = Number(res.total ?? res.items.length)
     }
-  } catch (e) { if (!signal.aborted) ElMessage.error(readableError(e)) }
-  finally { if (!signal.aborted) loading.value = false }
+  } catch (e) {
+    if (!signal.aborted) listError.value = readableError(e)
+  } finally { if (!signal.aborted) loading.value = false }
 }
 
 function resetFilters() {
@@ -100,7 +108,7 @@ function openEdit(row: ProductRow) {
   Object.assign(form, {
     clubId: String(row.clubId), productId: String(row.productId), skuId: String(row.skuId ?? ''), categoryId: String(row.categoryId || ''), coverMediaId: '',
     title: row.title, description: row.description || '', game: row.game || '三角洲行动',
-    platform: row.platform || '端游', priceYuan: formatCents(cents(String(row.priceCents || '0'))),
+    platform: row.platform || '端游', priceYuan: amountText(row.priceCents),
     skuName: row.skuName || '标准规格', unit: row.unit || '单',
     isHot: Boolean(Number(row.isHot)), onSale: Boolean(Number(row.onSale)),
     sortOrder: Number(row.sortOrder || 0), approveAndroid: Boolean(Number(row.androidAdmitted)),
@@ -199,10 +207,10 @@ onBeforeUnmount(() => ctrl?.abort())
 <template>
   <div class="eladmin-page">
     <div v-if="showSearch" class="eladmin-search-card">
-      <el-select v-model="filters.clubId" placeholder="全部俱乐部" clearable style="width: 190px" @change="page = 1; load()">
+      <el-select v-model="filters.clubId" filterable placeholder="全部俱乐部" clearable style="width: 190px" @change="page = 1; load()">
         <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
       </el-select>
-      <el-input v-model="filters.q" placeholder="商品名称 / 游戏" clearable style="width: 200px" @keyup.enter="page = 1; load()" />
+      <el-input v-model="filters.q" maxlength="64" autocomplete="off" @clear="page = 1; load()" placeholder="商品名称 / 游戏" clearable style="width: 200px" @keyup.enter="page = 1; load()" />
       <el-select v-model="filters.platform" placeholder="全部端" clearable style="width: 120px" @change="page = 1; load()">
         <el-option label="端游" value="端游" />
         <el-option label="手游" value="手游" />
@@ -218,6 +226,10 @@ onBeforeUnmount(() => ctrl?.abort())
 
     <div class="eladmin-table-card">
       <CrudToolbar
+        v-model:table-size="tableSize" v-model:visible="visible" :optional-columns="optionalColumns"
+        title="商品列表"
+        :error="listError"
+        @clear-selection="table?.clearSelection()"
         :show-add="superAdmin"
         :show-edit="superAdmin"
         :show-delete="superAdmin"
@@ -241,25 +253,27 @@ onBeforeUnmount(() => ctrl?.abort())
         </template>
       </CrudToolbar>
 
-      <el-table v-loading="loading" :data="items" border stripe @selection-change="(v: ProductRow[]) => picked = v">
+      <el-table ref="table" :size="tableSize" v-loading="loading" :data="items" stripe max-height="max(320px, 64dvh)"
+        :empty-text="loading ? '加载中…' : listError ? '列表不可用' : '暂无匹配记录'"
+        @selection-change="(v: ProductRow[]) => picked = v">
         <el-table-column v-if="superAdmin" type="selection" width="46" />
         <el-table-column prop="clubName" label="俱乐部" min-width="140" show-overflow-tooltip />
         <el-table-column prop="title" label="商品名称" min-width="180" show-overflow-tooltip />
-        <el-table-column prop="categoryName" label="分类" width="110" show-overflow-tooltip />
-        <el-table-column prop="platform" label="端别" width="80" align="center" />
+        <el-table-column v-if="visible.includes('分类')" key="分类" prop="categoryName" label="分类" width="110" show-overflow-tooltip />
+        <el-table-column v-if="visible.includes('端别')" key="端别" prop="platform" label="端别" width="80" align="center" />
         <el-table-column label="价格" width="110" align="right">
           <template #default="{ row }">
-            <strong>¥{{ formatCents(cents(String(row.priceCents || '0'))) }}</strong>/{{ row.unit || '单' }}
+            <strong>{{ moneyText(row.priceCents) }}</strong>/{{ row.unit || '单' }}
           </template>
         </el-table-column>
-        <el-table-column label="标签" width="150" align="center">
+        <el-table-column v-if="visible.includes('标签')" key="标签" label="标签" width="150" align="center">
           <template #default="{ row }">
             <el-tag :type="Number(row.onSale) ? 'success' : 'info'" size="small">{{ Number(row.onSale) ? '在售' : '下架' }}</el-tag>
             <el-tag v-if="Number(row.isHot)" type="danger" size="small" style="margin-left:4px">爆火</el-tag>
             <el-tag v-if="Number(row.androidAdmitted)" type="primary" size="small" style="margin-left:4px">App</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="sortOrder" label="排序" width="70" align="center" />
+        <el-table-column v-if="visible.includes('排序')" key="排序" prop="sortOrder" label="排序" width="70" align="center" />
         <el-table-column v-if="superAdmin" label="操作" width="140" fixed="right" align="center">
           <template #default="{ row }">
             <el-button link type="primary" size="small" :icon="Edit" @click="openEdit(row)">编辑</el-button>
@@ -268,10 +282,12 @@ onBeforeUnmount(() => ctrl?.abort())
         </el-table-column>
       </el-table>
 
-      <div class="eladmin-pager">
+      <div v-if="!listError" class="eladmin-pager">
         <el-pagination
           v-model:current-page="page"
           v-model:page-size="size"
+          :disabled="loading"
+          :pager-count="5"
           :total="total"
           :page-sizes="[20, 50, 100]"
           layout="total, sizes, prev, pager, next"

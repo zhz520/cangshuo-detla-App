@@ -691,16 +691,10 @@ fun Modifier.modalDepthBlur(isModalOpen: Boolean): Modifier {
         animationSpec = if (isModalOpen) MotionSpecs.ModalDepthIn else MotionSpecs.ModalDismiss,
         label = "modalDepth"
     )
-    val scale = 1f - 0.06f * depth
     val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && depth > 0.02f) {
         Modifier.blur((depth * 12f).dp)
     } else Modifier
-    return this
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
-        .then(blurMod)
+    return this.then(blurMod)
 }
 
 /* ============================================================================
@@ -922,28 +916,11 @@ fun ElasticQuantityStepper(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    val tilt = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-
-    fun pulseSide(side: Float) {
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        scope.launch {
-            tilt.animateTo(side, tween(110, easing = MotionSpecs.EaseOutQuad))
-            tilt.animateTo(0f, MotionSpecs.StepperSettle)
-        }
-    }
-
-    val t = tilt.value
     Row(
         modifier = modifier
-            .graphicsLayer {
-                scaleX = 1f + abs(t) * 0.055f
-                scaleY = 1f - abs(t) * 0.035f
-                translationX = t * 3.5f
-            }
             .height(32.dp)
             .clip(IosShapes.Pill)
-            .background(AppColors.BgInput)
+            .border(1.dp, AppColors.BorderHairline, IosShapes.Pill)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -952,7 +929,7 @@ fun ElasticQuantityStepper(
             modifier = Modifier
                 .size(26.dp)
                 .clip(CircleShape)
-                .clickable { pulseSide(-1f); onDecrement() },
+                .clickable { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onDecrement() },
             contentAlignment = Alignment.Center
         ) {
             Icon(Icons.Rounded.Remove, "减少", tint = AppColors.InkPrimary, modifier = Modifier.size(15.dp))
@@ -969,7 +946,7 @@ fun ElasticQuantityStepper(
             modifier = Modifier
                 .size(26.dp)
                 .clip(CircleShape)
-                .clickable { pulseSide(1f); onIncrement() },
+                .clickable { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onIncrement() },
             contentAlignment = Alignment.Center
         ) {
             Icon(Icons.Rounded.Add, "增加", tint = AppColors.InkPrimary, modifier = Modifier.size(15.dp))
@@ -997,16 +974,10 @@ fun GridListMorphToggle(
 ) {
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
     val modeP by animateFloatAsState(
         targetValue = if (isGrid) 0f else 1f,
         animationSpec = MotionSpecs.MorphControl,
         label = "morphToggleCtrl"
-    )
-    val pressP by animateFloatAsState(
-        targetValue = if (pressed) 1f else 0f,
-        animationSpec = MotionSpecs.MorphPress,
-        label = "morphTogglePress"
     )
     val glyphColor = AppColors.InkPrimary
 
@@ -1025,14 +996,7 @@ fun GridListMorphToggle(
         contentAlignment = Alignment.Center
     ) {
         Canvas(
-            modifier = Modifier
-                .size(16.dp)
-                .graphicsLayer {
-                    val s = sin(PI * modeP).toFloat()
-                    val sc = (1f + 0.08f * abs(s)) * (1f - 0.10f * pressP)
-                    scaleX = sc
-                    scaleY = sc
-                }
+            modifier = Modifier.size(16.dp)
         ) {
             // Viewbox 14.0 × 13.6 matching reference GridGlyph & ListGlyph exact geometry
             val t = modeP.coerceIn(0f, 1f)
@@ -1846,7 +1810,6 @@ fun SpringStarRating(
             for (i in 1..5) {
                 val filled = i <= rating
                 val isFinale = rating == 5 && i == 5
-                val scale = remember { Animatable(1f) }
                 val tilt = remember { Animatable(0f) }
                 val sparkP = remember { Animatable(0f) }
 
@@ -1854,11 +1817,6 @@ fun SpringStarRating(
                     if (filled && burstTrigger.intValue > 0) {
                         val staggerMs = (i - 1) * 42L
                         delay(staggerMs)
-                        launch {
-                            scale.animateTo(0.78f, tween(70, easing = MotionSpecs.EaseInOutQuad))
-                            scale.animateTo(if (isFinale) 1.42f else 1.30f, tween(150, easing = MotionSpecs.EaseOutCubic))
-                            scale.animateTo(1f, MotionSpecs.StarPopScale)
-                        }
                         launch {
                             val sign = if (i % 2 == 0) 1f else -1f
                             tilt.animateTo(4f * sign, tween(70, easing = MotionSpecs.EaseInOutQuad))

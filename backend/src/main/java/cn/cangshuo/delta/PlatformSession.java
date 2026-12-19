@@ -217,6 +217,7 @@ class PlatformSession {
     long actor(){ require(self!=null,40100); return self.actor(); }
     long revision(){ return self.revision(); }
     boolean hasGovernanceIdentity(){ return self!=null && !self.independent() && self.person()!=null; }
+    boolean canReadSplits(){ return self!=null && self.grants().contains("A5.read"); }
     boolean canDraftReleaseCopy(){ return self!=null && self.independent() && self.grants().contains("A10.draft"); }
     String person(){ require(hasGovernanceIdentity(),40302); return self.person(); }
     String key(){ require(key!=null,40002); return key; }

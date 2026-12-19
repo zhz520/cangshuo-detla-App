@@ -70,6 +70,8 @@ import cn.zhanxingge.club.core.designsystem.components.tactileClickable
 import cn.zhanxingge.club.core.designsystem.theme.AppColors
 import cn.zhanxingge.club.core.designsystem.theme.IosRoundedShape
 import cn.zhanxingge.club.core.designsystem.theme.IosShapes
+import cn.zhanxingge.club.core.designsystem.components.EmptyResult
+import cn.zhanxingge.club.core.designsystem.components.InlineRegionSkeleton
 import cn.zhanxingge.club.core.model.AppLiveStore
 import cn.zhanxingge.club.core.model.AppRoutes
 import cn.zhanxingge.club.core.model.ImageKey
@@ -105,7 +107,7 @@ fun VipPrivilegesScreen(
         }
         return
     }
-    androidx.compose.runtime.LaunchedEffect(Unit){store.rank()}
+    val hall = rememberRanking(store, boss = true, period = "总榜", positive = false)
     val pagerState = rememberPagerState(initialPage = (currentLevel - 1).coerceIn(NOBLE_TIERS.indices)) { NOBLE_TIERS.size }
     val activeTier = NOBLE_TIERS[pagerState.currentPage]
     val scope = rememberCoroutineScope()
@@ -447,26 +449,35 @@ fun VipPrivilegesScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("贵族名人堂 · 实时榜", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.InkPrimary)
+                        Text("老板榜 · 总榜", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.InkPrimary)
                         Text(
                             text = "完整榜单 ›",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             color = AppColors.InkMuted,
                             modifier = Modifier.tactileClickable(shape = IosShapes.Pill) {
+                                store.p24Tab = "老板榜"
+                                store.p24Period = "总榜"
                                 onNavigate(AppRoutes.P24)
                             }.padding(horizontal = 4.dp, vertical = 2.dp)
                         )
+                    }
+                    val snapshot = hall.snapshot
+                    when {
+                        hall.error.isNotBlank() -> EmptyResult(hall.error, action = "重试") { hall.refresh() }
+                        snapshot == null -> InlineRegionSkeleton(count = 1)
+                        snapshot.rows.isEmpty() -> EmptyResult("暂未产生排名", action = "刷新") { hall.refresh() }
+                        else -> Text("消费金额 · 更新于 ${snapshot.updatedAt}", color = AppColors.InkMuted, fontSize = 12.sp)
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.Bottom
                     ) {
-                        val podium = listOf(1,0,2).mapNotNull { i->store.rankings.getOrNull(i)?.let {
-                            Triple(i+1,it.first,Triple(it.second,"NO."+(i+1),it.third))
-                        } }
-                        podium.forEach { (rank, name, meta) ->
+                        val rows = snapshot?.rows.orEmpty()
+                        listOf(2L, 1L, 3L).mapNotNull { pos -> rows.find { it.position == pos } }.forEach { entry ->
+                            val rank = entry.position.toInt()
+                            val name = entry.name
                             val isFirst = rank == 1
                             val pedH = when (rank) { 1 -> 54.dp; 2 -> 42.dp; else -> 34.dp }
                             val pedBrush = when (rank) {
@@ -484,10 +495,10 @@ fun VipPrivilegesScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 if (isFirst) {
-                                    NobleCrestEmblem(level = 7, size = 22.dp, animated = false)
+                                    Text("榜首", color = AppColors.GoldText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                     Spacer(Modifier.height(2.dp))
                                 }
-                                UserAvatar(avatar = meta.first, size = if (isFirst) 58.dp else 46.dp, nickname = name)
+                                UserAvatar(avatar = ImageKey.AVATAR_DOODLE, imageUrl = entry.avatarUrl, size = if (isFirst) 58.dp else 46.dp, nickname = name)
                                 Spacer(Modifier.height(5.dp))
                                 Text(name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, maxLines = 1)
                                 Box(
@@ -498,7 +509,7 @@ fun VipPrivilegesScreen(
                                         .padding(horizontal = 7.dp, vertical = 1.5.dp)
                                 ) {
                                     Text(
-                                        text = meta.second,
+                                        text = "NO.$rank",
                                         style = TextStyle(
                                             fontSize = 9.sp,
                                             fontWeight = FontWeight.Black,
@@ -517,7 +528,7 @@ fun VipPrivilegesScreen(
                                     contentAlignment = Alignment.TopCenter
                                 ) {
                                     Text(
-                                        text = "${meta.third.removePrefix("¥")} 成长值",
+                                        text = entry.score,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = AppColors.InkSecondary,

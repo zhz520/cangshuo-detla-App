@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { lockExpiry, useLockClock } from './lockTime'
 import { useMerchant } from '../../core/context'
 import { authorityLost, isBossId, locked, lookup, unresolved, usefulError } from './data'
 
 const props = defineProps<{ boss?: string }>()
 const emit = defineEmits<{ locked: [] }>()
 const { api, session, can, refreshIdentity } = useMerchant()
+const {start, stop, remaining} = useLockClock()
 const shortId = ref('')
 const candidate = ref<ReturnType<typeof lookup> | null>(null)
 const result = ref<ReturnType<typeof locked> | null>(null)
@@ -18,6 +20,7 @@ let prepared: { run(signal: AbortSignal): Promise<ReturnType<typeof locked>> } |
 
 function reset(keepId = false) {
   life?.abort()
+  stop()
   life = undefined
   busy.value = false
   retry.value = false
@@ -41,6 +44,7 @@ onBeforeUnmount(() => reset())
 
 async function find() {
   if (!eligible.value || busy.value || retry.value || !isBossId(shortId.value)) return
+  stop()
   const id = shortId.value
   const request = renew()
   candidate.value = null
@@ -52,6 +56,7 @@ async function find() {
     if (!valid(request) || id !== shortId.value) return
     if (reply.bossShortId !== id) throw new TypeError('老板短 ID 与查询不一致')
     candidate.value = reply
+    if (reply.cooldownSeconds !== '0') start()
   } catch (e) {
     if (valid(request)) {
       error.value = usefulError(e, '没有找到可锁定的本店老板。')
@@ -62,7 +67,7 @@ async function find() {
 
 async function submit() {
   const id = candidate.value?.bossShortId
-  if (!eligible.value || busy.value || !id || candidate.value?.cooldownSeconds !== '0') return
+  if (!eligible.value || busy.value || !id || shortId.value !== id || candidate.value?.cooldownSeconds !== '0') return
   const request = renew()
   busy.value = true
   retry.value = false
@@ -96,20 +101,27 @@ async function submit() {
       <form class="ui-toolbar" @submit.prevent="find">
         <label v-if="!props.boss">老板短 ID
           <input v-model.trim="shortId" class="ui-input" type="text" inputmode="numeric" maxlength="8"
-            autocomplete="off" :disabled="busy || retry" @input="reset(true)">
+            autocomplete="off" placeholder="7–8 位数字" :disabled="busy || retry" @input="reset(true)">
         </label>
-        <button type="submit" class="ui-btn" :disabled="busy || retry || !isBossId(shortId)">
-          {{ props.boss ? '核对并锁客' : '查询' }}
+        <button type="submit" class="ui-btn ui-btn--primary" :disabled="busy || retry || !isBossId(shortId)">
+          {{ busy ? '处理中…' : candidate ? '重新核验' : props.boss ? '核对并锁客' : '查询老板' }}
         </button>
       </form>
+      <p v-if="shortId && !isBossId(shortId)" class="ui-caption">请输入 7–8 位数字短 ID</p>
       <div v-if="candidate" class="ui-status">
         <strong>{{ candidate.nickname }}</strong> · {{ candidate.bossShortId }}
-        <p v-if="candidate.cooldownSeconds !== '0'">冷却中，剩余 {{ candidate.cooldownSeconds }} 秒</p>
-        <button v-else type="button" class="ui-btn" :disabled="busy" @click="submit">{{ retry ? '用原请求重试' : '确认锁客 5 小时' }}</button>
+        <p v-if="candidate.cooldownSeconds !== '0'">{{ remaining(candidate.cooldownSeconds) ? '冷却剩余 '+remaining(candidate.cooldownSeconds) : '预计冷却结束，请重新核验' }}</p>
+        <button v-else type="button" class="ui-btn ui-btn--primary" :disabled="busy" @click="submit">{{ retry ? '用原请求重试' : '确认锁客 5 小时' }}</button>
         <button v-if="!retry" type="button" class="ui-btn" :disabled="busy" @click="reset(true)">取消</button>
       </div>
-      <p v-if="result" class="ui-status" role="status">已锁定，到期 {{ result.expireAt }}</p>
+      <p v-if="result" class="ui-status" role="status">{{ shortId }} 已锁定 · 上海时间 {{ lockExpiry(result.expireAt) }} 到期</p>
       <p v-if="error" class="ui-error" role="alert">{{ error }}</p>
     </template>
   </div>
 </template>
+
+<style scoped>
+.m3-lock { display:grid; gap:10px; margin-top:12px; }
+.m3-lock label { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.m3-lock .ui-status { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+</style>

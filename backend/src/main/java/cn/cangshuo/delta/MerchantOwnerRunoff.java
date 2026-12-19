@@ -56,7 +56,7 @@ class MerchantOwnerRunoff {
         require(club>1 && "MERCHANT_WEB".equals(session.client())
             && Boolean.TRUE.equals(req.getAttribute(MerchantWebAuth.VERIFIED))
             && Long.toString(club).equals(req.getHeader("X-Club-Id")),40302);
-        var auth=tokens.verified(req.getHeader("Authorization"),true);
+        var auth=tokens.verified(MerchantWebAuth.authorization(req),true);
         require(auth.userId()==uid,40100);
         var account=db.find("""
             SELECT password_hash FROM usr_account WHERE user_id=? AND account_status='ACTIVE'

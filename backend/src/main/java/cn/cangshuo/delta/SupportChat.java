@@ -60,7 +60,7 @@ class SupportChat {
     }
     private Tokens.Auth lockHttp(long club,long user) {
         boolean web=verifiedWeb(club,user);
-        var auth=tokens.verified(request.getHeader("Authorization"),web);
+        var auth=tokens.verified(web?MerchantWebAuth.authorization(request):request.getHeader("Authorization"),web);
         lock(club,user,auth,web);
         return web?auth:null;
     }

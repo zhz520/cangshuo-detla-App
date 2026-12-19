@@ -45,7 +45,7 @@ class MerchantWeb {
     @PostMapping("/ws/ticket") @Access(value=MERCHANT,permission="cs.lock",write=true)
     Api<?> ticket(@Valid @RequestBody Subscribe input,HttpServletRequest request) {
         require(support.verifiedWeb(s.club(),s.user()) && request.getHeader("Origin")!=null,40302);
-        var auth=tokens.verified(request.getHeader("Authorization"),true);
+        var auth=tokens.verified(MerchantWebAuth.authorization(request),true);
         long room=Objects.requireNonNullElse(input.conversationId(),0L);
         support.webSignal(auth,s.club(),room,0,false,false);
         return issue(new Binding(auth,s.club(),room,request.getHeader("Origin")),s.key());

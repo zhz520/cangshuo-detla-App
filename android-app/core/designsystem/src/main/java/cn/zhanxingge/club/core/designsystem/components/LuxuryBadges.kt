@@ -992,7 +992,7 @@ fun ConstellationTierSelector(
         ) {
             tiers.forEachIndexed { idx, tier ->
                 val selected = idx == activeIndex
-                val starScale by animateFloatAsState(
+                val emphasis by animateFloatAsState(
                     targetValue = if (selected) 1f else 0f,
                     animationSpec = MotionSpecs.MorphControl,
                     label = "constStar_$idx"
@@ -1010,10 +1010,10 @@ fun ConstellationTierSelector(
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val cx = size.width * 0.5f
                             val cy = size.height * 0.5f
-                            if (starScale > 0.05f) {
+                            if (emphasis > 0.05f) {
                                 drawCircle(
                                     brush = Brush.radialGradient(
-                                        colors = listOf(tier.metalMain.copy(alpha = 0.42f * starScale), Color.Transparent),
+                                        colors = listOf(tier.metalMain.copy(alpha = 0.42f * emphasis), Color.Transparent),
                                         center = Offset(cx, cy),
                                         radius = size.minDimension * 0.54f
                                     ),
@@ -1021,7 +1021,7 @@ fun ConstellationTierSelector(
                                     center = Offset(cx, cy)
                                 )
                             }
-                            val r = size.minDimension * (0.20f + 0.25f * starScale)
+                            val r = size.minDimension * 0.35f
                             starPath.rewind()
                             starPath.moveTo(cx, cy - r)
                             starPath.quadraticTo(cx + r * 0.2f, cy - r * 0.2f, cx + r, cy)
@@ -1033,8 +1033,8 @@ fun ConstellationTierSelector(
                                 path = starPath,
                                 color = if (selected) tier.metalMain else AppColors.InkMuted.copy(alpha = 0.35f)
                             )
-                            if (starScale > 0.3f) {
-                                drawCircle(Color.White.copy(alpha = 0.9f * starScale), r * 0.22f, Offset(cx, cy))
+                            if (emphasis > 0.3f) {
+                                drawCircle(Color.White.copy(alpha = 0.9f * emphasis), r * 0.22f, Offset(cx, cy))
                             }
                         }
                     }

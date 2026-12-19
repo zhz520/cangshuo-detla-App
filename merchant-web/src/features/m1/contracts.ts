@@ -1,5 +1,5 @@
 import type { MerchantPath } from '../../core/api.ts'
-import { cents, centsInput, merchantId } from '../../core/decimal.ts'
+import { bps, formatCents, cents, centsInput, merchantId } from '../../core/decimal.ts'
 
 type RecordValue = Record<string, unknown>
 type Id = ReturnType<typeof merchantId>
@@ -75,6 +75,34 @@ function asDate(input: string): number {
   if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== input) throw new Error('请填写有效日期')
   return ms
 }
+export type WindowDays = 7 | 30
+export function analytics(data: unknown, expected: WindowDays) {
+  const row = object(data)
+  const asOf = string(row.asOf)
+  const last = Date.parse(asOf)
+  const trend = list(row.trend), ranking = list(row.ranking)
+  if (![7,30].includes(expected) || row.days !== expected || !/T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(asOf) || !Number.isFinite(last) || trend.length !== expected || ranking.length > 10)
+    throw new Error('经营统计不完整')
+  const end = new Date(last + 8 * 3600000).toISOString().slice(0,10)
+  const integer = (n: unknown) => {
+    if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0) throw new Error('统计计数异常')
+    return n
+  }
+  function paid(r: RecordValue) {
+    return { gmvCents:centsInput(r.gmvCents), paidOrders:integer(r.paidOrders) }
+  }
+  return {
+    asOf:new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'short'}).format(last),
+    trend:trend.map((v,i) => {
+      const r = object(v), date = string(r.date)
+      if (asDate(date) !== asDate(end) - (expected-i-1) * 86400000) throw new Error('经营日期不连续')
+      return { ...paid(r), date, buyers:integer(r.buyers), newUsers:integer(r.newUsers) }
+    }),
+    ranking:ranking.map(v => { const r=object(v); return { ...paid(r), name:string(r.name) } }),
+  }
+}
+export type TrendDay = ReturnType<typeof analytics>['trend'][number]
+
 export function validateRange(from: string, to: string, now = new Date()) {
   const start = asDate(from), end = asDate(to)
   if (from < '2000-01-01' || to > finishedDays(now).to || end < start || (end - start) / 86400000 >= 31)
@@ -86,7 +114,7 @@ function rate(value: unknown): number | null {
   return whole(count(value), 0, 10000, '接口费率格式异常')
 }
 export function formatBps(value: number | null): string {
-  return value === null ? '—' : (value / 100).toFixed(2) + '%'
+  return value === null ? '—' : formatCents(String(value)) + '%'
 }
 function cohort(value: unknown) {
   const row = object(value)
@@ -132,15 +160,48 @@ export function inviteRoute(code: string, target: 'CUSTOMER' | 'BOOSTER') {
   const part = inviteCode(code)
   return '/s/' + part + (target === 'BOOSTER' ? '/recruit' : '')
 }
+function conversionRate(paid: bigint, current: bigint) {
+  return current ? Number((paid * 10000n + current / 2n) / current) : null
+}
+function conversion(row: RecordValue) {
+  if (row.target !== 'CUSTOMER' || row.currentMembers == null || row.paidMembers == null ||
+      !Object.hasOwn(row, 'conversionBps')) return undefined
+  const current = BigInt(count(row.currentMembers)), paid = BigInt(count(row.paidMembers))
+  const ratio = row.conversionBps === null ? null : bps(row.conversionBps)
+  if (paid > current || ratio !== conversionRate(paid, current)) throw new Error('渠道转化数据异常')
+  return { current, paid, ratio }
+}
+
 export function invites(value: unknown) {
   return list(value).map(item => {
     const row = object(item)
     if (row.target !== 'CUSTOMER' && row.target !== 'BOOSTER') throw new Error('接口邀请码类型异常')
     return { codeId: merchantId(row.codeId), code: string(row.code), target: row.target as 'CUSTOMER' | 'BOOSTER',
-      channel: string(row.channel), joined: count(row.joined), maxUses: count(row.maxUses),
+      channel: string(row.channel), conversion: conversion(row), joined: count(row.joined), maxUses: count(row.maxUses),
       expiresAt: nullableText(row.expiresAt), active: flag(row.active), usable: flag(row.usable) }
   })
 }
+export function channelTotals(codes: ReturnType<typeof invites>) {
+  const channels = new Map<string, { current: bigint; paid: bigint; codes: number; complete: boolean }>()
+  for (const code of codes) {
+    if (code.target !== 'CUSTOMER') continue
+    const group = channels.get(code.channel) ?? { current: 0n, paid: 0n, codes: 0, complete: true }
+    group.codes++
+    if (code.conversion) {
+      group.current += code.conversion.current
+      group.paid += code.conversion.paid
+    } else group.complete = false
+    channels.set(code.channel, group)
+  }
+  // Sum the denominators, never average percentages or treat withheld counts as zero.
+  return Array.from(channels).flatMap(([channel, group]) => {
+    const { paid, current, codes, complete } = group
+    if (!complete) return []
+    const ratio = conversionRate(paid, current)
+    return [{ channel, codes, current, paid, ratio }]
+  }).sort((a,b) => a.paid === b.paid ? a.channel.localeCompare(b.channel, 'zh-CN') : a.paid > b.paid ? -1 : 1)
+}
+
 export function inviteDraft(code: string, target: 'CUSTOMER' | 'BOOSTER', channel: string,
   maximum: string, days: string, active: boolean) {
   if (!channel.trim() || channel.trim().length > 64) throw new Error('请填写不超过 64 字的渠道名称')

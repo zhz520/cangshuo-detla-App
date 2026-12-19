@@ -55,6 +55,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.zhanxingge.club.core.designsystem.components.AppTopBar
+import cn.zhanxingge.club.core.designsystem.components.ChoiceStrip
+import cn.zhanxingge.club.core.designsystem.components.EmptyResult
+import cn.zhanxingge.club.core.designsystem.components.InlineRegionSkeleton
+import cn.zhanxingge.club.core.designsystem.components.SearchPillField
 import cn.zhanxingge.club.core.designsystem.components.AccountIdBadge
 import cn.zhanxingge.club.core.designsystem.components.AppBottomSheet
 import cn.zhanxingge.club.core.designsystem.components.AppIconSizes
@@ -103,14 +108,32 @@ fun UnifiedProfileScreen(
     onNavigate: (String) -> Unit
 ) {
     val u = store.userProfile
-    val talent=if(isTalent)store.selectedTalent ?: return
+    val selected = store.selectedTalent
+    if (isTalent && selected == null) {
+        Column(Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
+            AppTopBar("达人主页", onBack)
+            if (store.rosterLoading) InlineRegionSkeleton(modifier = Modifier.padding(16.dp))
+            else EmptyResult("该达人暂不可见", action = "返回") { onBack() }
+        }
+        return
+    }
+    val talent = if (isTalent) requireNotNull(selected)
         else TalentItem("",u.nick,u.avatar,"","",false,"","","",0,"",0L,"","","",u.bio)
     val liked = isTalent && store.likedTalents.contains(talent.id)
     var showVisibilitySheet by remember { mutableStateOf(false) }
     var showAssignServiceSheet by remember { mutableStateOf(false) }
-    var activeTab by remember(isTalent) { mutableStateOf(if (isTalent) "服务" else "动态") }
-    var profileLiked by remember { mutableStateOf(false) }
-    var likeCount by remember(u.likeCount) { mutableIntStateOf(u.likeCount) }
+    var activeTab by remember(store, talent.id) { mutableStateOf(if (isTalent) "服务" else "战绩") }
+    val services = if (isTalent && talent.assignable) store.services.filter {
+        it.onSale && it.tag == talent.game && it.skuId > 0
+    } else emptyList()
+    fun openService(item: ServiceItem) {
+        showAssignServiceSheet = false
+        store.designate(talent, item)
+        onNavigate(AppRoutes.P11)
+    }
+    fun follow() {
+        if (store.api.signedIn) store.favorite(talent.id) else onNavigate(AppRoutes.P03)
+    }
     val scrollState = rememberScrollState()
 
     val displayName = if (isTalent) talent.name else u.nick
@@ -121,10 +144,10 @@ fun UnifiedProfileScreen(
 
     val voiceKey = if (isTalent) "profile-t-${talent.id}" else "profile-self"
     val voiceSeconds = if (isTalent) talent.voiceSec else 0
-    val voiceCaption = "声线名片 · ${talent.timbre}"
+    val voiceCaption = listOf("语音名片", talent.timbre).filter(String::isNotBlank).joinToString(" · ")
 
-    val showTitleTags = isTalent || store.showProfileTitleTags
-    val showBio = isTalent || store.showProfileBio
+    val showTitleTags = if (isTalent) talent.badgeTier.isNotBlank() else store.showProfileTitleTags
+    val showBio = if (isTalent) talent.bio.isNotBlank() else store.showProfileBio
     val showVoice = isTalent && talent.voiceUrl.isNotBlank() && talent.voiceSec>0
     val showGameCards = isTalent || store.showProfileGameCards
     val showStats = isTalent || store.showProfileStats
@@ -171,7 +194,7 @@ fun UnifiedProfileScreen(
                             .fillMaxWidth()
                             .clip(sheetShape)
                             .background(AppColors.BgCanvas)
-                            .padding(horizontal = 18.dp, vertical = 18.dp),
+                            .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         // Identity Row: Clean Borderless Avatar + Name + Pretty ID + Right-Side Like Counter
@@ -230,30 +253,14 @@ fun UnifiedProfileScreen(
                                 }
                             }
 
-                            // Clean right-side Like counter (no zoom bounce!)
-                            Column(
-                                modifier = Modifier
-                                    .tactileClickable(shape = IosRoundedShape(12.dp)) {
-                                        profileLiked = !profileLiked
-                                        likeCount += if (profileLiked) 1 else -1
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Icon(
-                                    imageVector = if (profileLiked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
-                                    contentDescription = "点赞",
-                                    tint = if (profileLiked) AppColors.Crimson else AppColors.InkPrimary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = "$likeCount",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (profileLiked) AppColors.Crimson else AppColors.InkSecondary,
-                                    modifier = Modifier.padding(top = 2.dp)
-                                )
-                            }
+                            if (isTalent) Text(when {
+                                store.favoritesLoading -> "同步中"
+                                store.favoritesFailed -> "重试"
+                                liked -> "已关注"
+                                else -> "＋ 关注"
+                            }, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                                color = if (liked) AppColors.InkSecondary else AppColors.VoiceBlue,
+                                modifier = Modifier.clickable(enabled = !store.favoritesLoading) { follow() }.padding(vertical = 12.dp))
                         }
 
                         // Bio Row (clean single-line editorial style matching Screenshot 5)
@@ -285,8 +292,7 @@ fun UnifiedProfileScreen(
                             }
                         }
 
-                        // Metadata Line: Gender | Age | Zodiac | City
-                        Row(
+                        if (!isTalent) Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .then(if (!isTalent) Modifier.tactileClickable(shape = IosRoundedShape(8.dp)) { onNavigate(AppRoutes.P28_E) } else Modifier)
@@ -295,12 +301,7 @@ fun UnifiedProfileScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = if (isTalent) listOfNotNull(
-                                    talent.badgeTier.takeIf { it.isNotBlank() },
-                                    talent.serviceTypes.takeIf { it.isNotBlank() },
-                                    talent.tier.takeIf { it.isNotBlank() }
-                                ).joinToString("  ·  ")
-                                else listOfNotNull(
+                                text = listOfNotNull(
                                     u.gender.takeIf { it.isNotBlank() },
                                     u.age.takeIf { it > 0 }?.let { "${it}岁" },
                                     u.zodiac.takeIf { it.isNotBlank() },
@@ -319,7 +320,7 @@ fun UnifiedProfileScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .tactileClickable(shape = IosRoundedShape(10.dp)) { onNavigate(AppRoutes.P25_VIP) }
+                                    .clickable(enabled = !isTalent) { onNavigate(AppRoutes.P25_VIP) }
                                     .padding(vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -331,7 +332,7 @@ fun UnifiedProfileScreen(
                                 ) {
                                     if (isTalent) {
                                         TalentTitleCrestBadge(group = talent.group, titleText = talent.badgeTier)
-                                        Text(talent.badgeTier)
+                                        if (talent.tier.isNotBlank() && talent.tier != talent.badgeTier) Text(talent.tier)
                                     } else {
                                         if(store.level>0)NobleCrestEmblem(level=store.level,size=28.dp,animated=true)
                                         Client3DIcon(Client3DIconType.RANK, size = 22.dp)
@@ -339,7 +340,7 @@ fun UnifiedProfileScreen(
                                         Client3DIcon(Client3DIconType.CROWN, size = 22.dp)
                                     }
                                 }
-                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = AppColors.InkMuted, modifier = Modifier.size(18.dp))
+                                if (!isTalent) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = AppColors.InkMuted, modifier = Modifier.size(18.dp))
                             }
                         }
 
@@ -380,13 +381,14 @@ fun UnifiedProfileScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 if (isTalent) {
-                                    ProfileMetricItem(talent.rate, "评分")
-                                    ProfileMetricItem(talent.winRate, "好评率")
-                                    ProfileMetricItem(talent.orders, "累计接单")
+                                    if (talent.rate.isNotBlank()) ProfileMetricItem(talent.rate, "评分")
+                                    if (talent.winRate.isNotBlank()) ProfileMetricItem(talent.winRate, "好评率")
+                                    if (talent.orders.isNotBlank()) ProfileMetricItem(talent.orders, "累计接单")
                                 } else {
-                                    ProfileMetricItem(if (store.savedProductsFailed) "—" else
+                                    ProfileMetricItem(if (store.savedProductsFailed || store.favoritesFailed) "—" else
                                         (store.likedTalents.size + store.likedServices.size).toString(),"收藏与关注")
-                                    ProfileMetricItem("${store.orders.size}", "完成对局")
+                                    ProfileMetricItem(if (store.ordersFailed) "—" else
+                                        store.orders.count { it.status == "已完成" }.toString(), "近期完成")
                                 }
                             }
                         }
@@ -404,7 +406,7 @@ fun UnifiedProfileScreen(
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                         Icon(Icons.Rounded.SportsEsports, null, tint = AppColors.InkSecondary, modifier = Modifier.size(16.dp))
-                                        Text(if (isTalent) "擅长游戏与段位" else "我的游戏名片", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AppColors.InkPrimary)
+                                        Text(if (isTalent) "擅长游戏" else "我的游戏名片", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AppColors.InkPrimary)
                                     }
                                     if (!isTalent) {
                                         Text(
@@ -422,8 +424,8 @@ fun UnifiedProfileScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     if (isTalent) {
-                                        GameRankPill(talent.game, talent.tier)
-                                        GameRankPill("专精方向", talent.specialty)
+                                        if (talent.game.isNotBlank()) GameRankPill("服务游戏", talent.game)
+                                        if (talent.specialty.isNotBlank()) GameRankPill("专精方向", talent.specialty)
 
                                     } else {
                                         val visibleGames = store.userGames.filter { it.showOnProfile }
@@ -441,8 +443,7 @@ fun UnifiedProfileScreen(
                     // Feed / Services / Reviews Tabs directly on pure white
                     if (showFeed) {
                         HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                        val tabs = if (isTalent) listOf("服务", "评价", "动态") else listOf("动态", "评价", "战绩", "收藏")
-                        if (activeTab !in tabs) activeTab = tabs.first()
+                        val tabs = if (isTalent) listOf("服务", "评价", "相册", "动态") else listOf("战绩", "收藏", "动态", "评价")
                         SlidingUnderlineTabs(
                             tabs = tabs,
                             selectedTab = activeTab,
@@ -455,7 +456,7 @@ fun UnifiedProfileScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(AppColors.BgCanvas)
-                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                                .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             when {
@@ -463,7 +464,12 @@ fun UnifiedProfileScreen(
                                     Text("${talent.status}，暂不可指定", color = AppColors.InkMuted)
                                 }
                                 isTalent && activeTab == "服务" -> {
-                                    val assignable = remember(store.services.toList()) { store.services.take(8) }
+                                    val assignable = services.take(6)
+                                    if (assignable.isEmpty()) {
+                                        if (store.catalogLoading) InlineRegionSkeleton(count = 2)
+                                        else EmptyResult(if (store.catalogFailed) "商品加载失败" else "暂无可指定商品",
+                                            action = "刷新") { store.refreshCatalog() }
+                                    }
                                     assignable.forEachIndexed { idx, s ->
                                         if (idx > 0) HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
                                         val finalP = s.price
@@ -471,18 +477,7 @@ fun UnifiedProfileScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .tactileClickable(shape = IosRoundedShape(10.dp)) {
-                                                    store.checkout = CheckoutDraft(
-                                                        title = s.title,
-                                                        sku = "${s.game} · ${s.platform}",
-                                                        image = s.image,
-                                                        basePrice = finalP,
-                                                        rush = false,
-                                                        skuId=s.skuId,playerId=talent.id.toLong(),
-                                                        talentName = talent.name,
-                                                        note = "指定打手：${talent.name}",
-                                                        imageUrl = s.imageUrl
-                                                    )
-                                                    onNavigate(AppRoutes.P13)
+                                                    openService(s)
                                                 }
                                                 .padding(vertical = 8.dp),
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -501,7 +496,7 @@ fun UnifiedProfileScreen(
                                             }
                                         }
                                     }
-                                    Box(
+                                    if (services.size > assignable.size) Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(top = 4.dp)
@@ -511,7 +506,16 @@ fun UnifiedProfileScreen(
                                             .padding(vertical = 10.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text("查看全部 ${store.services.size} 款可指定商品 ›", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AppColors.InkPrimary)
+                                        Text("查看全部 ${services.size} 款可指定商品 ›", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AppColors.InkPrimary)
+                                    }
+                                }
+                                isTalent && activeTab == "相册" -> {
+                                    if (talent.album.isEmpty()) Text("暂无公开照片", color = AppColors.InkMuted)
+                                    talent.album.chunked(3).forEach { group ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            group.forEach { url -> ServicePhoto(store, url, Modifier.weight(1f).height(108.dp)) }
+                                            repeat(3 - group.size) { Spacer(Modifier.weight(1f)) }
+                                        }
                                     }
                                 }
                                 activeTab == "评价" -> {
@@ -615,9 +619,7 @@ fun UnifiedProfileScreen(
                             HeartParticleBurstButton(
                                 liked = liked,
                                 iconSize = AppIconSizes.TopBar,
-                                onToggle = {
-                            store.favorite(talent.id)
-                                }
+                                onToggle = { follow() }
                             )
                         }
                     }
@@ -640,8 +642,7 @@ fun UnifiedProfileScreen(
                     if (talent.verified) Row(
                         modifier = Modifier
                             .weight(0.85f)
-                            .height(44.dp)
-                            .background(AppColors.BgInput, IosShapes.Pill)
+                            .height(48.dp)
                             .tactileClickable(shape = IosShapes.Pill, pressedScale = 0.96f) {
                                 store.chatTarget = ChatTarget.Player(talent.id.toLong(), talent.name)
                                 onNavigate(AppRoutes.P22)
@@ -653,7 +654,13 @@ fun UnifiedProfileScreen(
                         Spacer(Modifier.width(5.dp))
                         Text("私聊", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = AppColors.InkPrimary)
                     }
-                    if (talent.assignable) Box(
+                    if (!talent.assignable || services.isEmpty()) {
+                        Text("咨询售前", fontWeight = FontWeight.SemiBold, color = AppColors.VoiceBlue,
+                            modifier = Modifier.clickable {
+                                store.chatTarget = ChatTarget.Presale
+                                onNavigate(AppRoutes.P22)
+                            }.padding(12.dp))
+                    } else Box(
                         modifier = Modifier
                             .weight(1.45f)
                             .height(44.dp)
@@ -727,24 +734,9 @@ fun UnifiedProfileScreen(
         if (showAssignServiceSheet && isTalent && talent.assignable) {
             AssignTalentServicePickerSheet(
                 talent = talent,
-                services = store.services,
+                services = services,
                 onDismiss = { showAssignServiceSheet = false },
-                onSelectService = { s ->
-                    showAssignServiceSheet = false
-                    val finalP = s.price
-                    store.checkout = CheckoutDraft(
-                        title = s.title,
-                        sku = "${s.game} · ${s.platform}",
-                        image = s.image,
-                        basePrice = finalP,
-                        rush = false,
-                        skuId=s.skuId,playerId=talent.id.toLong(),
-                        talentName = talent.name,
-                        note = "指定打手：${talent.name}",
-                        imageUrl = s.imageUrl
-                    )
-                    onNavigate(AppRoutes.P13)
-                }
+                onSelectService = ::openService
             )
         }
 
@@ -839,9 +831,10 @@ fun AssignTalentServicePickerSheet(
 ) {
     var cat by remember { mutableStateOf("全部") }
     var plat by remember { mutableStateOf("全部端") }
-    val filtered = remember(services.size, cat, plat) {
+    var query by remember(talent.id) { mutableStateOf("") }
+    val filtered = remember(services, cat, plat, query) {
         services.filter { s ->
-            s.onSale &&
+            s.onSale && s.title.contains(query.trim(), ignoreCase = true) &&
                 (cat == "全部" || s.game == cat) &&
                 (plat == "全部端" || s.platform == plat || s.platform == "全平台")
         }
@@ -865,39 +858,15 @@ fun AssignTalentServicePickerSheet(
             )
         }
 
-        // Category pills
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            (listOf("全部")+services.map { it.game }.distinct()).forEach { c ->
-                val on = cat == c
-                SoftTag(
-                    text = c,
-                    bg = if (on) AppColors.Obsidian else AppColors.BgSoftField,
-                    fg = if (on) (if (AppColors.darkMode) AppColors.ObsidianOnDark else Color.White) else AppColors.InkSecondary,
-                    modifier = Modifier.tactileClickable(shape = IosShapes.Chip) { cat = c }
-                )
-            }
-        }
-
-        // Platform pills
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            (listOf("全部端")+services.map { it.platform }.distinct()).forEach { p ->
-                val on = plat == p
-                SoftTag(
-                    text = p,
-                    bg = if (on) AppColors.TintBlue else AppColors.BgSoftField,
-                    fg = if (on) AppColors.VoiceBlue else AppColors.InkSecondary,
-                    modifier = Modifier.tactileClickable(shape = IosShapes.Chip) { plat = p }
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            Text("共 ${filtered.size} 款", fontSize = 11.5.sp, color = AppColors.InkMuted)
+        SearchPillField(query, { query = it.take(64) }, "搜索可指定的商品", {})
+        val categories = services.map { it.game }.filter(String::isNotBlank).distinct()
+        if (categories.size > 1) ChoiceStrip(listOf("全部") + categories, cat) { cat = it }
+        val platforms = services.map { it.platform }.filter(String::isNotBlank).distinct()
+        if (platforms.size > 1) ChoiceStrip(listOf("全部端") + platforms, plat) { plat = it }
+        if (filtered.isEmpty()) EmptyResult("没有匹配的商品", action = "重置") {
+            query = ""
+            cat = "全部"
+            plat = "全部端"
         }
 
         HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
@@ -930,7 +899,7 @@ fun AssignTalentServicePickerSheet(
                         Column(horizontalAlignment = Alignment.End) {
                             Text("¥${finalP.toYuan()}", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = AppColors.Crimson)
                             Text(
-                                text = "选此商品",
+                                text = "选规格",
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = AppColors.InkSecondary

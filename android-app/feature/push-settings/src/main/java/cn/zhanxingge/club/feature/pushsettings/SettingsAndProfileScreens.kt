@@ -57,7 +57,9 @@ import cn.zhanxingge.club.core.designsystem.components.SoftTextArea
 import cn.zhanxingge.club.core.designsystem.components.SurfaceCard
 import cn.zhanxingge.club.core.designsystem.components.UnderlineTextField
 import cn.zhanxingge.club.core.designsystem.components.UserAvatar
-import cn.zhanxingge.club.core.designsystem.components.scrollReveal
+import cn.zhanxingge.club.core.designsystem.components.ChoiceStrip
+import cn.zhanxingge.club.core.designsystem.components.EmptyResult
+import cn.zhanxingge.club.core.designsystem.components.InlineRegionSkeleton
 import cn.zhanxingge.club.core.designsystem.components.tactileClickable
 import cn.zhanxingge.club.core.designsystem.theme.AppColors
 import cn.zhanxingge.club.core.model.AccountRole
@@ -122,9 +124,13 @@ fun SettingsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Column(modifier = Modifier.scrollReveal(key = "set_account", index = 0)) {
-                Text("账号与通知", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppColors.InkMuted, modifier = Modifier.padding(bottom = 4.dp))
-                SettingRowItem("个人资料编辑", trailingText = store.userProfile.nick, onClick = { onNavigate(AppRoutes.P28_E) })
+            Column {
+                Text("账号与通知", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, modifier = Modifier.padding(bottom = 4.dp))
+                SettingRowItem(store.userProfile.nick.ifBlank { "个人资料" }, subtitle = store.clubProfile.name,
+                    leading = {
+                        UserAvatar(store.userProfile.avatar, imageUrl = store.userProfile.avatarUrl,
+                            size = 46.dp, nickname = store.userProfile.nick.ifBlank { "用户" })
+                    }, trailingText = "编辑资料", onClick = { onNavigate(AppRoutes.P28_E) })
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("全局历史账单", onClick = { onNavigate(AppRoutes.P28_ARCHIVE) })
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
@@ -133,14 +139,13 @@ fun SettingsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                 SettingRowItem("消息推送与勿扰", onClick = { onNavigate(AppRoutes.P28_G) })
             }
 
-            HorizontalDivider(thickness = 6.dp, color = AppColors.BgSoftField)
+            HorizontalDivider(thickness = 1.dp, color = AppColors.BorderHairline)
 
-            Column(modifier = Modifier.scrollReveal(key = "set_pref", index = 1)) {
-                Text("通用与隐私", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppColors.InkMuted, modifier = Modifier.padding(bottom = 4.dp))
+            Column {
+                Text("通用与隐私", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, modifier = Modifier.padding(bottom = 4.dp))
                 var darkOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset(-1f, -1f)) }
                 SettingRowItem(
                     title = "深色模式",
-                    subtitle = if (store.isDarkTheme) "已开启深色外观" else "当前为纯白浅色外观",
                     showChevron = false,
                     trailingContent = {
                         Box(
@@ -167,24 +172,19 @@ fun SettingsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("系统权限管理", trailingText = "相机 / 麦克风 / 通知", onClick = { onNavigate(AppRoutes.P28_PERM) })
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("未成年人保护模式", trailingText = "未开启", onClick = {
-                    store.showConfirm(
-                        title = "${BrandConfig.APP_NAME}未成年人模式",
-                        description = "为呵护未成年人健康成长，该模式下消费支付与部分功能将受限，请监护人设置监护密码。",
-                        cancelText = "去开启",
-                        confirmText = "我知道了"
-                    )
+                SettingRowItem("未成年人消费保护", trailingText = "查看规则", onClick = {
+                    store.showConfirm("未成年人消费保护", "已识别为未成年人的账号不能消费，不受订单金额影响。", "知道了", null)
                 })
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
                 CacheControl(store)
             }
 
-            HorizontalDivider(thickness = 6.dp, color = AppColors.BgSoftField)
+            HorizontalDivider(thickness = 1.dp, color = AppColors.BorderHairline)
 
             // 工作台入口，身份由实际授权和路由校验决定。
-            Column(modifier = Modifier.scrollReveal(key = "set_role", index = 2)) {
+            Column {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("身份权限与工作台", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary)
+                    Text("工作台", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary)
                     SoftTag(store.accountRole.label, bg = AppColors.TintGold, fg = AppColors.GoldText)
                 }
                 Spacer(Modifier.height(10.dp))
@@ -206,11 +206,11 @@ fun SettingsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                 }
             }
 
-            HorizontalDivider(thickness = 6.dp, color = AppColors.BgSoftField)
+            HorizontalDivider(thickness = 1.dp, color = AppColors.BorderHairline)
 
             // Compliance & Independent Legal Pages
-            Column(modifier = Modifier.scrollReveal(key = "set_legal", index = 3)) {
-                Text("合规与关于", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppColors.InkMuted, modifier = Modifier.padding(bottom = 4.dp))
+            Column {
+                Text("合规与关于", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, modifier = Modifier.padding(bottom = 4.dp))
                 SettingRowItem("用户服务协议", onClick = { onNavigate(AppRoutes.P28_AGREE) })
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
                 SettingRowItem("隐私政策", onClick = { onNavigate(AppRoutes.P28_PRIV) })
@@ -255,7 +255,10 @@ fun SettingsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
 fun EditProfileScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
     val u = store.userProfile
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar("编辑资料", onBack = onBack, bordered = true)
+        AppTopBar("编辑资料", onBack = onBack, bordered = true, trailing = {
+            if (store.personalRec && u.shortId.isNotBlank()) Text("快速设置", color = AppColors.VoiceBlue,
+                modifier = Modifier.clickable { onNavigate(AppRoutes.P03_A) }.padding(vertical = 12.dp))
+        })
         Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column {
                 SettingRowItem(
@@ -299,10 +302,10 @@ fun EditAvatarScreen(store: AppLiveStore, onBack: () -> Unit) {
     ){ uri->if(uri!=null)store.upload(uri,false,onBack) }
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("更换头像", onBack = onBack, bordered = true)
-        Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             UserAvatar(draft, imageUrl = store.userProfile.avatarUrl, size = 96.dp, nickname = store.userProfile.nick.ifBlank { "用户" })
             Text("当前预览", fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 8.dp, bottom = 22.dp))
-            PrimaryButton("从手机相册选择",pill=true,onClick={picker.launch("image/*")})
+            PrimaryButton("从手机相册选择",modifier=Modifier.fillMaxWidth(),onClick={picker.launch("image/*")})
         }
     }
 }
@@ -316,7 +319,7 @@ fun EditBgScreen(store: AppLiveStore, onBack: () -> Unit) {
     ){ uri->if(uri!=null)store.upload(uri,true,onBack) }
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("更换主页背景", onBack = onBack, bordered = true)
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(modifier = Modifier.fillMaxWidth().height(152.dp).clip(IosRoundedShape(12.dp))) {
                 AppImage(draft, "预览",imageUrl=store.userProfile.backgroundUrl, modifier = Modifier.fillMaxSize())
                 Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x280E1118), Color(0xBB0E1118)))))
@@ -328,7 +331,7 @@ fun EditBgScreen(store: AppLiveStore, onBack: () -> Unit) {
                     }
                 }
             }
-            PrimaryButton("选择主页背景",pill=true,onClick={picker.launch("image/*")})
+            PrimaryButton("选择主页背景",modifier=Modifier.fillMaxWidth(),onClick={picker.launch("image/*")})
         }
     }
 }
@@ -339,19 +342,17 @@ fun EditUsernameScreen(store: AppLiveStore, onBack: () -> Unit) {
     var nick by remember { mutableStateOf(store.userProfile.nick) }
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("修改用户名", onBack = onBack, bordered = true)
-        Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 26.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Client3DIcon(Client3DIconType.CROWN, 46.dp)
-            Spacer(Modifier.height(10.dp))
-            Text("修改用户名", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-            Text("当前用户名：${store.userProfile.nick}", fontSize = 13.sp, color = AppColors.InkSecondary, modifier = Modifier.padding(top = 6.dp, bottom = 24.dp))
+        Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(16.dp)) {
+            Text(store.clubProfile.name, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(12.dp))
             UnderlineTextField(nick, { if (it.length <= 15) nick = it }, "请输入新的用户名（2–15位）")
             Text(
                 "只更新当前俱乐部的昵称，不会改动其他门店的资料。",
                 fontSize = 12.sp,
-                color = AppColors.GoldText,
+                color = AppColors.InkSecondary,
                 modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 24.dp)
             )
-            PrimaryButton("确认修改", onClick = {
+            PrimaryButton("确认修改", modifier = Modifier.fillMaxWidth(), onClick = {
                 val trimmed = nick.trim()
                 if (trimmed.length < 2 || trimmed.length > 15) store.showToast("用户名需 2–15 位", ToastTone.WARN)
                 else if (trimmed.first().isDigit()) store.showToast("用户名不能以数字开头", ToastTone.WARN)
@@ -390,7 +391,7 @@ fun EditGenderScreen(store: AppLiveStore, onBack: () -> Unit) {
     )
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("修改性别", onBack = onBack, grayBg = true)
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)) {
                 opts.forEachIndexed { idx, (v, desc) ->
                     if (idx > 0) HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
@@ -428,7 +429,7 @@ fun EditBirthdayScreen(store: AppLiveStore, onBack: () -> Unit) {
 
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("生日与星座", onBack = onBack, grayBg = true)
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SurfaceCard {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column {
@@ -439,7 +440,7 @@ fun EditBirthdayScreen(store: AppLiveStore, onBack: () -> Unit) {
                 }
             }
             UnderlineTextField(curB,{curB=it},"YYYY-MM-DD")
-            PrimaryButton("保存生日与星座", onClick = {
+            PrimaryButton("保存生日与星座", modifier = Modifier.fillMaxWidth(), onClick = {
                 store.edit(store.userProfile.copy(birthday = curB, zodiac = curZ),done=onBack)
             })
         }
@@ -453,7 +454,7 @@ fun EditCityScreen(store: AppLiveStore, onBack: () -> Unit) {
     val hotCities = listOf("成都", "上海", "北京", "深圳", "杭州", "广州", "重庆", "武汉", "保密")
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("选择常驻城市", onBack = onBack, grayBg = true)
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SurfaceCard {
                 Text("手动输入城市", fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(bottom = 4.dp))
                 UnderlineTextField(city, { city = it }, "输入城市名称，如：成都")
@@ -471,7 +472,7 @@ fun EditCityScreen(store: AppLiveStore, onBack: () -> Unit) {
                     }
                 }
             }
-            PrimaryButton("确认城市", onClick = {
+            PrimaryButton("确认城市", modifier = Modifier.fillMaxWidth(), onClick = {
                 val res = city.trim().ifBlank { "保密" }
                 store.edit(store.userProfile.copy(city = res),done=onBack)
             })
@@ -486,7 +487,7 @@ fun EditBioScreen(store: AppLiveStore, onBack: () -> Unit) {
     val tips = listOf("稳健上分，连麦不压力", "今晚八点巅峰赛，来个绝活打野", "绝密航天固定车队，随时可开")
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("个性签名", onBack = onBack, bordered = true)
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.imePadding().verticalScroll(rememberScrollState()).padding(16.dp)) {
             SoftTextArea(bio, { if (it.length <= 60) bio = it }, "写一句有个性的电竞签名，展示在你的个人主页...", minHeight = 112.dp)
             Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("展示于个人主页头图下方", fontSize = 11.5.sp, color = AppColors.InkMuted)
@@ -508,7 +509,7 @@ fun EditBioScreen(store: AppLiveStore, onBack: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(14.dp))
-            PrimaryButton("保存个性签名", onClick = {
+            PrimaryButton("保存个性签名", modifier = Modifier.fillMaxWidth(), onClick = {
                 store.edit(store.userProfile.copy(bio = bio.trim()),done=onBack)
             })
         }
@@ -524,21 +525,19 @@ fun PushSettingsScreen(
 ) {
     val scopes = listOf(Mode.PLAYER_MODE to "玩家", Mode.BOOSTER_MODE to "达人", Mode.MERCHANT_MODE to "商家")
         .filter { it.first == Mode.PLAYER_MODE || it.first.name in store.grants }
-    var mode by remember(store) { mutableStateOf(scopes.first().first) }
+    val initial = when (store.accountRole) {
+        AccountRole.MERCHANT -> Mode.MERCHANT_MODE
+        AccountRole.TALENT -> Mode.BOOSTER_MODE
+        else -> Mode.PLAYER_MODE
+    }
+    var mode by remember(store, scopes) { mutableStateOf(scopes.firstOrNull { it.first == initial }?.first ?: Mode.PLAYER_MODE) }
     Column(Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("消息推送与勿扰", onBack = onBack, grayBg = true)
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(14.dp).navigationBarsPadding(),
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (!store.api.signedIn || store.api.club <= 0) {
-                Text("请先登录并进入俱乐部，再设置消息提醒。", color = AppColors.InkMuted)
+                EmptyResult("尚未进入俱乐部", "登录并进入俱乐部后即可设置消息提醒。")
             } else {
-                if (scopes.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    scopes.forEach { (target, label) ->
-                        SoftTag(label, bg = if (mode == target) AppColors.Obsidian else AppColors.BgInput,
-                            fg = if (mode == target) Color.White else AppColors.InkSecondary,
-                            modifier = Modifier.clickable { mode = target })
-                    }
-                }
                 androidx.compose.runtime.key(store, mode) {
                     val scope = rememberCoroutineScope()
                     val target = mode
@@ -548,6 +547,16 @@ fun PushSettingsScreen(
                     var busy by remember { mutableStateOf(false) }
                     var failed by remember { mutableStateOf(false) }
                     var attempt by remember { mutableIntStateOf(0) }
+                    if (scopes.size > 1) {
+                        ChoiceStrip(scopes.map { it.second }, scopes.first { it.first == mode }.second) { label ->
+                            val next = scopes.first { it.second == label }.first
+                            if (!busy && next != mode) {
+                                if (saved != null && draft != saved) {
+                                    store.showConfirm("切换提醒身份？", "尚未保存的修改将被丢弃。", "切换", onConfirm = { mode = next })
+                                } else mode = next
+                            }
+                        }
+                    }
                     LaunchedEffect(attempt) {
                         failed = false
                         try {
@@ -560,7 +569,7 @@ fun PushSettingsScreen(
                     }
                     if (saved == null) {
                         if (failed) OutlineButton("暂时无法获取此身份设置，重试", { attempt++ })
-                        else Text("正在获取通知设置…", color = AppColors.InkMuted)
+                        else InlineRegionSkeleton(count = 2)
                     } else {
                         fun edit(fields: JsonObject) { if (!busy) draft = JsonObject(draft + fields) }
                         SurfaceCard {
@@ -571,15 +580,26 @@ fun PushSettingsScreen(
                                 PrecisionSwitch(draft.flag("dnd"), { edit(body("dnd" to it)) })
                             })
                             if (draft.flag("dnd")) {
-                                val range = draft.str("start") + "–" + draft.str("end")
-                                Text(range, color = AppColors.InkSecondary, fontSize = 13.sp)
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    listOf("22:00–08:00", "23:00–09:00", "00:00–08:00").forEach { r ->
-                                        SoftTag(r, bg = if (range == r) AppColors.Obsidian else AppColors.BgInput,
-                                            fg = if (range == r) Color.White else AppColors.InkSecondary,
-                                            modifier = Modifier.clickable {
-                                                edit(body("start" to r.substringBefore("–"), "end" to r.substringAfter("–")))
-                                            })
+                                val start = draft.str("start").take(5)
+                                val end = draft.str("end").take(5)
+                                val range = "$start–$end"
+                                ChoiceStrip(listOf("22:00–08:00", "23:00–09:00", "00:00–08:00"), range) { r ->
+                                    edit(body("start" to r.substringBefore("–"), "end" to r.substringAfter("–")))
+                                }
+                                var field by remember { mutableStateOf<String?>(null) }
+                                SettingRowItem("开始时间", trailingText = start, onClick = { if (!busy) field = "start" })
+                                SettingRowItem("结束时间", trailingText = (if (end < start) "次日 " else "") + end,
+                                    onClick = { if (!busy) field = "end" })
+                                field?.let { name ->
+                                    val context = LocalContext.current
+                                    val time = if (name == "start") start else end
+                                    androidx.compose.runtime.DisposableEffect(context, name) {
+                                        val picker = android.app.TimePickerDialog(context, { _, h, m ->
+                                            edit(body(name to "%02d:%02d".format(java.util.Locale.ROOT, h, m)))
+                                        }, time.take(2).toIntOrNull() ?: 0, time.takeLast(2).toIntOrNull() ?: 0, true)
+                                        picker.setOnDismissListener { field = null }
+                                        picker.show()
+                                        onDispose { picker.setOnDismissListener(null); picker.dismiss() }
                                     }
                                 }
                             }
@@ -591,26 +611,31 @@ fun PushSettingsScreen(
                         }
                         val labels = linkedMapOf("SOUND_VIBRATE" to "响铃震动", "SILENT_BANNER" to "静默", "OFF" to "关闭")
                         if (mode == Mode.BOOSTER_MODE) labels["VOICE_TTS"] = "语音播报"
-                        SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
+                        SurfaceCard {
                             events.forEach { (key, title) ->
                                 val categories = draft.child("categories")
                                 val current = categories.str(key).ifBlank {
                                     if (mode == Mode.BOOSTER_MODE) "VOICE_TTS" else "SOUND_VIBRATE"
                                 }
-                                SettingRowItem(title, showChevron = false, trailingContent = {
-                                    SoftTag(labels[current] ?: "未设置", modifier = Modifier.clickable {
-                                        val next = labels.keys.elementAt((labels.keys.indexOf(current) + 1) % labels.size)
-                                        edit(body("categories" to JsonObject(categories + (key to JsonPrimitive(next)))))
-                                    })
-                                })
+                                Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
+                                ChoiceStrip(labels.values.toList(), labels[current].orEmpty()) { label ->
+                                    val next = labels.entries.first { it.value == label }.key
+                                    edit(body("categories" to JsonObject(categories + (key to JsonPrimitive(next)))))
+                                }
                             }
                         }
                         if (mode == Mode.MERCHANT_MODE)
                             Text("仅接收在岗、已分配、角色授权且订阅的消息。", color = AppColors.InkMuted, fontSize = 13.sp)
                         if (mode == Mode.BOOSTER_MODE)
                             Text("听单游戏、金额和语音开关可在达人工作台调整。", color = AppColors.InkMuted, fontSize = 13.sp)
-                        PrimaryButton(if (busy) "正在保存…" else "保存此身份的提醒设置", {
-                            if (!busy) scope.launch {
+                        if (draft != saved && !busy) {
+                            SettingRowItem("有未保存的修改", trailingText = "撤销", onClick = { saved?.let { draft = it } })
+                        }
+                        PrimaryButton(if (busy) "正在保存…" else "保存提醒设置", {
+                            if (draft.flag("dnd") && draft.str("start") == draft.str("end")) {
+                                store.showToast("勿扰开始和结束时间不能相同", ToastTone.WARN)
+                            } else if (!busy) scope.launch {
                                 busy = true
                                 try {
                                     // 关闭在发出保存请求前即取消本机授权；无需等待回包或下一帧重组。
@@ -625,7 +650,7 @@ fun PushSettingsScreen(
                                 catch (_: Exception) { store.showToast("保存失败，请重试", ToastTone.WARN) }
                                 finally { busy = false }
                             }
-                        })
+                        }, modifier = Modifier.fillMaxWidth())
                         device(mode, saved?.flag("enabled") == true)
                     }
                 }
@@ -717,7 +742,7 @@ fun AccountSecurityScreen(
     }
     Column(Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding().imePadding()) {
         AppTopBar("账号安全与注销", onBack = onBack, grayBg = true)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) settings@{
             if (error.isNotBlank()) OutlineButton("$error · 重试", onClick = { revision++ })
             val data = security
@@ -827,24 +852,42 @@ fun AccountSecurityScreen(
 /* ==================== P28-PERM 系统权限管理 ==================== */
 @Composable
 fun SystemPermsScreen(store: AppLiveStore, onBack: () -> Unit) {
-    val items = listOf(
-        Triple("camera", "相机权限", "用于扫码加入私域俱乐部与达人实名核身"),
-        Triple("album", "相册读取与写入", "用于上传战绩验收截图、更换头像与保存海报"),
-        Triple("mic", "麦克风权限", "用于录制 9s 语音名片及聊天室语音消息"),
-        Triple("notify", "系统离线通知", "用于订单发车、验单与售后退款结果实时提醒")
-    )
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar("系统权限管理", onBack = onBack, grayBg = true)
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)) {
-                items.forEachIndexed { idx, (k, name, desc) ->
-                    if (idx > 0) HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                    SettingRowItem(name, subtitle = desc, showChevron = false, trailingContent = {
-                        PrecisionSwitch(store.sysPerms[k] == true, { store.sysPerms[k] = it })
-                    })
-                }
-            }
-            Text("如需彻底收回系统级授权，可前往手机「设置 - 应用管理 - ${BrandConfig.APP_NAME}」中调整。", fontSize = 11.5.sp, color = AppColors.InkMuted, modifier = Modifier.padding(horizontal = 4.dp))
+    val context = LocalContext.current
+    fun microphoneAllowed() = context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+    fun notificationsAllowed() = context.getSystemService(android.app.NotificationManager::class.java)
+        ?.areNotificationsEnabled() == true
+    var mic by remember { mutableStateOf(microphoneAllowed()) }
+    var notifications by remember { mutableStateOf(notificationsAllowed()) }
+    val settings = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) {
+        mic = microphoneAllowed()
+        notifications = notificationsAllowed()
+    }
+    fun open(notification: Boolean) {
+        val intent = if (notification) {
+            android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+        } else {
+            android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.fromParts("package", context.packageName, null))
+        }
+        try { settings.launch(intent) }
+        catch (_: android.content.ActivityNotFoundException) { store.showToast("请到系统设置中管理应用权限") }
+    }
+    Column(Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
+        AppTopBar("系统权限管理", onBack = onBack)
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+            SettingRowItem("系统通知", subtitle = "订单进度、消息与锁屏听单",
+                trailingText = if (notifications) "已开启" else "未开启", onClick = { open(true) })
+            HorizontalDivider(color = AppColors.DividerSubtle)
+            SettingRowItem("麦克风", subtitle = "录制达人语音名片",
+                trailingText = if (mic) "已授权" else "未授权", onClick = { open(false) })
+            HorizontalDivider(color = AppColors.DividerSubtle)
+            SettingRowItem("拍照识别", subtitle = "通过系统相机拍摄邀请二维码", trailingText = "按次调用")
+            HorizontalDivider(color = AppColors.DividerSubtle)
+            SettingRowItem("相册", subtitle = "只读取你主动选择的文件", trailingText = "按次选择")
         }
     }
 }
@@ -861,21 +904,17 @@ fun FeedbackScreen(store: AppLiveStore, onBack: () -> Unit) {
     val key = remember(content, selectedType, contact) { UUID.randomUUID().toString() }
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("意见反馈与举报", onBack = onBack, grayBg = true)
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(16.dp)) {
             SurfaceCard {
                 Text("选择问题类型", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    types.forEach { t ->
-                        val on = selectedType == t
-                        SoftTag(t, bg = if (on) AppColors.Obsidian else AppColors.BgInput, fg = if (on) Color.White else AppColors.InkSecondary, modifier = Modifier.clickable { selectedType = t })
-                    }
-                }
+                ChoiceStrip(types, selectedType) { if (!busy) selectedType = it }
                 Spacer(Modifier.height(14.dp))
                 SoftTextArea(content, { if (!busy) content = it.take(2000) }, "请详细描述您遇到的问题、违规行为或建议，涉及订单可附单号...", minHeight = 110.dp)
-                Spacer(Modifier.height(10.dp))
+                Text("${content.length} / 2000", color = AppColors.InkMuted, fontSize = 12.sp,
+                    modifier = Modifier.align(Alignment.End).padding(top = 6.dp))
                 UnderlineTextField(contact, { if (!busy) contact = it.take(64) }, "选填：联系方式（手机号 / 微信号）")
                 Text("请勿填写密码、验证码或完整支付凭证。", fontSize = 11.sp, color = AppColors.InkMuted, modifier = Modifier.padding(vertical = 12.dp))
-                PrimaryButton(if (busy) "提交中…" else "提交反馈", onClick = {
+                PrimaryButton(if (busy) "提交中…" else "提交反馈", modifier = Modifier.fillMaxWidth(), onClick = {
                     if (content.isBlank()) store.showToast("请先填写具体反馈内容", ToastTone.WARN)
                     else if (!busy) {
                         busy = true
@@ -912,7 +951,7 @@ fun AboutAppScreen(
     val scope = rememberCoroutineScope()
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("关于${BrandConfig.APP_NAME}", onBack = onBack, grayBg = true)
-        Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(14.dp),
+        Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(16.dp))
             Client3DIcon(Client3DIconType.CROWN, 60.dp)
@@ -972,7 +1011,7 @@ fun UserAgreementScreen(onBack: () -> Unit, agreement: AppAgreement) {
     }
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("用户服务协议", onBack = onBack, bordered = true)
-        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("${BrandConfig.APP_NAME}用户服务协议", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
             Text("内置版本 ${agreement.version}", fontSize = 11.5.sp, color = AppColors.InkMuted)
             LegalSection("一、服务范围与私域归属", "本平台为合规私域电竞服务技术平台。用户通过邀请码或门店链接进入特定认证俱乐部后，所有服务履约、售后保障及账单记录均归属于该俱乐部，平台不跨俱乐部导流。")
@@ -992,7 +1031,7 @@ fun PrivacyPolicyScreen(onBack: () -> Unit, agreement: AppAgreement) {
     }
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("隐私政策", onBack = onBack, bordered = true)
-        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("${BrandConfig.APP_NAME}隐私政策", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
             Text("内置版本 ${agreement.version}", fontSize = 11.5.sp, color = AppColors.InkMuted)
             LegalSection("一、最小必要信息采集原则", "我们仅在您主动使用对应功能时采集必要信息：登录注册需采集手机号；签约达人及合规防沉迷需进行 18+ 实名核验；语音名片仅在您点击录制时申请麦克风权限。")
@@ -1007,7 +1046,7 @@ fun PrivacyPolicyScreen(onBack: () -> Unit, agreement: AppAgreement) {
 private fun PublishedAgreement(title: String, version: String, content: String, back: () -> Unit) {
     Column(Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar(title, onBack = back, bordered = true)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("版本 $version", fontSize = 12.sp, color = AppColors.InkMuted)
             Text(content, fontSize = 15.sp, lineHeight = 24.sp, color = AppColors.InkPrimary)

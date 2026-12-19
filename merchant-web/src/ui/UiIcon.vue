@@ -2,6 +2,13 @@
 <script setup lang="ts">
 const props=defineProps<{name:keyof typeof paths}>()
 const paths={
+  people:'M15 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0Zm4-3a3.5 3.5 0 0 1 0 6.5M18 13a5 5 0 0 1 4 5v2',
+  moon:'M21 14a9 9 0 1 1-11-11 8 8 0 0 0 11 11Z',
+  sun:'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M19 5l-1.5 1.5M5 19l1.5-1.5M19 19l-1.5-1.5',
+  density:'M4 5h16M4 10h16M4 14h16M4 19h16',
+  fold:'M3 5h18M3 19h18M3 10h8m-8 4h8m8-5-3 3 3 3',
+  eye:'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+  hidden:'M3 3l18 18M6 6c-2 2-4 6-4 6s4 7 10 7c2 0 3-.5 5-1.5m2-2.5 3-3s-4-7-10-7h-2M9 10a3 3 0 0 0 4 5',
   home:'M3 10.5 12 3l9 7.5M5 9v11h14V9M10 20v-6h4v6',
   orders:'M7 4H5v16h14V4h-2M9 3h6v4H9zM8 11h8m-8 4h8',
   chat:'M4 5h16v12H9l-5 3V5zm4 5h8m-8 3h6',

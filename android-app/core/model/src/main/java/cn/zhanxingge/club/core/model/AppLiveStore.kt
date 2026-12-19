@@ -108,6 +108,8 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     var p09SortMode by mutableStateOf(ServiceSortMode.RECOMMEND)
     var p10SortMode by mutableStateOf(ServiceSortMode.RECOMMEND)
     var p10PlatformFilter by mutableStateOf("全部端")
+    var p10PriceFilter by mutableStateOf("不限")
+    var p10PlayerFilter by mutableStateOf("全部")
     var p17Tab by mutableStateOf("全部")
     var p24Tab by mutableStateOf("老板榜")
     var p24Period by mutableStateOf("日榜")
@@ -119,6 +121,8 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     fun beginSearch(players: Boolean = false) {
         searchQuery = ""
         searchPlayers = players
+        p10PlayerFilter = "全部"
+        p10PriceFilter = "不限"
         p10PlatformFilter = "全部端"
         p10SortMode = ServiceSortMode.RECOMMEND
     }
@@ -131,8 +135,22 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         get() = selectedProductId
         set(value) {
             savedPreview = null
+            detail = null
+            productFailed = false
+            p11Addons.clear()
+            p11SkuId = null
+            designatedTalent = null
             selectedProductId = value
         }
+    var p11SkuId by mutableStateOf<Long?>(null)
+    var designatedTalent by mutableStateOf<TalentItem?>(null)
+        private set
+
+    fun designate(talent: TalentItem, service: ServiceItem) {
+        currentProductId = service.id
+        designatedTalent = talent
+    }
+
     var p11SkuName by mutableStateOf("")
     var p11BasePrice by mutableLongStateOf(0L)
     private var selectedTalentId by mutableStateOf("")
@@ -281,12 +299,22 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     var homeShortcuts by mutableStateOf<List<HomeShortcutItem>>(emptyList())
         private set
     var detail by mutableStateOf<Detail?>(null)
-    var rankings by mutableStateOf<List<Triple<String,ImageKey,String>>>(emptyList())
-    var myRank by mutableStateOf("")
     private var player: android.media.MediaPlayer? = null
     private var voiceJob:Job?=null
     private var previewJob: Job? = null
     private var inboxJob: Job? = null
+    private var ordersJob: Job? = null
+    private var productJob: Job? = null
+    var productFailed by mutableStateOf(false)
+        private set
+    var ordersLoading by mutableStateOf(false)
+        private set
+    var ordersFailed by mutableStateOf(false)
+        private set
+    var inboxLoading by mutableStateOf(false)
+        private set
+    var inboxFailed by mutableStateOf(false)
+        private set
     var boosterName by mutableStateOf("")
     var boosterId by mutableStateOf("")
     var boosterShare by mutableStateOf("")
@@ -322,9 +350,25 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         else dispatch.stop()
         clearCashier()
         savedProductsJob?.cancel()
+        favoritesJob?.cancel()
+        catalogJob?.cancel()
+        cartJob?.cancel()
+        cart.clear()
+        cartDetails = emptyMap()
+        basket = emptyList()
         savedProducts = emptyMap()
         savedPreview = null
         rosterJob?.cancel()
+        productJob?.cancel()
+        ordersJob?.cancel()
+        inboxJob?.cancel()
+        orders.clear()
+        orderFocus = ""
+        designatedTalent = null
+        chatTarget = null
+        recentChats.clear()
+        unreadMsg = false
+        detail = null
         searchQuery = ""
         searchedTalent = null
         likedTalents.clear()
@@ -439,23 +483,50 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         }
     }
 
-    fun refresh() {
-        refreshStorefront()
-        read(STORE+"home") { h ->
+    private var catalogJob: Job? = null
+    var catalogLoading by mutableStateOf(false)
+        private set
+    var catalogFailed by mutableStateOf(false)
+        private set
+
+    fun refreshCatalog() {
+        if (closed) return
+        catalogJob?.cancel()
+        catalogLoading = true
+        catalogFailed = false
+        catalogJob = scope.launch {
+            try {
+                val home = api.get(STORE + "home")
+                currentCoroutineContext().ensureActive()
+                if (closed || !api.policyActive || home.child("club").num("clubId") != api.club) throw Rejected(40301)
+                applyCatalog(home)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                catalogFailed = true
+                if (e is Rejected || !api.policyActive) {
+                    services.clear()
+                    categories = listOf("全部")
+                    platforms = listOf("全部端")
+                    banners = emptyList()
+                    homeShortcuts = emptyList()
+                }
+            } finally {
+                if (isActive) catalogLoading = false
+            }
+        }
+    }
+
+    private suspend fun applyCatalog(h: JsonElement) = with(h) {
             val c=h.child("club")
             company=c.str("company"); credit=c.str("creditCode")
             clubProfile=clubProfile.copy(name=c.str("clubName"),intro=c.str("notice"),notice=c.str("notice"),score=c.str("rating"))
             banners=h.rows("banners").map { LiveBanner(it.str("title"),it.str("imageUrl"),it.storeBannerProduct().orEmpty()) }
-            homeShortcuts = h.storeShortcutRows()?.map { sc ->
+            homeShortcuts = h.storeShortcutRows().orEmpty().map { sc ->
                 HomeShortcutItem(sc.num("slotNo").toInt(), sc.str("title").trim(),
                     sc.str("iconKey").ifBlank { "PRICE" }, sc.str("actionType"), sc.str("actionTarget"))
-            } ?: listOf(
-                HomeShortcutItem(1, "价目表", "PRICE", "PRICE_SHEET"),
-                HomeShortcutItem(2, "自助下单", "ORDER", "CATEGORY"),
-                HomeShortcutItem(3, "排行榜", "RANK", "RANKING"),
-                HomeShortcutItem(4, "售前客服", "PRESALE", "PRESALE_CS"),
-                HomeShortcutItem(5, "售后客服", "AFTERSALE", "AFTERSALE_CS")
-            )
+            }
             if (announcements.isEmpty()) announcements.replaceAllWith(h.rows("announcements").map(::announcement))
             val cats=h.rows("categories").associate { it.str("categoryId") to it.str("name") }
             fun products(rows:List<JsonObject>) {
@@ -465,21 +536,30 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
                         salesLabel="已售 "+it.str("salesCount"),skuId=it.num("skuId"),hot=it.flag("hot"),
                         platform=it.str("platform"),salesCount=it.num("salesCount").toInt(),imageUrl=it.str("imageUrl"))
                 }
-                categories=listOf("全部")+source.map { it.game }.distinct()
-                platforms=listOf("全部端")+source.map { it.platform }.distinct()
+                categories = (listOf("全部") + source.map { it.game }.filter(String::isNotBlank)).distinct()
+                platforms = (listOf("全部端") + source.map { it.platform }.filter(String::isNotBlank)).distinct()
                 services.replaceAllWith(source)
             }
-            if(services.isEmpty()) products(h.rows("products"))
-            run("catalog") {
-                val rows=mutableListOf<JsonObject>()
-                var page=1
-                do {
-                    val batch=api.get(STORE+"products?pageSize=100&page="+page++).rows("items")
-                    rows.addAll(batch)
-                } while(batch.size==100)
-                products(rows.distinctBy { it.str("productId") })
+            val initial = h.rows("products")
+            if (initial.size < 20) {
+                products(initial)
+                return@with
             }
-        }
+            if (services.isEmpty()) products(initial)
+            val rows = mutableListOf<JsonObject>()
+            var page = 1
+            do {
+                val batch = api.get(STORE + "products?pageSize=100&page=" + page++).rows("items")
+                currentCoroutineContext().ensureActive()
+                if (closed || !api.policyActive) throw Rejected(40301)
+                rows.addAll(batch)
+            } while (batch.size == 100)
+            products(rows.distinctBy { it.str("productId") })
+    }
+
+    fun refresh() {
+        refreshStorefront()
+        refreshCatalog()
         refreshTalents()
         read(STORE+"announcements?pageSize=100") { data ->
             announcements.replaceAllWith(data.rows().map(::announcement))
@@ -501,27 +581,78 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         if (id == notice.targetFor(api, currentAnnouncementId)) openStoreProduct(id, false, open, notice)
     }
 
-    fun product(id:String) {
-        p11Addons.clear()
-        // 收藏入口已经即时读取了同一份商品及规格，不能再用旧缓存覆盖。
-        if (savedPreview?.id == id) return
-        read(STORE+"products/$id") { j->
-            if (currentProductId == id && savedPreview == null) detail = productDetail(id, j)
+    fun product(id: String) {
+        productJob?.cancel()
+        productFailed = false
+        if (savedPreview?.id == id && detail?.id == id) return
+        productJob = scope.launch {
+            try {
+                val product = readProduct(id)
+                if (!closed && currentProductId == id && savedPreview == null) selectProduct(id, product)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (isActive && currentProductId == id && savedPreview == null) productFailed = true
+            }
         }
     }
+
+    private suspend fun readProduct(id: String): JsonElement {
+        if (id.toLongOrNull()?.let { it > 0 && it.toString() == id } != true) throw Rejected(40000)
+        val product = api.get(STORE + "products/$id")
+        currentCoroutineContext().ensureActive()
+        if (closed || !api.policyActive) throw Rejected(40301)
+        val skus = product.rows("skus")
+        if (skus.isEmpty()) throw Rejected(40320)
+        if (product.str("productId") != id || skus.any {
+                it.str("productId") != id || it.num("skuId") <= 0 || it.num("priceCents") <= 0
+            }) throw Rejected(40907)
+        return product
+    }
+
+    private fun selectProduct(id: String, product: JsonElement) {
+        val fresh = productDetail(id, product)
+        val sku = fresh.skus.first()
+        savedPreview = ServiceItem(id, product.str("game"), product.str("platform"), product.str("title"),
+            product.str("description"), sku.cents, image, skuId = sku.id,
+            salesLabel = product.str("salesCount").takeIf { it.isNotBlank() }?.let { "已售 $it" }.orEmpty(),
+            platform = product.str("platform"), imageUrl = product.str("imageUrl"))
+        detail = fresh
+        p11BasePrice = sku.cents
+    }
+
     private fun productDetail(id: String, j: JsonElement) = Detail(id,
-        j.rows("skus").map { Sku(it.num("skuId"),it.str("name"),it.num("priceCents")) },
-        (listOf(j.str("imageUrl"))+j.rows("photos").map { it.str("imageUrl") }).distinct(),
+        j.rows("skus").map { Sku(it.num("skuId"),it.str("name"),it.num("priceCents"),it.str("unit")) },
+        (listOf(j.str("imageUrl"))+j.rows("photos").map { it.str("imageUrl") }).filter { it.isNotBlank() }.distinct(),
         j.rows("addons").map { Sku(it.num("addonId"),it.str("name"),it.num("priceCents")) })
-    fun rank() {
-        val boss=p24Tab=="老板榜"
-        val period=when(p24Period){"日榜"->"DAY";"周榜"->"WEEK";"月榜"->"MONTH";else->"ALL"}
-        val type=if(boss)"BOSS" else "PLAYER"
-        val metric=if(!boss && p24TalentSub=="好评")"RATING_POPULARITY" else "ORDERS_HEAT"
-        read(STORE+"rankings?type=$type&period=$period&subType=$metric") { data->
-            rankings=data.rows("items").map { Triple(it.str("name"),image,if(boss)"¥"+(it.num("score")).toYuan() else it.str("score")) }
-            myRank=data.child("me").str("positionNo")
+    suspend fun rank(boss: Boolean, periodLabel: String, positive: Boolean): RankingSnapshot {
+        val period = when (periodLabel) {
+            "日榜" -> "DAY"
+            "周榜" -> "WEEK"
+            "月榜" -> "MONTH"
+            "总榜" -> "ALL"
+            else -> throw Rejected(40000)
         }
+        val type = if (boss) "BOSS" else "PLAYER"
+        val metric = if (!boss && positive) "RATING_POPULARITY" else "ORDERS_HEAT"
+        val unit = if (boss) "CENTS" else if (positive) "POSITIVE_REVIEWS" else "ORDERS"
+        val data = api.get(STORE + "rankings?type=$type&period=$period&subType=$metric").jsonObject
+        currentCoroutineContext().ensureActive()
+        if (closed || !api.policyActive) throw Rejected(40301)
+        if (data.str("unit") != unit || data["items"] !is JsonArray) throw Rejected(40907)
+        val hidden = boss && userProfile.hideWealth
+        fun entry(row: JsonObject): RankingEntry {
+            val number = row.num("positionNo")
+            val score = row.num("score")
+            if (number <= 0 || score <= 0) throw Rejected(40907)
+            val label = if (boss) "¥${score.toYuan()}" else if (positive) "$score 条" else "$score 单"
+            return RankingEntry(number, row.str("name"), api.storeImage(row.str("avatarUrl")), label)
+        }
+        val mine = data.child("me")
+        val rows = data.rows("items").filterNot { hidden && (it.flag("isMe") || it.num("positionNo") == mine.num("positionNo")) }
+        if (rows.map { it.num("positionNo") }.distinct().size != rows.size) throw Rejected(40907)
+        return RankingSnapshot(rows.map(::entry), if (hidden || mine.isEmpty()) null else entry(mine),
+            java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")))
     }
     fun profile() = read(API+"profile") { p ->
         userProfile=UserProfile(nick=p.str("nickname"),shortId=p.str("bossShortId"),gender=p.str("gender"),
@@ -622,21 +753,11 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         if (id.toLongOrNull()?.let { it > 0 && it.toString() == id } != true) throw Rejected(40000)
         if (!stillVisible() || (savedOnly && id !in likedServices) || !running.add("open-store-product")) return
         try {
-            val product = api.get(STORE + "products/$id")
-            currentCoroutineContext().ensureActive()
-            if (closed || !api.policyActive || !stillVisible() || (savedOnly && id !in likedServices)) return
+            val product = readProduct(id)
+            if (!stillVisible() || (savedOnly && id !in likedServices)) return
             if (notice != null && notice.targetFor(api, currentAnnouncementId) != id) throw Rejected(40907)
-            val skus = product.rows("skus")
-            val sku = skus.firstOrNull() ?: throw Rejected(40320)
-            if (product.str("productId") != id || skus.any { it.str("productId") != id }) throw Rejected(40907)
-            val fresh = productDetail(id, product)
             currentProductId = id
-            savedPreview = ServiceItem(id, product.str("game"), product.str("platform"), product.str("title"),
-                product.str("description"), sku.num("priceCents"), image, skuId = sku.num("skuId"),
-                salesLabel = "已售 " + product.str("salesCount"), platform = product.str("platform"),
-                imageUrl = product.str("imageUrl"))
-            detail = fresh
-            p11BasePrice = sku.num("priceCents")
+            selectProduct(id, product)
             open()
         } catch (e: Rejected) {
             if (savedOnly) refreshSavedProducts()
@@ -654,7 +775,10 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
             it.num("priceCents"),it.str("rating"),it.str("positiveBps").toIntOrNull()?.bpsText().orEmpty(),
             it.str("orderCount"),it.str("bio"),verified=!it.flag("displayOnly"),
             badgeTier=group,specialty=it.str("specialty"),designationBps=it.num("designationBps").toInt(),
-            avatarUrl=it.str("avatarUrl"),coverImageUrl=it.str("coverUrl"),voiceUrl=it.str("voiceUrl"),serviceTypes=it.str("game"))
+            avatarUrl=it.str("avatarUrl"),coverImageUrl=it.str("coverUrl"),voiceUrl=it.str("voiceUrl"),serviceTypes=it.str("game"),
+            album=(it["album"] as? JsonArray).orEmpty().mapNotNull { entry ->
+                (entry as? JsonPrimitive)?.contentOrNull?.let(api::storeImage)?.takeIf(String::isNotBlank)
+            }.distinct().take(9))
     }
 
     // A search hit need not be on the roster's first page. Keep it out of the T3 collection.
@@ -662,7 +786,7 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         require(id.toLong() > 0)
         val profile = api.get(STORE + "players/$id").jsonObject
         currentCoroutineContext().ensureActive()
-        if (profile.str("playerId") != id || profile.str("name").isBlank()) throw Rejected(40907)
+        if (closed || !api.policyActive || profile.str("playerId") != id || profile.str("name").isBlank()) throw Rejected(40907)
         currentTalentId = id
         searchedTalent = talentItem(profile)
         open()
@@ -691,9 +815,50 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         }
     }
 
-    fun favorites()=read(API+"favorites"){ data->likedTalents.replaceAllWith(data.rows().map { it.str("playerId") }) }
-    fun favorite(id:String)=run("favorite/$id") {
-        api.write(API+"favorites/$id",method=if(id in likedTalents)"DELETE" else "PUT");favorites()
+    private var favoritesJob: Job? = null
+    var favoritesFailed by mutableStateOf(false)
+        private set
+    var favoritesLoading by mutableStateOf(false)
+        private set
+
+    fun favorites() {
+        if (closed || !api.signedIn) return
+        favoritesJob?.cancel()
+        favoritesLoading = true
+        favoritesJob = scope.launch {
+            try {
+                val data = api.get(API + "favorites")
+                currentCoroutineContext().ensureActive()
+                if (data !is JsonArray || closed || !api.policyActive) throw Rejected(40301)
+                likedTalents.replaceAllWith(data.rows().map { it.str("playerId") }.distinct())
+                favoritesFailed = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                likedTalents.clear()
+                favoritesFailed = true
+            } finally {
+                if (isActive) favoritesLoading = false
+            }
+        }
+    }
+
+    fun favorite(id: String) = run("favorite/$id") {
+        if (!api.signedIn || closed) return@run
+        if (favoritesLoading) return@run showToast("正在同步关注")
+        if (favoritesFailed) {
+            favorites()
+            return@run showToast("正在重新同步关注，请稍后重试")
+        }
+        val adding = id !in likedTalents
+        try {
+            api.write(API + "favorites/$id", method = if (adding) "PUT" else "DELETE")
+            currentCoroutineContext().ensureActive()
+            showToast(if (adding) "已关注" else "已取消关注", ToastTone.SUCCESS)
+        } finally {
+            if (currentCoroutineContext().isActive) favorites()
+        }
     }
     fun toggleVoice(id:String) {
         voiceJob?.cancel(); player?.release();player=null
@@ -720,19 +885,113 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
             finally { f.delete() }
         }
     }
-    fun loadCart()=read(API+"cart"){ data->
-        cartDetails=data.rows().associateBy { it.str("skuId") }
-        cart.replaceAllWith(data.rows().map {
-            CartItem(it.str("skuId"),it.str("productId"),it.str("title"),listOf(it.str("name"),it.str("addonNames")).filter { value -> value.isNotBlank() }.joinToString(" · "),it.num("priceCents"),
-                it.num("quantity").toInt(),cart.find{old->old.uid==it.str("skuId")}?.checked ?: false,image,it.str("imageUrl"))
-        })
+    private var cartJob: Job? = null
+    private var cartLoaded by mutableStateOf(false)
+    var cartLoading by mutableStateOf(false)
+        private set
+    var cartWriting by mutableStateOf(false)
+        private set
+    var cartError by mutableStateOf("")
+        private set
+    val cartReady get() = cartLoaded && !closed && api.signedIn && api.policyActive && !cartLoading && !cartWriting && cartError.isEmpty()
+
+    fun loadCart() {
+        if (closed || !api.signedIn || cartWriting) return
+        cartJob?.cancel()
+        cartLoading = true
+        cartJob = scope.launch { readCart() }
     }
-    fun putCart(id:String,n:Int,addons:List<Long>?=null)=run("cart/$id") {
-        if(n>0)api.write(API+"cart/$id",body("quantity" to n,"addonIds" to addons?.let { JsonArray(it.map(::JsonPrimitive)) }),"PUT") else api.write(API+"cart/$id",method="DELETE")
-        loadCart();showToast("购物车已更新")
+
+    private suspend fun readCart(): Boolean {
+        cartLoading = true
+        try {
+            val data = api.get(API + "cart") as? JsonArray ?: throw Rejected(50000)
+            currentCoroutineContext().ensureActive()
+            if (closed || !api.policyActive) throw Rejected(40301)
+            val rows = data.rows()
+            val details = rows.associateBy { it.str("skuId") }
+            if (details.size != data.size || rows.any {
+                    it.num("skuId") <= 0 || it.num("productId") <= 0 || it.num("quantity") !in 1L..99L ||
+                        it.num("priceCents") <= 0 || it["addonIds"] !is JsonArray
+                }) throw Rejected(50000)
+            val checked = cart.filter { it.checked }.map { it.uid }.toSet()
+            val items = rows.map {
+                val id = it.str("skuId")
+                val sku = listOf(it.str("name"), it.str("addonNames")).filter(String::isNotBlank).joinToString(" · ")
+                CartItem(id, it.str("productId"), it.str("title"), sku, it.num("priceCents"), it.num("quantity").toInt(),
+                    id in checked && it.flag("available"), image, it.str("imageUrl"))
+            }
+            cartDetails = details
+            cart.replaceAllWith(items)
+            cartLoaded = true
+            cartError = ""
+            return true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (!api.policyActive || (e is Rejected && e.code in setOf(40100, 40301, 40302))) {
+                cart.clear()
+                cartDetails = emptyMap()
+            }
+            cartError = (e as? Rejected)?.message ?: "购物车未能更新"
+            return false
+        } finally {
+            if (currentCoroutineContext().isActive) cartLoading = false
+        }
     }
-    fun clearCart()=run("clear") {
-        try { cart.toList().forEach{api.write(API+"cart/"+it.uid,method="DELETE")} } finally { loadCart() }
+
+    fun putCart(id: String, n: Int, addons: List<Long>? = null) {
+        if (n !in 0..99) return showToast("每项最多 99 份")
+        if ((addons == null || cartError.isNotEmpty()) && !cartReady) {
+            if (!cartLoading && !cartWriting) loadCart()
+            return showToast("正在同步购物车，请稍后重试")
+        }
+        mutateCart(false) {
+            if (n > 0) api.write(API + "cart/$id", body("quantity" to n,
+                "addonIds" to addons?.let { JsonArray(it.map(::JsonPrimitive)) }), "PUT")
+            else api.write(API + "cart/$id", method = "DELETE")
+        }
+    }
+
+    fun clearCart(confirmed: List<CartItem>) {
+        if (!cartReady || cart.toList() != confirmed) return showToast("购物车已变化，请重新确认")
+        mutateCart(true) {
+            confirmed.forEach {
+                currentCoroutineContext().ensureActive()
+                api.write(API + "cart/${it.uid}", method = "DELETE")
+            }
+        }
+    }
+
+    // A failed write may have reached the server. Only a fresh read can restore checkout.
+    private fun mutateCart(clearing: Boolean, write: suspend () -> Unit) {
+        if (closed || !api.signedIn || !api.policyActive) return
+        if (cartWriting) return showToast("正在更新购物车")
+        cartJob?.cancel()
+        cartWriting = true
+        cartJob = scope.launch {
+            try {
+                val error = try {
+                    write()
+                    null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    e
+                }
+                currentCoroutineContext().ensureActive()
+                val refreshed = readCart()
+                when {
+                    !refreshed -> showToast("暂时无法核对购物车，请刷新后再操作", ToastTone.WARN)
+                    clearing && cart.isNotEmpty() -> showToast("未全部移除，还剩 ${cart.size} 项", ToastTone.WARN)
+                    error != null -> showToast((error as? Rejected)?.message ?: "操作未确认，已刷新购物车", ToastTone.WARN)
+                    else -> showToast(if (clearing) "购物车已清空" else "购物车已更新")
+                }
+            } finally {
+                cartWriting = false
+            }
+        }
     }
     private val path get()=API+trade+"orders"
     private fun clearCashier() {
@@ -774,21 +1033,80 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
             (if (batch != null) r.num("batchId") == batch else r.num("orderId") == target.orderId))
         return paid(target, target)
     }
-    fun loadOrders()=read(path){ data->
-        orders.replaceAllWith(data.rows().map { o->
-            val status=when(o.str("status")) {
-                "WAIT_PAY"->"待支付";"WAIT_GRAB","SERVING"->"进行中";"WAIT_ACCEPT","WAIT_CONFIRM"->"待验收";"COMPLETED"->"已完成"
-                "REFUNDED"->"已退款";"CANCELLED"->"已取消";else->o.str("status")
-            }
-            OrderItem(o.str("orderId"),o.str("title"),o.str("skuName"),talents.find { it.id==o.str("playerId") }?.name.orEmpty(),
-                "",o.num("amountCents"),status,if(demo)"模拟单" else status,o.flag("refundable"),image,
-                services.find{it.skuId==o.num("skuId")}?.imageUrl.orEmpty())
-        })
+    private fun orderItem(o: JsonObject): OrderItem {
+        val state = o.str("status")
+        if (o.num("orderId") <= 0 || o.str("amountCents").toLongOrNull() == null || state.isBlank()) throw Rejected(40907)
+        val status = when (state) {
+            "WAIT_PAY" -> "待支付"
+            "WAIT_GRAB", "SERVING" -> "进行中"
+            "WAIT_ACCEPT", "WAIT_CONFIRM" -> "待验收"
+            "COMPLETED" -> "已完成"
+            "REFUNDED" -> "已退款"
+            "CANCELLED" -> "已取消"
+            else -> state
+        }
+        val progress = when (state) {
+            "WAIT_GRAB" -> "等待接单"
+            "SERVING" -> "服务中"
+            else -> status
+        }
+        return OrderItem(o.str("orderId"), o.str("title"), o.str("skuName"),
+            talents.find { it.id == o.str("playerId") }?.name.orEmpty(), "", o.num("amountCents"),
+            status, progress, o.flag("refundable") && o.num("amountCents") > 0 && state !in setOf("CANCELLED", "REFUNDED"), image,
+            services.find { it.skuId > 0 && it.skuId == o.num("skuId") }?.imageUrl.orEmpty(), o.str("orderNo"), o.str("paidAt"))
     }
-    fun action(id:String,step:String)=run("order/$id") {
-        val order=api.get("$path/$id")
-        api.write("$path/$id/$step",if(step=="refunds")body("amountCents" to order.num("amountCents"),"reason" to "玩家申请原路退回") else body())
-        loadOrders();showToast("已提交")
+
+    // A chat card may refer to an order older than the most recent 100 rows.
+    suspend fun orderForCard(id: String): OrderItem {
+        require(id.toLongOrNull()?.let { it > 0 && it.toString() == id } == true)
+        val row = api.get("$path/$id").jsonObject
+        currentCoroutineContext().ensureActive()
+        if (closed || !api.policyActive || row.str("orderId") != id) throw Rejected(40301)
+        return orderItem(row)
+    }
+
+    fun loadOrders() {
+        if (closed || !api.signedIn) return
+        ordersJob?.cancel()
+        ordersLoading = true
+        ordersFailed = false
+        ordersJob = scope.launch {
+            try {
+                val data = api.get(path)
+                currentCoroutineContext().ensureActive()
+                if (closed || !api.policyActive || data !is JsonArray) throw Rejected(40301)
+                orders.replaceAllWith(data.rows().map(::orderItem))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                orders.clear()
+                ordersFailed = true
+            } finally {
+                if (isActive) ordersLoading = false
+            }
+        }
+    }
+    fun action(selected: OrderItem, step: String) = run("order/${selected.id}") {
+        if (closed || accountRole != AccountRole.PLAYER || !api.signedIn || selected !in orders) {
+            return@run showToast("请切回玩家身份并刷新订单", ToastTone.WARN)
+        }
+        val fresh = orderForCard(selected.id)
+        if (accountRole != AccountRole.PLAYER || !api.signedIn) return@run
+        val allowed = when (step) {
+            "refunds" -> fresh.refundable
+            "cancel" -> fresh.status == "待支付"
+            "accept" -> fresh.status == "待验收"
+            else -> false
+        }
+        if (!allowed || fresh.amount != selected.amount || fresh.progress != selected.progress) {
+            loadOrders()
+            return@run showToast("订单已更新，请重新确认", ToastTone.WARN)
+        }
+        val request = if (step == "refunds") body("amountCents" to selected.amount, "reason" to "玩家申请原路退回") else body()
+        api.write("$path/${selected.id}/$step", request)
+        loadOrders()
+        showToast("已提交")
     }
     fun work() {
         read(BOOSTER+"me",booster) {
@@ -856,18 +1174,34 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         showToast("已锁定 $name")
     }
     fun inbox() {
+        if (closed || !api.signedIn) return
         inboxJob?.cancel()
+        inboxLoading = true
+        inboxFailed = false
         inboxJob=scope.launch {
             try {
-                val rows=api.get(API+"conversations").rows()
+                val data = api.get(API + "conversations")
                 currentCoroutineContext().ensureActive()
+                if (closed || !api.policyActive || data !is JsonArray) throw Rejected(40301)
+                val rows = data.rows()
+                if (rows.any { it.num("conversationId") <= 0 }) throw Rejected(40907)
                 recentChats.replaceAllWith(rows.map {
                     ConversationPreview(it.str("conversationId"),it.str("name"),image,it.str("preview"),
-                        it.str("lastAt").take(16).replace("T"," "),it.num("unread").toInt(),online=false)
+                        it.str("lastAt").take(16).replace("T"," "),it.num("unread").toInt(),online=false,
+                        channel=it.str("channel"),orderId=it.str("orderId"),closed=it.flag("closed"))
                 })
                 unreadMsg=rows.any { it.num("unread")>0 }
             } catch(e:CancellationException){ throw e }
-              catch(_:Exception){ /* Keep the last successful inbox during reconnection. */ }
+            catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                inboxFailed = true
+                if (e is Rejected || !api.policyActive) {
+                    recentChats.clear()
+                    unreadMsg = false
+                }
+            } finally {
+                if (isActive) inboxLoading = false
+            }
         }
     }
     fun markAllRead()=run("read-all") {

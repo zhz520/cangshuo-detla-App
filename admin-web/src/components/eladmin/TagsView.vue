@@ -1,17 +1,31 @@
 <script setup lang="ts">
-import { Close } from '@element-plus/icons-vue'
-import type { AdminRouteId } from '../../core/routes'
+import { computed, ref, watch } from 'vue'
+import { ArrowDown, Close } from '@element-plus/icons-vue'
+import type { AdminRouteId, RouteOptions } from '../../core/routes'
 
 export interface VisitedTab {
   id: AdminRouteId
   title: string
   affix?: boolean
+  options: RouteOptions
 }
 
-defineProps<{
+const props = defineProps<{
   tabs: readonly VisitedTab[]
   activeId: AdminRouteId | undefined
 }>()
+
+const track = ref<HTMLElement>()
+const canCloseOthers = computed(() => props.tabs.some(t => !t.affix && t.id !== props.activeId))
+function scrollTabs(event: WheelEvent) {
+  const el = track.value
+  if (!el || event.ctrlKey || event.deltaX || !event.deltaY || el.scrollWidth <= el.clientWidth) return
+  event.preventDefault()
+  el.scrollLeft += event.deltaY * (event.deltaMode === 1 ? 16 : 1)
+}
+watch(() => props.activeId, () => {
+  track.value?.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}, { flush: 'post' })
 
 const emit = defineEmits<{
   (e: 'select', id: AdminRouteId): void
@@ -22,100 +36,47 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="tags-view-container">
-    <div class="tags-view-wrapper">
+  <nav v-if="tabs.length" class="tags-view-container" aria-label="已打开页面">
+    <div ref="track" class="tags-view-wrapper" @wheel="scrollTabs">
       <div
         v-for="tab in tabs"
         :key="tab.id"
         class="tags-view-item"
         :class="{ active: tab.id === activeId }"
-        @click="emit('select', tab.id)"
+        @auxclick.middle.prevent="!tab.affix && emit('close', tab.id)"
       >
-        <span v-if="tab.id === activeId" class="tags-dot" />
-        <span class="tags-title">{{ tab.title }}</span>
-        <el-icon
-          v-if="!tab.affix"
-          class="tags-close"
-          :size="12"
-          @click.stop="emit('close', tab.id)"
-        >
-          <Close />
-        </el-icon>
+        <button class="tags-title" :aria-current="tab.id === activeId ? 'page' : undefined" @click="emit('select', tab.id)">
+          <span v-if="tab.id === activeId" class="tags-dot" />{{ tab.title }}
+        </button>
+        <button v-if="!tab.affix" class="tags-close" :aria-label="'关闭' + tab.title" @click="emit('close', tab.id)">
+          <el-icon :size="13"><Close /></el-icon>
+        </button>
       </div>
     </div>
     <el-dropdown trigger="click" size="small" @command="(cmd: string) => cmd === 'others' ? emit('close-others') : emit('close-all')">
-      <span class="tags-more">标签操作</span>
+      <button class="tags-more">标签操作<el-icon><ArrowDown /></el-icon></button>
       <template #dropdown>
         <el-dropdown-menu>
-          <el-dropdown-item command="others">关闭其他标签</el-dropdown-item>
-          <el-dropdown-item command="all">关闭全部标签</el-dropdown-item>
+          <el-dropdown-item command="others" :disabled="!canCloseOthers">关闭其他标签</el-dropdown-item>
+          <el-dropdown-item command="all" :disabled="!tabs.some(t => !t.affix)">关闭全部标签</el-dropdown-item>
         </el-dropdown-menu>
       </template>
     </el-dropdown>
-  </div>
+  </nav>
 </template>
 
 <style scoped>
-.tags-view-container {
-  height: 36px;
-  width: 100%;
-  background: #ffffff;
-  border-bottom: 1px solid #d8dce5;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 14px;
-  flex-shrink: 0;
-}
-.tags-view-wrapper {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  flex: 1;
-}
-.tags-view-wrapper::-webkit-scrollbar { display: none; }
-.tags-view-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 10px;
-  border: 1px solid #d8dce5;
-  border-radius: 3px;
-  background: #ffffff;
-  color: #495060;
-  font-size: 12px;
-  cursor: pointer;
-  white-space: nowrap;
-  user-select: none;
-  transition: border-color 0.15s, color 0.15s, background-color 0.15s;
-}
-.tags-view-item:hover { border-color: #409eff; color: #409eff; }
-.tags-view-item.active {
-  background: #409eff;
-  border-color: #409eff;
-  color: #ffffff;
-}
-.tags-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #ffffff;
-}
-.tags-close {
-  border-radius: 50%;
-  padding: 1px;
-}
-.tags-close:hover { background: rgba(0, 0, 0, 0.16); }
-.tags-more {
-  font-size: 12px;
-  color: #606266;
-  cursor: pointer;
-  padding-left: 10px;
-  white-space: nowrap;
-}
-.tags-more:hover { color: #409eff; }
+.tags-view-container, .tags-view-wrapper, .tags-view-item, button { display: flex; align-items: center; gap: 7px; }
+.tags-view-container { flex: none; min-height: 46px; padding: 0 var(--space); border-bottom: 1px solid var(--line); background: var(--surface); }
+.tags-view-wrapper { min-width: 0; overflow-x: auto; padding: 4px 0; flex: 1; scrollbar-width: thin; }
+.tags-view-item { flex: none; border-radius: 8px; border: 1px solid var(--line); color: var(--muted); font-size: 13px; white-space: nowrap; gap: 0; }
+.tags-view-item.active { color: var(--chart); background: var(--accent-soft); border-color: transparent; }
+button { cursor: pointer; font: inherit; color: inherit; background: none; border: 0; padding: 0 10px; height: 29px; }
+button:hover, .tags-more:hover { color: var(--chart); }
+.tags-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.tags-close { padding-left: 0; }
+.tags-close:hover { color: var(--danger); }
+.tags-more { padding: 0 0 0 6px; gap: 4px; cursor: pointer; white-space: nowrap; font-size: 12px; color: var(--muted); }
+:global(html[data-density="compact"] .tags-view-container) { min-height: 40px; }
+@media(max-width:700px) { .tags-view-container { padding: 0 12px; } }
 </style>

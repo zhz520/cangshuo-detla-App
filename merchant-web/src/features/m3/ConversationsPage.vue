@@ -7,7 +7,7 @@ import { authorityLost, closed, context, conversations, messages, read, sent, tr
 import { startSignals, type SignalState } from './realtime'
 import LockForm from './LockForm.vue'
 
-const { api, session, can, openChat, refreshIdentity, leaseBlob, releaseBlob } = useMerchant()
+const { api, session, can, navigate, openChat, refreshIdentity, leaseBlob, releaseBlob } = useMerchant()
 type ID = ReturnType<typeof merchantId>
 type Room = { id: ID; life: AbortController; syncing: boolean; again: boolean; initialized: boolean }
 type Action = { run(signal: AbortSignal): Promise<unknown>; kind: 'send' | 'close' | 'transfer' }
@@ -16,7 +16,10 @@ const listVisible = ref(false)
 const queueLoading = ref(false)
 const queueError = ref('')
 const mode = ref<'ALL' | 'PRESALE' | 'AFTERSALE'>('ALL')
-const visibleQueue = computed(() => queue.value.filter(item => mode.value === 'ALL' || item.channel === mode.value))
+const searchName=ref(''),unreadOnly=ref(false)
+const visibleQueue = computed(() => queue.value.filter(item =>
+  (mode.value === 'ALL' || item.channel === mode.value) &&
+  (!unreadOnly.value || item.unread!=='0') && item.name.toLowerCase().includes(searchName.value.trim().toLowerCase())))
 const currentId = ref<ID | null>(null)
 const current = computed(() => queue.value.find(item => item.id === currentId.value))
 const signalState = ref<SignalState>('connecting')
@@ -450,11 +453,15 @@ async function markRead() {
     <p v-else-if="queueError" class="ui-error" role="alert">{{ queueError }}</p>
     <div v-if="onDuty" class="m3-desk">
       <aside class="ui-panel m3-queue" aria-label="我的客服队列">
+        <input class="ui-input" v-model="searchName" type="search" maxlength="60" placeholder="搜索会话名称" autocomplete="off" aria-label="搜索会话名称">
+        <div class="ui-toolbar">
         <label>会话类型
           <select v-model="mode" class="ui-input">
             <option value="ALL">全部</option><option value="PRESALE">售前</option><option value="AFTERSALE">售后</option>
           </select>
         </label>
+        <label><input type="checkbox" v-model="unreadOnly">只看未读</label>
+        </div>
         <p v-if="!listVisible" class="ui-empty">{{ queueLoading ? '正在读取队列…' : '正在重新验证队列' }}</p>
         <p v-else-if="!visibleQueue.length" class="ui-empty">当前没有符合筛选的待接待会话</p>
         <button v-for="row in listVisible ? visibleQueue : []" :key="row.id" type="button" class="ui-btn m3-room"
@@ -513,11 +520,12 @@ async function markRead() {
           <p v-if="imageError" class="ui-error" role="alert">{{ imageError }}</p>
           <form v-if="validated" class="m3-composer" @submit.prevent="send">
             <textarea v-model="draft" class="ui-input" aria-label="回复消息" maxlength="2000" rows="3"
-              :disabled="mutation || retryAvailable || !!attachment" placeholder="回复消息" />
+              :disabled="mutation || retryAvailable || !!attachment" placeholder="回复消息（Ctrl + Enter 发送）"
+              @keydown.ctrl.enter.prevent="!$event.isComposing && draft.trim() && send()" />
             <div class="ui-toolbar">
               <label>发送图片 <input ref="fileInput" type="file" accept="image/png,image/jpeg" aria-label="发送图片"
                 :disabled="mutation || retryAvailable || !!draft.trim()" @change="chooseImage"></label>
-              <button type="submit" class="ui-btn" :disabled="mutation || retryAvailable || !draft.trim() && !attachment">发送</button>
+              <button type="submit" class="ui-btn ui-btn--primary" :disabled="mutation || retryAvailable || !draft.trim() && !attachment">发送</button>
             </div>
           </form>
         </template>
@@ -536,7 +544,7 @@ async function markRead() {
           <section v-if="buyer.orders !== null && can('orders.read')">
             <h3>最近订单</h3>
             <p v-if="!buyer.orders.length" class="ui-empty">暂无订单</p>
-            <ul v-else><li v-for="order in buyer.orders" :key="order.id">{{ order.number }} · {{ order.status }}</li></ul>
+            <ul v-else><li v-for="order in buyer.orders" :key="order.id"><button v-if="!session?.official" type="button" class="ui-btn ui-btn--link" :disabled="mutation || retryAvailable || !!draft || !!attachment" @click="navigate('m2.detail',{params:{orderId:order.id}})">{{ order.number }}</button><span v-else>{{ order.number }}</span> · {{ order.status }}</li></ul>
           </section>
           <LockForm :key="buyer.bossShortId" :boss="buyer.bossShortId" />
         </template>
@@ -551,14 +559,23 @@ async function markRead() {
 .m3-conversation { flex:3 1 420px; min-width:0; }
 .m3-context { flex:1 1 230px; max-width:360px; min-width:0; }
 .m3-room { display:flex; width:100%; flex-direction:column; align-items:flex-start; gap:4px; margin-block:6px; text-align:left; }
-.m3-room[aria-pressed="true"] { outline:2px solid currentColor; outline-offset:-2px; }
+.m3-queue { max-height:72dvh; overflow:auto; }
+.m3-queue > input { width:100%; margin-bottom:12px; }
+.m3-queue .ui-toolbar { justify-content:space-between; font-size:13px; margin-bottom:12px; }
+.m3-room { border-color:transparent; padding:10px; }
+.m3-room small { color:var(--ui-text-secondary); }
+.m3-conversation .ui-toolbar { justify-content:space-between; }
 .m3-room > small { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.m3-unread { margin-inline-start:6px; }
+.m3-unread { margin-inline-start:6px; color:var(--ui-danger); font-size:12px; }
 .m3-feed { display:flex; flex-direction:column; min-height:220px; height:clamp(220px,47vh,540px); overflow:auto; gap:12px; padding:10px 2px; }
-.m3-message { width:fit-content; max-width:92%; padding:6px 10px; border:1px solid #dedfdf; border-radius:8px; }
+.m3-message { width:fit-content; max-width:92%; padding:6px 10px; border:1px solid var(--ui-line); border-radius:2px 12px 12px; background:var(--ui-surface-subtle); }
 .m3-message p { white-space:pre-wrap; overflow-wrap:anywhere; margin-block:4px; }
 .m3-message img { display:block; max-width:min(260px,100%); max-height:260px; object-fit:contain; }
-.m3-mine { align-self:flex-end; }
+.m3-mine { align-self:flex-end; border-radius:12px 2px 12px 12px; background:var(--ui-accent-soft); border-color:var(--ui-accent-ring); }
+@media(max-width:700px) {
+  .m3-queue,.m3-context { max-width:none; flex-basis:100%; }
+  .m3-queue { max-height:32dvh; }
+}
 .m3-composer textarea { width:100%; box-sizing:border-box; }
 .m3-context dl { display:grid; grid-template-columns:auto 1fr; gap:6px; }
 .m3-context dd { margin:0; overflow-wrap:anywhere; }

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
+import ArtTimelineListCard from '../../ui/art/ArtTimelineListCard.vue'
+import WorkDialog from '../../ui/WorkDialog.vue'
 import { useMerchant } from '../../core/context'
 import { formatCents } from '../../core/decimal'
 import { confirmationScope, mayDispatch, type Confirmation } from '../../core/confirmation'
@@ -12,10 +14,31 @@ const {api,session,route,can,navigate,leaseBlob,releaseBlob}=useMerchant()
 const view=computed(()=>route.value?.id??'m2.orders')
 const filter=reactive({status:'',orderNo:'',productId:'',playerId:'',urgent:'',from:'',to:''})
 const statusSearch=ref('')
+const applied=ref({...filter})
+const appliedStage=ref('')
+const changed=computed(()=>statusSearch.value!==appliedStage.value ||
+    (Object.keys(filter) as (keyof typeof filter)[]).some(k=>filter[k]!==applied.value[k]))
+const preset=ref<number>()
+function quickDays(days:number){
+    const today=Date.now()+8*3600000
+    filter.to=new Date(today).toISOString().slice(0,10)
+    filter.from=new Date(today-(days-1)*86400000).toISOString().slice(0,10)
+    preset.value=days
+    reloadNow()
+}
+function clearFilters(){
+    Object.assign(filter,{status:'',orderNo:'',productId:'',playerId:'',urgent:'',from:'',to:''})
+    statusSearch.value='';preset.value=undefined
+    reloadNow()
+}
 const stars=ref('')
 const reviewPlayer=ref('')
 const pageNum=ref(1)
 const timelinePage=ref(1)
+const events = computed(() => (detail.value?.timeline.items ?? []).map(e => ({
+  id: [e.kind, e.eventId, e.occurredAt].join(':'),
+  time: shanghai(e.occurredAt), content: label(e.kind) ?? e.kind, status: 'var(--ui-accent)',
+})))
 const rows=shallowRef<ReturnType<typeof orderPage>>()
 const detail=shallowRef<ReturnType<typeof orderDetail>>()
 const available=shallowRef<ReturnType<typeof candidates>>([])
@@ -32,8 +55,19 @@ const approve=ref(true)
 const draft=ref('')
 const refundAmount=ref('')
 const activeRefund=computed(()=>action.value==='refund'?queue.value.find(r=>r.refundId===actionId.value):undefined)
+const afterQuery=ref(''),actionable=ref(false),refundState=ref('')
+const containsId=(...ids:string[])=>ids.some(value=>value.includes(afterQuery.value.trim()))
+const visibleRefunds=computed(()=>queue.value.filter(r=>containsId(r.refundId,r.orderId)
+    &&(!refundState.value||r.status===refundState.value)&&(!actionable.value||stage(r))))
+const visibleCases=computed(()=>cases.value.filter(c=>containsId(c.orderId)&&(!actionable.value||c.canResolve&&can('orders.manage'))))
+const visibleChanges=computed(()=>change.value.filter(c=>containsId(c.requestId,c.orderId)&&(!actionable.value||c.canReview)))
 const staleReplacement=computed(()=>action.value==='replace'&&change.value.some(r=>r.requestId===actionId.value&&r.needsStaleResolution))
 const selectPlayer=ref('')
+const playerQuery=ref(''),skuQuery=ref(''),finding=ref(false)
+let lookup:AbortController|undefined
+const filteredCandidates=computed(()=>available.value.filter(p=>p.playerId===selectPlayer.value||
+    [p.playerId,p.name].some(s=>s.toLowerCase().includes(playerQuery.value.trim().toLowerCase()))))
+const skuMatches=computed(()=>choices.value.filter(s=>[s.id,s.name,s.title].some(v=>v.toLowerCase().includes(skuQuery.value.trim().toLowerCase()))))
 const reviewReason=ref<typeof reviewReasons[number]>('PERSONAL_INFO')
 const me=reactive({shortId:'', skuId:'',quantity:1,urgent:false,addons:[] as string[], fields:{} as Record<string,string>})
 const receipt=shallowRef<ReturnType<typeof proxyReceipt>>()
@@ -52,6 +86,7 @@ const titles:Record<string,string>={'m2.detail':'订单详情','m2.proxy':'人�
 const currentTitle=computed(()=>titles[view.value]??headers.find(p=>p[0]===view.value)?.[1]??'订单与售后')
 const listMode=computed(()=>can('orders.read')&&['m2.orders','m2.queue','m2.active'].includes(view.value))
 const def=(v:unknown,fallback='操作未完成，请稍后重试。')=>v instanceof Error?v.message:fallback
+const actionTitle={assign:'指派达人',resolve:'投诉裁决',replace:'换人审核',review:'评价下架',refund:'原路退款审批'}
 const amount=(v:string|null|undefined)=>v==null?'未显示':'¥'+formatCents(v)
 const shanghai=(s:string|null|undefined)=>{
     if(!s)return '未记录'
@@ -70,6 +105,7 @@ function closePhoto() {
 function resetChoice() { me.addons=[];me.fields={} }
 function clearAction() {
     if(writing.value)return
+    lookup?.abort();lookup=undefined;finding.value=false;playerQuery.value='';available.value=[]
     action.value=null;actionId.value='';pending.value=undefined
     draft.value='';refundAmount.value='';selectPlayer.value='';approve.value=true;warning.value=''
 }
@@ -85,8 +121,8 @@ async function readPage() {
         if(!session.value || session.value.official)return
         const signal=ctl.signal
         if(listMode.value){
-            const status=view.value==='m2.queue'?'WAIT_GRAB':view.value==='m2.active'?statusSearch.value||'SERVING':filter.status
-            const out=await api.get('/orders/search',{signal,decode:orderPage,query:orderFilters({...filter,status},pageNum.value)})
+            const status=view.value==='m2.queue'?'WAIT_GRAB':view.value==='m2.active'?appliedStage.value||'SERVING':applied.value.status
+            const out=await api.get('/orders/search',{signal,decode:orderPage,query:orderFilters({...applied.value,status},pageNum.value)})
             if(good())rows.value=out
         }else if(view.value==='m2.detail'){
             const orderId=id(route.value?.params?.orderId)
@@ -108,7 +144,11 @@ async function readPage() {
         }
     }catch(e){if(good())readError.value=def(e,'读取失败。')}finally{if(good())busy.value=false}
 }
-function reloadNow(){pageNum.value=1;void readPage()}
+function reloadNow(){
+    if(busy.value||writing.value||pending.value)return
+    applied.value={...filter};appliedStage.value=statusSearch.value
+    pageNum.value=1;void readPage()
+}
 function goPage(delta:number){pageNum.value=Math.max(1,pageNum.value+delta);void readPage()}
 function goTimeline(delta:number){timelinePage.value=Math.max(1,timelinePage.value+delta);void readPage()}
 watch(scope,()=>{
@@ -116,10 +156,11 @@ watch(scope,()=>{
     busy.value=false;pageNum.value=1;timelinePage.value=1
     Object.assign(filter,{status:'',orderNo:'',productId:'',playerId:'',urgent:'',from:'',to:''})
     Object.assign(me,{shortId:'',skuId:'',quantity:1,urgent:false,addons:[],fields:{}})
-    statusSearch.value='';stars.value='';reviewPlayer.value=''
+    statusSearch.value='';stars.value='';reviewPlayer.value='';appliedStage.value='';applied.value={...filter}
+    afterQuery.value='';actionable.value=false;refundState.value='';skuQuery.value='';preset.value=undefined
     void readPage()
 },{immediate:true})
-onBeforeUnmount(()=>{fetcher?.abort();writer?.abort();closePhoto();render++})
+onBeforeUnmount(()=>{lookup?.abort();fetcher?.abort();writer?.abort();closePhoto();render++})
 function canBegin(kind:NonNullable<typeof action.value>,key:string) {
     if(kind==='assign')return can('orders.manage')&&detail.value?.orderId===key&&detail.value.status==='WAIT_GRAB'
     if(kind==='resolve')return can('orders.manage')&&cases.value.some(r=>r.orderId===key&&r.canResolve===true)
@@ -138,11 +179,17 @@ function show(kind:NonNullable<typeof action.value>, key:string) {
 async function choosePlayer() {
     if(!detail.value || !can('orders.manage'))return
     const oid=detail.value.orderId, epoch=session.value?.epoch
-    show('assign',oid);available.value=[]
+    show('assign',oid)
+    if(action.value!=='assign')return
+    lookup?.abort()
+    const request=lookup=new AbortController()
+    finding.value=true
+    const valid=()=>!request.signal.aborted && session.value?.epoch===epoch && action.value==='assign' && actionId.value===oid
     try{
-        const data=await api.get(`/orders/${oid}/eligible`,{decode:candidates,signal:fetcher?.signal})
-        if(session.value?.epoch===epoch && action.value==='assign' && actionId.value===oid)available.value=data
-    }catch(e){if(session.value?.epoch===epoch&&action.value==='assign'&&actionId.value===oid)warning.value=def(e)}
+        const data=await api.get(`/orders/${oid}/eligible`,{decode:candidates,signal:request.signal})
+        if(valid())available.value=data
+    }catch(e){if(valid())warning.value=def(e)}
+    finally{if(valid())finding.value=false}
 }
 async function displayMedia(path:MerchantPath) {
     closePhoto();warning.value=''
@@ -193,7 +240,7 @@ function confirmAction(){
                 throw new Error('请在当前候选中选择达人。')
             path=`/orders/${id(key)}/assign`;title='确认指派该达人';body={playerId:id(selectedPlayer)}
             firstCheck=()=>canBegin(kind,key)&&available.value.some(p=>p.playerId===selectedPlayer)
-            summary=['订单 '+key,'指派给 '+available.value.find(p=>p.playerId===selectPlayer.value)?.name+'（'+selectPlayer.value+'）']
+            summary=['订单 '+(detail.value?.orderNo??key),'指派给 '+available.value.find(p=>p.playerId===selectPlayer.value)?.name+'（'+selectPlayer.value+'）']
         }else if(action.value==='replace'){
             if(!can('orders.manage')||!reason)throw new Error('请填写换人审核理由。')
             const stale=staleReplacement.value
@@ -228,8 +275,9 @@ function confirmAction(){
                     throw new Error('终审只能确认初审所提的同一责任达人，也可以留空不确认。')
                 body.responsiblePlayerId=id(selectPlayer.value.trim())
             }
-            summary=['退款单 '+r.refundId+' · '+amount(r.amountCents),!decision?'仅驳回，不调用支付渠道。':
+            summary=['订单 '+r.orderId,'退款单 '+r.refundId+' · '+amount(r.amountCents),!decision?'仅驳回，不调用支付渠道。':
                 step==='cs-review'?'仅初审，不发起支付退款。':'异人终审；到账以原支付渠道状态为准。']
+            if(reason)summary.push('审核说明：'+reason)
             if(typeof body.responsiblePlayerId==='string')summary.push('责任达人 '+body.responsiblePlayerId)
         }
         if(reason.length>255)throw new Error('说明不得超过 255 字。')
@@ -275,7 +323,10 @@ function confirmProxy() {
 <template>
 <section class="ui-page m2-workbench">
     <header class="ui-page-head">
-        <div><h1>{{ currentTitle }}</h1><p v-if="session">当前门店：{{ session.clubName }}</p></div>
+        <div class="ui-toolbar"><h1>{{ currentTitle }}</h1>
+            <button v-if="session && !session.official && view!=='m2.proxy'" type="button" class="ui-btn ui-btn--quiet"
+                :disabled="busy || writing || !!pending" @click="readPage">刷新</button>
+        </div>
         <button v-if="session && !session.official && can('orders.manage') && can('catalog.read') && view!=='m2.proxy'"
             class="ui-btn ui-btn--primary" :disabled="writing || !!pending" type="button" @click="navigate('m2.proxy')">人工代客建单</button>
     </header>
@@ -287,11 +338,12 @@ function confirmProxy() {
         </nav>
         <p v-if="notice" class="ui-status" role="status">{{ notice }}</p>
         <p v-if="readError" class="ui-error" role="alert">{{ readError }} <button class="ui-btn" @click="readPage()">重新读取</button></p>
-        <p v-if="warning" class="ui-error" role="alert">{{ warning }}</p>
+        <p v-if="warning && !action && !pending" class="ui-error" role="alert">{{ warning }}</p>
         <p v-if="busy" class="ui-skeleton" role="status">正在读取当前门店数据…</p>
         <p v-if="view==='m2.orders' && !can('orders.read')" class="ui-empty">你的岗位无订单列表读权限，可使用上方已授权的换人接力或人工代客建单。</p>
         <template v-if="listMode">
-            <form class="ui-toolbar" @submit.prevent="reloadNow">
+            <form class="ui-panel search-orders" @submit.prevent="reloadNow">
+                <div class="ui-grid">
                 <label>订单编号<input v-model="filter.orderNo" class="ui-input" autocomplete="off" maxlength="32" /></label>
                 <label>商品 ID<input v-model.trim="filter.productId" class="ui-input" inputmode="numeric" /></label>
                 <label>达人 ID<input v-model.trim="filter.playerId" class="ui-input" inputmode="numeric" /></label>
@@ -300,20 +352,35 @@ function confirmProxy() {
                 <label v-else-if="view==='m2.active'">阶段<select v-model="statusSearch" class="ui-input"><option value="">进行中</option>
                     <option value="WAIT_CONFIRM">待确认</option></select></label>
                 <label>加急<select v-model="filter.urgent" class="ui-input"><option value="">不限</option><option value="true">是</option><option value="false">否</option></select></label>
-                <label>起日（上海）<input v-model="filter.from" class="ui-input" type="date" /></label>
-                <label>止日（上海）<input v-model="filter.to" class="ui-input" type="date" /></label>
-                <button class="ui-btn ui-btn--primary" :disabled="busy || writing || !!pending">查询</button>
+                <label>起日（上海）<input v-model="filter.from" @change="preset=undefined" class="ui-input" type="date" /></label>
+                <label>止日（上海）<input v-model="filter.to" @change="preset=undefined" class="ui-input" type="date" /></label>
+                </div>
+                <div class="ui-toolbar">
+                    <button v-for="days in [1,7,30]" :key="days" class="ui-btn ui-btn--quiet" type="button" :aria-pressed="preset===days"
+                        :disabled="busy" @click="quickDays(days)">{{ days===1?'今天':'近 '+days+' 天' }}</button>
+                    <button class="ui-btn ui-btn--primary" :disabled="busy || writing || !!pending">查询</button>
+                    <button class="ui-btn" type="button" :disabled="busy" @click="clearFilters">重置</button>
+                    <small v-if="changed">筛选条件尚未应用</small>
+                </div>
             </form>
             <div v-if="rows?.items.length" class="ui-table-wrap">
-                <table class="ui-table"><thead><tr><th>订单</th><th>商品规格</th><th>状态</th><th>应付</th><th>创建时间（上海）</th></tr></thead>
+                <table class="ui-table order-table"><thead><tr><th>订单 / 创建时间（上海）</th><th>商品规格</th><th>履约</th><th>应付 / 原路已退</th><th>售后</th><th>操作</th></tr></thead>
                     <tbody><tr v-for="o in rows.items" :key="o.orderId">
-                        <td><button class="ui-btn" @click="goto(o.orderId)">{{ o.orderNo }}</button></td><td>{{ o.title }}・{{ o.skuName }}</td>
-                        <td>{{ label(o.status) }}<span v-if="o.urgent"> · 加急</span></td><td>{{ amount(o.amountCents) }}</td><td>{{ shanghai(o.createdAt) }}</td>
+                        <td><button class="ui-btn ui-btn--link" @click="goto(o.orderId)">{{ o.orderNo }}</button><br><small>{{ shanghai(o.createdAt) }}</small></td>
+                        <td>{{ o.title }}<br><small>{{ o.skuName }}</small></td>
+                        <td><span class="ui-badge" :class="o.status==='COMPLETED'?'ui-badge--ok':'ui-badge--accent'">{{ label(o.status) }}</span>
+                            <span v-if="o.urgent" class="ui-badge ui-badge--warn">加急</span>
+                            <div v-if="o.replacementPending">换人待审</div></td>
+                        <td><strong>{{ amount(o.amountCents) }}</strong><br><small>{{ amount(o.returnedCents) }}</small></td>
+                        <td><div v-if="o.complaintStatus">{{ label(o.complaintStatus) }}</div>
+                            <span v-if="o.pendingCents!=='0'" class="ui-badge ui-badge--orange">待退 {{ amount(o.pendingCents) }}</span>
+                            <span v-else-if="!o.complaintStatus">—</span></td>
+                        <td><button class="ui-btn" @click="goto(o.orderId)">{{ o.status==='WAIT_GRAB' && can('orders.manage')?'查看与派单':'订单详情' }}</button></td>
                     </tr></tbody>
                 </table>
             </div>
             <p v-else-if="rows" class="ui-empty">没有符合筛选条件的订单。</p>
-            <div v-if="rows" class="ui-toolbar"><button class="ui-btn" :disabled="pageNum<=1" @click="goPage(-1)">上一页</button>
+            <div v-if="rows" class="ui-pager"><button class="ui-btn" :disabled="pageNum<=1" @click="goPage(-1)">上一页</button>
                 <span>第 {{ pageNum }} 页</span><button class="ui-btn" :disabled="!rows.hasMore" @click="goPage(1)">下一页</button></div>
         </template>
 
@@ -321,7 +388,16 @@ function confirmProxy() {
             <article class="ui-panel">
                 <h2>{{ detail.title }} · {{ detail.skuName }}</h2>
                 <p>{{ detail.orderNo }} · {{ label(detail.status) }} · {{ label(detail.settlement) }}</p>
-                <p>应付 {{ amount(detail.amountCents) }} · 原路已退 {{ amount(detail.returnedCents) }} · 待退占额 {{ amount(detail.pendingCents) }}</p>
+                <dl class="ui-grid order-amounts">
+                    <div><dt>应付</dt><dd>{{ amount(detail.amountCents) }}</dd></div>
+                    <div><dt>原路已退</dt><dd>{{ amount(detail.returnedCents) }}</dd></div>
+                    <div><dt>待退占额</dt><dd>{{ amount(detail.pendingCents) }}</dd></div>
+                </dl>
+                <div v-if="detail.urgent||detail.complaintStatus||detail.replacementPending" class="ui-toolbar">
+                    <span v-if="detail.urgent" class="ui-badge ui-badge--warn">加急</span>
+                    <span v-if="detail.complaintStatus" class="ui-badge ui-badge--orange">投诉 · {{ label(detail.complaintStatus) }}</span>
+                    <span v-if="detail.replacementPending" class="ui-badge ui-badge--accent">换人待审</span>
+                </div>
                 <p>创建时间 {{ shanghai(detail.createdAt) }} · 支付时间 {{ shanghai(detail.paidAt) }}</p>
                 <button v-if="detail.status==='WAIT_GRAB' && can('orders.manage')" class="ui-btn ui-btn--primary"
                     :disabled="!!action || !!pending" @click="choosePlayer">查看合格达人并指派</button>
@@ -329,14 +405,16 @@ function confirmProxy() {
             <section class="ui-panel"><h2>履约达人</h2><p v-if="!detail.players.length">暂无履约达人。</p>
                 <ul><li v-for="p in detail.players" :key="p.playerId">{{ p.name }} · {{ label(p.state) }}
                     <span v-if="p.shareBps!==null"> · 分成 {{ p.shareBps }} bps</span></li></ul></section>
-            <section class="ui-panel"><h2>进度时间轴</h2><ol><li v-for="e in detail.timeline.items" :key="e.kind+e.eventId+e.occurredAt">
-                {{ shanghai(e.occurredAt) }} · {{ label(e.kind) }}</li></ol>
+            <section class="ui-panel">
+                <ArtTimelineListCard v-if="events.length" title="进度时间轴" :list="events" />
+                <p v-else class="ui-caption">本页暂无履约事件</p>
                 <div class="ui-toolbar"><button class="ui-btn" :disabled="writing || !!pending || timelinePage<=1" @click="goTimeline(-1)">上一页</button>
                     <span>第 {{ timelinePage }} 页</span><button class="ui-btn" :disabled="writing || !!pending || !detail.timeline.hasMore" @click="goTimeline(1)">下一页</button></div>
             </section>
             <section class="ui-panel"><h2>退款与退佣进度</h2><p v-if="!detail.refunds.length">暂无退款记录。</p>
                 <article v-for="r in detail.refunds" :key="r.refundId" class="m2-item">
                     <h3>退款单 {{ r.refundId }}</h3><p>{{ label(r.status) }} · 申请 {{ amount(r.amountCents) }}</p>
+                    <p>初审 {{ shanghai(r.reviewedAt) }} · 终审 {{ shanghai(r.approvedAt) }} · 更新 {{ shanghai(r.updatedAt) }}</p>
                     <ul><li v-for="leg in detail.refundLegs.filter(x=>x.refundId===r.refundId)" :key="leg.kind">
                         {{ label(leg.kind) }}：{{ label(leg.state) }}<span v-if="leg.amountCents!==null"> · {{ amount(leg.amountCents) }}</span>
                     </li></ul><p v-if="!detail.refundLegs.some(x=>x.refundId===r.refundId)">尚未生成渠道执行记录。</p>
@@ -344,11 +422,26 @@ function confirmProxy() {
             </section>
         </template>
 
+        <div v-if="['m2.refunds','m2.complaints','m2.replacements'].includes(view) && !busy && !readError" class="ui-filter-bar">
+            <div class="ui-toolbar">
+                <input class="ui-input" type="search" v-model="afterQuery" maxlength="19" inputmode="numeric" autocomplete="off" aria-label="按编号筛选" placeholder="订单 ID / 申请 ID">
+                <select v-if="view==='m2.refunds'" class="ui-input" v-model="refundState" aria-label="退款进度">
+                    <option value="">全部进度</option><option v-for="s in new Set(queue.map(r=>r.status))" :value="s" :key="s">{{ label(s) }}</option>
+                </select>
+                <label><input v-model="actionable" type="checkbox">只看我可处理</label>
+                <button type="button" class="ui-btn ui-btn--quiet" @click="afterQuery='';refundState='';actionable=false">重置</button>
+            </div>
+            <span>当前列表 · 匹配 {{ view==='m2.refunds'?visibleRefunds.length:view==='m2.complaints'?visibleCases.length:visibleChanges.length }} 条</span>
+        </div>
         <template v-if="view==='m2.refunds' && !busy && !readError">
             <p class="ui-status">客服先审，不同的店长或授权财务再终审。提交不表示已经到账，客户退款与平台退佣分别以渠道状态为准。</p>
             <p v-if="!queue.length" class="ui-empty">暂无退款单。</p>
-            <article v-for="r in queue" :key="r.refundId" class="ui-panel">
-                <h2>退款单 {{ r.refundId }}</h2><p>{{ label(r.status) }} · {{ amount(r.amountCents) }}</p><p>{{ r.reason }}</p>
+            <p v-else-if="!visibleRefunds.length" class="ui-empty">没有符合条件的退款单。</p>
+            <article v-for="r in visibleRefunds" :key="r.refundId" class="ui-panel">
+                <header class="ui-page-head"><h2>退款单 {{ r.refundId }}</h2><strong>{{ amount(r.amountCents) }}</strong></header>
+                <div class="ui-toolbar"><span class="ui-badge ui-badge--accent">{{ label(r.status) }}</span>订单 {{ r.orderId }}</div>
+                <p>{{ r.reason }}</p>
+                <p v-if="r.responsibilityReason">归责依据：{{ r.responsibilityReason }}</p>
                 <p v-if="r.responsibleName">归责记录：{{ r.responsibleName }} · {{ r.confirmedStaffId?'异人确认':'待独立确认' }}</p>
                 <div class="ui-toolbar">
                     <button class="ui-btn" @click="goto(r.orderId)">订单与渠道进度</button>
@@ -362,7 +455,8 @@ function confirmProxy() {
 
         <template v-if="view==='m2.complaints' && !busy && !readError">
             <p v-if="!cases.length" class="ui-empty">暂无待处理投诉或申诉。</p>
-            <article v-for="c in cases" :key="c.orderId" class="ui-panel">
+            <p v-else-if="!visibleCases.length" class="ui-empty">没有符合条件的投诉。</p>
+            <article v-for="c in visibleCases" :key="c.orderId" class="ui-panel">
                 <h2>订单 {{ c.orderId }}</h2><p>{{ label(c.state) }} · {{ c.reason }}</p>
                 <div class="ui-toolbar"><button class="ui-btn" @click="goto(c.orderId)">订单详情</button>
                     <button v-if="c.hasEvidence" class="ui-btn" @click="displayMedia(`/complaints/${c.orderId}/evidence`)">查看私密证据</button>
@@ -373,8 +467,9 @@ function confirmProxy() {
 
         <template v-if="view==='m2.replacements' && !busy && !readError">
             <p v-if="!change.length" class="ui-empty">暂无待审核的换人申请。</p>
-            <article v-for="r in change" :key="r.requestId" class="ui-panel">
-                <h2>换人申请 {{ r.requestId }}</h2><p>{{ label(r.kind) }} · {{ shanghai(r.createdAt) }}</p><p>{{ r.reason }}</p>
+            <p v-else-if="!visibleChanges.length" class="ui-empty">没有符合条件的换人申请。</p>
+            <article v-for="r in visibleChanges" :key="r.requestId" class="ui-panel">
+                <h2>换人申请 {{ r.requestId }}</h2><p>订单 {{ r.orderId }}</p><p>{{ label(r.kind) }} · {{ shanghai(r.createdAt) }}</p><p>{{ r.reason }}</p>
                 <p>原达人保留 {{ r.retainedBps }} bps<span v-if="r.targetId"> · 接替达人 {{ r.targetId }}</span></p>
                 <div class="ui-toolbar"><button v-if="can('orders.read')" class="ui-btn" @click="goto(r.orderId)">订单详情</button>
                     <button v-if="r.canReview===true" class="ui-btn ui-btn--primary" :disabled="!!action || !!pending" @click="show('replace',r.requestId)">{{ r.needsStaleResolution?'关闭失效申请':'审核' }}</button></div>
@@ -407,8 +502,10 @@ function confirmProxy() {
             <form v-else-if="choices.length && !pending" class="ui-panel m2-form" @submit.prevent="confirmProxy">
                 <h2>填写顾客与服务信息</h2>
                 <label>顾客短号<input v-model="me.shortId" class="ui-input" autocomplete="off" inputmode="numeric" maxlength="8" required /></label>
+                <label>查找规格<input v-model="skuQuery" class="ui-input" type="search" placeholder="商品名 / SKU 名称或编号" autocomplete="off" @input="me.skuId='';resetChoice()"></label>
+                <p v-if="!skuMatches.length" class="ui-caption">没有匹配的可售规格</p>
                 <label>服务规格<select v-model="me.skuId" class="ui-input" required @change="resetChoice"><option value="">请选择</option>
-                    <option v-for="s in choices" :key="s.id" :value="s.id">{{ s.title }} · {{ s.name }} · {{ amount(s.priceCents) }} / {{ s.unit }}</option></select></label>
+                    <option v-for="s in skuMatches" :key="s.id" :value="s.id">{{ s.title }} · {{ s.name }} · {{ amount(s.priceCents) }} / {{ s.unit }}</option></select></label>
                 <label>数量<input v-model.number="me.quantity" class="ui-input" type="number" min="1" max="99" required /></label>
                 <label><input v-model="me.urgent" type="checkbox" />按加急提交</label>
                 <fieldset v-if="chosen?.addons.length"><legend>加购</legend><label v-for="a in chosen.addons" :key="a.id">
@@ -422,11 +519,24 @@ function confirmProxy() {
             </form>
         </template>
 
-        <form v-if="action && !pending" class="ui-panel m2-form" @submit.prevent="confirmAction">
-            <h2>核对操作</h2>
-            <label v-if="action==='assign'">指派达人<select v-model="selectPlayer" class="ui-input" required><option value="">请选择</option>
-                <option v-for="p in available" :key="p.playerId" :value="p.playerId">{{ p.name }} · {{ p.playerId }}</option></select></label>
-            <p v-if="action==='assign' && !available.length">当前没有已读取的合格达人。资格与空闲状态在提交时再次校验。</p>
+        <WorkDialog v-if="action && !pending" :label="actionTitle[action]" @cancel="clearAction">
+        <form class="m2-form" @submit.prevent="confirmAction">
+            <p v-if="action==='assign' && detail">订单 {{ detail.orderNo }} · {{ detail.title }} · {{ detail.skuName }}</p>
+            <p v-else-if="activeRefund">订单 {{ activeRefund.orderId }} · 退款单 {{ activeRefund.refundId }} · {{ amount(activeRefund.amountCents) }}</p>
+            <p v-else-if="action==='resolve'">订单 {{ actionId }} · {{ cases.find(c=>c.orderId===actionId)?.reason }}</p>
+            <p v-else-if="action==='replace'">换人申请 {{ actionId }} · {{ change.find(c=>c.requestId===actionId)?.reason }}</p>
+            <p v-else-if="action==='review'">{{ feedback?.items.find(r=>r.reviewRef===actionId)?.body }}</p>
+            <template v-if="action==='assign'">
+                <p v-if="finding" class="ui-skeleton" role="status">正在核验候选资格…</p>
+                <template v-else-if="available.length">
+                    <input v-model="playerQuery" class="ui-input" type="search" placeholder="达人昵称 / 编号" aria-label="筛选候选达人" autocomplete="off" @input="selectPlayer=''">
+                    <label>合格达人（{{ filteredCandidates.length }}）<select v-model="selectPlayer" class="ui-input" required><option value="">请选择</option>
+                        <option v-for="p in filteredCandidates" :key="p.playerId" :value="p.playerId">{{ p.name }} · {{ p.playerId }} · 等级 {{ p.levelId??'未设置' }}</option>
+                    </select></label>
+                </template>
+                <p v-else-if="!warning">当前没有合格达人。</p>
+                <button class="ui-btn" type="button" :disabled="finding" @click="choosePlayer">刷新候选</button>
+            </template>
             <p v-if="staleReplacement">原订单已离开履约中，本次只标记失效，不执行换人。</p>
             <fieldset v-if="(action==='replace'&&!staleReplacement)||action==='refund'"><legend>审核结果</legend>
                 <label><input v-model="approve" type="radio" :value="true"
@@ -441,26 +551,35 @@ function confirmProxy() {
             <p v-if="action==='resolve'">产生的退款单仍需异人双审，并不直接退款。</p>
             <label v-if="action==='refund' && approve && activeRefund?.recoveryRule==='TEAM_CONFIRMED'">
                 责任达人 ID（可留空，不影响客户原路退款）<input v-model="selectPlayer" class="ui-input" inputmode="numeric" maxlength="19" /></label>
+            <p v-if="warning" class="ui-error" role="alert">{{ warning }}</p>
             <div class="ui-toolbar"><button class="ui-btn" type="button" @click="clearAction">取消</button>
-                <button class="ui-btn ui-btn--primary" type="submit">检查后继续</button></div>
+                <button class="ui-btn ui-btn--primary" type="submit" :disabled="action==='assign' && (finding || !selectPlayer)">检查后继续</button></div>
         </form>
-        <section v-if="pending" class="ui-panel" aria-label="确认操作">
-            <h2>{{ pending.title }}</h2><ul><li v-for="(line,n) in pending.summary" :key="n">{{ line }}</li></ul>
+        </WorkDialog>
+        <WorkDialog v-if="pending" :label="pending.title" :busy="writing" @cancel="clearAction">
+            <p v-if="warning" class="ui-error" role="alert">{{ warning }}</p><ul><li v-for="(line,n) in pending.summary" :key="n">{{ line }}</li></ul>
             <p>确认无误后提交一次。网络结果未知时保留原请求重试。</p>
             <div class="ui-toolbar"><button class="ui-btn" :disabled="writing" @click="clearAction">取消</button>
                 <button class="ui-btn ui-btn--primary" :disabled="writing" @click="execute">{{ writing?'提交中…':'确认提交（同次请求）' }}</button></div>
-        </section>
-        <section v-if="photo" class="ui-panel" aria-label="受限图片预览">
-            <button class="ui-btn" type="button" @click="closePhoto">关闭预览</button>
+        </WorkDialog>
+        <WorkDialog v-if="photo" label="受限图片预览" @cancel="closePhoto">
             <img class="m2-photo" :src="photo" alt="当前已授权的私有图片" />
-        </section>
+        </WorkDialog>
     </template>
 </section>
 </template>
 
 <style scoped>
 .m2-workbench label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem .6rem; }
-.m2-workbench .ui-toolbar { flex-wrap: wrap; }
+.search-orders .ui-grid { grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr)); margin-bottom:14px; }
+.search-orders .ui-grid label { display:grid; font-size:13px; color:var(--ui-text-secondary); }
+.search-orders .ui-grid .ui-input { width:100%; }
+.order-table td:nth-child(2) { min-width:150px; max-width:320px; overflow-wrap:anywhere; }
+.order-table td:not(:nth-child(2)) { white-space:nowrap; }
+.order-table .ui-btn--link { padding-inline:0; }
+.m2-workbench small, .event-list time { color:var(--ui-muted); }
+.m2-workbench .order-amounts { margin:16px 0; grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr)); }
+.order-amounts dd { font-size:20px; }
 .m2-form { display: grid; gap: .9rem; }
 .m2-form fieldset { display: flex; flex-wrap: wrap; gap: 1rem; }
 .m2-item { padding-block: .5rem; }

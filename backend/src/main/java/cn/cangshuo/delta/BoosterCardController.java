@@ -61,7 +61,9 @@ class BoosterCardController {
         recheck();
     }
     private void recheck() {
-        require(tokens.verified(request.getHeader("Authorization"),"MERCHANT_WEB".equals(s.client())).userId()==s.user(),40100);
+        boolean web="MERCHANT_WEB".equals(s.client());
+        var proof=web?MerchantWebAuth.authorization(request):request.getHeader("Authorization");
+        require(tokens.verified(proof,web).userId()==s.user(),40100);
     }
     private void owner() {
         require(db.find("""

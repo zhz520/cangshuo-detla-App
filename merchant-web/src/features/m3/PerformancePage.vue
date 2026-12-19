@@ -52,6 +52,11 @@ function dateMs(v: string) {
   const d = new Date(v + 'T00:00:00Z')
   return !Number.isNaN(d.valueOf()) && d.toISOString().slice(0,10) === v ? d.valueOf() : NaN
 }
+function period(days:number){
+  to.value=localDate()
+  from.value=new Date(dateMs(to.value)-(days-1)*86400000).toISOString().slice(0,10)
+  search()
+}
 function form(): Filters | null {
   const days = (dateMs(to.value) - dateMs(from.value)) / 86400000
   if (!Number.isInteger(days) || days < 0 || days >= 93 || (from.value < '2000-01-01') || to.value > localDate()) {
@@ -119,7 +124,8 @@ onBeforeUnmount(cancel)
 <template>
   <section v-if="allowed" class="ui-page">
     <header class="ui-page-head"><h1>客服业绩</h1></header>
-    <form class="ui-toolbar" @submit.prevent="search">
+    <form class="ui-toolbar ui-panel" @submit.prevent="search">
+      <button type="button" v-for="n in [1,7,30]" :key="n" class="ui-btn" :disabled="busy" @click="period(n)">{{ n===1?'今天':'近 '+n+' 天' }}</button>
       <label>起始日 <input v-model="from" type="date" class="ui-input" required :max="localDate()"></label>
       <label>截止日 <input v-model="to" type="date" class="ui-input" required :max="localDate()"></label>
       <label>提成估算 (bps) <input v-model.trim="rate" type="text" inputmode="numeric" maxlength="5" class="ui-input" required></label>
@@ -130,7 +136,7 @@ onBeforeUnmount(cancel)
     <section v-if="data && applied" class="ui-panel">
       <div class="ui-toolbar">
         <span>{{ applied.from }} 至 {{ applied.to }}（上海）</span>
-        <span>提成为估算值，不是应付款</span>
+        <span>提成按 {{ formatReportCents(String(applied.commissionBps)) }}% 估算，非应付款</span>
         <button v-if="canExport" class="ui-btn" type="button" :disabled="exporting" @click="download">导出 CSV</button>
       </div>
       <p v-if="exportError" class="ui-error" role="alert">{{ exportError }}</p>
@@ -141,7 +147,7 @@ onBeforeUnmount(cancel)
           <tbody><tr v-for="staff in data.items" :key="staff.id">
             <td>{{ staff.name }}</td><td>¥{{ formatReportCents(staff.netCents) }}</td><td>{{ staff.orders }}</td>
             <td>{{ staff.adjustments }}</td><td>{{ staff.lockCount }}</td><td>{{ staff.converted }}</td>
-            <td>{{ staff.conversionBps === null ? '—' : (staff.conversionBps / 100).toFixed(2) + '%' }}</td>
+            <td>{{ staff.conversionBps === null ? '—' : formatReportCents(String(staff.conversionBps)) + '%' }}</td>
             <td>¥{{ formatReportCents(staff.estimatedCommissionCents) }}</td>
           </tr></tbody>
         </table>

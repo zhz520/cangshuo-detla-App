@@ -13,7 +13,7 @@ class V057SessionContractTest extends HttpSuite {
 
     private HttpResponse<String> merchant(String method,String path,Object body,String cookie,long club) throws Exception {
         var b=request(GUEST.merchant(club),path).setHeader("X-Client-Type","MERCHANT_WEB")
-            .header("Sec-Fetch-Site","same-origin");
+            .header("Sec-Fetch-Site","same-origin").header("Origin",base());
         if(cookie!=null)b.header("Cookie",cookie);
         if(body!=null)b.header("Idempotency-Key",key()).header("Content-Type","application/json");
         return http.send(b.method(method,body==null?HttpRequest.BodyPublishers.noBody():
@@ -31,11 +31,16 @@ class V057SessionContractTest extends HttpSuite {
         assertEquals(200,code(reset));
         assertFalse(json.readTree(reset.body()).required("data").has("token"));
         assertEquals(200,code(merchant("GET","/merchant-api/v1/web/me",null,cookie,2)));
+        assertEquals(200,code(merchant("GET","/merchant-api/v1/profile-reviews",null,cookie,2)));
+        var ticket=merchant("POST","/merchant-api/v1/ws/ticket",Map.of(),cookie,2);
+        assertEquals(200,code(ticket));
+        assertTrue(json.readTree(ticket.body()).at("/data/ticket").asText().matches("[A-Za-z0-9_-]{43}"));
         assertEquals(40906,code(merchant("POST","/merchant-api/v1/web/invoices",Map.of("period","2024-01"),cookie,2)));
         var signout=merchant("POST",LOGOUT,Map.of(),cookie,0);
         assertEquals(200,code(signout));
         assertTrue(signout.headers().allValues("Set-Cookie").stream().anyMatch(c->c.contains("Max-Age=0") && c.contains("Secure")));
         assertEquals(40100,code(merchant("GET",RESTORE,null,cookie,0)));
+        assertEquals(40100,code(merchant("POST","/merchant-api/v1/ws/ticket",Map.of(),cookie,2)));
     }
 
     private int refreshCode(String route,String client,String refresh) throws Exception {

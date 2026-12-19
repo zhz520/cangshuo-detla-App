@@ -14,10 +14,15 @@ interface BannerRow {
   targetType: string; targetValue: string; sortOrder: number; enabled: boolean | number; updatedAt: string
 }
 
+const optionalColumns = ['图片地址', '跳转动作', '排序']
+const tableSize = ref<'default'|'small'|'large'>('default')
+const visible = ref([...optionalColumns])
 const { api, session, can } = useAdmin()
 const superAdmin = computed(() => session.value?.roles.includes('SUPER_ADMIN') === true)
 const showSearch = ref(true)
 const loading = ref(false)
+const listError = ref('')
+const table = ref<{ clearSelection(): void }>()
 const saving = ref(false)
 const clubs = shallowRef<ClubOpt[]>([])
 const items = shallowRef<BannerRow[]>([])
@@ -56,6 +61,8 @@ async function load() {
   ctrl?.abort(); ctrl = new AbortController()
   const signal = ctrl.signal
   loading.value = true; picked.value = []
+  listError.value = ''
+  items.value = []
   try {
     if (!session.value || !can('A10.read')) return
     const res = await api.get('/ops/manage/app/banners', {
@@ -66,8 +73,9 @@ async function load() {
     if (!signal.aborted) {
       items.value = res.items.map(r => ({ ...r, bannerId: String(r.bannerId), clubId: String(r.clubId) }))
     }
-  } catch (e) { if (!signal.aborted) ElMessage.error(readableError(e)) }
-  finally { if (!signal.aborted) loading.value = false }
+  } catch (e) {
+    if (!signal.aborted) listError.value = readableError(e)
+  } finally { if (!signal.aborted) loading.value = false }
 }
 
 function openCreate() {
@@ -138,7 +146,7 @@ onBeforeUnmount(() => ctrl?.abort())
 <template>
   <div class="eladmin-page">
     <div v-if="showSearch" class="eladmin-search-card">
-      <el-select v-model="filterClubId" style="width:200px" @change="load()">
+      <el-select v-model="filterClubId" filterable style="width:200px" @change="load()">
         <el-option label="全部范围" value="-1" />
         <el-option label="全局生效（所有俱乐部）" value="0" />
         <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
@@ -149,6 +157,10 @@ onBeforeUnmount(() => ctrl?.abort())
 
     <div class="eladmin-table-card">
       <CrudToolbar
+        v-model:table-size="tableSize" v-model:visible="visible" :optional-columns="optionalColumns"
+        title="轮播图列表"
+        :error="listError"
+        @clear-selection="table?.clearSelection()"
         :show-add="superAdmin"
         :show-edit="superAdmin"
         :show-delete="superAdmin"
@@ -169,15 +181,17 @@ onBeforeUnmount(() => ctrl?.abort())
         </template>
       </CrudToolbar>
 
-      <el-table v-loading="loading" :data="items" border stripe @selection-change="(v: BannerRow[]) => picked = v">
+      <el-table ref="table" :size="tableSize" v-loading="loading" :data="items" stripe max-height="max(320px, 64dvh)"
+        :empty-text="loading ? '加载中…' : listError ? '列表不可用' : '暂无匹配记录'"
+        @selection-change="(v: BannerRow[]) => picked = v">
         <el-table-column v-if="superAdmin" type="selection" width="46" />
         <el-table-column prop="clubName" label="生效范围" width="150" show-overflow-tooltip />
         <el-table-column prop="title" label="标题" min-width="150" show-overflow-tooltip />
-        <el-table-column prop="imageUrl" label="图片地址" min-width="220" show-overflow-tooltip />
-        <el-table-column label="跳转动作" width="110" align="center">
+        <el-table-column v-if="visible.includes('图片地址')" key="图片地址" prop="imageUrl" label="图片地址" min-width="220" show-overflow-tooltip />
+        <el-table-column v-if="visible.includes('跳转动作')" key="跳转动作" label="跳转动作" width="110" align="center">
           <template #default="{ row }">{{ targetLabels[row.targetType] ?? row.targetType }}</template>
         </el-table-column>
-        <el-table-column prop="sortOrder" label="排序" width="70" align="center" />
+        <el-table-column v-if="visible.includes('排序')" key="排序" prop="sortOrder" label="排序" width="70" align="center" />
         <el-table-column label="状态" width="84" align="center">
           <template #default="{ row }">
             <el-tag :type="Number(row.enabled) ? 'success' : 'info'" size="small">{{ Number(row.enabled) ? '启用' : '停用' }}</el-tag>

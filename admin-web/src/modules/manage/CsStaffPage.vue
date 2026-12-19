@@ -13,10 +13,15 @@ interface CsStaffRow {
   staffStatus: string; dutyStatus: string; queueTypesJson: string; createdAt: string
 }
 
+const optionalColumns = ['运行模式', '关联短 ID', '接待队列']
+const tableSize = ref<'default'|'small'|'large'>('default')
+const visible = ref([...optionalColumns])
 const { api, session, can } = useAdmin()
 const superAdmin = computed(() => session.value?.roles.includes('SUPER_ADMIN') === true)
 const showSearch = ref(true)
 const loading = ref(false)
+const listError = ref('')
+const table = ref<{ clearSelection(): void }>()
 const saving = ref(false)
 const clubs = shallowRef<ClubOpt[]>([])
 const items = shallowRef<CsStaffRow[]>([])
@@ -53,6 +58,8 @@ async function load() {
   ctrl?.abort(); ctrl = new AbortController()
   const signal = ctrl.signal
   loading.value = true; picked.value = []
+  listError.value = ''
+  items.value = []
   try {
     if (!session.value || !can('A1.read')) return
     const res = await api.get('/ops/manage/cs/staff', {
@@ -64,8 +71,9 @@ async function load() {
       items.value = res.items.map(r => ({ ...r, clubId: String(r.clubId), staffId: String(r.staffId) }))
       total.value = Number(res.total ?? res.items.length)
     }
-  } catch (e) { if (!signal.aborted) ElMessage.error(readableError(e)) }
-  finally { if (!signal.aborted) loading.value = false }
+  } catch (e) {
+    if (!signal.aborted) listError.value = readableError(e)
+  } finally { if (!signal.aborted) loading.value = false }
 }
 
 function resetFilters() {
@@ -149,16 +157,20 @@ onBeforeUnmount(() => ctrl?.abort())
         <el-radio-button value="OFFICIAL_DEMO">官方体验站客服</el-radio-button>
         <el-radio-button value="PRIVATE_CLUB">私域俱乐部客服</el-radio-button>
       </el-radio-group>
-      <el-select v-model="filters.clubId" placeholder="指定俱乐部" clearable style="width:180px" @change="page = 1; load()">
+      <el-select v-model="filters.clubId" filterable placeholder="指定俱乐部" clearable style="width:180px" @change="page = 1; load()">
         <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
       </el-select>
-      <el-input v-model="filters.q" placeholder="客服昵称 / 短 ID" clearable style="width:180px" @keyup.enter="page = 1; load()" />
+      <el-input v-model="filters.q" autocomplete="off" @clear="page = 1; load()" placeholder="客服昵称 / 短 ID" clearable style="width:180px" @keyup.enter="page = 1; load()" />
       <el-button type="primary" :icon="Search" @click="page = 1; load()">搜索</el-button>
       <el-button :icon="Refresh" @click="resetFilters">重置</el-button>
     </div>
 
     <div class="eladmin-table-card">
       <CrudToolbar
+        v-model:table-size="tableSize" v-model:visible="visible" :optional-columns="optionalColumns"
+        title="客服账号"
+        :error="listError"
+        @clear-selection="table?.clearSelection()"
         :show-add="superAdmin"
         :show-edit="superAdmin"
         :show-delete="superAdmin"
@@ -180,9 +192,11 @@ onBeforeUnmount(() => ctrl?.abort())
         </template>
       </CrudToolbar>
 
-      <el-table v-loading="loading" :data="items" border stripe @selection-change="(v: CsStaffRow[]) => picked = v">
+      <el-table ref="table" :size="tableSize" v-loading="loading" :data="items" stripe max-height="max(320px, 64dvh)"
+        :empty-text="loading ? '加载中…' : listError ? '列表不可用' : '暂无匹配记录'"
+        @selection-change="(v: CsStaffRow[]) => picked = v">
         <el-table-column v-if="superAdmin" type="selection" width="46" />
-        <el-table-column label="运行模式" width="110" align="center">
+        <el-table-column v-if="visible.includes('运行模式')" key="运行模式" label="运行模式" width="110" align="center">
           <template #default="{ row }">
             <el-tag :type="Number(row.officialDemo) ? 'primary' : 'success'" size="small">
               {{ Number(row.officialDemo) ? '官方体验' : '私域门店' }}
@@ -191,8 +205,8 @@ onBeforeUnmount(() => ctrl?.abort())
         </el-table-column>
         <el-table-column prop="clubName" label="所属俱乐部" min-width="140" show-overflow-tooltip />
         <el-table-column prop="staffName" label="客服昵称" min-width="120" />
-        <el-table-column prop="userShortId" label="关联短 ID" width="110" />
-        <el-table-column label="接待队列" width="140">
+        <el-table-column v-if="visible.includes('关联短 ID')" key="关联短 ID" prop="userShortId" label="关联短 ID" width="110" />
+        <el-table-column v-if="visible.includes('接待队列')" key="接待队列" label="接待队列" width="140">
           <template #default="{ row }">
             <el-tag v-for="q in parseQueues(row.queueTypesJson)" :key="q" size="small" style="margin-right:4px">
               {{ q === 'PRE_SALE' ? '售前' : '售后' }}
@@ -217,10 +231,12 @@ onBeforeUnmount(() => ctrl?.abort())
         </el-table-column>
       </el-table>
 
-      <div class="eladmin-pager">
+      <div v-if="!listError" class="eladmin-pager">
         <el-pagination
           v-model:current-page="page"
           v-model:page-size="size"
+          :disabled="loading"
+          :pager-count="5"
           :total="total"
           :page-sizes="[20, 50, 100]"
           layout="total, sizes, prev, pager, next"

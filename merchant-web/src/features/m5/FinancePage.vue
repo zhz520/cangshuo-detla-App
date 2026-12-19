@@ -18,6 +18,10 @@ const player=ref(''),filter=ref<string|undefined>()
 const r=usePanel(signal=>api.get('/finance/recovery',{decode:recovery,query:{page:rPage.value,playerId:filter.value},signal}))
 const h=usePanel(signal=>api.get('/web/payment-health',{decode:health,signal}))
 const action=useAction()
+const ledgerKind=ref(''),splitState=ref(''),orderId=ref('')
+const entries=computed(()=>f.data.value?.ledger.filter(l=>!ledgerKind.value || l.kind===ledgerKind.value)??[])
+const shares=computed(()=>f.data.value?.splits.filter(s=>
+  (!splitState.value || s.status===splitState.value) && s.orderId.includes(orderId.value.trim()))??[])
 const tab=ref<'ledger'|'changes'|'recovery'|'invoices'>('ledger')
 const kind=ref<'SUBJECT'|'SETTLEMENT'|'AUTHORIZATION'>('AUTHORIZATION')
 const suspension=ref(false), period=ref('')
@@ -76,25 +80,32 @@ function search(){
           <article class="ui-panel"><h2>预留抵扣金</h2><strong>{{centsText(f.data.value.account.reservedCents)}}</strong></article>
         </div>
         <article class="ui-panel">
-          <h2>抵扣金流水（最近 100 条）</h2>
-          <div v-if="f.data.value.ledger.length" class="ui-table-wrap"><table class="ui-table">
+          <div class="ui-toolbar"><h2>抵扣金流水（最近 100 条）</h2>
+            <select class="ui-input" v-model="ledgerKind" aria-label="流水类型"><option value="">全部类型</option>
+              <option v-for="k in new Set(f.data.value.ledger.map(row=>row.kind))" :key="k" :value="k">{{ label(k) }}</option></select>
+          </div>
+          <div v-if="entries.length" class="ui-table-wrap"><table class="ui-table">
             <thead><tr><th>流水序号</th><th>类型</th><th>可用变动</th><th>变动后</th><th>预留变动</th><th>发生时间</th></tr></thead>
-            <tbody><tr v-for="row in f.data.value.ledger" :key="row.seq">
+            <tbody><tr v-for="row in entries" :key="row.seq">
               <td>{{row.seq}}</td><td>{{label(row.kind)}}</td><td>{{centsText(row.deltaCents)}}</td><td>{{centsText(row.balanceCents)}}</td>
               <td>{{centsText(row.heldCents)}}</td><td>{{timeText(row.createdAt)}}</td>
             </tr></tbody>
-          </table></div><p v-else class="ui-empty">暂无抵扣金流水</p>
+          </table></div><p v-else class="ui-empty">{{ f.data.value.ledger.length?'没有符合筛选条件的流水':'暂无抵扣金流水' }}</p>
         </article>
         <article class="ui-panel">
-          <h2>分账记录（最近 100 条）</h2>
-          <div v-if="f.data.value.splits.length" class="ui-table-wrap"><table class="ui-table">
+          <div class="ui-toolbar"><h2>分账记录（最近 100 条）</h2>
+            <input v-model="orderId" class="ui-input" type="search" placeholder="订单 ID" inputmode="numeric" maxlength="19" autocomplete="off" aria-label="搜索分账订单">
+            <select class="ui-input" v-model="splitState" aria-label="分账状态"><option value="">全部状态</option>
+              <option v-for="s in new Set(f.data.value.splits.map(row=>row.status))" :key="s" :value="s">{{ label(s) }}</option></select>
+          </div>
+          <div v-if="shares.length" class="ui-table-wrap"><table class="ui-table">
             <thead><tr><th>订单</th><th>收款主体</th><th>状态</th><th>分账</th><th>抵扣</th><th>退分账</th><th>退回抵扣</th></tr></thead>
-            <tbody><tr v-for="row in f.data.value.splits" :key="row.orderId">
+            <tbody><tr v-for="row in shares" :key="row.orderId">
               <td>{{row.orderId}}</td><td>{{row.maskedMerchant??'—'}}</td><td>{{label(row.status)}}</td>
               <td>{{centsText(row.paidCents)}}</td><td>{{centsText(row.rebateCents)}}</td>
               <td>{{centsText(row.returnedCents)}}</td><td>{{centsText(row.restoredCents)}}</td>
             </tr></tbody>
-          </table></div><p v-else class="ui-empty">暂无分账记录</p>
+          </table></div><p v-else class="ui-empty">{{ f.data.value.splits.length?'没有符合筛选条件的分账':'暂无分账记录' }}</p>
         </article>
       </template>
     </template>

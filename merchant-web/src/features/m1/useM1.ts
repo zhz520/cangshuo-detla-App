@@ -27,7 +27,7 @@ export function useRead<T>(load: (signal: AbortSignal) => Promise<T>, visible: (
       }
     } finally { if (active === action) busy.value = false }
   }
-  watch(() => [session.value?.epoch, visible()], () => {
+  watch([() => session.value?.epoch, visible], () => {
     value.value = undefined
     void refresh()
   }, { immediate: true, flush: 'sync' })

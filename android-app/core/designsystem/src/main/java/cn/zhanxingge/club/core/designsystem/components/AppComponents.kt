@@ -19,6 +19,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -131,68 +139,27 @@ fun AppTopBar(
             .background(bg)
             .statusBarsPadding()
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp)
-                .padding(horizontal = 12.dp)
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 54.dp)
+                .padding(start = if (onBack == null) 16.dp else 4.dp, end = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             if (onBack != null) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = ripple(bounded = true),
-                            onClick = onBack
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                        contentDescription = "返回",
-                        tint = AppColors.InkPrimary,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
-            }
-
-            if (largeTitle || onBack == null) {
-                Text(
-                    text = title,
-                    fontSize = if (largeTitle) 20.sp else 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = AppColors.InkPrimary,
-                    letterSpacing = (-0.3).sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = if (onBack != null) 44.dp else 4.dp, end = 96.dp)
-                )
-            } else {
-                Text(
-                    text = title,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = AppColors.InkPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = 56.dp)
+                Icon(
+                    Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "返回",
+                    tint = AppColors.InkPrimary,
+                    modifier = Modifier.size(48.dp).clickable(role = Role.Button, onClick = onBack).padding(10.dp)
                 )
             }
-
+            Text(
+                title, fontSize = if (largeTitle) 22.sp else 18.sp,
+                fontWeight = if (largeTitle) FontWeight.Bold else FontWeight.SemiBold,
+                color = AppColors.InkPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(end = 8.dp).semantics { heading() }
+            )
             Row(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 content = trailing
             )
         }
@@ -221,10 +188,11 @@ fun PrimaryButton(
     val shape = if (pill || compact) CircleShape else androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
     Box(
         modifier = modifier
-            .height(if (compact) 34.dp else 48.dp)
+            .heightIn(min = if (compact) 36.dp else 48.dp)
             .clip(shape)
             .background(bgColor)
             .clickable(
+                role = Role.Button,
                 interactionSource = interactionSource,
                 indication = ripple(color = Color.White.copy(alpha = 0.18f)),
                 onClick = {
@@ -232,18 +200,18 @@ fun PrimaryButton(
                     onClick()
                 }
             )
-            .padding(horizontal = if (compact) 15.dp else 20.dp),
+            .padding(horizontal = if (compact) 12.dp else 20.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
             style = TextStyle(
                 color = contentColor,
-                fontSize = if (compact) 12.5.sp else 15.sp,
+                fontSize = if (compact) 13.sp else 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
-            maxLines = 1
+            maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -261,24 +229,25 @@ fun OutlineButton(
     val shape = if (compact) CircleShape else androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
     Box(
         modifier = modifier
-            .height(if (compact) 34.dp else 46.dp)
+            .heightIn(min = if (compact) 36.dp else 48.dp)
             .clip(shape)
             .background(AppColors.BgSurface)
             .border(0.8.dp, if (AppColors.darkMode) AppColors.BorderHairline else borderColor, shape)
             .clickable(
+                role = Role.Button,
                 interactionSource = interactionSource,
                 indication = ripple(),
                 onClick = onClick
             )
-            .padding(horizontal = if (compact) 14.dp else 18.dp),
+            .padding(horizontal = if (compact) 12.dp else 18.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
             color = textColor,
-            fontSize = if (compact) 12.5.sp else 14.sp,
+            fontSize = if (compact) 13.sp else 14.sp,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1
+            maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -360,9 +329,7 @@ fun SurfaceCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
-    @Suppress("UNUSED_VARIABLE")
-    val unusedTint = accentTint
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -376,7 +343,7 @@ fun SurfaceCard(
             ),
         shape = shape,
         color = AppColors.BgSurface,
-        border = BorderStroke(0.5.dp, AppColors.BorderHairline),
+        border = BorderStroke(1.dp, accentTint?.copy(alpha = 0.32f) ?: AppColors.BorderHairline),
         shadowElevation = 0.dp
     ) {
         Column(modifier = Modifier.padding(padding), content = content)
@@ -398,7 +365,7 @@ fun SettingRowItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = 56.dp)
             .then(
                 if (onClick != null) Modifier.clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -416,7 +383,7 @@ fun SettingRowItem(
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = titleColor)
             if (!subtitle.isNullOrBlank()) {
-                Text(text = subtitle, fontSize = 12.sp, color = AppColors.InkMuted, modifier = Modifier.padding(top = 3.dp))
+                Text(text = subtitle, fontSize = 13.sp, lineHeight = 19.sp, color = AppColors.InkSecondary, modifier = Modifier.padding(top = 3.dp))
             }
         }
         if (trailingContent != null) {
@@ -425,13 +392,14 @@ fun SettingRowItem(
             if (!trailingText.isNullOrBlank()) {
                 Text(
                     text = trailingText,
-                    fontSize = 13.5.sp,
+                    modifier = Modifier.widthIn(max = 148.dp),
+                    fontSize = 14.sp,
                     color = trailingColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (showChevron) {
+            if (showChevron && onClick != null) {
                 Spacer(Modifier.width(4.dp))
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -472,7 +440,7 @@ fun UnderlineTextField(
             }
             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 if (value.isEmpty()) {
-                    Text(placeholder, fontSize = 15.sp, color = Color(0xFFA1A8B5))
+                    Text(placeholder, fontSize = 15.sp, color = AppColors.InkMuted)
                 }
                 BasicTextField(
                     visualTransformation=if(password) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
@@ -509,11 +477,11 @@ fun SoftTextField(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .heightIn(min = 48.dp)
             .clip(fieldShape)
-            .background(if (focused) Color.White else AppColors.BgSoftField)
+            .background(if (focused) AppColors.BgSurface else AppColors.BgSoftField)
             .then(
-                if (focused) Modifier.border(1.dp, AppColors.FocusBlue.copy(alpha = 0.35f), fieldShape)
+                if (focused) Modifier.border(1.dp, AppColors.FocusBlue.copy(alpha = 0.75f), fieldShape)
                 else Modifier
             )
             .padding(horizontal = 14.dp),
@@ -525,7 +493,7 @@ fun SoftTextField(
         }
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (value.isEmpty()) {
-                Text(placeholder, fontSize = 14.sp, color = Color(0xFFA1A8B5))
+                Text(placeholder, fontSize = 14.sp, color = AppColors.InkMuted)
             }
             BasicTextField(
                 value = value,
@@ -554,12 +522,15 @@ fun SearchPillField(
     modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null
 ) {
+    val focus = LocalFocusManager.current
+    var focused by remember { mutableStateOf(false) }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .heightIn(min = 44.dp)
             .clip(IosShapes.Pill)
-            .background(AppColors.BgInput)
+            .background(AppColors.BgSurface)
+            .border(1.dp, if (focused) AppColors.FocusBlue else AppColors.BorderHairline, IosShapes.Pill)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -567,20 +538,63 @@ fun SearchPillField(
         Spacer(Modifier.width(8.dp))
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (value.isEmpty()) {
-                Text(placeholder, fontSize = 14.sp, color = Color(0xFF9CA3AF))
+                Text(placeholder, fontSize = 14.sp, color = AppColors.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onSearch() }),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { focus.clearFocus(); onSearch() }),
                 textStyle = TextStyle(fontSize = 14.sp, color = AppColors.InkPrimary),
                 cursorBrush = SolidColor(AppColors.FocusBlue),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
             )
         }
+        if (trailing == null && value.isNotEmpty()) {
+            Icon(Icons.Rounded.Close, "清空搜索", tint = AppColors.InkSecondary,
+                modifier = Modifier.size(40.dp).clickable(role = Role.Button) { onValueChange("") }.padding(10.dp))
+        }
         if (trailing != null) trailing()
+    }
+}
+
+@Composable
+fun ChoiceStrip(options: List<String>, selected: String, onSelect: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        options.forEach { label ->
+            val active = selected == label
+            Box(
+                Modifier.heightIn(min = 44.dp)
+                    .selectable(selected = active, role = Role.RadioButton) { onSelect(label) }
+                    .padding(vertical = 4.dp)
+                    .background(if (active) AppColors.TintBlue else AppColors.BgSurface, IosShapes.Pill)
+                    .border(1.dp, if (active) AppColors.FocusBlue else AppColors.BorderHairline, IosShapes.Pill)
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(label, fontSize = 13.sp, maxLines = 1,
+                    color = if (active) AppColors.VoiceBlue else AppColors.InkSecondary,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+            }
+        }
+    }
+}
+
+@Composable
+fun EmptyResult(title: String, detail: String = "", action: String = "", onAction: (() -> Unit)? = null) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = AppColors.InkPrimary, textAlign = TextAlign.Center)
+        if (detail.isNotBlank()) Text(detail, color = AppColors.InkSecondary, fontSize = 13.sp,
+            lineHeight = 20.sp, textAlign = TextAlign.Center)
+        if (onAction != null && action.isNotBlank()) OutlineButton(action, onAction, compact = true)
     }
 }
 
@@ -643,12 +657,9 @@ fun PrecisionSwitch(
             .height(24.dp)
             .clip(IosShapes.Pill)
             .background(if (checked) AppColors.Obsidian else Color(0xFFD9DEE8))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
+            .toggleable(value = checked, role = Role.Switch) { next ->
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onCheckedChange(!checked)
+                onCheckedChange(next)
             },
         contentAlignment = Alignment.CenterStart
     ) {
@@ -680,7 +691,7 @@ fun SlidingUnderlineTabs(
     val density = LocalDensity.current
     val scrollState = rememberScrollState()
     var viewportWidth by remember { mutableIntStateOf(0) }
-    val positions = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
+    val positions = remember(tabs) { mutableStateMapOf<String, Pair<Float, Float>>() }
     val selectedPos = positions[selectedTab]
     val indicatorWidth by animateDpAsState(
         targetValue = with(density) { ((selectedPos?.second ?: 44f) * 0.54f).toDp().coerceAtLeast(20.dp) },
@@ -729,14 +740,15 @@ fun SlidingUnderlineTabs(
                         val active = tab == selectedTab
                         Text(
                             text = tab,
-                            fontSize = if (active) 15.5.sp else 14.sp,
+                            fontSize = 15.sp,
                             fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
                             color = if (active) AppColors.InkPrimary else AppColors.InkMuted,
                             modifier = Modifier
                                 .onGloballyPositioned { coords ->
                                     positions[tab] = coords.positionInParent().x to coords.size.width.toFloat()
                                 }
-                                .clickable(
+                                .selectable(
+                                    selected = active, role = Role.Tab,
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null
                                 ) { onSelect(tab) }
@@ -929,8 +941,8 @@ fun NaturalVoiceBar(
 @Composable
 fun SoftTag(
     text: String,
-    bg: Color = Color(0xFFF2F4F8),
-    fg: Color = Color(0xFF545B68),
+    bg: Color = AppColors.TintBlue,
+    fg: Color = AppColors.VoiceBlue,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -939,7 +951,7 @@ fun SoftTag(
             .padding(horizontal = 8.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(text = text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1)
+        Text(text = text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1044,9 +1056,9 @@ fun RoleSwitchCapsule(
     }
     Row(
         modifier = modifier
-            .height(30.dp)
+            .heightIn(min = 36.dp)
             .clip(IosShapes.Pill)
-            .background(AppColors.BgSoftField)
+            .border(1.dp, AppColors.BorderHairline, IosShapes.Pill)
             .tactileClickable(shape = IosShapes.Pill, onClick = onClick)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

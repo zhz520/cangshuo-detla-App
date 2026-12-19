@@ -33,15 +33,25 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.zhanxingge.club.core.designsystem.components.AppTopBar
+import cn.zhanxingge.club.core.designsystem.components.ChoiceStrip
+import cn.zhanxingge.club.core.designsystem.components.EmptyResult
+import cn.zhanxingge.club.core.designsystem.components.InlineRegionSkeleton
+import cn.zhanxingge.club.core.designsystem.components.SearchPillField
 import cn.zhanxingge.club.core.designsystem.components.OutlineButton
 import cn.zhanxingge.club.core.designsystem.components.PrecisionSwitch
 import cn.zhanxingge.club.core.designsystem.components.PrimaryButton
@@ -62,9 +72,11 @@ import kotlinx.serialization.json.*
 @Composable
 fun MerchantDashboardScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
     val summary=merchantData(store,if(store.demo)"demo/refunds" else "dashboard")
-    val rows=summary.data.rows("days")
+    val scope=rememberCoroutineScope()
+    val ready=summary.loaded && summary.error.isBlank()
+    val rows=if(ready && !store.demo) summary.data.rows("days") else emptyList()
     val today=rows.lastOrNull()
-    val pending=if(store.demo) store.merchantRefunds.size.toLong() else summary.data.num("pending")
+    val pending=if(!ready) null else if(store.demo) store.merchantRefunds.size.toLong() else summary.data.str("pending").toLongOrNull()
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar(
             title = "工作台",
@@ -79,19 +91,23 @@ fun MerchantDashboardScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                 }
             }
         )
-        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SurfaceCard {
+        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (summary.error.isNotEmpty()) {
+                EmptyResult("门店数据暂不可用", summary.error, "重新加载") { scope.launch { summary.reload() } }
+            } else if (!ready) InlineRegionSkeleton()
+            else SurfaceCard {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(store.clubProfile.name, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    Text(store.clubProfile.name, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     if (store.demo) SoftTag("模拟单不结算", bg = AppColors.TintBlue, fg = AppColors.VoiceBlue)
+                    else OutlineButton(if (summary.fetching) "更新中" else "刷新", { scope.launch { summary.reload() } }, compact = true)
                 }
                 HorizontalDivider(thickness = 0.8.dp, color = AppColors.BorderHairline, modifier = Modifier.padding(vertical = 11.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     listOf(
-                    Triple(today?.num("netCents")?.toYuan()?:"—","今日实收",AppColors.InkPrimary),
+                    Triple(today?.str("netCents")?.toLongOrNull()?.toYuan()?:"—","今日净额",AppColors.InkPrimary),
                     Triple(today?.str("paid")?:"—","有效单",AppColors.InkPrimary),
                     Triple(summary.data.str("onDuty").ifBlank { "—" },"在岗",AppColors.EmeraldText),
-                        Triple("${pending}", "待审", AppColors.Crimson)
+                        Triple(pending?.toString() ?: "—", "待审", AppColors.Crimson)
                     ).forEach { (v, l, col) ->
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
                             Text(v, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = col)
@@ -100,6 +116,7 @@ fun MerchantDashboardScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                     }
                 }
             }
+            if (!store.demo && ready) DailySales(rows)
             MerchantReminderInbox(store)
             SurfaceCard {
                 val tools = listOf(
@@ -122,9 +139,9 @@ fun MerchantDashboardScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                                 },
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Icon(ico, lbl, tint = AppColors.InkPrimary, modifier = Modifier.size(22.dp))
+                                Icon(ico, null, tint = AppColors.VoiceBlue, modifier = Modifier.size(24.dp))
                                 Spacer(Modifier.height(5.dp))
-                                Text(lbl, fontSize = 11.sp, color = AppColors.InkSecondary)
+                                Text(lbl, fontSize = 13.sp, color = AppColors.InkPrimary)
                             }
                         }
                     }
@@ -133,45 +150,54 @@ fun MerchantDashboardScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
             SurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
                 SettingRowItem("入驻协议与授权委托书", onClick = { onNavigate(AppRoutes.M0) })
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("${pending} 笔${if(store.demo) "模拟退回" else "原路退款"}待审", showChevron = false, trailingContent = { SoftTag("处理 ›", bg = AppColors.TintRed, fg = AppColors.Crimson) }, onClick = { store.m2Tab = "原路退款"; onNavigate(AppRoutes.M2) })
+                SettingRowItem(if (store.demo) "模拟退款" else "原路退款",
+                    trailingText = pending?.let { "$it 笔待审" }, trailingColor = AppColors.Crimson,
+                    onClick = { store.m2Tab = "原路退款"; onNavigate(AppRoutes.M2) })
                 HorizontalDivider(thickness = 0.6.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("${summary.data.num("chats")} 位老板待接待", showChevron = false, trailingContent = { SoftTag("接待 ›", bg = AppColors.TintBlue, fg = AppColors.VoiceBlue) }, onClick = { store.m3Tab = "接待队列"; onNavigate(AppRoutes.M3) })
+                SettingRowItem("接待队列", trailingColor = AppColors.VoiceBlue,
+                    trailingText = if (ready) summary.data.str("chats").toLongOrNull()?.let { "$it 位待接待" } else null,
+                    onClick = { store.m3Tab = "接待队列"; onNavigate(AppRoutes.M3) })
             }
-            SurfaceCard {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(if(store.demo)"模拟订单不计入成交统计" else "近 7 日成交趋势", fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
 
-                }
-                Spacer(Modifier.height(14.dp))
-                val peak=(rows.maxOfOrNull { it.num("netCents") } ?: 0L).coerceAtLeast(1L)
-                val dailySales=rows.map { it.str("dayLabel") to (it.num("netCents").toFloat()/peak) }
-                Row(
-                    modifier = Modifier.fillMaxWidth().height(92.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    dailySales.forEachIndexed { idx, (day, ratio) ->
-                        val isToday = idx == dailySales.lastIndex
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(18.dp)
-                                    .height((64 * ratio).dp)
-                                    .clip(IosRoundedShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 2.dp, bottomEnd = 2.dp))
-                                    .background(if (isToday) AppColors.Obsidian else Color(0xFFDDE3EC))
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                day,
-                                fontSize = 11.sp,
-                                fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isToday) AppColors.InkPrimary else AppColors.InkMuted
-                            )
-                        }
-                    }
+@Composable
+private fun DailySales(rows: List<JsonObject>) {
+    var metric by remember { mutableStateOf("净额") }
+    var selected by remember(rows) { mutableStateOf(rows.lastIndex) }
+    val money = metric == "净额"
+    val values = rows.map { it.str(if (money) "netCents" else "paid").toLongOrNull() }
+    SurfaceCard {
+        Text("近 7 日经营", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        ChoiceStrip(listOf("净额", "有效订单"), metric) { metric = it }
+        if (rows.size != 7 || values.any { it == null || it < 0 } || rows.any { it.str("dayLabel").isBlank() }) {
+            Caption("暂无完整的七日数据")
+            return@SurfaceCard
+        }
+        val amounts = values.filterNotNull()
+        fun label(i: Int) = rows[i].str("dayLabel") + "  " +
+            if (money) "¥" + amounts[i].toYuan() else amounts[i].toString() + " 单"
+        Text(label(selected), fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 10.dp))
+        val peak = amounts.max().coerceAtLeast(1L)
+        Row(Modifier.fillMaxWidth().selectableGroup(), verticalAlignment = Alignment.Bottom) {
+            rows.forEachIndexed { i, day ->
+                val active = i == selected
+                // Only pixel height is scaled. The selected value always uses the original integer.
+                val pixels = java.math.BigInteger.valueOf(amounts[i]).multiply(java.math.BigInteger.valueOf(64))
+                    .divide(java.math.BigInteger.valueOf(peak)).toInt()
+                Column(Modifier.weight(1f).height(96.dp)
+                    .selectable(active, role = Role.RadioButton) { selected = i }
+                    .semantics { contentDescription = label(i) },
+                    verticalArrangement = Arrangement.Bottom, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.width(18.dp).height(pixels.dp)
+                        .clip(IosRoundedShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 2.dp, bottomEnd = 2.dp))
+                        .background(if (active) AppColors.VoiceBlue else AppColors.FocusBlue.copy(alpha = 0.23f)))
+                    Text(day.str("dayLabel"), maxLines = 1, fontSize = 11.sp,
+                        color = if (active) AppColors.VoiceBlue else AppColors.InkSecondary,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier.padding(top = 8.dp))
                 }
             }
         }
@@ -181,7 +207,19 @@ fun MerchantDashboardScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
 @Composable
 fun MerchantInviteScreen(store:AppLiveStore,onBack:()->Unit) {
     val state=merchantData(store,"invite-codes")
-    var selected by remember { mutableStateOf<JsonObject?>(null) }
+    var selected by remember(state) { mutableStateOf<JsonObject?>(null) }
+    var query by remember(state) { mutableStateOf("") }
+    var filter by remember(state) { mutableStateOf("全部") }
+    val matches=state.data.rows().filter { row ->
+        val text=query.trim()
+        (row.str("channel").contains(text,true) || row.str("code").contains(text,true)) &&
+            when(filter) {
+                "可用" -> row.flag("usable")
+                "已失效" -> !row.flag("usable")
+                "招募码" -> row.str("target")=="BOOSTER"
+                else -> true
+            }
+    }
     MerchantPage(state,"邀请码与招募码",onBack) {
         item { key(selected) {
             SurfaceCard {
@@ -203,7 +241,16 @@ fun MerchantInviteScreen(store:AppLiveStore,onBack:()->Unit) {
                 })
             }
         } }
-        items(state.data.rows(),key={it.str("codeId")}) { row ->
+        item {
+            SearchPillField(query, { query=it.take(64) }, "搜索邀请码、招募码或渠道", {})
+            Spacer(Modifier.height(8.dp))
+            ChoiceStrip(listOf("全部","可用","已失效","招募码"),filter) { filter=it }
+        }
+        if(matches.isEmpty()) item {
+            if(query.isBlank() && filter=="全部") EmptyResult("暂无邀请码")
+            else EmptyResult("没有匹配的邀请码", action="清除筛选") { query="";filter="全部" }
+        }
+        items(matches,key={it.str("codeId")}) { row ->
             SurfaceCard {
                 Heading(row.str("code")+" · "+if(row.str("target")=="BOOSTER")"达人招募" else "顾客邀请")
                 Caption(row.str("channel")+" · 已加入 "+row.str("joined")+" 人"+if(row.flag("usable"))"" else " · 已失效")

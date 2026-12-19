@@ -1277,15 +1277,9 @@ fun KookStyleNavIcon(
         }
     }
 
-    val activeStroke = if (darkMode) Color(0xFFF4F6FA) else Color(0xFF151822)
-    val inactiveStroke = if (darkMode) Color(0xFF6B7385) else Color(0xFF9EA6B6)
-    val fillTint = when (kind) {
-        NavTabIconKind.HOME -> Color(0xFF93E255)      // KOOK signature vibrant mint-lime fill
-        NavTabIconKind.CATEGORY -> Color(0xFF7DD3FC)  // Crisp sky-ice fill
-        NavTabIconKind.TALENT -> Color(0xFF9BE85C)    // Fresh lime-gold star fill
-        NavTabIconKind.MESSAGE -> Color(0xFF86E870)   // Fresh vibrant bubble fill
-        NavTabIconKind.MINE -> Color(0xFFF7D57E)      // Warm champagne-gold fill
-    }
+    val activeStroke = if (darkMode) Color(0xFF93BEFF) else Color(0xFF2459CD)
+    val inactiveStroke = if (darkMode) Color(0xFF9EA6B6) else Color(0xFF697487)
+    val fillTint = if (darkMode) Color(0xFF24447D) else Color(0xFFBCD6FF)
 
     Spacer(
         modifier = Modifier
@@ -1400,19 +1394,14 @@ fun KookStyleNavIcon(
                             val rotDeg = if (active) (1f - sp) * 45f else 0f
                             rotate(rotDeg, pivot = Offset(u(16f), u(16f))) {
                                 if (f > 0.01f) {
-                                    scale(scale = 0.4f + 0.6f * f, pivot = Offset(u(16f), u(16f))) {
-                                        drawPath(star4Path, color = fillCol)
-                                    }
+                                    drawPath(star4Path, color = fillCol)
                                 }
                                 drawPath(star4Path, color = stColor, style = strokeStyle)
                             }
                             if (active && sp > 0.05f) {
-                                val pop = 0.6f + 0.4f * sp
-                                scale(pop, Offset(u(26.2f), u(7.2f))) {
-                                    drawPath(miniSpark, color = stColor.copy(alpha = sp))
-                                }
+                                drawPath(miniSpark, color = stColor.copy(alpha = sp))
                                 translate(left = -u(20.4f), top = u(18.2f)) {
-                                    scale(pop * 0.72f, Offset(u(26.2f), u(7.2f))) {
+                                    scale(0.72f, Offset(u(26.2f), u(7.2f))) {
                                         drawPath(miniSpark, color = stColor.copy(alpha = sp * 0.85f))
                                     }
                                 }

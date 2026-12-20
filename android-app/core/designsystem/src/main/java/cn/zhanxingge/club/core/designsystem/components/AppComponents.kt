@@ -647,20 +647,21 @@ fun SoftTextArea(
 fun PrecisionSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    checkedTrackColor: Color = AppColors.Gold
 ) {
     val haptic = LocalHapticFeedback.current
     val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 20.dp else 2.dp,
+        targetValue = if (checked) 22.dp else 2.dp,
         animationSpec = tween(200, easing = FastOutSlowInEasing),
         label = "switchThumb"
     )
     Box(
         modifier = modifier
-            .width(42.dp)
-            .height(24.dp)
+            .width(46.dp)
+            .height(26.dp)
             .clip(IosShapes.Pill)
-            .background(if (checked) AppColors.Obsidian else Color(0xFFD9DEE8))
+            .background(if (checked) checkedTrackColor else Color(0xFFDFE3EC))
             .toggleable(value = checked, role = Role.Switch) { next ->
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onCheckedChange(next)
@@ -670,7 +671,7 @@ fun PrecisionSwitch(
         Box(
             modifier = Modifier
                 .offset(x = thumbOffset)
-                .size(20.dp)
+                .size(22.dp)
                 .shadow(2.dp, CircleShape)
                 .clip(CircleShape)
                 .background(Color.White)

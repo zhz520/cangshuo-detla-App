@@ -10,9 +10,25 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.TakePicturePreview
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,11 +36,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import cn.zhanxingge.club.core.designsystem.components.OutlineButton
-import cn.zhanxingge.club.core.designsystem.components.PrimaryButton
+import androidx.compose.ui.unit.sp
+import cn.zhanxingge.club.core.designsystem.theme.AppColors
 import cn.zhanxingge.club.core.model.AppLiveStore
 import cn.zhanxingge.club.core.model.ToastTone
 import cn.zhanxingge.club.core.network.invitationCode
@@ -46,9 +66,12 @@ private const val MAX_BYTES = 8 * 1024 * 1024
 internal fun decodeQrText(width: Int, height: Int, pixels: IntArray): String {
     require(width in 1..MAX_EDGE && height in 1..MAX_EDGE && pixels.size == width * height)
     val source = RGBLuminanceSource(width, height, pixels)
-    return QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source)),
-        mapOf(DecodeHintType.TRY_HARDER to true, DecodeHintType.CHARACTER_SET to "UTF-8")).text
+    return QRCodeReader().decode(
+        BinaryBitmap(HybridBinarizer(source)),
+        mapOf(DecodeHintType.TRY_HARDER to true, DecodeHintType.CHARACTER_SET to "UTF-8")
+    ).text
 }
+
 internal fun decodeInvite(width: Int, height: Int, pixels: IntArray): String? =
     decodeQrText(width, height, pixels).let { invitationCode(it, linkOnly = !it.startsWith("/s/")) }
 
@@ -78,13 +101,31 @@ private fun pickedImage(resolver: ContentResolver, uri: Uri): Bitmap {
     }
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-    require(options.outWidth in 1..8192 && options.outHeight in 1..8192 &&
-        options.outWidth.toLong() * options.outHeight <= 32_000_000)
+    require(
+        options.outWidth in 1..8192 && options.outHeight in 1..8192 &&
+            options.outWidth.toLong() * options.outHeight <= 32_000_000
+    )
     options.inJustDecodeBounds = false
     options.inSampleSize = 1
     val edge = maxOf(options.outWidth, options.outHeight)
     while (edge > MAX_EDGE * options.inSampleSize) options.inSampleSize *= 2
     return requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options))
+}
+
+internal fun pasteInviteFromClipboard(context: Context, store: AppLiveStore) {
+    // Do not coerce URI clips to text: doing so could read an unrelated file.
+    val text = runCatching {
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        manager.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text
+            ?.takeIf { it.length <= 256 }?.toString()
+    }.getOrNull()
+    val parsed = text?.let { invitationCode(it) } ?: text?.trim()?.takeIf { it.isNotEmpty() }
+    if (parsed == null) {
+        store.showToast("剪贴板暂无可用口令", ToastTone.WARN)
+    } else {
+        store.inviteInput = parsed
+        store.resolve()
+    }
 }
 
 @Composable
@@ -122,30 +163,74 @@ internal fun InvitationReader(store: AppLiveStore) {
     val album = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
         if (uri != null) read { pickedImage(context.contentResolver, uri) }
     }
-    PrimaryButton(if (scanning) "正在识别二维码" else "拍摄俱乐部二维码", pill = true, onClick = {
-        if (!scanning) {
-            try { camera.launch(null) }
-            catch (_: Exception) { store.showToast("相机不可用，请从相册选择图片") }
+
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            HorizontalDivider(modifier = Modifier.weight(1f), thickness = 0.6.dp, color = AppColors.DividerSubtle)
+            Text("其他加入方式", fontSize = 12.sp, color = AppColors.InkMuted)
+            HorizontalDivider(modifier = Modifier.weight(1f), thickness = 0.6.dp, color = AppColors.DividerSubtle)
         }
-    })
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlineButton("相册识别", compact = true, modifier = Modifier.weight(1f), onClick = {
-            if (!scanning) {
-                try { album.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
-                catch (_: Exception) { store.showToast("无法打开相册，请输入邀请码") }
+        Spacer(Modifier.height(22.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(56.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            InviteMethodCircleAction(
+                icon = Icons.Rounded.QrCodeScanner,
+                label = if (scanning) "识别中" else "扫描二维码"
+            ) {
+                if (!scanning) {
+                    try { camera.launch(null) }
+                    catch (_: Exception) { store.showToast("相机不可用，请从相册选择图片") }
+                }
             }
-        })
-        OutlineButton("粘贴口令", compact = true, modifier = Modifier.weight(1f), onClick = {
-            if (!scanning) {
-                // Do not coerce URI clips to text: doing so could read an unrelated file.
-                val text = runCatching {
-                    val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    manager.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text
-                        ?.takeIf { it.length <= 256 }?.toString()
-                }.getOrNull()
-                preview(text?.let { invitationCode(it) })
+            InviteMethodCircleAction(
+                icon = Icons.Outlined.Image,
+                label = "相册识别"
+            ) {
+                if (!scanning) {
+                    try { album.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+                    catch (_: Exception) { store.showToast("无法打开相册，请输入邀请码") }
+                }
             }
-        })
+        }
+    }
+}
+
+@Composable
+private fun InviteMethodCircleAction(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.clickable(role = Role.Button, onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(54.dp)
+                .clip(CircleShape)
+                .background(AppColors.BgSurface)
+                .border(0.8.dp, AppColors.BorderHairline, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = AppColors.InkPrimary,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Text(label, fontSize = 12.5.sp, color = AppColors.InkSecondary)
     }
 }
 

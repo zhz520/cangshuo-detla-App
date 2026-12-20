@@ -13,14 +13,32 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import cn.zhanxingge.club.core.designsystem.StarBrandMark
 import cn.zhanxingge.club.core.designsystem.theme.IosRoundedShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -36,10 +54,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.zhanxingge.club.core.designsystem.components.AppIconSizes
@@ -48,6 +69,7 @@ import cn.zhanxingge.club.core.designsystem.components.AppTopBar
 import cn.zhanxingge.club.core.designsystem.components.Client3DIcon
 import cn.zhanxingge.club.core.designsystem.components.Client3DIconType
 import cn.zhanxingge.club.core.designsystem.components.MotionSpecs
+import cn.zhanxingge.club.core.designsystem.components.NobleInlineRibbonBadge
 import cn.zhanxingge.club.core.designsystem.components.OutlineButton
 import cn.zhanxingge.club.core.designsystem.components.PrecisionSwitch
 import cn.zhanxingge.club.core.designsystem.components.PrimaryButton
@@ -105,14 +127,89 @@ private fun CacheControl(store: AppLiveStore) {
         size < 1024 -> "$size B"
         else -> android.text.format.Formatter.formatShortFileSize(LocalContext.current, size)
     }
-    SettingRowItem("清理媒体缓存", trailingText = label, onClick = {
-        when {
-            size == null -> scope.launch { read(false) }
-            size <= 0 -> store.showToast("当前暂无可清理缓存")
-            else -> store.showConfirm("确认清理本地缓存？", "清理媒体磁盘缓存（$label），不会移除登录信息、订单与聊天记录。",
-                "立即清理", onConfirm = { scope.launch { read(true) } })
+    SettingsLinearRow(
+        title = "清理媒体缓存",
+        icon = Icons.Outlined.CleaningServices,
+        trailingText = label,
+        onClick = {
+            when {
+                size == null -> scope.launch { read(false) }
+                size <= 0 -> store.showToast("当前暂无可清理缓存")
+                else -> store.showConfirm("确认清理本地缓存？", "清理媒体磁盘缓存（$label），不会移除登录信息、订单与聊天记录。",
+                    "立即清理", onConfirm = { scope.launch { read(true) } })
+            }
         }
-    })
+    )
+}
+
+@Composable
+private fun SettingsSectionLabel(title: String) {
+    Text(
+        text = title,
+        fontSize = 12.5.sp,
+        fontWeight = FontWeight.Medium,
+        color = AppColors.InkMuted,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 7.dp)
+    )
+}
+
+@Composable
+private fun SettingsLinearRow(
+    title: String,
+    icon: ImageVector? = null,
+    trailingText: String = "",
+    trailingContent: (@Composable () -> Unit)? = null,
+    showChevron: Boolean = true,
+    onClick: (() -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(AppColors.BgSurface)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = AppColors.InkPrimary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Text(
+            text = title,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Normal,
+            color = AppColors.InkPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (trailingContent != null) {
+            trailingContent()
+        } else if (trailingText.isNotBlank()) {
+            Text(
+                text = trailingText,
+                fontSize = 13.5.sp,
+                color = if (trailingText == "未设置") AppColors.InkMuted else AppColors.InkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (showChevron) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = AppColors.InkMuted.copy(alpha = 0.7f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
 }
 
 /* ==================== P28 应用设置中心 ==================== */
@@ -121,31 +218,90 @@ fun SettingsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
     Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
         AppTopBar("设置", onBack = onBack, bordered = true)
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp)
         ) {
-            Column {
-                Text("账号与通知", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, modifier = Modifier.padding(bottom = 4.dp))
-                SettingRowItem(store.userProfile.nick.ifBlank { "个人资料" }, subtitle = store.clubProfile.name,
-                    leading = {
-                        UserAvatar(store.userProfile.avatar, imageUrl = store.userProfile.avatarUrl,
-                            size = 46.dp, nickname = store.userProfile.nick.ifBlank { "用户" })
-                    }, trailingText = "编辑资料", onClick = { onNavigate(AppRoutes.P28_E) })
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("全局历史账单", onClick = { onNavigate(AppRoutes.P28_ARCHIVE) })
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("账号安全与注销", onClick = { onNavigate(AppRoutes.P28_F) })
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("消息推送与勿扰", onClick = { onNavigate(AppRoutes.P28_G) })
+            // Top User Card Block (pure white)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(AppColors.BgSurface)
+                    .clickable(role = Role.Button) { onNavigate(AppRoutes.P28_E) }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                UserAvatar(
+                    avatar = store.userProfile.avatar,
+                    imageUrl = store.userProfile.avatarUrl,
+                    size = 48.dp,
+                    nickname = store.userProfile.nick.ifBlank { "用户" }
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = store.userProfile.nick.ifBlank { "个人资料" },
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AppColors.InkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (store.api.signedIn) {
+                            NobleInlineRibbonBadge(
+                                level = store.level,
+                                text = if (store.level > 0) "Lv.${store.level} ${store.memberTitle}".trim() else "Lv.0 ${store.memberTitle.ifBlank { "普通会员" }}",
+                                iconUrl = store.levelIconUrl,
+                                onClick = { onNavigate(AppRoutes.P25_VIP) }
+                            )
+                        }
+                    }
+                    Text(
+                        text = store.clubProfile.name.ifBlank { "官方直营体验空间" },
+                        fontSize = 12.5.sp,
+                        color = AppColors.InkMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("编辑资料", fontSize = 13.sp, color = AppColors.InkSecondary)
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = AppColors.InkMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
 
-            HorizontalDivider(thickness = 1.dp, color = AppColors.BorderHairline)
+            // Group 1: 账号与通知
+            SettingsSectionLabel("账号与通知")
+            Column(modifier = Modifier.fillMaxWidth().background(AppColors.BgSurface)) {
+                SettingsLinearRow("全局历史账单", Icons.Outlined.ReceiptLong, onClick = { onNavigate(AppRoutes.P28_ARCHIVE) })
+                HorizontalDivider(modifier = Modifier.padding(start = 48.dp), thickness = 0.5.dp, color = AppColors.DividerSubtle)
+                SettingsLinearRow("账号安全与注销", Icons.Outlined.VerifiedUser, onClick = { onNavigate(AppRoutes.P28_F) })
+                HorizontalDivider(modifier = Modifier.padding(start = 48.dp), thickness = 0.5.dp, color = AppColors.DividerSubtle)
+                SettingsLinearRow("消息推送与勿扰", Icons.Outlined.Notifications, onClick = { onNavigate(AppRoutes.P28_G) })
+            }
 
-            Column {
-                Text("通用与隐私", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, modifier = Modifier.padding(bottom = 4.dp))
+            // Group 2: 通用与隐私
+            SettingsSectionLabel("通用与隐私")
+            Column(modifier = Modifier.fillMaxWidth().background(AppColors.BgSurface)) {
                 var darkOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset(-1f, -1f)) }
-                SettingRowItem(
+                SettingsLinearRow(
                     title = "深色模式",
+                    icon = Icons.Outlined.DarkMode,
                     showChevron = false,
                     trailingContent = {
                         Box(
@@ -161,134 +317,382 @@ fun SettingsScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                         }
                     }
                 )
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("排行榜隐身保护", showChevron = false, trailingContent = {
-                    PrecisionSwitch(store.userProfile.hideWealth, { store.edit(store.userProfile.copy(hideWealth=it)) })
-                })
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("个性化推荐服务", showChevron = false, trailingContent = {
-                    PrecisionSwitch(store.personalRec, { store.personalRec = it })
-                })
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("系统权限管理", trailingText = "相机 / 麦克风 / 通知", onClick = { onNavigate(AppRoutes.P28_PERM) })
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("未成年人消费保护", trailingText = "查看规则", onClick = {
+                HorizontalDivider(modifier = Modifier.padding(start = 48.dp), thickness = 0.5.dp, color = AppColors.DividerSubtle)
+                SettingsLinearRow(
+                    title = "排行榜隐身保护",
+                    icon = Icons.Outlined.VisibilityOff,
+                    showChevron = false,
+                    trailingContent = {
+                        PrecisionSwitch(store.userProfile.hideWealth, { store.edit(store.userProfile.copy(hideWealth = it)) })
+                    }
+                )
+                HorizontalDivider(modifier = Modifier.padding(start = 48.dp), thickness = 0.5.dp, color = AppColors.DividerSubtle)
+                SettingsLinearRow(
+                    title = "个性化推荐服务",
+                    icon = Icons.Outlined.AutoAwesome,
+                    showChevron = false,
+                    trailingContent = {
+                        PrecisionSwitch(store.personalRec, { store.personalRec = it })
+                    }
+                )
+                HorizontalDivider(modifier = Modifier.padding(start = 48.dp), thickness = 0.5.dp, color = AppColors.DividerSubtle)
+                SettingsLinearRow("系统权限管理", Icons.Outlined.Tune, trailingText = "相机、麦克风、通知", onClick = { onNavigate(AppRoutes.P28_PERM) })
+                HorizontalDivider(modifier = Modifier.padding(start = 48.dp), thickness = 0.5.dp, color = AppColors.DividerSubtle)
+                SettingsLinearRow("未成年人消费保护", Icons.Outlined.Lock, trailingText = "查看规则", onClick = {
                     store.showConfirm("未成年人消费保护", "已识别为未成年人的账号不能消费，不受订单金额影响。", "知道了", null)
                 })
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
+                HorizontalDivider(modifier = Modifier.padding(start = 48.dp), thickness = 0.5.dp, color = AppColors.DividerSubtle)
                 CacheControl(store)
             }
 
-            HorizontalDivider(thickness = 1.dp, color = AppColors.BorderHairline)
-
-            // 工作台入口，身份由实际授权和路由校验决定。
-            Column {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("工作台", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary)
-                    SoftTag(store.accountRole.label, bg = AppColors.TintGold, fg = AppColors.GoldText)
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        Triple(AccountRole.PLAYER, "玩家", AppRoutes.T1),
-                        Triple(AccountRole.TALENT, "达人", AppRoutes.W1),
-                        Triple(AccountRole.MERCHANT, "商家", AppRoutes.M1),
-                        Triple(AccountRole.PROMOTER, "推广", AppRoutes.PR1)
-                    ).filter { (role, _, _) -> store.allows(role) }.forEach { (role, lbl, dest) ->
-                        if (store.accountRole == role) {
-                            PrimaryButton(lbl, compact = true, modifier = Modifier.weight(1f), onClick = { onNavigate(dest) })
-                        } else {
-                            OutlineButton(lbl, compact = true, modifier = Modifier.weight(1f), onClick = {
-                                onNavigate(dest)
-                            })
-                        }
+            // Group 3: 工作台
+            SettingsSectionLabel("工作台")
+            val roleEntries = listOf(
+                Triple(AccountRole.PLAYER, "玩家工作台", AppRoutes.T1),
+                Triple(AccountRole.TALENT, "达人工作台", AppRoutes.W1),
+                Triple(AccountRole.MERCHANT, "商家工作台", AppRoutes.M1),
+                Triple(AccountRole.PROMOTER, "推广工作台", AppRoutes.PR1)
+            ).filter { (role, _, _) -> store.allows(role) }
+            Column(modifier = Modifier.fillMaxWidth().background(AppColors.BgSurface)) {
+                roleEntries.forEachIndexed { idx, (role, title, dest) ->
+                    val active = store.accountRole == role
+                    SettingsLinearRow(
+                        title = title,
+                        icon = Icons.Outlined.Dashboard,
+                        trailingContent = if (active) {
+                            {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(AppColors.GoldSoft)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = role.label,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = AppColors.GoldText
+                                    )
+                                }
+                            }
+                        } else null,
+                        trailingText = if (active) "" else "切换",
+                        onClick = { onNavigate(dest) }
+                    )
+                    if (idx < roleEntries.lastIndex) {
+                        HorizontalDivider(modifier = Modifier.padding(start = 48.dp), thickness = 0.5.dp, color = AppColors.DividerSubtle)
                     }
                 }
             }
 
-            HorizontalDivider(thickness = 1.dp, color = AppColors.BorderHairline)
-
-            // Compliance & Independent Legal Pages
-            Column {
-                Text("合规与关于", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, modifier = Modifier.padding(bottom = 4.dp))
-                SettingRowItem("用户服务协议", onClick = { onNavigate(AppRoutes.P28_AGREE) })
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("隐私政策", onClick = { onNavigate(AppRoutes.P28_PRIV) })
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("商家入驻协议与授权委托书", onClick = { onNavigate(AppRoutes.M0) })
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("个人信息收集清单", onClick = {
+            // Group 4: 协议与隐私
+            SettingsSectionLabel("协议与隐私")
+            Column(modifier = Modifier.fillMaxWidth().background(AppColors.BgSurface)) {
+                SettingsLinearRow("用户服务协议", onClick = { onNavigate(AppRoutes.P28_AGREE) })
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = AppColors.DividerSubtle)
+                SettingsLinearRow("隐私政策", onClick = { onNavigate(AppRoutes.P28_PRIV) })
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = AppColors.DividerSubtle)
+                SettingsLinearRow("商家入驻协议与授权委托书", onClick = { onNavigate(AppRoutes.M0) })
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = AppColors.DividerSubtle)
+                SettingsLinearRow("个人信息收集清单", onClick = {
                     store.showConfirm("个人信息收集清单", "① 手机号或短 ID（登录）；② 本次登录的设备型号、客户端类型与版本；③ 您主动提交的反馈及联系信息。", "知道了", null)
                 })
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = AppColors.DividerSubtle)
                 val sdkInfo = androidx.compose.ui.res.stringResource(R.string.delta_push_disclosure)
-                SettingRowItem("第三方 SDK 共享清单", onClick = {
+                SettingsLinearRow("第三方 SDK 共享清单", onClick = {
                     store.showConfirm("第三方 SDK 清单", sdkInfo, "知道了", null)
                 })
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("意见反馈与违规举报", onClick = { onNavigate(AppRoutes.P28_FB) })
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("关于${BrandConfig.APP_NAME}", trailingText = "v$versionName", onClick = { onNavigate(AppRoutes.P28_ABOUT) })
             }
 
-            OutlineButton(
-                text = "退出当前账号",
-                textColor = AppColors.Crimson,
-                borderColor = AppColors.Crimson.copy(alpha = 0.25f),
-                modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
-                onClick = {
-                    store.showConfirm(
-                        title = "确认退出登录？",
-                        description = "退出后将停止当前设备的实时订单与语音推送。",
-                        confirmText = "确认退出",
-                        danger = true,
-                        onConfirm={store.logout()}
-                    )
-                }
-            )
+            // Group 5: 帮助与关于
+            SettingsSectionLabel("帮助与关于")
+            Column(modifier = Modifier.fillMaxWidth().background(AppColors.BgSurface)) {
+                SettingsLinearRow("意见反馈与违规举报", onClick = { onNavigate(AppRoutes.P28_FB) })
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = AppColors.DividerSubtle)
+                SettingsLinearRow("关于${BrandConfig.APP_NAME}", trailingText = "v$versionName", onClick = { onNavigate(AppRoutes.P28_ABOUT) })
+            }
+
+            Spacer(Modifier.height(14.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(AppColors.BgSurface)
+                    .clickable(role = Role.Button) {
+                        store.showConfirm(
+                            title = "确认退出登录？",
+                            description = "退出后将停止当前设备的实时订单与语音推送。",
+                            confirmText = "确认退出",
+                            danger = true,
+                            onConfirm = { store.logout() }
+                        )
+                    }
+                    .padding(vertical = 15.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "退出当前账号",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = AppColors.Crimson
+                )
+            }
         }
     }
 }
 
-/* ==================== P28-E 编辑资料（每行直达独立编辑子页） ==================== */
+/* ==================== P28-E 编辑资料（奶油黄头部 + 悬浮头像 + 纯白信息分组） ==================== */
 @Composable
 fun EditProfileScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
     val u = store.userProfile
-    Column(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
-        AppTopBar("编辑资料", onBack = onBack, bordered = true, trailing = {
-            if (store.personalRec && u.shortId.isNotBlank()) Text("快速设置", color = AppColors.VoiceBlue,
-                modifier = Modifier.clickable { onNavigate(AppRoutes.P03_A) }.padding(vertical = 12.dp))
-        })
-        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column {
-                SettingRowItem(
-                    title = "头像",
-                    leading = { Client3DIcon(Client3DIconType.CROWN, AppIconSizes.RowLeading) },
-                    trailingContent = { UserAvatar(u.avatar, imageUrl = u.avatarUrl, size = 40.dp, nickname = u.nick.ifBlank { "用户" }) },
-                    onClick = { onNavigate(AppRoutes.P28_AV) }
-                )
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem(
-                    title = "主页背景图",
-                    leading = { Client3DIcon(Client3DIconType.GAME_HOK, AppIconSizes.RowLeading) },
-                    trailingContent = { AppImage(u.bgImg, "背景", modifier = Modifier.width(52.dp).height(32.dp).clip(IosRoundedShape(8.dp))) },
-                    onClick = { onNavigate(AppRoutes.P28_BG) }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AppColors.BgCanvas)
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .padding(bottom = 24.dp)
+    ) {
+        // Creamy-yellow Top Banner + Floating Overlapping Avatar
+        Box(modifier = Modifier.fillMaxWidth()) {
+            // Top Hero Backdrop
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(196.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xFFFFF3BA), Color(0xFFFFF7D2), Color(0xFFFFFCEB))
+                        )
+                    )
+            ) {
+                if (u.backgroundUrl.isNotBlank()) {
+                    AppImage(
+                        key = u.bgImg,
+                        contentDescription = "主页背景",
+                        imageUrl = u.backgroundUrl,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color(0x45FFFFFF), Color(0x22FFFFFF), Color(0x55FFFFFF))
+                                )
+                            )
+                    )
+                } else {
+                    StarBrandMark(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 22.dp, bottom = 26.dp)
+                            .size(104.dp)
+                    )
+                }
+
+                // Top Bar inside Hero
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .height(48.dp)
+                        .padding(horizontal = 8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button, onClickLabel = "返回", onClick = onBack),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = "返回",
+                            tint = AppColors.ObsidianOnDark,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Text(
+                        text = "编辑资料",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppColors.ObsidianOnDark,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                    if (store.personalRec && u.shortId.isNotBlank()) {
+                        Text(
+                            text = "快速设置",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = AppColors.ObsidianOnDark,
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(role = Role.Button) { onNavigate(AppRoutes.P03_A) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            // Pure white rounded-top strip under hero
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 172.dp)
+                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                    .background(AppColors.BgSurface)
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 18.dp, bottom = 16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(role = Role.Button) { onNavigate(AppRoutes.P28_BG) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Image,
+                            contentDescription = null,
+                            tint = AppColors.InkSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text("更换背景图", fontSize = 13.5.sp, color = AppColors.InkSecondary)
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = AppColors.InkMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "更换头像",
+                    fontSize = 13.sp,
+                    color = AppColors.InkSecondary,
+                    modifier = Modifier
+                        .padding(start = 16.dp)
+                        .clickable(role = Role.Button) { onNavigate(AppRoutes.P28_AV) }
                 )
             }
-            HorizontalDivider(thickness = 6.dp, color = AppColors.BgSoftField)
-            Column {
-                SettingRowItem("用户名", trailingText = u.nick, leading = { Client3DIcon(Client3DIconType.CROWN, AppIconSizes.RowLeading) }, onClick = { onNavigate(AppRoutes.P28_U) })
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("性别", trailingText = u.gender, leading = { Client3DIcon(Client3DIconType.RANK, AppIconSizes.RowLeading) }, onClick = { onNavigate(AppRoutes.P28_SEX) })
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("生日与星座", trailingText = if (u.birthday == "保密") "保密" else "${u.birthday} · ${u.zodiac}", leading = { Client3DIcon(Client3DIconType.FIRE, AppIconSizes.RowLeading) }, onClick = { onNavigate(AppRoutes.P28_BDAY) })
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("常驻城市", trailingText = u.city, leading = { Client3DIcon(Client3DIconType.CLUB, AppIconSizes.RowLeading) }, onClick = { onNavigate(AppRoutes.P28_CITY) })
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle)
-                SettingRowItem("个性签名", trailingText = u.bio.ifBlank { "未设置" }, leading = { Client3DIcon(Client3DIconType.FEEDBACK, AppIconSizes.RowLeading) }, onClick = { onNavigate(AppRoutes.P28_BIO) })
+
+            // Floating Avatar with Yellow Camera Badge
+            Box(
+                modifier = Modifier
+                    .padding(start = 20.dp, top = 128.dp)
+                    .size(78.dp)
+                    .clickable(role = Role.Button, onClickLabel = "更换头像") { onNavigate(AppRoutes.P28_AV) }
+            ) {
+                UserAvatar(
+                    avatar = u.avatar,
+                    imageUrl = u.avatarUrl,
+                    size = 78.dp,
+                    borderColor = Color.White,
+                    borderWidth = 3.dp,
+                    nickname = u.nick.ifBlank { "用户" }
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(AppColors.Gold)
+                        .border(2.dp, Color.White, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.PhotoCamera,
+                        contentDescription = null,
+                        tint = AppColors.ObsidianOnDark,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
-            HorizontalDivider(thickness = 6.dp, color = AppColors.BgSoftField)
-            SettingRowItem("我的游戏名片", trailingText = "${store.userGames.size} 张", leading = { Client3DIcon(Client3DIconType.GAME_CARD, AppIconSizes.RowLeading) }, onClick = { onNavigate(AppRoutes.P26_GAME) })
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Basic Info Card
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(AppColors.BgSurface)
+        ) {
+            Text(
+                text = "基本资料",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = AppColors.InkPrimary,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp)
+            )
+            SettingsLinearRow("用户名", trailingText = u.nick.ifBlank { "未设置" }, onClick = { onNavigate(AppRoutes.P28_U) })
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = AppColors.DividerSubtle)
+            SettingsLinearRow("性别", trailingText = u.gender.ifBlank { "保密" }, onClick = { onNavigate(AppRoutes.P28_SEX) })
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = AppColors.DividerSubtle)
+            val bdayText = when {
+                u.birthday.isBlank() -> "未设置"
+                u.birthday == "保密" -> "保密"
+                u.zodiac.isNotBlank() -> "${u.birthday} · ${u.zodiac}"
+                else -> u.birthday
+            }
+            SettingsLinearRow("生日与星座", trailingText = bdayText, onClick = { onNavigate(AppRoutes.P28_BDAY) })
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = AppColors.DividerSubtle)
+            SettingsLinearRow("常驻城市", trailingText = u.city.ifBlank { "未设置" }, onClick = { onNavigate(AppRoutes.P28_CITY) })
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = AppColors.DividerSubtle)
+            SettingsLinearRow("个性签名", trailingText = u.bio.ifBlank { "未设置" }, onClick = { onNavigate(AppRoutes.P28_BIO) })
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Game Info Card
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(AppColors.BgSurface)
+        ) {
+            Text(
+                text = "游戏资料",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = AppColors.InkPrimary,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button) { onNavigate(AppRoutes.P26_GAME) }
+                    .padding(horizontal = 16.dp, vertical = 15.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Client3DIcon(Client3DIconType.GAME_CARD, 22.dp)
+                Text(
+                    text = "我的游戏名片",
+                    fontSize = 15.sp,
+                    color = AppColors.InkPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "${store.userGames.size} 张",
+                    fontSize = 13.5.sp,
+                    color = AppColors.InkSecondary
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = AppColors.InkMuted.copy(alpha = 0.7f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }

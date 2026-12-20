@@ -85,7 +85,9 @@ data class ClubOption(
     val muted: Boolean,
     val merchant: Boolean,
     val booster: Boolean,
-    val active: Boolean
+    val active: Boolean,
+    val memberLevelNo: Int = 0,
+    val memberLevelIconUrl: String = ""
 )
 
 @Immutable
@@ -354,7 +356,15 @@ data class LoginDevice(
     val current: Boolean
 )
 
-data class RankingEntry(val position: Long, val name: String, val avatarUrl: String, val score: String)
+data class RankingEntry(
+    val position: Long,
+    val name: String,
+    val avatarUrl: String,
+    val score: String,
+    val level: Int = 0,
+    val memberLevel: String = "",
+    val levelIconUrl: String = ""
+)
 data class RankingSnapshot(val rows: List<RankingEntry>, val mine: RankingEntry?, val updatedAt: String)
 
 data class LiveBanner(val title:String,val imageUrl:String,val productId:String)

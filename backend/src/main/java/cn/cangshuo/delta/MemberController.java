@@ -107,16 +107,21 @@ class MemberController {
             SELECT u.boss_short_id bossShortId,COALESCE(b.club_nickname,u.boss_short_id) nickname,u.age_status ageStatus,
              l.level_no level,COALESCE(b.pretty_id,0) prettyId,l.level_name memberLevel,COALESCE(b.glory_points,0) points,COALESCE(b.switch_wealth_stealth,0) wealthStealth,
              b.gender,b.birthday,b.city,b.signature,COALESCE(b.show_games,1) showGames,
-             a.media_url avatarUrl,g.media_url backgroundUrl
+             a.media_url avatarUrl,g.media_url backgroundUrl,li.media_url levelIconUrl
             FROM usr_account u LEFT JOIN club_member_binding b ON b.user_id=u.user_id AND b.club_id=?
             LEFT JOIN media_file a ON a.club_id=b.club_id AND a.media_id=b.avatar_media_id AND a.scope='STORE'
             LEFT JOIN media_file g ON g.club_id=b.club_id AND g.media_id=b.background_id AND g.scope='STORE'
             JOIN club_membership_level l ON l.club_id=? AND l.level_no=COALESCE(b.wealth_level,0)
+            LEFT JOIN media_file li ON li.club_id=l.club_id AND li.media_id=l.icon_media_id AND li.scope='STORE'
             WHERE u.user_id=?
             """,s.club(),s.club(),s.user());
         profile.put("tiers",db.list("""
-            SELECT level_no level,level_name title,english_tag englishTag,emblem_name emblemName,min_points requiredExp
-            FROM club_membership_level WHERE club_id=? AND level_no BETWEEN 1 AND 7 ORDER BY level_no
+            SELECT l.level_no level,l.level_name title,l.english_tag englishTag,l.emblem_name emblemName,
+             l.min_points requiredExp,l.discount_label discountLabel,l.monthly_coupon monthlyCoupon,
+             l.icon_media_id iconMediaId,f.media_url iconUrl
+            FROM club_membership_level l
+            LEFT JOIN media_file f ON f.club_id=l.club_id AND f.media_id=l.icon_media_id AND f.scope='STORE'
+            WHERE l.club_id=? AND l.level_no BETWEEN 1 AND 7 ORDER BY l.level_no
             """,s.club()));
         return ok(profile);
     }

@@ -241,6 +241,8 @@ fun OnDemandRefreshBox(
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
+    headerBackgroundColor: Color = AppColors.BgCanvas,
+    showHeaderDivider: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
     val state = rememberPullToRefreshState()
@@ -267,14 +269,15 @@ fun OnDemandRefreshBox(
 
     // 关键设计：
     // 1. 列表内容固定全尺寸布局（永不在拖拽中改 height，彻底杜绝指针坐标反转导致列表自己往下翻）
-    // 2. 下拉时内容区仅在 GPU graphicsLayer 层向下平移 0..54dp，平滑露出顶部独立纯白刷新区，绝不遮盖轮播图或首条商品
+    // 2. 下拉时内容区仅在 GPU graphicsLayer 层向下平移 0..54dp，平滑露出顶部独立刷新区，绝不遮盖轮播图或首条商品
     // 3. 松手刷新结束时由 PullToRefreshState 驱动 distanceFraction 1 -> 0 顺滑回弹，全程零卡顿零闪烁
     PullToRefreshBox(
         isRefreshing = isRefreshing,
         onRefresh = onRefresh,
         state = state,
         modifier = modifier
-            .clipToBounds(),
+            .clipToBounds()
+            .background(headerBackgroundColor),
         indicator = {
             if (showHeader) {
                 Box(
@@ -283,7 +286,7 @@ fun OnDemandRefreshBox(
                         .zIndex(0f)
                         .fillMaxWidth()
                         .height(headerH)
-                        .background(bgColor)
+                        .background(headerBackgroundColor)
                         .graphicsLayer {
                             val raw = state.distanceFraction.coerceIn(0f, 1.25f)
                             val eased = if (raw <= 1f) raw else 1f + (raw - 1f) * 0.35f
@@ -309,13 +312,15 @@ fun OnDemandRefreshBox(
                             color = inkSecondary
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(0.5.dp)
-                            .background(dividerColor)
-                    )
+                    if (showHeaderDivider) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(0.5.dp)
+                                .background(dividerColor)
+                        )
+                    }
                 }
             }
         }

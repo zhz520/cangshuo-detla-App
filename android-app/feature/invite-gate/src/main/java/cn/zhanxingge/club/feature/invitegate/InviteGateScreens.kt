@@ -3,6 +3,7 @@ package cn.zhanxingge.club.feature.invitegate
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,7 +35,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
@@ -51,10 +55,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -621,11 +632,61 @@ fun OnboardGamesScreen(store: AppLiveStore, onBack: () -> Unit, onFinish: () -> 
 /* ==================== P05 邀请码进店 ==================== */
 @Composable
 fun InviteCodeScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
-    Column(Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding().imePadding()) {
-        AppTopBar("加入俱乐部", onBack = onBack, grayBg = true)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(AppColors.BgSurface)
+            .navigationBarsPadding()
+            .imePadding()
+    ) {
+        // Centered clean white header
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .height(52.dp)
+                .padding(horizontal = 8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = onBack),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "返回", tint = AppColors.InkPrimary, modifier = Modifier.size(26.dp))
+            }
+            Text(
+                text = "加入俱乐部",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = AppColors.InkPrimary,
+                modifier = Modifier.align(Alignment.Center)
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) {
+                        store.showConfirm(
+                            "如何获取邀请码？",
+                            "请联系目标俱乐部客服或主理人获取专属邀请码、口令或店铺二维码。",
+                            confirmText = "知道了",
+                            cancelText = null
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.AutoMirrored.Outlined.HelpOutline, "帮助", tint = AppColors.InkPrimary, modifier = Modifier.size(21.dp))
+            }
+        }
         Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 24.dp)
         ) {
             InvitationPanel(store) { onNavigate(AppRoutes.P03) }
         }
@@ -635,27 +696,104 @@ fun InviteCodeScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (Strin
 @Composable
 private fun InvitationPanel(store: AppLiveStore, onNeedLogin: () -> Unit) {
     val focus = LocalFocusManager.current
+    val context = LocalContext.current
     LaunchedEffect(store.resolvedInvite) {
         if (store.resolvedInvite != null) focus.clearFocus()
     }
-    Text("俱乐部邀请码", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-    UnderlineTextField(store.inviteInput, { store.inviteInput = it }, "汉字、数字或字母", trailing = {
-        PrimaryButton("识别", compact = true, onClick = {
-            if (store.inviteInput.isBlank()) store.showToast("请输入邀请码")
-            else { focus.clearFocus(); store.resolve() }
-        })
-    })
+    Text(
+        text = "输入俱乐部邀请码",
+        fontSize = 22.sp,
+        fontWeight = FontWeight.Bold,
+        color = AppColors.InkPrimary
+    )
+    Text(
+        text = "支持汉字、数字或字母",
+        fontSize = 13.sp,
+        color = AppColors.InkMuted,
+        modifier = Modifier.padding(top = 6.dp)
+    )
+    Spacer(Modifier.height(26.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (store.inviteInput.isEmpty()) {
+                Text("请输入邀请码", fontSize = 16.sp, color = AppColors.InkMuted)
+            }
+            BasicTextField(
+                value = store.inviteInput,
+                onValueChange = { store.inviteInput = it },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = {
+                    if (store.inviteInput.isNotBlank()) {
+                        focus.clearFocus()
+                        store.resolve()
+                    }
+                }),
+                textStyle = TextStyle(fontSize = 16.sp, color = AppColors.InkPrimary, fontWeight = FontWeight.Medium),
+                cursorBrush = SolidColor(AppColors.Gold),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        Text(
+            text = "粘贴口令",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = AppColors.GoldText,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(role = Role.Button) {
+                    focus.clearFocus()
+                    pasteInviteFromClipboard(context, store)
+                }
+                .padding(horizontal = 6.dp, vertical = 6.dp)
+        )
+    }
+    HorizontalDivider(thickness = 1.5.dp, color = AppColors.Gold)
+    Spacer(Modifier.height(24.dp))
+    val ready = store.inviteInput.isNotBlank()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(CircleShape)
+            .background(if (ready) AppColors.Gold else if (AppColors.darkMode) Color(0xFF332D19) else Color(0xFFFFF0B3))
+            .clickable(role = Role.Button) {
+                if (!ready) store.showToast("请输入邀请码")
+                else {
+                    focus.clearFocus()
+                    store.resolve()
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "识别邀请码",
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (ready) AppColors.ObsidianOnDark else if (AppColors.darkMode) Color(0xFFD9C782) else Color(0xFF6B5B2A)
+        )
+    }
     if (store.resolvedInvite != null) {
-        SurfaceCard(accentTint = AppColors.VoiceBlue) {
-            Text(store.invitePreviewName, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(18.dp))
+        SurfaceCard(accentTint = AppColors.Gold) {
+            Text(store.invitePreviewName, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary)
             Spacer(Modifier.height(12.dp))
-            PrimaryButton(if (store.api.signedIn) "确认加入并进入" else "登录后确认加入",
-                modifier = Modifier.fillMaxWidth(), onClick = {
+            PrimaryButton(
+                text = if (store.api.signedIn) "确认加入并进入" else "登录后确认加入",
+                pill = true,
+                bgColor = AppColors.Gold,
+                contentColor = AppColors.ObsidianOnDark,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
                     if (store.api.signedIn) store.join() else onNeedLogin()
-                })
+                }
+            )
         }
     }
-    HorizontalDivider(color = AppColors.DividerSubtle)
+    Spacer(Modifier.height(12.dp))
     InvitationReader(store)
 }
 
@@ -683,9 +821,13 @@ fun ClubSwitchScreen(
                     }
                     store.showConfirm("暂时无法退出「$name」", "请先处理：$reasons。", "知道了", null)
                 } else {
-                    store.showConfirm("退出「$name」？",
+                    store.showConfirm(
+                        "退出「$name」？",
                         "退出后仍可通过历史账单查单和处理售后。再次加入须提供有效邀请码。",
-                        "确认退出", danger = true, onConfirm = { store.leaveClub(status) })
+                        "确认退出",
+                        danger = true,
+                        onConfirm = { store.leaveClub(status) }
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -698,41 +840,172 @@ fun ClubSwitchScreen(
     val clubs = store.joinedClubs.filter {
         it.name.contains(query.trim(), ignoreCase = true) || it.nickname.contains(query.trim(), ignoreCase = true)
     }
-    Column(Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding()) {
-        if (entry) {
-            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 22.dp, vertical = 22.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text("选择俱乐部", modifier = Modifier.weight(1f), color = AppColors.InkPrimary,
-                    fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                Text("切换账号", color = AppColors.InkSecondary, fontSize = 14.sp,
-                    modifier = Modifier.clickable {
-                        store.showConfirm("退出当前账号？", "退出后可登录其他账号。", "退出", onConfirm = store::logout)
-                    }.padding(vertical = 12.dp))
+
+    Box(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
+        // Soft creamy-yellow top backdrop with subtle orbital star watermark
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(340.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0f to AppColors.BgCreamTop,
+                        0.48f to AppColors.BgCreamMid,
+                        1f to AppColors.BgCanvas
+                    )
+                )
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val cx = size.width * 0.84f
+                val cy = size.height * 0.44f
+                val r = size.width * 0.16f
+                val star = Path().apply {
+                    moveTo(cx, cy - r)
+                    quadraticTo(cx + r * 0.22f, cy - r * 0.22f, cx + r, cy)
+                    quadraticTo(cx + r * 0.22f, cy + r * 0.22f, cx, cy + r)
+                    quadraticTo(cx - r * 0.22f, cy + r * 0.22f, cx - r, cy)
+                    quadraticTo(cx - r * 0.22f, cy - r * 0.22f, cx, cy - r)
+                    close()
+                }
+                drawPath(star, Color(0x38F2C94C))
+                rotate(-24f, pivot = Offset(cx, cy)) {
+                    drawOval(
+                        color = Color.White.copy(alpha = 0.65f),
+                        topLeft = Offset(cx - r * 2.1f, cy - r * 0.72f),
+                        size = Size(r * 4.2f, r * 1.44f),
+                        style = Stroke(width = 1.2.dp.toPx())
+                    )
+                }
+                drawCircle(Color(0xBBFFDA38), 3.5.dp.toPx(), Offset(cx - r * 0.88f, cy + r * 0.75f))
+                val sx = cx - r * 0.9f
+                val sy = cy - r * 0.62f
+                val sr = 6.dp.toPx()
+                val mini = Path().apply {
+                    moveTo(sx, sy - sr); lineTo(sx + sr * 0.28f, sy - sr * 0.28f)
+                    lineTo(sx + sr, sy); lineTo(sx + sr * 0.28f, sy + sr * 0.28f)
+                    lineTo(sx, sy + sr); lineTo(sx - sr * 0.28f, sy + sr * 0.28f)
+                    lineTo(sx - sr, sy); lineTo(sx - sr * 0.28f, sy - sr * 0.28f); close()
+                }
+                drawPath(mini, Color(0xBBFFDA38))
             }
-        } else AppTopBar("切换俱乐部", onBack = onBack, trailing = {
-            Text("历史账单", color = AppColors.InkPrimary, fontSize = 14.sp,
-                modifier = Modifier.clickable { onNavigate(AppRoutes.P28_ARCHIVE) }.padding(10.dp))
-        })
-        if (store.joinedClubs.size > 1 || query.isNotEmpty()) {
-            SearchPillField(query, { query = it }, "搜索俱乐部或店内昵称", {},
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp)) {
-            if (store.joinedClubs.isEmpty()) item {
-                if (store.demo && store.entryConfig.officialDemoEnabled) {
-                    ClubChoiceRow(store.entryConfig.officialDemoCardTitle, store.clubProfile.logoUrl,
-                        official = true, preview = { onNavigate(AppRoutes.P07) }, enter = { onNavigate(AppRoutes.T1) })
-                } else EmptyResult("暂无可进入的俱乐部")
-            } else if (clubs.isEmpty()) item {
-                EmptyResult("没有匹配的俱乐部", action = "清空搜索") { query = "" }
+
+        Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+            if (entry) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button) {
+                                store.showConfirm("退出当前账号？", "退出后可登录其他账号。", "退出", onConfirm = store::logout)
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(Icons.Rounded.SwapHoriz, null, tint = AppColors.InkPrimary, modifier = Modifier.size(18.dp))
+                        Text("切换账号", color = AppColors.InkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+                Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 22.dp)) {
+                    Text(
+                        text = "选择俱乐部",
+                        color = AppColors.InkPrimary,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "选择一个俱乐部进入",
+                        color = AppColors.InkSecondary,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .height(54.dp)
+                        .padding(start = 8.dp, end = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button, onClick = onBack),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "返回", tint = AppColors.InkPrimary, modifier = Modifier.size(26.dp))
+                    }
+                    Text(
+                        text = "切换俱乐部",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppColors.InkPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "历史账单",
+                        color = AppColors.InkPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onNavigate(AppRoutes.P28_ARCHIVE) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
             }
-            items(clubs, key = { it.id }) { club ->
-                val current = store.api.club == club.id
-                val nickname = if (current) store.userProfile.nick.ifBlank { club.nickname } else club.nickname
-                Column {
+
+            if (store.joinedClubs.size > 1 || query.isNotEmpty()) {
+                SearchPillField(
+                    query,
+                    { query = it },
+                    "搜索俱乐部或店内昵称",
+                    {},
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                )
+            }
+
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (store.joinedClubs.isEmpty()) item {
+                    if (store.demo && store.entryConfig.officialDemoEnabled) {
+                        ClubChoiceRow(
+                            name = store.entryConfig.officialDemoCardTitle,
+                            logo = store.clubProfile.logoUrl,
+                            official = true,
+                            preview = { onNavigate(AppRoutes.P07) },
+                            enter = { onNavigate(AppRoutes.T1) }
+                        )
+                    } else EmptyResult("暂无可进入的俱乐部")
+                } else if (clubs.isEmpty()) item {
+                    EmptyResult("没有匹配的俱乐部", action = "清空搜索") { query = "" }
+                }
+                items(clubs, key = { it.id }) { club ->
+                    val current = store.api.club == club.id
+                    val nickname = if (current) store.userProfile.nick.ifBlank { club.nickname } else club.nickname
                     ClubChoiceRow(
-                        club.name, if (current) store.clubProfile.logoUrl else "",
-                        available = club.active, pinned = club.pinned && !entry,
+                        name = club.name,
+                        logo = if (current) store.clubProfile.logoUrl else "",
+                        available = club.active,
+                        pinned = club.pinned && !entry,
+                        subtitle = club.memberLevel.ifBlank { nickname },
+                        memberLevelNo = club.memberLevelNo,
+                        memberLevelIconUrl = club.memberLevelIconUrl,
                         manage = if (entry && club.active) null else ({
                             settings = if (settings == club.id) null else club.id
                         }),
@@ -744,23 +1017,65 @@ fun ClubSwitchScreen(
                         },
                         enter = {
                             if (current) onNavigate(AppRoutes.T1) else store.switchClub(club.id)
-                        }
+                        },
+                        expandedContent = if (settings == club.id) {
+                            {
+                                SettingRowItem(
+                                    if (club.pinned) "取消置顶" else "置顶此店",
+                                    onClick = { store.updateClub(club.id, pinned = !club.pinned) }
+                                )
+                                SettingRowItem(
+                                    if (club.muted) "关闭本店免打扰" else "开启本店免打扰",
+                                    onClick = { store.updateClub(club.id, muted = !club.muted) }
+                                )
+                                if (current && club.active) {
+                                    SettingRowItem(
+                                        "修改本店昵称",
+                                        trailingText = nickname,
+                                        onClick = { onNavigate(AppRoutes.P28_U) }
+                                    )
+                                }
+                                SettingRowItem(
+                                    "退出俱乐部",
+                                    trailingText = "先核验结清状态",
+                                    onClick = { checkLeave(club.id, club.name) }
+                                )
+                            }
+                        } else null
                     )
-                    if (settings == club.id) {
-                        SettingRowItem(if (club.pinned) "取消置顶" else "置顶此店",
-                            onClick = { store.updateClub(club.id, pinned = !club.pinned) })
-                        SettingRowItem(if (club.muted) "关闭本店免打扰" else "开启本店免打扰",
-                            onClick = { store.updateClub(club.id, muted = !club.muted) })
-                        if (current && club.active) SettingRowItem("修改本店昵称",
-                            trailingText = nickname, onClick = { onNavigate(AppRoutes.P28_U) })
-                        SettingRowItem("退出俱乐部", trailingText = "先核验结清状态",
-                            onClick = { checkLeave(club.id, club.name) })
-                    }
+                }
+            }
+
+            // Bottom obsidian "+ 加入俱乐部" pill button
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 16.dp)
+                    .height(50.dp)
+                    .clip(CircleShape)
+                    .background(if (AppColors.darkMode) AppColors.Gold else Color(0xFF1A1C24))
+                    .clickable(role = Role.Button) { onNavigate(AppRoutes.P05) },
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = if (AppColors.darkMode) AppColors.ObsidianOnDark else AppColors.Gold,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "加入俱乐部",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (AppColors.darkMode) AppColors.ObsidianOnDark else AppColors.Gold
+                    )
                 }
             }
         }
-        PrimaryButton("加入俱乐部", pill = true, modifier = Modifier.fillMaxWidth().padding(20.dp),
-            onClick = { onNavigate(AppRoutes.P05) })
     }
 }
 

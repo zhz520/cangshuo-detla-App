@@ -43,7 +43,8 @@ class IdentityController {
     }
     private Map<String,Object> memberships(long uid) {
         var clubs=db.list("""
-            SELECT t.club_id clubId,t.club_name clubName,t.club_status status,b.club_nickname nickname,l.level_name memberLevel,
+            SELECT t.club_id clubId,t.club_name clubName,t.club_status status,b.club_nickname nickname,
+             b.wealth_level memberLevelNo,l.level_name memberLevel,li.media_url memberLevelIconUrl,
              b.is_pinned pinned,b.mute_notifications muteNotifications,b.switch_wealth_stealth wealthStealth,
              b.switch_upgrade_broadcast upgradeBroadcast,b.switch_colored_nickname coloredNickname,
              (t.club_id=u.last_active_club_id) active,
@@ -51,6 +52,7 @@ class IdentityController {
              EXISTS(SELECT 1 FROM club_player_profile p WHERE p.club_id=b.club_id AND p.user_id=b.user_id AND p.audit_status='APPROVED') booster
             FROM club_member_binding b JOIN club_tenant t USING(club_id) JOIN usr_account u USING(user_id)
             JOIN club_membership_level l ON l.club_id=b.club_id AND l.level_no=b.wealth_level
+            LEFT JOIN media_file li ON li.club_id=l.club_id AND li.media_id=l.icon_media_id AND li.scope='STORE'
             WHERE b.user_id=? AND b.member_status='JOINED' AND t.is_official_demo=0
             ORDER BY b.is_pinned DESC,b.joined_at DESC,t.club_id
             """,uid);

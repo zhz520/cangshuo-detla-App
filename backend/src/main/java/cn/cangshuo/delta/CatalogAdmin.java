@@ -69,6 +69,7 @@ class CatalogAdmin {
                     AND p.archived_at IS NULL)
                 OR EXISTS(SELECT 1 FROM club_banner b WHERE b.club_id=f.club_id AND b.media_id=f.media_id AND b.ends_at IS NULL)
                 OR EXISTS(SELECT 1 FROM merchant_storefront d WHERE d.club_id=f.club_id AND d.price_list_media_id=f.media_id)
+                OR EXISTS(SELECT 1 FROM club_membership_level lv WHERE lv.club_id=f.club_id AND lv.icon_media_id=f.media_id)
               ) FOR SHARE
             """,s.club(),id);
     }
@@ -312,6 +313,79 @@ class CatalogAdmin {
                     price_list_media_id=n.price_list_media_id
                 """,s.club(),v.hours(),v.licenseId(),v.priceListId(),web);
             return v;
+        });
+    }
+
+    private record TierDefault(int levelNo,String levelName,long minPoints,String englishTag,String emblemName,
+                               String discountLabel,String monthlyCoupon) {}
+    private static final List<TierDefault> DEFAULT_TIERS=List.of(
+        new TierDefault(1,"骑士",1,"BRONZE KNIGHT","青铜星盾徽","9.8 折","¥10"),
+        new TierDefault(2,"男爵",800,"STERLING BARON","白银双剑徽","9.6 折","¥25"),
+        new TierDefault(3,"子爵",2000,"GOLDEN VISCOUNT","流金桂冠徽","9.5 折","¥50"),
+        new TierDefault(4,"伯爵",3000,"EMERALD EARL","翡翠金翼盾","9.3 折","¥88"),
+        new TierDefault(5,"侯爵",6000,"SAPPHIRE MARQUIS","苍穹蓝钻翼","9.1 折","¥128"),
+        new TierDefault(6,"公爵",12000,"AMETHYST DUKE","紫晶星皇冕","8.9 折","¥188"),
+        new TierDefault(7,"帝皇",25000,"OBSIDIAN SOVEREIGN","黑金红宝龙冕","8.5 折","¥388")
+    );
+    record MembershipLevel(@NotBlank @Size(max=32) String levelName,@Min(1) @Max(1000000000L) long minPoints,
+                           @NotNull @Size(max=48) String englishTag,@NotNull @Size(max=48) String emblemName,
+                           @NotNull @Size(max=24) String discountLabel,@NotNull @Size(max=24) String monthlyCoupon,
+                           @Positive Long iconMediaId) {}
+
+    @GetMapping("/membership-levels") @Access(value=MERCHANT,permission="catalog.read")
+    Api<?> membershipLevels() {
+        var existing=new HashMap<Integer,Map<String,Object>>();
+        for(var row:db.list("""
+            SELECT l.level_no levelNo,l.level_name levelName,l.min_points minPoints,
+                   l.english_tag englishTag,l.emblem_name emblemName,
+                   l.discount_label discountLabel,l.monthly_coupon monthlyCoupon,
+                   l.icon_media_id iconMediaId,f.media_url iconUrl
+              FROM club_membership_level l
+              LEFT JOIN media_file f ON f.club_id=l.club_id AND f.media_id=l.icon_media_id AND f.scope='STORE'
+             WHERE l.club_id=? AND l.level_no BETWEEN 1 AND 7 ORDER BY l.level_no
+            """,s.club())) {
+            existing.put((int)num(row,"levelNo"),row);
+        }
+        boolean web="MERCHANT_WEB".equals(s.client());
+        var out=new ArrayList<Map<String,Object>>(7);
+        for(var d:DEFAULT_TIERS) {
+            var stored=existing.get(d.levelNo());
+            var item=new LinkedHashMap<String,Object>();
+            item.put("levelNo",d.levelNo());
+            item.put("levelName",stored==null?d.levelName():stored.get("levelName"));
+            item.put("minPoints",stored==null?d.minPoints():num(stored,"minPoints"));
+            item.put("englishTag",stored==null || Objects.toString(stored.get("englishTag"),"").isBlank()?d.englishTag():stored.get("englishTag"));
+            item.put("emblemName",stored==null || Objects.toString(stored.get("emblemName"),"").isBlank()?d.emblemName():stored.get("emblemName"));
+            item.put("discountLabel",stored==null || Objects.toString(stored.get("discountLabel"),"").isBlank()?d.discountLabel():stored.get("discountLabel"));
+            item.put("monthlyCoupon",stored==null || Objects.toString(stored.get("monthlyCoupon"),"").isBlank()?d.monthlyCoupon():stored.get("monthlyCoupon"));
+            Object iconId=stored==null?null:stored.get("iconMediaId");
+            item.put("iconMediaId",iconId);
+            item.put("iconUrl",iconId==null?null:(web?"/merchant-api/v1/membership-levels/"+d.levelNo()+"/icon":stored.get("iconUrl")));
+            out.add(item);
+        }
+        return ok(out);
+    }
+
+    @PutMapping("/membership-levels/{levelNo}")
+    Api<?> updateMembershipLevel(@PathVariable int levelNo,@Valid @RequestBody MembershipLevel v) {
+        require(levelNo>=1 && levelNo<=7,40000);
+        return edit(List.of(levelNo,v),()->{
+            if(v.iconMediaId()!=null) image(v.iconMediaId());
+            require(db.find("""
+                SELECT 1 FROM club_membership_level WHERE club_id=? AND min_points=? AND level_no<>? LIMIT 1 FOR SHARE
+                """,s.club(),v.minPoints(),levelNo)==null,40900);
+            db.update("""
+                INSERT INTO club_membership_level
+                  (club_id,level_no,level_name,min_points,english_tag,emblem_name,discount_label,monthly_coupon,icon_media_id)
+                VALUES(?,?,?,?,?,?,?,?,?)
+                ON DUPLICATE KEY UPDATE
+                  level_name=VALUES(level_name),min_points=VALUES(min_points),
+                  english_tag=VALUES(english_tag),emblem_name=VALUES(emblem_name),
+                  discount_label=VALUES(discount_label),monthly_coupon=VALUES(monthly_coupon),
+                  icon_media_id=VALUES(icon_media_id)
+                """,s.club(),levelNo,v.levelName().strip(),v.minPoints(),v.englishTag().strip(),
+                v.emblemName().strip(),v.discountLabel().strip(),v.monthlyCoupon().strip(),v.iconMediaId());
+            return Map.of("levelNo",levelNo,"iconMediaId",v.iconMediaId()==null?0L:v.iconMediaId());
         });
     }
 }

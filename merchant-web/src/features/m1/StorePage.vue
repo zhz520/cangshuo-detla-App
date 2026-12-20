@@ -16,41 +16,76 @@ import { ElInput } from 'element-plus/es/components/input/index'
 import { ElAlert } from 'element-plus/es/components/alert/index'
 import { onScopeDispose, ref, watch } from 'vue'
 import { useMerchant } from '../../core/context.ts'
-import { bannerDraft, catalog, childPath, endpoints, library, license, message, newsDraft, publishFile,
-  receipt, storeDraft, storefront, uploaded } from './contracts.ts'
+import { bannerDraft, catalog, childPath, endpoints, library, license, membershipLevelDraft, membershipLevels,
+  message, newsDraft, publishFile, receipt, storeDraft, storefront, uploaded } from './contracts.ts'
 import { useAction, useRead } from './useM1.ts'
 
 const { api, session, can, leaseBlob, releaseBlob } = useMerchant()
 const shop = useRead(signal => api.get(endpoints.store, { decode: storefront, signal }), () => can('catalog.read'))
 const contents = useRead(signal => api.get(endpoints.catalog, { decode: catalog, signal }), () => can('catalog.read'))
 const licenseStatus = useRead(signal => api.get(endpoints.license, { decode: license, signal }), () => can('catalog.read'))
+const levels = useRead(signal => api.get(endpoints.levels, { decode: membershipLevels, signal }), () => can('catalog.read'))
 const mediaOffset = ref(0)
 const assets = useRead(signal => api.get(endpoints.library, { decode: library, query: { offset: mediaOffset.value, limit: 30 }, signal }), () => can('catalog.read'))
 const action = useAction()
-const section=ref<'shop'|'banners'|'news'|'license'>('shop')
+const section=ref<'shop'|'banners'|'news'|'levels'|'license'>('shop')
 const tableSize=ref<'small'|'default'|'large'>('default')
 const tableStripe=ref(true)
 const tableBorder=ref(false)
 const tableFullscreen=ref(false)
 function selectSection(name: string | number) {
-  section.value = name as 'shop' | 'banners' | 'news' | 'license'
+  section.value = name as 'shop' | 'banners' | 'news' | 'levels' | 'license'
   if (name === 'shop') uploadTarget.value = 'price'
   else if (name === 'banners') uploadTarget.value = 'banner'
+  else if (name === 'levels') uploadTarget.value = 'level'
 }
 const off = ref(''), shopName = ref(''), hours = ref(''), notice = ref(''), priceMedia = ref('')
-const uploadTarget = ref<'price' | 'banner'>('price')
+const uploadTarget = ref<'price' | 'banner' | 'level'>('price')
 const uploadFile = ref<File>()
 const licenseFile = ref<File>()
 const redacted = ref(false)
 const fileEpoch = ref(0)
 const preview = ref(''), previewError = ref(''), previewBusy = ref(false)
 let previewController: AbortController | undefined
+const levelIconBlobs = ref<Record<number, string>>({})
+let levelIconController: AbortController | undefined
+function clearLevelIconBlobs() {
+  levelIconController?.abort(); levelIconController = undefined
+  for (const url of Object.values(levelIconBlobs.value)) releaseBlob(url)
+  levelIconBlobs.value = {}
+}
+async function loadLevelIconBlobs(rows: ReturnType<typeof membershipLevels> | undefined) {
+  clearLevelIconBlobs()
+  if (!session.value || !rows?.length) return
+  const controller = new AbortController()
+  const epoch = session.value.epoch
+  levelIconController = controller
+  for (const row of rows) {
+    if (!row.iconMediaId || !row.iconUrl) continue
+    try {
+      const blob = await api.download(childPath(endpoints.levels, String(row.levelNo), 'icon'), {
+        signal: controller.signal,
+        maxBytes: 5 * 1024 * 1024,
+        contentTypes: ['image/jpeg', 'image/png'],
+      })
+      if (!controller.signal.aborted && session.value?.epoch === epoch) {
+        levelIconBlobs.value = { ...levelIconBlobs.value, [row.levelNo]: leaseBlob(blob) }
+      }
+    } catch {
+      // Fallback to bundled default icon preview if private image is unavailable
+    }
+  }
+}
+function levelPreviewSrc(row: { levelNo: number; iconMediaId: string | null }) {
+  return (row.iconMediaId && levelIconBlobs.value[row.levelNo]) || `/vip-icons/rank_lv${row.levelNo}.png`
+}
 function clearPreview() {
   previewController?.abort(); previewController = undefined
   if (preview.value) releaseBlob(preview.value)
   preview.value = ''; previewError.value = ''; previewBusy.value = false
 }
-onScopeDispose(clearPreview)
+onScopeDispose(() => { clearPreview(); clearLevelIconBlobs() })
+watch(levels.value, rows => { void loadLevelIconBlobs(rows) })
 watch(shop.value, value => {
   shopName.value = value?.name ?? ''; hours.value = value?.hours ?? ''; notice.value = value?.notice ?? ''
   priceMedia.value = value?.priceListId ?? ''
@@ -90,7 +125,8 @@ function submitUpload() {
       return { run: async (signal?: AbortSignal) => { id = await prep.run(signal) } }
     }, async () => {
       if (slot === 'price') priceMedia.value = id
-      else bannerMedia.value = id
+      else if (slot === 'banner') bannerMedia.value = id
+      else levelIconMedia.value = id
       uploadFile.value = undefined; mediaOffset.value = 0; fileEpoch.value++
       await assets.refresh()
     })
@@ -132,6 +168,32 @@ function saveNews() {
       async () => { editNews(); await contents.refresh() })
   } catch (problem) { off.value = message(problem) }
 }
+const editLevelNo = ref<number | null>(null)
+const levelName = ref(''), levelPoints = ref('1'), levelEnglish = ref(''), levelEmblem = ref('')
+const levelDiscount = ref(''), levelCoupon = ref(''), levelIconMedia = ref('')
+function editLevel(row?: ReturnType<typeof membershipLevels>[number]) {
+  editLevelNo.value = row?.levelNo ?? null
+  levelName.value = row?.levelName ?? ''
+  levelPoints.value = row?.minPoints ?? '1'
+  levelEnglish.value = row?.englishTag ?? ''
+  levelEmblem.value = row?.emblemName ?? ''
+  levelDiscount.value = row?.discountLabel ?? ''
+  levelCoupon.value = row?.monthlyCoupon ?? ''
+  levelIconMedia.value = row?.iconMediaId ?? ''
+}
+function saveLevel() {
+  if (!can('catalog.write') || editLevelNo.value === null) return
+  off.value = ''
+  try {
+    const body = membershipLevelDraft(
+      levelName.value, levelPoints.value, levelEnglish.value, levelEmblem.value,
+      levelDiscount.value, levelCoupon.value, levelIconMedia.value || null,
+    )
+    const path = childPath(endpoints.levels, String(editLevelNo.value))
+    action.run(() => api.prepareWrite('PUT', path, { decode: receipt, body }),
+      async () => { editLevel(); await levels.refresh() })
+  } catch (problem) { off.value = message(problem) }
+}
 function disclose() {
   const info = licenseStatus.value.value
   if (!can('catalog.write') || !session.value?.owner || !info?.canPublish || !licenseFile.value || !redacted.value) return
@@ -151,8 +213,8 @@ function revoke() {
     { decode: receipt }), licenseStatus.refresh)
 }
 watch(() => session.value?.epoch, () => {
-  clearPreview(); off.value = ''; uploadFile.value = undefined; licenseFile.value = undefined; fileEpoch.value++
-  redacted.value = false; mediaOffset.value = 0; editBanner(); editNews()
+  clearPreview(); clearLevelIconBlobs(); off.value = ''; uploadFile.value = undefined; licenseFile.value = undefined; fileEpoch.value++
+  redacted.value = false; mediaOffset.value = 0; editBanner(); editNews(); editLevel()
 }, { flush: 'sync' })
 </script>
 
@@ -163,6 +225,7 @@ watch(() => session.value?.epoch, () => {
       <ElTabPane name="shop" label="门头与价目图" />
       <ElTabPane name="banners" label="轮播图" />
       <ElTabPane name="news" label="公告" />
+      <ElTabPane name="levels" label="会员等级与图标" />
       <ElTabPane name="license" label="营业执照" />
     </ElTabs>
     <ElAlert v-if="off || action.error.value" class="ui-error" type="error" :closable="false"><template #title>{{ off || action.error.value }}
@@ -194,7 +257,7 @@ watch(() => session.value?.epoch, () => {
         <img v-if="preview" :src="preview" class="m1-preview" alt="门店价目图">
       </ArtForm>
     </article>
-    <article v-if="can('catalog.write')" v-show="section==='shop'||section==='banners'" class="art-card ui-panel m1-compose">
+    <article v-if="can('catalog.write')" v-show="section==='shop'||section==='banners'||section==='levels'" class="art-card ui-panel m1-compose">
       <h2>选择或上传门店图片</h2>
       <div class="ui-toolbar">
         <ArtButton class="ui-btn" :disabled="mediaOffset === 0 || assets.busy.value" @click="changeMediaPage(-1)">上一页</ArtButton>
@@ -204,7 +267,7 @@ watch(() => session.value?.epoch, () => {
       <ElAlert v-if="assets.error.value" class="ui-error" type="error" :closable="false"><template #title>{{ assets.error.value }} <ArtButton class="ui-btn" @click="assets.refresh">重试</ArtButton></template></ElAlert>
       <ArtForm class="ui-toolbar" @submit.prevent="submitUpload">
         <label>上传后用于
-          <ElSelect v-model="uploadTarget" class="art-select" :empty-values="[null,undefined]"><ElOption value="price" label="价目图"/><ElOption value="banner" label="轮播图"/></ElSelect>
+          <ElSelect v-model="uploadTarget" class="art-select" :empty-values="[null,undefined]"><ElOption value="price" label="价目图"/><ElOption value="banner" label="轮播图"/><ElOption value="level" label="会员等级图标"/></ElSelect>
         </label>
         <ArtFilePicker label="选择图片（JPG / PNG）" :file="uploadFile" :key="fileEpoch" @change="uploadFile = selectedFile($event)"/>
         <ArtButton native-type="submit" class="ui-btn" :disabled="!uploadFile || action.busy.value" :loading="action.busy.value">上传并选中</ArtButton>
@@ -212,6 +275,7 @@ watch(() => session.value?.epoch, () => {
       <p>上传后还需保存相应设置才会展示。</p>
       <ArtButton type="primary" link v-if="uploadTarget==='banner' && section!=='banners'" class="ui-btn ui-btn--link" @click="section='banners'">前往轮播图</ArtButton>
       <ArtButton type="primary" link v-if="uploadTarget==='price' && section!=='shop'" class="ui-btn ui-btn--link" @click="section='shop'">前往门头与价目图</ArtButton>
+      <ArtButton type="primary" link v-if="uploadTarget==='level' && section!=='levels'" class="ui-btn ui-btn--link" @click="section='levels'">前往会员等级与图标</ArtButton>
     </article>
     <ArtLoading v-if="(section==='banners'||section==='news') && contents.busy.value"/>
     <ElAlert v-if="contents.error.value && (section==='banners'||section==='news')" class="ui-error" type="error" :closable="false"><template #title>{{ contents.error.value }} <ArtButton class="ui-btn" @click="contents.refresh">重试</ArtButton></template></ElAlert>
@@ -291,6 +355,64 @@ watch(() => session.value?.epoch, () => {
         <p>发布到门店公告栏，不会另发短信或消息推送。</p>
       </ArtForm>
     </article>
+    <article v-show="section==='levels'" class="art-card ui-panel m1-compose" :class="{ 'art-table-fullscreen': tableFullscreen }">
+      <ArtTableHeader
+        v-model:table-size="tableSize"
+        v-model:stripe="tableStripe"
+        v-model:border="tableBorder"
+        v-model:fullscreen="tableFullscreen"
+        title="七阶会员等级与图标"
+        :loading="levels.busy.value"
+        @refresh="levels.refresh"
+      />
+      <ArtLoading v-if="levels.busy.value"/>
+      <ElAlert v-else-if="levels.error.value" class="ui-error" type="error" :closable="false"><template #title>{{ levels.error.value }}
+        <ArtButton class="ui-btn" @click="levels.refresh">重试</ArtButton></template></ElAlert>
+      <template v-else-if="levels.value.value">
+        <div class="ui-table-wrap"><ArtTable :data="levels.value.value" row-key="levelNo" :size="tableSize" :stripe="tableStripe" :border="tableBorder" :columns="[
+            { prop:'icon', label:'图标', minWidth:72 },
+            { prop:'levelNo', label:'等级', minWidth:76 },
+            { prop:'levelName', label:'名称', minWidth:104 },
+            { prop:'minPoints', label:'所需成长值', minWidth:112 },
+            { prop:'emblemName', label:'专属徽章名', minWidth:132 },
+            { prop:'benefits', label:'折扣 / 月度券', minWidth:132 },
+            { prop:'iconSource', label:'图标来源', minWidth:116 },
+            ...(can('catalog.write') ? [{ prop:'actions', label:'操作', minWidth:112 }] : []),
+          ]">
+            <template #icon="{ row:lv }"><img :src="levelPreviewSrc(lv)" class="m1-level-icon" :alt="'Lv.'+lv.levelNo"></template>
+            <template #levelNo="{ row:lv }">Lv.{{ lv.levelNo }}</template>
+            <template #levelName="{ row:lv }">{{ lv.levelName }}</template>
+            <template #minPoints="{ row:lv }">{{ lv.minPoints }}</template>
+            <template #emblemName="{ row:lv }">{{ lv.emblemName || '—' }}</template>
+            <template #benefits="{ row:lv }">{{ lv.discountLabel || '—' }} / {{ lv.monthlyCoupon || '—' }}</template>
+            <template #iconSource="{ row:lv }">{{ lv.iconMediaId ? '自定义 #' + lv.iconMediaId : '默认晶钻' }}</template>
+            <template #actions="{ row:lv }"><ArtButton class="ui-btn" :disabled="action.busy.value" @click="editLevel(lv)">编辑</ArtButton></template>
+          </ArtTable></div>
+        <ArtForm v-if="can('catalog.write') && editLevelNo !== null" class="m1-compose" @submit.prevent="saveLevel">
+          <strong>编辑 Lv.{{ editLevelNo }} 会员等级与图标</strong>
+          <div class="ui-grid">
+            <label>等级名称 <ElInput v-model="levelName" class="art-input" required maxlength="32"/></label>
+            <label>所需成长值 <ElInput v-model="levelPoints" class="art-input" required/></label>
+            <label>专属徽章名 <ElInput v-model="levelEmblem" class="art-input" maxlength="48"/></label>
+            <label>英文标识 <ElInput v-model="levelEnglish" class="art-input" maxlength="48"/></label>
+            <label>下单折扣文案 <ElInput v-model="levelDiscount" class="art-input" maxlength="24" placeholder="如 9.5 折"/></label>
+            <label>月度券文案 <ElInput v-model="levelCoupon" class="art-input" maxlength="24" placeholder="如 ¥50"/></label>
+          </div>
+          <label>等级图标（建议使用透明 PNG）
+            <ElSelect v-model="levelIconMedia" class="art-select" :empty-values="[null,undefined]">
+              <ElOption value="" label="使用默认晶钻图标"/>
+              <ElOption v-if="levelIconMedia && !assets.value.value?.items.some(i => i.id === levelIconMedia)" :value="levelIconMedia" :label="'图片 #' + levelIconMedia"/>
+              <ElOption v-for="image in assets.value.value?.items" :key="image.id" :value="image.id" :label="image.label || '图片 #' + image.id"/>
+            </ElSelect>
+          </label>
+          <div class="ui-toolbar">
+            <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="action.busy.value" :loading="action.busy.value">保存等级设置</ArtButton>
+            <ArtButton v-if="levelIconMedia" class="ui-btn" :disabled="action.busy.value" @click="levelIconMedia = ''">恢复默认晶钻</ArtButton>
+            <ArtButton class="ui-btn" :disabled="action.busy.value" @click="editLevel()">取消编辑</ArtButton>
+          </div>
+        </ArtForm>
+      </template>
+    </article>
     <article v-show="section==='license'" class="art-card ui-panel m1-compose">
       <h2>营业执照公示</h2>
       <ArtLoading v-if="licenseStatus.busy.value"/>
@@ -318,4 +440,5 @@ watch(() => session.value?.epoch, () => {
 .m1-compose { display:grid; grid-template-columns:minmax(0,1fr); gap: 1rem; }
 .m1-compose label:not(.ui-toolbar label) { display: grid; gap: .38rem; }
 .m1-preview { max-width: min(100%, 540px); max-height: 420px; object-fit: contain; object-position: left; }
+.m1-level-icon { width: 34px; height: 34px; object-fit: contain; display: block; background: transparent; }
 </style>

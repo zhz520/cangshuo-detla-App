@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
@@ -36,6 +37,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import cn.zhanxingge.club.core.designsystem.theme.AppColors
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -48,9 +50,9 @@ import kotlin.math.sin
  */
 object AppIconSizes {
     val TopBar: Dp = 22.dp
-    val NavTab: Dp = 26.dp
-    val Shortcut: Dp = 28.dp
-    val RowLeading: Dp = 24.dp
+    val NavTab: Dp = 20.dp
+    val Shortcut: Dp = 22.dp
+    val RowLeading: Dp = 20.dp
     val Inline: Dp = 16.dp
 }
 
@@ -319,6 +321,10 @@ fun Client3DIcon(
         }
     } else Modifier
 
+    val inkColor = AppColors.InkPrimary
+    val mutedColor = AppColors.InkMuted
+    val goldColor = AppColors.Gold
+
     Spacer(
         modifier = modifier
             .requiredSize(size)
@@ -328,7 +334,7 @@ fun Client3DIcon(
                 val key = type to s
                 val cached = iconShapes.get(key) ?: buildIconCache(type, s).also { iconShapes.put(key, it) }
                 onDrawBehind {
-                    drawCachedIcon(type, s, cached, progress?.value ?: 0f, ambientPhaseState?.value ?: -1f)
+                    drawCachedIcon(type, s, cached, progress?.value ?: 0f, ambientPhaseState?.value ?: -1f, inkColor, mutedColor, goldColor)
                 }
             }
     )
@@ -879,91 +885,100 @@ private fun buildIconCache(type: Client3DIconType, s: Float): IconDrawCache {
     }
 }
 
-private fun DrawScope.drawCachedIcon(type: Client3DIconType, s: Float, c: IconDrawCache, animP: Float, amb: Float = -1f) {
+private fun DrawScope.drawCachedIcon(
+    type: Client3DIconType,
+    s: Float,
+    c: IconDrawCache,
+    animP: Float,
+    amb: Float = -1f,
+    ink: Color = Color(0xFF171821),
+    muted: Color = Color(0xFF8A909E),
+    gold: Color = Color(0xFFFFDA38)
+) {
     fun u(v: Float, base: Float = 64f) = s * (v / base)
+    val sw64 = Stroke(width = u(3.9f, 64f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val sw44 = Stroke(width = u(2.75f, 44f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val sw36 = Stroke(width = u(2.25f, 36f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val softGold = Color(0xFFFFF2B8)
 
     when (type) {
-        Client3DIconType.PRICE, Client3DIconType.PRICING_TAG -> {
-            val clickWave = if (animP > 0f) sin(animP * PI).toFloat() else 0f
-            val peek = if (clickWave > 0f) clickWave else if (amb >= 0f && amb < 0.42f) sin((amb / 0.42f) * PI).toFloat() else 0f
-            rotate(7f + peek * 9.5f, pivot = Offset(u(34f), u(31f))) {
-                drawRoundRect(Color(0xB8C8DDFF), Offset(u(17f), u(10f - peek * 3.5f)), Size(u(34f), u(42f)), CornerRadius(u(10f)))
+        Client3DIconType.PRICE -> {
+            // Document outline + yellow angled price tag at bottom-right
+            drawRoundRect(ink, Offset(u(11f), u(10f)), Size(u(34f), u(42f)), CornerRadius(u(7f)), style = sw64)
+            drawLine(ink, Offset(u(19f), u(22f)), Offset(u(37f), u(22f)), strokeWidth = u(3.6f), cap = StrokeCap.Round)
+            drawLine(ink, Offset(u(19f), u(31f)), Offset(u(34f), u(31f)), strokeWidth = u(3.6f), cap = StrokeCap.Round)
+            drawLine(ink, Offset(u(19f), u(40f)), Offset(u(28f), u(40f)), strokeWidth = u(3.6f), cap = StrokeCap.Round)
+            rotate(-38f, pivot = Offset(u(45f), u(43f))) {
+                drawRoundRect(gold, Offset(u(35f), u(36f)), Size(u(20f), u(13f)), CornerRadius(u(4f)))
+                drawRoundRect(ink, Offset(u(35f), u(36f)), Size(u(20f), u(13f)), CornerRadius(u(4f)), style = Stroke(u(3.2f), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawCircle(ink, u(1.8f), Offset(u(40.5f), u(42.5f)))
             }
-            drawRoundRect(c.brush1, Offset(u(12f), u(10f)), Size(u(36f), u(43f)), CornerRadius(u(10f)))
-            drawRoundRect(Color.White.copy(alpha = 0.5f), Offset(u(13.5f), u(11.5f)), Size(u(33f), u(40f)), CornerRadius(u(8.5f)), style = Stroke(u(1.4f)))
-            drawRoundRect(Color.White, Offset(u(19f), u(21f)), Size(u(15f + peek * 4f), u(3.2f)), CornerRadius(u(1.6f)))
-            drawRoundRect(Color.White.copy(alpha = 0.82f), Offset(u(19f), u(28.5f)), Size(u(21f - peek * 2f), u(3f)), CornerRadius(u(1.5f)))
-            drawRoundRect(Color.White.copy(alpha = 0.62f), Offset(u(19f), u(36f)), Size(u(16f + peek * 3f), u(3f)), CornerRadius(u(1.5f)))
-            val coinR = u(10.5f + peek * 1.5f)
-            val coinY = u(44f - clickWave * 3.2f)
-            drawCircle(c.brush2!!, coinR, Offset(u(46f), coinY))
-            drawCircle(Color.White, coinR, Offset(u(46f), coinY), style = Stroke(u(1.8f)))
-            translate(top = -clickWave * u(3.2f)) {
-                drawPath(c.path1!!, Color.White, style = Stroke(u(1.9f), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            }
+        }
+
+        Client3DIconType.PRICING_TAG -> {
+            // Compact rounded menu box with yellow inner lines (Mine bottom menu)
+            drawRoundRect(ink, Offset(u(11f), u(11f)), Size(u(42f), u(42f)), CornerRadius(u(10f)), style = sw64)
+            drawLine(gold, Offset(u(21f), u(25f)), Offset(u(43f), u(25f)), strokeWidth = u(4.2f), cap = StrokeCap.Round)
+            drawLine(gold, Offset(u(21f), u(37f)), Offset(u(37f), u(37f)), strokeWidth = u(4.2f), cap = StrokeCap.Round)
         }
 
         Client3DIconType.ORDER -> {
-            val clickWave = if (animP > 0f) sin(animP * PI).toFloat() else 0f
-            val boltPulse = if (clickWave > 0f) clickWave else if (amb >= 0f && amb in 0.45f..0.85f) sin(((amb - 0.45f) / 0.40f) * PI).toFloat() else 0f
-            drawArc(Color(0xFF0FB59D), 180f, 180f, false, Offset(u(21.5f), u(9.5f - clickWave * 3.2f)), Size(u(21f), u(18f)), style = Stroke(u(4.4f), cap = StrokeCap.Round))
-            drawPath(c.path1!!, c.brush1)
-            drawPath(c.path1, Color.White.copy(alpha = 0.35f), style = Stroke(u(1.4f)))
-            clipRect(right = if (animP > 0f) u(20f + 24f * animP.coerceIn(0f, 1f)) else size.width) {
-                drawPath(c.path2!!, Color.White, style = Stroke(u(3.5f), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            // Linear shopping bag with warm yellow bottom band
+            val bag = Path().apply {
+                moveTo(u(15f), u(23f))
+                lineTo(u(49f), u(23f))
+                lineTo(u(52f), u(48f))
+                quadraticTo(u(52.5f), u(54f), u(46f), u(54f))
+                lineTo(u(18f), u(54f))
+                quadraticTo(u(11.5f), u(54f), u(12f), u(48f))
+                close()
             }
-            val badgeR = u(9.5f + boltPulse * 1.6f)
-            drawCircle(c.brush2!!, badgeR, Offset(u(48.5f), u(43f)))
-            drawCircle(Color.White, badgeR, Offset(u(48.5f), u(43f)), style = Stroke(u(1.8f)))
-            drawPath(c.path3!!, Color.White)
+            clipPath(bag) {
+                drawRect(gold, Offset(u(10f), u(38f)), Size(u(44f), u(18f)))
+            }
+            drawArc(ink, 180f, 180f, false, Offset(u(22f), u(10f)), Size(u(20f), u(24f)), style = sw64)
+            drawPath(bag, ink, style = sw64)
         }
 
         Client3DIconType.RANK -> {
-            val clickWave = if (animP > 0f) sin(animP * PI).toFloat() else 0f
-            val starSpin = if (animP > 0f) animP * 72f else if (amb >= 0f && amb in 0.25f..0.62f) sin(((amb - 0.25f) / 0.37f) * PI).toFloat() * 18f else 0f
-            drawPath(c.path2!!, Color(0xFFF5A51C), style = Stroke(u(3.6f), cap = StrokeCap.Round))
-            drawPath(c.path1!!, c.brush1)
-            drawLine(Color.White.copy(alpha = 0.65f), Offset(u(20.5f), u(15.5f)), Offset(u(22f), u(28.5f)), strokeWidth = u(2.2f), cap = StrokeCap.Round)
-            drawRoundRect(Color(0xFFE2880F), Offset(u(28.5f), u(39f)), Size(u(7f), u(8f)), CornerRadius(u(1.8f)))
-            drawRoundRect(c.brush2!!, Offset(u(18.5f), u(46f)), Size(u(27f), u(8.5f)), CornerRadius(u(3.8f)))
-            rotate(starSpin, pivot = Offset(u(32f), u(23.5f))) {
-                drawPath(c.path3!!, Color.White.copy(alpha = 0.96f))
-            }
-            if (clickWave > 0.05f) {
-                drawCircle(Color(0xFFFFE082).copy(alpha = clickWave), u(2.4f), Offset(u(12f - clickWave * 3f), u(11f - clickWave * 3f)))
-                drawCircle(Color(0xFFFFE082).copy(alpha = clickWave), u(2.4f), Offset(u(52f + clickWave * 3f), u(11f - clickWave * 3f)))
-            }
+            // Linear trophy cup with handles, base, and yellow star inside
+            drawPath(c.path2!!, ink, style = sw64)
+            drawPath(c.path1!!, ink, style = sw64)
+            drawLine(ink, Offset(u(32f), u(40f)), Offset(u(32f), u(51f)), strokeWidth = u(4f), cap = StrokeCap.Round)
+            drawLine(ink, Offset(u(21f), u(52f)), Offset(u(43f), u(52f)), strokeWidth = u(4.2f), cap = StrokeCap.Round)
+            drawPath(c.path3!!, gold)
         }
 
         Client3DIconType.PRESALE, Client3DIconType.MSG_CS -> {
-            val phase = if (animP > 0f) animP * 2f else if (amb >= 0f) amb else -1f
-            val b1 = if (phase >= 0f) 0.55f + 0.65f * (0.5f + 0.5f * sin(phase * 2.0 * PI).toFloat()) else 1f
-            val b2 = if (phase >= 0f) 0.50f + 0.70f * (0.5f + 0.5f * sin((phase + 0.33f) * 2.0 * PI).toFloat()) else 1f
-            val b3 = if (phase >= 0f) 0.55f + 0.65f * (0.5f + 0.5f * sin((phase + 0.66f) * 2.0 * PI).toFloat()) else 1f
-            drawArc(c.brush1, 180f, 180f, false, Offset(u(11.5f), u(12.5f)), Size(u(41f), u(36f)), style = Stroke(u(5.2f), cap = StrokeCap.Round))
-            drawRoundRect(c.brush2!!, Offset(u(8f), u(29f)), Size(u(11.2f), u(18f)), CornerRadius(u(5.6f)))
-            drawRoundRect(c.brush2, Offset(u(44.8f), u(29f)), Size(u(11.2f), u(18f)), CornerRadius(u(5.6f)))
-            drawPath(c.path1!!, Color(0xFF2563EB), style = Stroke(u(3f), cap = StrokeCap.Round))
-            drawRoundRect(Color(0xFF182032), Offset(u(29.5f), u(49.8f)), Size(u(8.8f), u(5.4f)), CornerRadius(u(2.7f)))
-            val h1 = u(8f) * b1; val h2 = u(14f) * b2; val h3 = u(8.5f) * b3
-            val midY = u(37.5f)
-            drawRoundRect(Color(0xFF60A5FA), Offset(u(25f), midY - h1 / 2f), Size(u(3.2f), h1), CornerRadius(u(1.6f)))
-            drawRoundRect(Color(0xFF2563EB), Offset(u(30.4f), midY - h2 / 2f), Size(u(3.2f), h2), CornerRadius(u(1.6f)))
-            drawRoundRect(Color(0xFF60A5FA), Offset(u(35.8f), midY - h3 / 2f), Size(u(3.2f), h3), CornerRadius(u(1.6f)))
+            // Linear headset with yellow earcups and mic boom
+            drawArc(ink, 180f, 180f, false, Offset(u(13f), u(12f)), Size(u(38f), u(34f)), style = sw64)
+            drawRoundRect(gold, Offset(u(9f), u(28f)), Size(u(9.5f), u(17f)), CornerRadius(u(4.8f)))
+            drawRoundRect(ink, Offset(u(9f), u(28f)), Size(u(9.5f), u(17f)), CornerRadius(u(4.8f)), style = Stroke(u(3.5f)))
+            drawRoundRect(gold, Offset(u(45.5f), u(28f)), Size(u(9.5f), u(17f)), CornerRadius(u(4.8f)))
+            drawRoundRect(ink, Offset(u(45.5f), u(28f)), Size(u(9.5f), u(17f)), CornerRadius(u(4.8f)), style = Stroke(u(3.5f)))
+            drawPath(c.path1!!, ink, style = Stroke(u(3.5f), cap = StrokeCap.Round))
+            drawCircle(ink, u(2.8f), Offset(u(34f), u(52.8f)))
         }
 
-        Client3DIconType.AFTERSALE -> {
-            drawPath(c.path1!!, c.brush1)
-            val effP = if (animP > 0f) animP else if (amb >= 0f && amb < 0.58f) amb / 0.58f else 0f
-            val d1 = dotBounceOffset(effP, 0f) * u(3.2f)
-            val d2 = dotBounceOffset(effP, 0.22f) * u(3.2f)
-            val d3 = dotBounceOffset(effP, 0.44f) * u(3.2f)
-            drawCircle(Color.White, u(2.8f), Offset(u(24f), u(28f) - d1))
-            drawCircle(Color.White.copy(alpha = 0.9f), u(2.8f), Offset(u(32f), u(28f) - d2))
-            drawCircle(Color.White.copy(alpha = 0.78f), u(2.8f), Offset(u(40f), u(28f) - d3))
-            drawPath(c.path2!!, c.brush2!!)
-            drawPath(c.path2, Color.White, style = Stroke(u(1.7f)))
-            drawPath(c.path3!!, Color.White, style = Stroke(u(2.2f), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        Client3DIconType.AFTERSALE, Client3DIconType.SHIELD, Client3DIconType.MSG_GUARD -> {
+            // Linear shield outline with subtle soft-gold inner tint and crisp yellow/amber checkmark
+            val shield = Path().apply {
+                moveTo(u(32f), u(9f))
+                lineTo(u(51f), u(16.5f))
+                lineTo(u(51f), u(31.5f))
+                cubicTo(u(51f), u(43.5f), u(42.8f), u(52.2f), u(32f), u(56f))
+                cubicTo(u(21.2f), u(52.2f), u(13f), u(43.5f), u(13f), u(31.5f))
+                lineTo(u(13f), u(16.5f))
+                close()
+            }
+            val chk = Path().apply {
+                moveTo(u(24.5f), u(32.5f))
+                lineTo(u(29.8f), u(38f))
+                lineTo(u(40.5f), u(26.5f))
+            }
+            drawPath(shield, softGold.copy(alpha = 0.72f))
+            drawPath(shield, ink, style = sw64)
+            drawPath(chk, Color(0xFFE0A800), style = Stroke(u(4.2f), cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
 
         // --- Bottom Bar 5 Bespoke 3D Tab Icons ---
@@ -1005,179 +1020,176 @@ private fun DrawScope.drawCachedIcon(type: Client3DIconType, s: Float, c: IconDr
             drawPath(c.path1!!, fg, style = Stroke(u(2.6f, 36f), cap = StrokeCap.Round))
         }
 
-        // --- T5 My Orders 5 Dedicated 3D Icons ---
+        // --- T5 My Orders 5 Lightweight Linear Duotone Icons ---
         Client3DIconType.ORD_PAY -> {
-            drawRoundRect(c.brush1, Offset(u(6f, 44f), u(10f, 44f)), Size(u(32f, 44f), u(24f, 44f)), CornerRadius(u(7f, 44f)))
-            drawRoundRect(Color.White.copy(alpha = 0.45f), Offset(u(7.5f, 44f), u(11.5f, 44f)), Size(u(29f, 44f), u(21f, 44f)), CornerRadius(u(5.5f, 44f)), style = Stroke(u(1.2f, 44f)))
-            drawRoundRect(Color(0xFFFDE68A), Offset(u(25f, 44f), u(18.5f, 44f)), Size(u(13f, 44f), u(7f, 44f)), CornerRadius(u(3.5f, 44f)))
-            drawCircle(Color(0xFF181B22), u(1.6f, 44f), Offset(u(29f, 44f), u(22f, 44f)))
+            // Linear wallet with yellow flap clasp
+            drawRoundRect(softGold.copy(alpha = 0.55f), Offset(u(7f, 44f), u(11f, 44f)), Size(u(28f, 44f), u(22f, 44f)), CornerRadius(u(5.5f, 44f)))
+            drawRoundRect(ink, Offset(u(7f, 44f), u(11f, 44f)), Size(u(28f, 44f), u(22f, 44f)), CornerRadius(u(5.5f, 44f)), style = sw44)
+            drawRoundRect(gold, Offset(u(24f, 44f), u(18f, 44f)), Size(u(13f, 44f), u(8f, 44f)), CornerRadius(u(3.5f, 44f)))
+            drawRoundRect(ink, Offset(u(24f, 44f), u(18f, 44f)), Size(u(13f, 44f), u(8f, 44f)), CornerRadius(u(3.5f, 44f)), style = Stroke(u(2.4f, 44f)))
+            drawCircle(ink, u(1.4f, 44f), Offset(u(28.5f, 44f), u(22f, 44f)))
         }
 
         Client3DIconType.ORD_RUN -> {
-            drawCircle(c.brush1, u(15f, 44f), Offset(u(22f, 44f), u(22f, 44f)))
-            drawCircle(Color.White.copy(alpha = 0.48f), u(13.5f, 44f), Offset(u(22f, 44f), u(22f, 44f)), style = Stroke(u(1.2f, 44f)))
-            rotate(degrees = if (animP > 0f) animP * 75f else if (amb >= 0f) amb * 360f else 0f, pivot = Offset(u(22f, 44f), u(22f, 44f))) {
-                drawLine(Color.White, Offset(u(22f, 44f), u(14f, 44f)), Offset(u(22f, 44f), u(22f, 44f)), strokeWidth = u(2.8f, 44f), cap = StrokeCap.Round)
-                drawLine(Color.White, Offset(u(22f, 44f), u(22f, 44f)), Offset(u(27.5f, 44f), u(25f, 44f)), strokeWidth = u(2.8f, 44f), cap = StrokeCap.Round)
-            }
+            // Linear clock with warm gold hands
+            drawCircle(ink, u(14.5f, 44f), Offset(u(22f, 44f), u(22f, 44f)), style = sw44)
+            drawLine(Color(0xFFE0A200), Offset(u(22f, 44f), u(14.5f, 44f)), Offset(u(22f, 44f), u(22f, 44f)), strokeWidth = u(2.7f, 44f), cap = StrokeCap.Round)
+            drawLine(Color(0xFFE0A200), Offset(u(22f, 44f), u(22f, 44f)), Offset(u(27.5f, 44f), u(25.5f, 44f)), strokeWidth = u(2.7f, 44f), cap = StrokeCap.Round)
         }
 
         Client3DIconType.ORD_CHECK -> {
-            drawCircle(c.brush1, u(15f, 44f), Offset(u(22f, 44f), u(22f, 44f)))
-            drawCircle(Color.White.copy(alpha = 0.48f), u(13.5f, 44f), Offset(u(22f, 44f), u(22f, 44f)), style = Stroke(u(1.2f, 44f)))
-            clipRect(right = if (animP > 0f) u(14f + 17f * animP.coerceIn(0f, 1f), 44f) else size.width) {
-                drawPath(c.path1!!, Color.White, style = Stroke(u(3f, 44f), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            }
+            // Linear clipboard with top clip and yellow checkmark
+            drawRoundRect(ink, Offset(u(10f, 44f), u(10f, 44f)), Size(u(24f, 44f), u(26f, 44f)), CornerRadius(u(5f, 44f)), style = sw44)
+            drawRoundRect(gold, Offset(u(16.5f, 44f), u(7f, 44f)), Size(u(11f, 44f), u(5.5f, 44f)), CornerRadius(u(2.5f, 44f)))
+            drawRoundRect(ink, Offset(u(16.5f, 44f), u(7f, 44f)), Size(u(11f, 44f), u(5.5f, 44f)), CornerRadius(u(2.5f, 44f)), style = Stroke(u(2.2f, 44f)))
+            drawPath(c.path1!!, Color(0xFFE0A200), style = Stroke(u(2.9f, 44f), cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
 
         Client3DIconType.ORD_RATE -> {
-            val w = if (animP > 0f) sin(animP * PI).toFloat() else 0f
-            drawPath(c.path1!!, c.brush1)
-            if (w > 0.05f) {
-                val dist = u(17.5f + w * 3f, 44f)
-                val cx = u(22f, 44f); val cy = u(22.5f, 44f)
-                for (i in 0..3) {
-                    val ang = (45.0 + i * 90.0) * PI / 180.0
-                    drawCircle(Color(0xFFF59E0B).copy(alpha = w), u(1.8f, 44f), Offset(cx + cos(ang).toFloat() * dist, cy + sin(ang).toFloat() * dist))
-                }
-            }
+            // Linear 5-point star with subtle soft yellow inner glow
+            drawPath(c.path1!!, softGold.copy(alpha = 0.72f))
+            drawPath(c.path1, ink, style = sw44)
         }
 
         Client3DIconType.ORD_REFUND -> {
-            val sweep = if (animP > 0f) (45f + 230f * animP.coerceIn(0f, 1f)) else 275f
-            drawCircle(c.brush1, u(15f, 44f), Offset(u(22f, 44f), u(22f, 44f)))
-            drawArc(Color.White, 215f, sweep, false, Offset(u(13.5f, 44f), u(13.5f, 44f)), Size(u(17f, 44f), u(17f, 44f)), style = Stroke(u(2.5f, 44f), cap = StrokeCap.Round))
-            drawPath(c.path1!!, Color.White, style = Stroke(u(2.5f, 44f), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            // Linear counter-clockwise refresh arrow with gold center dot
+            drawArc(ink, 210f, 285f, false, Offset(u(9.5f, 44f), u(9.5f, 44f)), Size(u(25f, 44f), u(25f, 44f)), style = sw44)
+            val arr = Path().apply {
+                moveTo(u(15.5f, 44f), u(15.5f, 44f))
+                lineTo(u(9.5f, 44f), u(16f, 44f))
+                lineTo(u(10f, 44f), u(9.8f, 44f))
+            }
+            drawPath(arr, ink, style = sw44)
+            drawCircle(gold, u(3.2f, 44f), Offset(u(22f, 44f), u(22f, 44f)))
         }
 
-        // --- General Client 3D Icons ---
+        // --- General Client Linear Icons ---
         Client3DIconType.SEARCH -> {
-            val w = if (animP > 0f) sin(animP * PI).toFloat() else 0f
-            drawCircle(c.brush1, u(9.5f, 36f), Offset(u(16f, 36f), u(16f, 36f)))
-            drawCircle(Color(0xFFEFF6FF), u(5.8f, 36f), Offset(u(16f, 36f), u(16f, 36f)))
-            if (w > 0.05f) {
-                drawLine(Color.White.copy(alpha = 0.85f * w), Offset(u(12f + w * 4f, 36f), u(12.5f, 36f)), Offset(u(14.5f + w * 4f, 36f), u(19.5f, 36f)), strokeWidth = u(2f, 36f), cap = StrokeCap.Round)
-            }
-            drawLine(Color(0xFF1E293B), Offset(u(23.5f, 36f), u(23.5f, 36f)), Offset(u(29.5f, 36f), u(29.5f, 36f)), strokeWidth = u(3.6f, 36f), cap = StrokeCap.Round)
+            drawCircle(ink, u(9.5f, 36f), Offset(u(16f, 36f), u(16f, 36f)), style = sw36)
+            drawLine(ink, Offset(u(23f, 36f), u(23f, 36f)), Offset(u(29.5f, 36f), u(29.5f, 36f)), strokeWidth = u(2.4f, 36f), cap = StrokeCap.Round)
         }
 
         Client3DIconType.BELL, Client3DIconType.MSG_NOTICE -> {
-            val w = if (animP > 0f) sin(animP * PI * 2.0).toFloat() else 0f
-            val waveAlpha = if (animP > 0f) sin(animP * PI).toFloat() else 0f
-            drawPath(c.path1!!, c.brush1)
-            drawCircle(Color(0xFFD97706), u(3.2f, 36f), Offset(u(18f - w * 2.8f, 36f), u(28f, 36f)))
-            if (waveAlpha > 0.05f) {
-                drawArc(Color(0xFFF59E0B).copy(alpha = waveAlpha * 0.85f), 145f, 70f, false, Offset(u(2f, 36f), u(6f, 36f)), Size(u(10f, 36f), u(14f, 36f)), style = Stroke(u(1.8f, 36f), cap = StrokeCap.Round))
-                drawArc(Color(0xFFF59E0B).copy(alpha = waveAlpha * 0.85f), -35f, 70f, false, Offset(u(24f, 36f), u(6f, 36f)), Size(u(10f, 36f), u(14f, 36f)), style = Stroke(u(1.8f, 36f), cap = StrokeCap.Round))
-            }
+            drawPath(c.path1!!, ink, style = sw36)
+            drawCircle(if (type == Client3DIconType.MSG_NOTICE) gold else ink, u(2.5f, 36f), Offset(u(18f, 36f), u(28.2f, 36f)))
         }
 
         Client3DIconType.CART -> {
-            val hop = if (animP > 0f) sin(animP * PI).toFloat() * u(2.6f, 36f) else 0f
-            translate(top = -hop) {
-                drawPath(c.path1!!, c.brush1)
-                drawPath(c.path2!!, Color(0xFF0F766E), style = Stroke(u(2.2f, 36f), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            }
-            val spin = animP * 360f
-            rotate(spin, Offset(u(15f, 36f), u(29.5f, 36f))) {
-                drawCircle(Color(0xFF14161A), u(2.3f, 36f), Offset(u(15f, 36f), u(29.5f, 36f)))
-                drawCircle(Color.White, u(0.7f, 36f), Offset(u(15.8f, 36f), u(29.5f, 36f)))
-            }
-            rotate(spin, Offset(u(25.5f, 36f), u(29.5f, 36f))) {
-                drawCircle(Color(0xFF14161A), u(2.3f, 36f), Offset(u(25.5f, 36f), u(29.5f, 36f)))
-                drawCircle(Color.White, u(0.7f, 36f), Offset(u(26.3f, 36f), u(29.5f, 36f)))
-            }
+            drawPath(c.path1!!, ink, style = sw36)
+            drawPath(c.path2!!, ink, style = sw36)
+            drawCircle(gold, u(2.2f, 36f), Offset(u(15f, 36f), u(29f, 36f)))
+            drawCircle(gold, u(2.2f, 36f), Offset(u(25.5f, 36f), u(29f, 36f)))
         }
 
         Client3DIconType.SETTINGS -> {
-            val w = if (animP > 0f) sin(animP * PI).toFloat() else 0f
-            drawPath(c.path1!!, c.brush1)
-            drawCircle(Color.White, s * (0.145f + 0.03f * w), Offset(s * 0.5f, s * 0.5f))
+            // Crisp lightweight linear gear outline
+            val cx = s * 0.5f; val cy = s * 0.5f
+            val rOuter = s * 0.42f; val rInner = s * 0.31f
+            val gearPath = Path().apply {
+                val teeth = 8
+                val steps = teeth * 4
+                for (i in 0 until steps) {
+                    val ang = i * (2.0 * PI / steps)
+                    val r = when (i % 4) {
+                        0, 1 -> rOuter
+                        else -> rInner
+                    }
+                    val x = cx + (r * cos(ang)).toFloat()
+                    val y = cy + (r * sin(ang)).toFloat()
+                    if (i == 0) moveTo(x, y) else lineTo(x, y)
+                }
+                close()
+            }
+            drawPath(gearPath, ink, style = Stroke(width = s * 0.068f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawCircle(ink, s * 0.14f, Offset(cx, cy), style = Stroke(width = s * 0.068f))
         }
 
-        Client3DIconType.FIRE -> drawPath(c.path1!!, c.brush1)
+        Client3DIconType.FIRE -> {
+            drawPath(c.path1!!, gold)
+            drawPath(c.path1, ink, style = sw36)
+        }
 
         Client3DIconType.CROWN -> {
-            drawPath(c.path1!!, c.brush1)
-            drawRoundRect(Color(0xFFEAB308), Offset(u(6f, 36f), u(27f, 36f)), Size(u(24f, 36f), u(3.2f, 36f)), CornerRadius(u(1.6f, 36f)))
-        }
-
-        Client3DIconType.SHIELD, Client3DIconType.MSG_GUARD -> {
-            drawPath(c.path1!!, c.brush1)
-            clipRect(right = if (animP > 0f) u(16f + 13f * animP.coerceIn(0f, 1f), 44f) else size.width) {
-                drawPath(c.path2!!, Color.White, style = Stroke(u(2.8f, 44f), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            }
+            drawPath(c.path1!!, softGold)
+            drawPath(c.path1, ink, style = sw36)
+            drawLine(gold, Offset(u(8f, 36f), u(28.5f, 36f)), Offset(u(28f, 36f), u(28.5f, 36f)), strokeWidth = u(2.5f, 36f), cap = StrokeCap.Round)
         }
 
         Client3DIconType.GAME_CARD -> {
-            val w = if (animP > 0f) sin(animP * PI).toFloat() else 0f
-            drawPath(c.path1!!, c.brush1)
-            // D-pad on left
-            drawLine(Color.White, Offset(u(13.5f, 44f), u(20.5f, 44f)), Offset(u(19.5f, 44f), u(20.5f, 44f)), strokeWidth = u(2.3f, 44f), cap = StrokeCap.Round)
-            drawLine(Color.White, Offset(u(16.5f, 44f), u(17.5f, 44f)), Offset(u(16.5f, 44f), u(23.5f, 44f)), strokeWidth = u(2.3f, 44f), cap = StrokeCap.Round)
-            // A/B action buttons blink on click
-            drawCircle(if (w > 0.3f) Color(0xFFFDE047) else Color.White, u(1.9f, 44f), Offset(u(26.5f, 44f), u(22f, 44f)))
-            drawCircle(if (w > 0.6f) Color(0xFF6EE7B7) else Color.White.copy(alpha = 0.88f), u(1.9f, 44f), Offset(u(30.2f, 44f), u(18.5f, 44f)))
+            // Linear gamepad with D-pad & yellow action dots
+            drawPath(c.path1!!, ink, style = sw44)
+            drawLine(ink, Offset(u(13.5f, 44f), u(20.5f, 44f)), Offset(u(19.5f, 44f), u(20.5f, 44f)), strokeWidth = u(2.4f, 44f), cap = StrokeCap.Round)
+            drawLine(ink, Offset(u(16.5f, 44f), u(17.5f, 44f)), Offset(u(16.5f, 44f), u(23.5f, 44f)), strokeWidth = u(2.4f, 44f), cap = StrokeCap.Round)
+            drawCircle(gold, u(2.2f, 44f), Offset(u(26.5f, 44f), u(22.2f, 44f)))
+            drawCircle(gold, u(2.2f, 44f), Offset(u(30.5f, 44f), u(18.5f, 44f)))
         }
 
         Client3DIconType.FEEDBACK -> {
-            val w = if (animP > 0f) sin(animP * PI).toFloat() else 0f
-            drawRoundRect(c.brush1, Offset(u(8f, 44f), u(9f, 44f)), Size(u(26f, 44f), u(26f, 44f)), CornerRadius(u(6.5f, 44f)))
-            drawLine(Color.White.copy(alpha = 0.8f), Offset(u(13f, 44f), u(18f, 44f)), Offset(u(23f + w * 4f, 44f), u(18f, 44f)), strokeWidth = u(2.2f, 44f), cap = StrokeCap.Round)
-            drawLine(Color.White.copy(alpha = 0.65f), Offset(u(13f, 44f), u(24.5f, 44f)), Offset(u(21f + w * 5f, 44f), u(24.5f, 44f)), strokeWidth = u(2.2f, 44f), cap = StrokeCap.Round)
-            translate(left = w * u(2.2f, 44f), top = -w * u(2.2f, 44f)) {
-                drawPath(c.path1!!, c.brush2!!)
+            // Linear question speech bubble with yellow '?'
+            val bubble = Path().apply {
+                moveTo(u(8f, 44f), u(21f, 44f))
+                cubicTo(u(8f, 44f), u(12.5f, 44f), u(14.5f, 44f), u(8f, 44f), u(22f, 44f), u(8f, 44f))
+                cubicTo(u(29.5f, 44f), u(8f, 44f), u(36f, 44f), u(12.5f, 44f), u(36f, 44f), u(21f, 44f))
+                cubicTo(u(36f, 44f), u(29.5f, 44f), u(29.5f, 44f), u(34f, 44f), u(22f, 44f), u(34f, 44f))
+                cubicTo(u(19.5f, 44f), u(34f, 44f), u(17f, 44f), u(33.4f, 44f), u(14.8f, 44f), u(32.5f, 44f))
+                lineTo(u(9f, 44f), u(35.5f, 44f))
+                lineTo(u(10.5f, 44f), u(29.5f, 44f))
+                cubicTo(u(8.9f, 44f), u(27f, 44f), u(8f, 44f), u(24.2f, 44f), u(8f, 44f), u(21f, 44f))
+                close()
             }
+            drawPath(bubble, ink, style = sw44)
+            drawArc(Color(0xFFE0A200), 185f, 225f, false, Offset(u(17.5f, 44f), u(14f, 44f)), Size(u(9f, 44f), u(8f, 44f)), style = Stroke(u(2.6f, 44f), cap = StrokeCap.Round))
+            drawLine(Color(0xFFE0A200), Offset(u(22f, 44f), u(21.5f, 44f)), Offset(u(22f, 44f), u(24f, 44f)), strokeWidth = u(2.6f, 44f), cap = StrokeCap.Round)
+            drawCircle(Color(0xFFE0A200), u(1.6f, 44f), Offset(u(22f, 44f), u(27.8f, 44f)))
         }
 
         Client3DIconType.THEME_MODE -> {
-            val w = if (animP > 0f) sin(animP * PI).toFloat() else 0f
-            drawPath(c.path1!!, c.brush1)
-            val starX = u(26.5f, 36f); val starY = u(10.5f, 36f)
-            rotate(w * 90f, Offset(starX, starY)) {
-                drawCircle(c.brush2!!, u(2.8f + w * 0.9f, 36f), Offset(starX, starY))
-            }
+            drawPath(c.path1!!, ink, style = sw36)
+            drawCircle(gold, u(2.8f, 36f), Offset(u(26.5f, 36f), u(10.5f, 36f)))
         }
 
         Client3DIconType.COUPON -> {
-            drawRoundRect(c.brush1, Offset(u(7f, 44f), u(10f, 44f)), Size(u(30f, 44f), u(23f, 44f)), CornerRadius(u(5f, 44f)))
-            drawCircle(Color.White, u(3.4f, 44f), Offset(u(7f, 44f), u(21.5f, 44f)))
-            drawCircle(Color.White, u(3.4f, 44f), Offset(u(37f, 44f), u(21.5f, 44f)))
-            drawLine(
-                Color.White.copy(alpha = 0.85f),
-                Offset(u(18f, 44f), u(14.5f, 44f)),
-                Offset(u(18f, 44f), u(28.5f, 44f)),
-                strokeWidth = u(1.8f, 44f),
-                cap = StrokeCap.Round,
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(u(2.4f, 44f), u(2.4f, 44f)))
-            )
-            drawPath(c.path1!!, Color.White, style = Stroke(u(1.8f, 44f), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawRoundRect(ink, Offset(u(7f, 44f), u(10f, 44f)), Size(u(30f, 44f), u(23f, 44f)), CornerRadius(u(5f, 44f)), style = sw44)
+            drawPath(c.path1!!, Color(0xFFE0A200), style = Stroke(u(2.2f, 44f), cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
 
-        Client3DIconType.FAV, Client3DIconType.FAV_OFF -> drawPath(c.path1!!, c.brush1)
+        Client3DIconType.FAV -> {
+            drawPath(c.path1!!, Color(0xFFEF4444))
+        }
+
+        Client3DIconType.FAV_OFF -> {
+            drawPath(c.path1!!, muted, style = Stroke(u(2.8f, 44f), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
 
         Client3DIconType.CLUB -> {
-            drawRoundRect(c.brush1, Offset(u(8f, 44f), u(8f, 44f)), Size(u(28f, 44f), u(28f, 44f)), CornerRadius(u(8f, 44f)))
-            val st = Stroke(u(2f, 44f))
-            val cr = CornerRadius(u(1.6f, 44f))
-            val bsz = Size(u(6.5f, 44f), u(6.5f, 44f))
-            drawRoundRect(Color.White, Offset(u(13f, 44f), u(13f, 44f)), bsz, cr, style = st)
-            drawRoundRect(Color.White, Offset(u(24.5f, 44f), u(13f, 44f)), bsz, cr, style = st)
-            drawRoundRect(Color.White, Offset(u(13f, 44f), u(24.5f, 44f)), bsz, cr, style = st)
-            drawRoundRect(Color(0xFFFDE047), Offset(u(24.5f, 44f), u(24.5f, 44f)), bsz, cr)
+            // Linear storefront with yellow awning roof
+            val awning = Path().apply {
+                moveTo(u(9.5f, 44f), u(10f, 44f))
+                lineTo(u(34.5f, 44f), u(10f, 44f))
+                lineTo(u(37f, 44f), u(18.5f, 44f))
+                cubicTo(u(37f, 44f), u(21.5f, 44f), u(33f, 44f), u(22f, 44f), u(31.5f, 44f), u(19.5f, 44f))
+                cubicTo(u(30f, 44f), u(22f, 44f), u(25.5f, 44f), u(22f, 44f), u(24f, 44f), u(19.5f, 44f))
+                cubicTo(u(22.5f, 44f), u(22f, 44f), u(18f, 44f), u(22f, 44f), u(16.5f, 44f), u(19.5f, 44f))
+                cubicTo(u(15f, 44f), u(22f, 44f), u(11f, 44f), u(22f, 44f), u(7f, 44f), u(18.5f, 44f))
+                close()
+            }
+            drawRoundRect(ink, Offset(u(10f, 44f), u(19f, 44f)), Size(u(24f, 44f), u(16f, 44f)), CornerRadius(u(3f, 44f)), style = sw44)
+            drawPath(awning, gold)
+            drawPath(awning, ink, style = Stroke(u(2.5f, 44f), cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
 
         Client3DIconType.DND -> {
-            drawPath(c.path1!!, c.brush1)
-            drawCircle(Color(0xFFFDE047), u(2.5f, 44f), Offset(u(30.5f, 44f), u(13f, 44f)))
+            drawPath(c.path1!!, ink, style = sw44)
+            drawCircle(gold, u(2.6f, 44f), Offset(u(30.5f, 44f), u(13f, 44f)))
         }
 
         Client3DIconType.JOIN -> {
-            drawRoundRect(c.brush1, Offset(u(6f, 44f), u(10f, 44f)), Size(u(32f, 44f), u(24f, 44f)), CornerRadius(u(6.5f, 44f)))
-            drawCircle(Color.White, u(3.2f, 44f), Offset(u(15.5f, 44f), u(20f, 44f)))
-            drawPath(c.path1!!, Color.White, style = Stroke(u(2f, 44f), cap = StrokeCap.Round))
-            drawRoundRect(Color.White, Offset(u(23f, 44f), u(17.5f, 44f)), Size(u(10f, 44f), u(2.6f, 44f)), CornerRadius(u(1.3f, 44f)))
-            drawRoundRect(Color.White.copy(alpha = 0.8f), Offset(u(23f, 44f), u(23f, 44f)), Size(u(7f, 44f), u(2.6f, 44f)), CornerRadius(u(1.3f, 44f)))
+            // Linear ID badge card with yellow portrait silhouette and 2 text lines
+            drawRoundRect(ink, Offset(u(6.5f, 44f), u(10.5f, 44f)), Size(u(31f, 44f), u(23f, 44f)), CornerRadius(u(5f, 44f)), style = sw44)
+            drawCircle(gold, u(3.2f, 44f), Offset(u(15.5f, 44f), u(19.5f, 44f)))
+            drawPath(c.path1!!, gold, style = Stroke(u(2.6f, 44f), cap = StrokeCap.Round))
+            drawLine(ink, Offset(u(23.5f, 44f), u(18.5f, 44f)), Offset(u(32.5f, 44f), u(18.5f, 44f)), strokeWidth = u(2.4f, 44f), cap = StrokeCap.Round)
+            drawLine(ink, Offset(u(23.5f, 44f), u(25f, 44f)), Offset(u(30f, 44f), u(25f, 44f)), strokeWidth = u(2.4f, 44f), cap = StrokeCap.Round)
         }
 
         // --- 6 Distinct Game 3D Badges ---
@@ -1282,9 +1294,9 @@ fun StarNavIcon(
         }
     }
 
-    val activeStroke = if (darkMode) Color(0xFFFFD548) else Color(0xFF171821)
-    val inactiveStroke = if (darkMode) Color(0xFF9EA6B6) else Color(0xFF777982)
-    val fillTint = if (darkMode) Color(0xFF514627) else Color(0xFFFFD548)
+    val activeStroke = if (darkMode) Color(0xFFFFDA38) else Color(0xFF171821)
+    val inactiveStroke = if (darkMode) Color(0xFF9EA6B6) else Color(0xFF7D8596)
+    val fillTint = if (darkMode) Color(0xFF514627) else Color(0xFFFFDA38)
 
     Spacer(
         modifier = Modifier
@@ -1295,7 +1307,7 @@ fun StarNavIcon(
             .drawWithCache {
                 val s = minOf(this.size.width, this.size.height)
                 fun u(v: Float) = s * (v / 32f)
-                val sw = u(2.35f)
+                val sw = u(2.15f)
                 val strokeStyle = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
                 val thinStroke = Stroke(width = u(1.9f), cap = StrokeCap.Round, join = StrokeJoin.Round)
 
@@ -1383,11 +1395,9 @@ fun StarNavIcon(
                                 Offset(u(17.2f) + spread, u(17.2f) + spread)
                             )
                             rotate(spinDeg, pivot = Offset(u(16f), u(16f))) {
-                                offsets.forEachIndexed { i, off ->
-                                    if (f > 0.01f && (i == 0 || i == 3)) {
+                                offsets.forEach { off ->
+                                    if (f > 0.01f) {
                                         drawRoundRect(fillCol, off, sz, r)
-                                    } else if (f > 0.01f) {
-                                        drawRoundRect(fillTint.copy(alpha = f * 0.45f), off, sz, r)
                                     }
                                     drawRoundRect(stColor, off, sz, r, style = thinStroke)
                                 }
@@ -1403,13 +1413,9 @@ fun StarNavIcon(
                                 }
                                 drawPath(star4Path, color = stColor, style = strokeStyle)
                             }
-                            if (active && sp > 0.05f) {
-                                drawPath(miniSpark, color = stColor.copy(alpha = sp))
-                                translate(left = -u(20.4f), top = u(18.2f)) {
-                                    scale(0.72f, Offset(u(26.2f), u(7.2f))) {
-                                        drawPath(miniSpark, color = stColor.copy(alpha = sp * 0.85f))
-                                    }
-                                }
+                            if (active && sp in 0.05f..0.95f) {
+                                val flash = sin(sp * PI).toFloat()
+                                drawPath(miniSpark, color = stColor.copy(alpha = flash))
                             }
                         }
 

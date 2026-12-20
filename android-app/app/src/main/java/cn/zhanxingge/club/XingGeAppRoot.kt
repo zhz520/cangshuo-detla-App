@@ -1156,25 +1156,25 @@ private fun androidx.compose.foundation.layout.RowScope.NavigationItem(
 ) {
     val haptic = LocalHapticFeedback.current
     Column(
-        Modifier.weight(1f).heightIn(min = 50.dp)
+        Modifier.weight(1f).heightIn(min = 52.dp)
             .selectable(selected = active, role = Role.Tab,
                 interactionSource = remember { MutableInteractionSource() }, indication = null) {
                 if (!active) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 select()
             }
-            .padding(top = 3.dp, bottom = 1.dp),
+            .padding(top = 6.dp, bottom = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
     ) {
-        Box(Modifier.width(52.dp).height(28.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.width(44.dp).height(24.dp), contentAlignment = Alignment.Center) {
             icon(active)
             if (!count.isNullOrBlank()) {
                 TabBadgePill(if ((count.toLongOrNull() ?: 0L) > 99) "99+" else count,
-                    Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp))
+                    Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-3).dp))
             }
         }
-        Text(label, fontSize = 12.sp, lineHeight = 17.sp,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+        Text(label, fontSize = 11.sp, lineHeight = 14.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
             color = if (active) AppColors.InkPrimary else AppColors.InkMuted,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }

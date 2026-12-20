@@ -334,13 +334,15 @@ class StoreController {
             case MONTH -> "DATE_FORMAT("+today+",'%Y-%m-01')";
             case ALL -> null;
         };
-        String projection=boss?"b.user_id uid,NULL playerId,b.club_nickname name,MAX(av.media_url) avatarUrl,SUM(o.pay_amount_cents-o.refunded_online_cents) score":
-            "p.user_id uid,p.player_profile_id playerId,p.stage_nickname name,MAX(av.media_url) avatarUrl,"+(rated?"SUM(v.stars>=4)":"COUNT(*)")+" score";
+        String projection=boss?"b.user_id uid,NULL playerId,b.club_nickname name,MAX(av.media_url) avatarUrl,MAX(b.wealth_level) memberLevelNo,MAX(ml.level_name) memberLevel,MAX(mli.media_url) memberLevelIconUrl,SUM(o.pay_amount_cents-o.refunded_online_cents) score":
+            "p.user_id uid,p.player_profile_id playerId,p.stage_nickname name,MAX(av.media_url) avatarUrl,0 memberLevelNo,'' memberLevel,NULL memberLevelIconUrl,"+(rated?"SUM(v.stars>=4)":"COUNT(*)")+" score";
         String source=boss?"""
             JOIN club_member_binding b ON b.club_id=o.club_id AND b.user_id=o.customer_user_id
              AND b.member_status='JOINED' AND b.switch_wealth_stealth=0
             JOIN usr_account u ON u.user_id=b.user_id
             LEFT JOIN media_file av ON av.club_id=b.club_id AND av.media_id=b.avatar_media_id
+            LEFT JOIN club_membership_level ml ON ml.club_id=b.club_id AND ml.level_no=b.wealth_level
+            LEFT JOIN media_file mli ON mli.club_id=ml.club_id AND mli.media_id=ml.icon_media_id AND mli.scope='STORE'
             """:"""
             JOIN order_player x USING(club_id,order_id)
             JOIN club_player_profile p USING(club_id,player_profile_id)
@@ -360,7 +362,7 @@ class StoreController {
              SELECT *,ROW_NUMBER() OVER w positionNo,LAG(score) OVER w - score gap
              FROM scores WINDOW w AS (ORDER BY score DESC,uid)
             )
-            SELECT playerId,name,avatarUrl,score,gap gapToPrevious,positionNo,(uid=?) isMe FROM board
+            SELECT playerId,name,avatarUrl,memberLevelNo,memberLevel,memberLevelIconUrl,score,gap gapToPrevious,positionNo,(uid=?) isMe FROM board
             WHERE positionNo<=100 OR uid=? ORDER BY positionNo
             """,s.club(),s.viewer(),s.viewer());
         var data=new LinkedHashMap<String,Object>();

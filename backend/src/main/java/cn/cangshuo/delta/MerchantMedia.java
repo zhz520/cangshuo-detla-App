@@ -51,8 +51,10 @@ class MerchantMedia {
                 WHERE club_id=? AND cover_id=? AND withdrawn_at IS NULL
             UNION ALL SELECT 'PRICE_LIST',club_id FROM merchant_storefront
                 WHERE club_id=? AND price_list_media_id=?
+            UNION ALL SELECT 'MEMBERSHIP_LEVEL',level_no FROM club_membership_level
+                WHERE club_id=? AND icon_media_id=?
             ORDER BY kind,refId LIMIT 501
-            """,s.club(),id,s.club(),id,s.club(),id,s.club(),id,s.club(),id);
+            """,s.club(),id,s.club(),id,s.club(),id,s.club(),id,s.club(),id,s.club(),id);
     }
     private String revision(long media,Object version,List<Map<String,Object>> refs) {
         var text=new StringBuilder().append(s.club()).append(':').append(media).append(':').append(version);
@@ -91,6 +93,15 @@ class MerchantMedia {
             ON d.club_id=f.club_id AND d.price_list_media_id=f.media_id
             WHERE d.club_id=? AND f.scope='STORE' AND f.mime_type IN ('image/png','image/jpeg')
             """,s.club()));
+    }
+    @GetMapping("/membership-levels/{levelNo}/icon")
+    ResponseEntity<?> membershipLevelIcon(@PathVariable int levelNo) {
+        require(levelNo>=1 && levelNo<=7,40000);
+        return preview(db.one("""
+            SELECT f.mime_type,f.content,f.public_path FROM club_membership_level lv JOIN media_file f
+            ON lv.club_id=f.club_id AND lv.icon_media_id=f.media_id
+            WHERE lv.club_id=? AND lv.level_no=? AND f.scope='STORE' AND f.mime_type IN ('image/png','image/jpeg')
+            """,s.club(),levelNo));
     }
     private ResponseEntity<?> preview(Map<String,Object> image) {
         if(image.get("public_path")!=null) {
@@ -181,6 +192,9 @@ class MerchantMedia {
                 """,next,club,id);
             changed+=db.update("""
                 UPDATE merchant_storefront SET price_list_media_id=? WHERE club_id=? AND price_list_media_id=?
+                """,next,club,id);
+            changed+=db.update("""
+                UPDATE club_membership_level SET icon_media_id=? WHERE club_id=? AND icon_media_id=?
                 """,next,club,id);
             require(changed==count,40907);
             db.update("UPDATE merchant_media_asset SET version=version+1 WHERE club_id=? AND media_id IN (?,?)",club,id,next);

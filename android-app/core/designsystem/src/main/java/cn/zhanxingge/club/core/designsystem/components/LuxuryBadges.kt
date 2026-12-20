@@ -10,7 +10,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,8 +36,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,7 +56,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.zhanxingge.club.core.designsystem.R
 import cn.zhanxingge.club.core.designsystem.theme.AppColors
 import cn.zhanxingge.club.core.designsystem.theme.IosRoundedShape
 import cn.zhanxingge.club.core.designsystem.theme.IosShapes
@@ -97,7 +105,8 @@ data class NobleTierSpec(
     val metalDeep: Color,
     val gemColor: Color,
     val gemCore: Color,
-    val privileges: List<NoblePrivilegeItem>
+    val privileges: List<NoblePrivilegeItem>,
+    val iconUrl: String = ""
 )
 
 val NOBLE_TIERS: List<NobleTierSpec> = listOf(
@@ -300,6 +309,51 @@ private val NORMAL_MEMBER_TIER = NobleTierSpec(
 fun nobleTierForLevel(level: Int): NobleTierSpec = when {
     level <= 0 -> NORMAL_MEMBER_TIER
     else -> NOBLE_TIERS.firstOrNull { it.level == level } ?: NOBLE_TIERS.first()
+}
+
+@DrawableRes
+fun nobleTierDrawableRes(level: Int): Int = when (level.coerceIn(1, 7)) {
+    1 -> R.drawable.vip_rank_lv1
+    2 -> R.drawable.vip_rank_lv2
+    3 -> R.drawable.vip_rank_lv3
+    4 -> R.drawable.vip_rank_lv4
+    5 -> R.drawable.vip_rank_lv5
+    6 -> R.drawable.vip_rank_lv6
+    else -> R.drawable.vip_rank_lv7
+}
+
+@Composable
+fun NobleTierIcon(
+    level: Int,
+    iconUrl: String = "",
+    size: Dp = 32.dp,
+    modifier: Modifier = Modifier
+) {
+    val cleanUrl = iconUrl.trim()
+    var remoteBitmap by remember(cleanUrl) {
+        mutableStateOf(if (cleanUrl.isNotBlank()) AppImageCache.preview(cleanUrl) else null)
+    }
+    LaunchedEffect(cleanUrl) {
+        if (cleanUrl.isNotBlank()) {
+            AppImageCache.loadRemote(cleanUrl, 360)?.let { remoteBitmap = it }
+        }
+    }
+    val bmp = remoteBitmap
+    if (bmp != null) {
+        Image(
+            bitmap = bmp,
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = modifier.size(size)
+        )
+    } else {
+        Image(
+            painter = painterResource(nobleTierDrawableRes(level.coerceIn(1, 7))),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = modifier.size(size)
+        )
+    }
 }
 
 /* ============================================================================
@@ -673,56 +727,80 @@ fun NobleInlineRibbonBadge(
     level: Int,
     text: String,
     modifier: Modifier = Modifier,
+    iconUrl: String = "",
     onClick: (() -> Unit)? = null
 ) {
-    val spec = remember(level) { nobleTierForLevel(level) }
     val pillBrush = when (level) {
-        1 -> Brush.horizontalGradient(listOf(Color(0xFFE2E8F0), Color(0xFFCBD5E1)))
+        0 -> Brush.horizontalGradient(listOf(Color(0xFFF3F4F6), Color(0xFFE5E7EB)))
+        1 -> Brush.horizontalGradient(listOf(Color(0xFFFBE9DD), Color(0xFFF3D4BE)))
         2 -> Brush.horizontalGradient(listOf(Color(0xFFDBEAFE), Color(0xFFBFDBFE)))
         3 -> Brush.horizontalGradient(listOf(Color(0xFFFFF3C4), Color(0xFFF6D68B)))
-        4 -> Brush.horizontalGradient(listOf(Color(0xFFD1FAE5), Color(0xFF6EE7B7)))
-        5 -> Brush.horizontalGradient(listOf(Color(0xFFDBEAFE), Color(0xFF93C5FD)))
+        4 -> Brush.horizontalGradient(listOf(Color(0xFFD1FAE5), Color(0xFF86EFAC)))
+        5 -> Brush.horizontalGradient(listOf(Color(0xFFE0E7FF), Color(0xFFC7D2FE)))
         6 -> Brush.horizontalGradient(listOf(Color(0xFFF3E8FF), Color(0xFFE9D5FF)))
         else -> Brush.horizontalGradient(listOf(Color(0xFFFFF0B8), Color(0xFFF3C357)))
     }
     val textColor = when (level) {
-        1 -> Color(0xFF334155)
+        0 -> Color(0xFF4B5563)
+        1 -> Color(0xFF7C3F19)
         2 -> Color(0xFF1E40AF)
         3 -> Color(0xFF784A0B)
         4 -> Color(0xFF065F46)
-        5 -> Color(0xFF1D4ED8)
+        5 -> Color(0xFF3730A3)
         6 -> Color(0xFF6B21A8)
         else -> Color(0xFF5A3306)
     }
     Box(
         modifier = modifier
             .then(
-                if (onClick != null) Modifier.tactileClickable(shape = IosShapes.Pill, pressedScale = 0.94f, showHighlight = false, onClick = onClick)
+                if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick)
                 else Modifier
             ),
         contentAlignment = Alignment.CenterStart
     ) {
-        Row(
-            modifier = Modifier
-                .padding(start = 8.dp)
-                .height(20.dp)
-                .clip(IosShapes.Pill)
-                .background(pillBrush)
-                .padding(start = 15.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = text,
-                style = TextStyle(
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = textColor,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                maxLines = 1
-            )
+        if (level > 0) {
+            Row(
+                modifier = Modifier
+                    .padding(start = 8.dp)
+                    .height(20.dp)
+                    .clip(IosShapes.Pill)
+                    .background(pillBrush)
+                    .padding(start = 15.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = text,
+                    style = TextStyle(
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = textColor,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    maxLines = 1
+                )
+            }
+            NobleTierIcon(level = level, iconUrl = iconUrl, size = 21.dp)
+        } else {
+            Row(
+                modifier = Modifier
+                    .height(20.dp)
+                    .clip(IosShapes.Pill)
+                    .background(pillBrush)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = text,
+                    style = TextStyle(
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = textColor,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    maxLines = 1
+                )
+            }
         }
-        NobleCrestEmblem(level = level, size = 22.dp, animated = true)
     }
 }
 
@@ -730,13 +808,83 @@ fun NobleInlineRibbonBadge(
  * 原创俱乐部星号通行铭牌（精工矢量四芒切面星徽 + 细竖分隔 + 等宽数字，摒弃生硬字符与橙红胶囊）
  */
 @Composable
-fun PrettyIdBadge(store: AppLiveStore, modifier: Modifier = Modifier) {
+fun PrettyIdBadge(
+    store: AppLiveStore,
+    modifier: Modifier = Modifier,
+    minimal: Boolean = false
+) {
     val shortId = store.api.currentBossId(store.userProfile.shortId) ?: return
     val context = LocalContext.current
     val isDark = AppColors.darkMode
     val accent = if (isDark) Color(0xFFFFEAB0) else Color(0xFF181B22)
     val sub = if (isDark) Color(0xFF9EA6B6) else Color(0xFF6B7280)
     val divCol = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFDDE2EA)
+    val copyAction = {
+        if (store.api.currentBossId(store.userProfile.shortId) == shortId) {
+            try {
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                if (clipboard == null) {
+                    store.showToast("无法复制，请重试")
+                } else {
+                    val clip = ClipData.newPlainText("老板短 ID", shortId)
+                    clip.description.extras = PersistableBundle().apply {
+                        putBoolean("android.content.extra.IS_SENSITIVE", true)
+                    }
+                    clipboard.setPrimaryClip(clip)
+                    store.showToast("已复制")
+                }
+            } catch (_: RuntimeException) {
+                store.showToast("无法复制，请重试")
+            }
+        }
+    }
+    if (minimal) {
+        Row(
+            modifier = modifier
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Button,
+                    onClickLabel = "复制老板短 ID",
+                    onClick = copyAction
+                )
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Text(
+                text = "ID $shortId",
+                style = TextStyle(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Normal,
+                    color = sub,
+                    fontFeatureSettings = "tnum",
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                maxLines = 1,
+                softWrap = false
+            )
+            // Lightweight linear copy glyph
+            Canvas(modifier = Modifier.size(13.dp)) {
+                val sw = 1.25.dp.toPx()
+                val st = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                drawRoundRect(
+                    color = sub,
+                    topLeft = Offset(size.width * 0.30f, size.height * 0.30f),
+                    size = Size(size.width * 0.58f, size.height * 0.58f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),
+                    style = st
+                )
+                val back = Path().apply {
+                    moveTo(size.width * 0.16f, size.height * 0.66f)
+                    lineTo(size.width * 0.16f, size.height * 0.16f)
+                    lineTo(size.width * 0.66f, size.height * 0.16f)
+                }
+                drawPath(back, color = sub, style = st)
+            }
+        }
+        return
+    }
     Row(
         modifier = modifier
             .height(28.dp)
@@ -744,23 +892,9 @@ fun PrettyIdBadge(store: AppLiveStore, modifier: Modifier = Modifier) {
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 role = Role.Button,
-                onClickLabel = "复制老板短 ID"
-            ) {
-                // Never copy from a stale view after a profile or session change.
-                if (store.api.currentBossId(store.userProfile.shortId) != shortId) return@clickable
-                try {
-                    val clipboard = context.getSystemService(ClipboardManager::class.java)
-                        ?: return@clickable store.showToast("无法复制，请重试")
-                    val clip = ClipData.newPlainText("老板短 ID", shortId)
-                    clip.description.extras = PersistableBundle().apply {
-                        putBoolean("android.content.extra.IS_SENSITIVE", true)
-                    }
-                    clipboard.setPrimaryClip(clip)
-                    store.showToast("已复制")
-                } catch (_: RuntimeException) {
-                    store.showToast("无法复制，请重试")
-                }
-            }
+                onClickLabel = "复制老板短 ID",
+                onClick = copyAction
+            )
             .padding(end = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -1356,66 +1490,163 @@ fun NobleVipBannerCard(
     currentExp: Int,
     nextLevelExp: Int?,
     modifier: Modifier = Modifier,
+    iconUrl: String = "",
+    nextTierNameOverride: String = "",
+    nextTierIconUrl: String = "",
     onClick: () -> Unit
 ) {
-    val progress = nextLevelExp?.let { (currentExp.toFloat() / it).coerceIn(0f, 1f) }
-    val isDark = AppColors.darkMode
-
-    val stripShape = IosRoundedShape(14.dp)
-    val bgBrush = if (isDark) {
-        Brush.horizontalGradient(listOf(Color(0xFF231D14), Color(0xFF1A1713)))
-    } else {
-        Brush.horizontalGradient(listOf(Color(0xFFFDF9F1), Color(0xFFF7EFE0)))
+    val progress = nextLevelExp?.let { if (it > 0) (currentExp.toFloat() / it).coerceIn(0f, 1f) else 0f }
+    val nextTierName = remember(currentLevel, nextTierNameOverride) {
+        nextTierNameOverride.ifBlank { NOBLE_TIERS.firstOrNull { it.level == currentLevel + 1 }?.title.orEmpty() }
     }
-    val titleCol = if (isDark) Color(0xFFFFEAB0) else Color(0xFF5D3A08)
-    val subCol = if (isDark) Color.White.copy(alpha = 0.62f) else Color(0xFF8C6B37)
+    val displayTitle = if (currentLevel <= 0) {
+        title.ifBlank { "普通会员" }
+    } else {
+        "Lv.$currentLevel ${title.ifBlank { nobleTierForLevel(currentLevel).title }}"
+    }
+    val emblemLevel = if (currentLevel > 0) currentLevel.coerceIn(1, 7) else 1
+    val emblemUrl = if (currentLevel > 0) iconUrl else nextTierIconUrl
+    val cardShape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+    val bgBrush = Brush.horizontalGradient(
+        listOf(Color(0xFF33353A), Color(0xFF232429), Color(0xFF1A1B1F))
+    )
+    val titleCol = Color(0xFFFFE59E)
+    val subCol = Color(0xFFD5D8DF)
+    val goldAccent = AppColors.Gold
 
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(stripShape)
+            .clip(cardShape)
             .background(bgBrush)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        NobleCrestEmblem(level = currentLevel.coerceAtLeast(1), size = 40.dp, animated = currentLevel > 0)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = if (currentLevel <= 0) title.ifBlank { "普通会员" } else "Lv.$currentLevel $title".trim(),
-                fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold,
-                color = titleCol, maxLines = 1, overflow = TextOverflow.Ellipsis
+        // Subtle golden wave ribbons in lower-right corner
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val w = size.width
+            val h = size.height
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0x28FFDA38), Color.Transparent),
+                    center = Offset(w * 0.84f, h * 0.65f),
+                    radius = h * 0.95f
+                ),
+                radius = h * 0.95f,
+                center = Offset(w * 0.84f, h * 0.65f)
             )
-            Text(
-                text = if (nextLevelExp == null) "成长值 $currentExp" else "成长值 $currentExp / $nextLevelExp",
-                fontSize = 13.sp, lineHeight = 18.sp, color = subCol,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp)
-            )
-            if (progress != null) Box(
-                modifier = Modifier
-                    .padding(top = 7.dp)
-                    .fillMaxWidth(0.9f)
-                    .height(3.5.dp)
-                    .clip(IosShapes.Pill)
-                    .background(if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFE7D6B6))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress)
-                        .fillMaxHeight()
-                        .clip(IosShapes.Pill)
-                        .background(Brush.horizontalGradient(listOf(Color(0xFFD99A2E), Color(0xFFF3C65F))))
+            for (i in 0..2) {
+                val dy = i * 5.5.dp.toPx()
+                val wave = Path().apply {
+                    moveTo(w * 0.50f, h + 4.dp.toPx())
+                    cubicTo(w * 0.64f, h * 0.60f + dy, w * 0.78f, h * 0.92f + dy, w * 1.02f, h * 0.42f + dy)
+                }
+                drawPath(
+                    path = wave,
+                    brush = Brush.horizontalGradient(
+                        listOf(Color.Transparent, Color(0x55E9C36B), Color(0x22E9C36B)),
+                        startX = w * 0.50f,
+                        endX = w
+                    ),
+                    style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
                 )
             }
         }
-        Text(
-            text = "权益 ›",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = titleCol
-        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = displayTitle,
+                        fontSize = 17.sp,
+                        lineHeight = 23.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = titleCol,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (currentLevel <= 0) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.12f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "Lv.0",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFEBD499)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "查看权益 ›",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFFEBD499)
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    val subtitle = when {
+                        nextLevelExp == null -> "成长值 $currentExp"
+                        nextTierName.isNotBlank() && nextLevelExp > currentExp ->
+                            "成长值 $currentExp/$nextLevelExp · 还差 ${nextLevelExp - currentExp} 升$nextTierName"
+                        else -> "成长值 $currentExp/$nextLevelExp"
+                    }
+                    Text(
+                        text = subtitle,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = subCol,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (progress != null) {
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.86f)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.24f)),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(progress.coerceAtLeast(0.03f))
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(Brush.horizontalGradient(listOf(goldAccent, Color(0xFFFFF0A6))))
+                            )
+                        }
+                    }
+                }
+                NobleTierIcon(
+                    level = emblemLevel,
+                    iconUrl = emblemUrl,
+                    size = 40.dp
+                )
+            }
+        }
     }
 }
 

@@ -58,7 +58,7 @@ export const endpoints = {
   dashboard: '/dashboard', duty: '/staff/me/duty-status', reports: '/reports/operations',
   csv: '/reports/operations.csv', finance: '/finance', payment: '/web/payment-health', invites: '/invite-codes', voice: '/dispatch-push-policy',
   store: '/storefront', catalog: '/catalog', media: '/media', library: '/media/library',
-  license: '/license', banners: '/banners', news: '/announcements',
+  license: '/license', banners: '/banners', news: '/announcements', levels: '/membership-levels',
 } as const
 
 const shanghai = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' })
@@ -299,6 +299,45 @@ export function newsDraft(id: string | null, title: string, summary: string, bod
   if (!title.trim() || title.trim().length > 100 || summary.length > 256 || !body.trim() || body.length > 5000)
     throw new Error('请核对公告标题（1–100 字）、摘要（最多 256 字）及正文（1–5000 字）')
   return { announcementId: id ? merchantId(id) : null, title: title.trim(), summary: summary.trim(), body: body.trim(), pinned, published }
+}
+
+export function membershipLevels(value: unknown) {
+  return list(value).map(item => {
+    const row = object(item)
+    return {
+      levelNo: whole(count(row.levelNo), 1, 7, '等级编号须在 1–7 之间'),
+      levelName: string(row.levelName),
+      minPoints: count(row.minPoints),
+      englishTag: string(row.englishTag ?? ''),
+      emblemName: string(row.emblemName ?? ''),
+      discountLabel: string(row.discountLabel ?? ''),
+      monthlyCoupon: string(row.monthlyCoupon ?? ''),
+      iconMediaId: nullableId(row.iconMediaId),
+      iconUrl: nullableText(row.iconUrl),
+    }
+  })
+}
+export function membershipLevelDraft(
+  levelName: string,
+  minPoints: string,
+  englishTag: string,
+  emblemName: string,
+  discountLabel: string,
+  monthlyCoupon: string,
+  iconMediaId: string | null,
+) {
+  if (!levelName.trim() || levelName.trim().length > 32) throw new Error('等级名称须为 1–32 个字符')
+  if (englishTag.trim().length > 48 || emblemName.trim().length > 48) throw new Error('英文标识与徽章名不超过 48 字')
+  if (discountLabel.trim().length > 24 || monthlyCoupon.trim().length > 24) throw new Error('折扣与月度券文案不超过 24 字')
+  return {
+    levelName: levelName.trim(),
+    minPoints: whole(minPoints, 1, 1000000000, '所需成长值须为 1–1,000,000,000 的整数'),
+    englishTag: englishTag.trim(),
+    emblemName: emblemName.trim(),
+    discountLabel: discountLabel.trim(),
+    monthlyCoupon: monthlyCoupon.trim(),
+    iconMediaId: iconMediaId ? merchantId(iconMediaId) : null,
+  }
 }
 
 export function rebateBalance(value: unknown) {

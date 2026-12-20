@@ -66,7 +66,7 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     var themeFlipOriginY by mutableDoubleStateOf(-1.0)
     var themeFlipSeq by mutableIntStateOf(0)
     var homeGridMode by mutableStateOf(false)
-    var t2GridMode by mutableStateOf(false)
+    var t2GridMode by mutableStateOf(true)
     var p09GridMode by mutableStateOf(false)
     var p10GridMode by mutableStateOf(false)
     var clubProfile by mutableStateOf(ClubProfile())
@@ -287,11 +287,19 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     val simulation = "官方体验模拟单，不产生真实扣款"
     var level by mutableIntStateOf(0)
     var points by mutableIntStateOf(0)
+    var levelIconUrl by mutableStateOf("")
     val nextLevel: Int?
         get() = tiers.filter { it.num("level") > level }.minByOrNull { it.num("level") }
             ?.num("requiredExp")?.toInt()?.takeIf { it > 0 }
+    val nextLevelTitle: String
+        get() = tiers.filter { it.num("level") > level }.minByOrNull { it.num("level") }
+            ?.str("title").orEmpty()
     val memberTitle: String
         get() = tiers.firstOrNull { it.num("level") == level.toLong() }?.str("title").orEmpty()
+    fun tierIconUrl(levelNo: Int): String =
+        tiers.firstOrNull { it.num("level") == levelNo.toLong() }
+            ?.str("iconUrl").orEmpty()
+            .let { if (it.isBlank()) "" else api.storeImage(it) }
     var tiers by mutableStateOf<List<JsonObject>>(emptyList())
     var company by mutableStateOf("")
     var credit by mutableStateOf("")
@@ -445,7 +453,9 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         joinedClubs.replaceAllWith(init.rows("clubs").filter { it.num("clubId") > 0 }.map {
             ClubOption(it.str("clubName"), it.num("clubId"), it.str("nickname"), it.str("memberLevel"),
                 it.flag("pinned"), it.flag("muteNotifications"), it.flag("merchant"), it.flag("booster"),
-                it.str("status") == "ACTIVE")
+                it.str("status") == "ACTIVE",
+                memberLevelNo = it.num("memberLevelNo").toInt(),
+                memberLevelIconUrl = it.str("memberLevelIconUrl").let { u -> if (u.isBlank()) "" else api.storeImage(u) })
         })
         if (!canEnterClub) return
         refresh()
@@ -647,7 +657,15 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
             val score = row.num("score")
             if (number <= 0 || score <= 0) throw Rejected(40907)
             val label = if (boss) "¥${score.toYuan()}" else if (positive) "$score 条" else "$score 单"
-            return RankingEntry(number, row.str("name"), api.storeImage(row.str("avatarUrl")), label)
+            return RankingEntry(
+                position = number,
+                name = row.str("name"),
+                avatarUrl = api.storeImage(row.str("avatarUrl")),
+                score = label,
+                level = row.num("memberLevelNo").toInt(),
+                memberLevel = row.str("memberLevel"),
+                levelIconUrl = row.str("memberLevelIconUrl").let { u -> if (u.isBlank()) "" else api.storeImage(u) }
+            )
         }
         val mine = data.child("me")
         val rows = data.rows("items").filterNot { hidden && (it.flag("isMe") || it.num("positionNo") == mine.num("positionNo")) }
@@ -674,7 +692,9 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         userProfile=UserProfile(nick=p.str("nickname"),shortId=p.str("bossShortId"),gender=p.str("gender"),
             birthday=p.str("birthday"),city=p.str("city"),bio=p.str("signature"),hideWealth=p.flag("wealthStealth"),
             avatarUrl=p.str("avatarUrl"),backgroundUrl=p.str("backgroundUrl"))
-        points=p.num("points").toInt(); level=p.num("level").toInt(); tiers=p.rows("tiers")
+        points=p.num("points").toInt(); level=p.num("level").toInt()
+        levelIconUrl=p.str("levelIconUrl").let { u -> if (u.isBlank()) "" else api.storeImage(u) }
+        tiers=p.rows("tiers")
         showProfileGameCards=p.flag("showGames")
         read(API+"game-cards") { rows->userGames.replaceAllWith(rows.rows().map {
             GameCard(it.str("game"),it.str("region").ifBlank { it.str("nickname") },it.str("tier"),showProfileGameCards)

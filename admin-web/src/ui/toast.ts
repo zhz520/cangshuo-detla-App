@@ -1,24 +1,7 @@
-import { shallowRef } from 'vue'
+import { ElMessage } from 'element-plus'
 
-export type ToastKind = 'success' | 'error' | 'warn' | 'info'
-export interface ToastItem { id: number; kind: ToastKind; text: string }
-
-let nextId = 1
-export const toastItems = shallowRef<ToastItem[]>([])
-
-function push(kind: ToastKind, text: string, ms = 3200) {
-  const id = nextId++
-  toastItems.value = [...toastItems.value.slice(-3), { id, kind, text }]
-  setTimeout(() => dismissToast(id), ms)
-}
-
-export function dismissToast(id: number) {
-  toastItems.value = toastItems.value.filter(t => t.id !== id)
-}
-
+// Art Design Pro uses the same Element Plus message stack across workspaces.
 export const toast = {
-  success: (text: string) => push('success', text),
-  error: (text: string) => push('error', text, 4500),
-  warn: (text: string) => push('warn', text, 4000),
-  info: (text: string) => push('info', text),
+  success: (message: string) => ElMessage({ message, type: 'success', duration: 3200 }),
+  error: (message: string) => ElMessage({ message, type: 'error', duration: 4500, showClose: true }),
 }

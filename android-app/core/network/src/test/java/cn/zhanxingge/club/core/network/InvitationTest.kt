@@ -1,6 +1,7 @@
 package cn.zhanxingge.club.core.network
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -16,6 +17,20 @@ class InvitationTest {
             "$origin:443/s/AB", "$origin.invalid/s/AB", "$origin@localhost/s/AB", "$origin/s/a%2Fb",
             "$origin/s/AB?x=1", "$origin/s/AB#x", "$origin/s/AB/..", "$origin/s/AB%00", "$origin/s/%xx",
             "$origin/booster/AB", "file:///s/AB", "content://local/s/AB").forEach { assertNull(it, invitationCode(it)) }
+    }
+
+    @Test fun demoPickerRequiresAuthenticatedBootstrapAndMatchingEnabledCard() {
+        val empty = JsonArray(emptyList())
+        fun frame(id: Long = 1, enabled: Boolean = true, memberships: JsonArray = empty) = body(
+            "lastActiveClubId" to 1, "officialExperienceClubId" to 1, "clubs" to memberships,
+            "identities" to empty,
+            "entryConfig" to body("officialDemoEnabled" to enabled,
+                "officialDemoCard" to body("name" to "星阁", "clubId" to id)))
+        assertEquals("星阁", frame().demoTitleFor(1))
+        assertNull(JsonObject(frame() - "identities").demoTitleFor(1))
+        assertNull(frame(2).demoTitleFor(1))
+        assertNull(frame(enabled = false).demoTitleFor(1))
+        assertNull(frame(memberships = JsonArray(listOf(body("clubId" to 2)))).demoTitleFor(1))
     }
 
     @Test fun visitAndMenuRefuseGuestOrMismatchingScope() {

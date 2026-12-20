@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtLoading from '../../components/art/ArtLoading.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import LegacyQueue from '../../modules/finance/LegacyQueue.vue'
 import {computed,ref,shallowRef} from 'vue'
 import {useAdmin} from '../../core/context.ts'
@@ -27,12 +31,12 @@ function refresh(){selected.value=undefined;void load()}
 <template>
   <article class="ui-page">
     <header class="ui-page-head"><div><h1>推广员与招商码</h1><p>资格复核与签约分开。停发招商码不撤销已经生效的归因。</p></div>
-      <button class="ui-btn" type="button" @click="refresh">刷新</button></header>
-    <section v-if="selected" class="ui-panel">
-      <div class="ui-toolbar"><h2>推广员 #{{selected.promoterId}}</h2><button class="ui-btn" type="button" @click="selected=undefined">取消</button></div>
+      <ArtButton class="ui-btn" native-type="button" @click="refresh">刷新</ArtButton></header>
+    <ArtCard as="section" v-if="selected" class="ui-panel">
+      <div class="ui-toolbar"><h2>推广员 #{{selected.promoterId}}</h2><ArtButton class="ui-btn" native-type="button" @click="selected=undefined">取消</ArtButton></div>
       <div v-if="selected.status==='PENDING_AUDIT'&&can('A14.approve')" class="ui-toolbar">
         <template v-if="!selected.waiting">
-          <label>审核意见 <input v-model.trim="reason" class="ui-input" maxlength="240"></label>
+          <label>审核意见 <ElInput v-model.trim="reason" class="art-field" maxlength="240" /></label>
           <FinanceAction v-for="task in ['ACCEPT','DECLINE']" :key="task" permission="A14.approve" :path="`/ops/finance/admissions/${selected.promoterId}`"
             :body="{terms:{task,revision:selected.revision,reason}}" :title="task==='ACCEPT'?'审核通过':'驳回申请'" :danger="task==='DECLINE'"
             :detail="reason+(task==='ACCEPT'?'。仅在签约回执核验通过后正式入驻。':'。驳回后本申请终止。')"
@@ -43,15 +47,15 @@ function refresh(){selected.value=undefined;void load()}
       </div>
       <template v-if="maySetPolicy(selected)&&can('A14.write')">
         <div class="ui-toolbar">
-          <label>等级编号 <input v-model.trim="level" class="ui-input" inputmode="numeric" maxlength="19"></label>
-          <label>特批基点 <input v-model.trim="share" class="ui-input" inputmode="numeric" maxlength="4" placeholder="留空继承等级"></label>
-          <label>抽佣期限 <select v-model="lifetime" class="ui-input"><option value="inherit">继承等级</option><option value="yes">终身</option><option value="no">按期限</option></select></label>
+          <label>等级编号 <ElInput v-model.trim="level" class="art-field" inputmode="numeric" maxlength="19" /></label>
+          <label>特批基点 <ElInput v-model.trim="share" class="art-field" inputmode="numeric" maxlength="4" placeholder="留空继承等级" /></label>
+          <label>抽佣期限 <ElSelect v-model="lifetime" class="art-choice" :teleported="false"><ElOption value="inherit" label="继承等级" /><ElOption value="yes" label="终身" /><ElOption value="no" label="按期限" /></ElSelect></label>
           <FinanceAction permission="A14.write" :path="`/ops/finance/partners/${selected.promoterId}`"
             :body="{terms:{task:'POLICY',revision:selected.revision,rules}}" :disabled="!rules" title="保存特批"
             :detail="'等级 #'+level+' · '+(share?share+' 基点':'继承比例')+'。已授予的终身权益不回收。'" @done="refresh"/>
         </div>
         <div class="ui-toolbar">
-          <label>专属招商码 <input v-model.trim="code" class="ui-input" maxlength="16" placeholder="留空恢复原码"></label>
+          <label>专属招商码 <ElInput v-model.trim="code" class="art-field" maxlength="16" placeholder="留空恢复原码" /></label>
           <FinanceAction permission="A14.write" :path="`/ops/finance/partners/${selected.promoterId}`"
             :body="{terms:{task:'ISSUE',revision:selected.revision,code}}" title="发放招商码" :disabled="!code&&selected.live"
             :detail="'新码 '+(code||'沿用原码')+'。已有归因的账号不能替换原码。'" @done="refresh"/>
@@ -59,25 +63,40 @@ function refresh(){selected.value=undefined;void load()}
             :body="{terms:{task:'PAUSE',revision:selected.revision}}" title="停用招商码" detail="阻止新增绑定，原有合同与历史佣金不受影响。" danger @done="refresh"/>
         </div>
       </template>
-    </section>
-    <section class="ui-panel">
+    </ArtCard>
+    <ArtCard as="section" class="ui-panel">
       <h2>推广员名单</h2>
-      <p v-if="busy" role="status">加载中…</p><p v-else-if="error" role="alert" class="ui-error">{{error}}</p>
+      <ArtLoading v-if="busy" /><p v-else-if="error" role="alert" class="ui-error">{{error}}</p>
       <template v-else-if="data">
-        <p v-if="!data.items.length" class="ui-empty">暂无推广申请。</p>
-        <div v-else class="ui-table-wrap"><table class="ui-table">
-          <thead><tr><th>推广员 / 类型</th><th>审核进度</th><th>等级</th><th>提成</th><th>招商码</th><th>管理</th></tr></thead>
-          <tbody><tr v-for="r in data.items" :key="r.promoterId"><td>{{r.promoterId}} / {{r.entityType}}</td>
-            <td>{{r.status==='PENDING_AUDIT'?(r.waiting?'待电子签约':'待审核'):r.status==='REJECTED'?'已驳回':r.status==='ACTIVE'?'已入驻':r.status}} · {{r.adultVerified?'实名成年':'待实名'}}</td>
-            <td>{{r.levelId}}</td><td>{{(r.effectiveBps/100).toFixed(2)}}% · {{r.lifetime?'终身':'按期限'}}</td>
-            <td>{{r.live?r.promoCode??'未发放':'已停用'}}</td>
-            <td><button v-if="r.status==='PENDING_AUDIT'&&can('A14.approve')||maySetPolicy(r)&&can('A14.write')"
-               type="button" class="ui-btn" @click="edit(r)">{{r.status==='PENDING_AUDIT'?'审核':'管理'}}</button></td>
-          </tr></tbody>
-        </table></div>
+        <ElEmpty v-if="!data.items.length" class="ui-empty" :image-size="82"><template #description>暂无推广申请。</template></ElEmpty>
+        <div v-else class="ui-table-wrap">
+          <ArtTable :data="data.items" row-key="promoterId">
+            <ElTableColumn label="推广员 / 类型" min-width="138">
+              <template #default="{ row: r }">{{r.promoterId}} / {{r.entityType}}</template>
+            </ElTableColumn>
+            <ElTableColumn label="审核进度" min-width="138">
+              <template #default="{ row: r }">{{r.status==='PENDING_AUDIT'?(r.waiting?'待电子签约':'待审核'):r.status==='REJECTED'?'已驳回':r.status==='ACTIVE'?'已入驻':r.status}} · {{r.adultVerified?'实名成年':'待实名'}}</template>
+            </ElTableColumn>
+            <ElTableColumn label="等级" min-width="138">
+              <template #default="{ row: r }">{{r.levelId}}</template>
+            </ElTableColumn>
+            <ElTableColumn label="提成" min-width="138">
+              <template #default="{ row: r }">{{(r.effectiveBps/100).toFixed(2)}}% · {{r.lifetime?'终身':'按期限'}}</template>
+            </ElTableColumn>
+            <ElTableColumn label="招商码" min-width="138">
+              <template #default="{ row: r }">{{r.live?r.promoCode??'未发放':'已停用'}}</template>
+            </ElTableColumn>
+            <ElTableColumn label="管理" min-width="250">
+              <template #default="{ row: r }">
+                <ArtButton v-if="r.status==='PENDING_AUDIT'&&can('A14.approve')||maySetPolicy(r)&&can('A14.write')"
+                native-type="button" class="ui-btn" @click="edit(r)">{{r.status==='PENDING_AUDIT'?'审核':'管理'}}</ArtButton>
+              </template>
+            </ElTableColumn>
+          </ArtTable>
+        </div>
         <PageControls :page="page" :has-more="data.hasMore" :loading="busy" @change="go"/>
       </template>
-    </section>
+    </ArtCard>
     <LegacyQueue kind="promoters"/>
   </article>
 </template>

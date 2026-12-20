@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtLoading from '../../components/art/ArtLoading.vue'
 import {onBeforeUnmount,ref,watch} from 'vue'
 import {useAdmin} from '../../core/context'
 import {readableError} from '../../core/api'
@@ -29,22 +31,22 @@ onBeforeUnmount(()=>ctrl?.abort())
   <section class="picker">
     <div class="ui-toolbar">
       <strong>{{ label }}</strong>
-      <button type="button" class="ui-btn" :aria-expanded="open" @click="open=!open">{{ open?'收起':value?'更换':'选择' }}</button>
+      <ArtButton native-type="button" class="ui-btn" :aria-expanded="open" @click="open=!open">{{ open?'收起':value?'更换':'选择' }}</ArtButton>
       <span v-if="value">{{ name }} #{{ value }}</span>
-      <button v-if="value&&optional" type="button" class="ui-btn ui-btn--quiet" @click="choose()">清除</button>
+      <ArtButton link v-if="value&&optional" native-type="button" class="ui-btn ui-btn--quiet" @click="choose()">清除</ArtButton>
     </div>
     <div v-if="open" class="choices">
       <p v-if="error" class="ui-error">{{ error }}</p>
-      <p v-else-if="busy">正在读取…</p>
+      <ArtLoading v-else-if="busy" />
       <template v-else-if="data">
-        <button v-for="r in data.items.filter(available)" :key="r.id" type="button" class="ui-btn"
-          @click="choose(r)">{{ r.parentTitle?r.parentTitle+' / ':'' }}{{ r.title }} · {{ r.id }}</button>
+        <ArtButton v-for="r in data.items.filter(available)" :key="r.id" native-type="button" class="ui-btn"
+          @click="choose(r)">{{ r.parentTitle?r.parentTitle+' / ':'' }}{{ r.title }} · {{ r.id }}</ArtButton>
         <p v-if="!data.items.some(available)">本页没有可选记录。</p>
       </template>
       <div class="ui-toolbar">
-        <button type="button" class="ui-btn" :disabled="busy||page===1" @click="load(page-1)">上一页</button>
+        <ArtButton native-type="button" class="ui-btn" :disabled="busy||page===1" @click="load(page-1)">上一页</ArtButton>
         <span>{{ page }}</span>
-        <button type="button" class="ui-btn" :disabled="busy||!data?.more" @click="load(page+1)">下一页</button>
+        <ArtButton native-type="button" class="ui-btn" :disabled="busy||!data?.more" @click="load(page+1)">下一页</ArtButton>
       </div>
     </div>
   </section>

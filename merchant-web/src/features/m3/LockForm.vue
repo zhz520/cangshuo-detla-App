@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import ArtButton from '../../ui/art/ArtButton.vue'
+import ArtEmpty from '../../ui/art/ArtEmpty.vue'
+import ArtSearchBar from '../../ui/art/ArtSearchBar.vue'
+import { ElInput } from 'element-plus/es/components/input/index'
+import { ElAlert } from 'element-plus/es/components/alert/index'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { lockExpiry, useLockClock } from './lockTime'
 import { useMerchant } from '../../core/context'
@@ -87,7 +92,7 @@ async function submit() {
         prepared = undefined
         candidate.value = null
       }
-      error.value = retry.value ? '锁定结果暂未确认，可用原请求重试。' : usefulError(e, '无法锁定该老板。')
+      error.value = retry.value ? '锁定结果暂未确认，可重试。' : usefulError(e, '无法锁定该老板。')
       if (authorityLost(e)) void Promise.resolve(refreshIdentity()).catch(() => {})
     }
   } finally { if (valid(request)) busy.value = false }
@@ -96,26 +101,24 @@ async function submit() {
 
 <template>
   <div class="m3-lock">
-    <p v-if="!eligible" class="ui-empty">上班后可以锁客。</p>
+    <ArtEmpty v-if="!eligible">上班后可以锁客。</ArtEmpty>
     <template v-else>
-      <form class="ui-toolbar" @submit.prevent="find">
+      <ArtSearchBar class="ui-toolbar" @submit.prevent="find">
         <label v-if="!props.boss">老板短 ID
-          <input v-model.trim="shortId" class="ui-input" type="text" inputmode="numeric" maxlength="8"
-            autocomplete="off" placeholder="7–8 位数字" :disabled="busy || retry" @input="reset(true)">
+          <ElInput v-model.trim="shortId" class="art-input" type="text" inputmode="numeric" maxlength="8"
+            autocomplete="off" placeholder="7–8 位数字" :disabled="busy || retry" @input="reset(true)"/>
         </label>
-        <button type="submit" class="ui-btn ui-btn--primary" :disabled="busy || retry || !isBossId(shortId)">
-          {{ busy ? '处理中…' : candidate ? '重新核验' : props.boss ? '核对并锁客' : '查询老板' }}
-        </button>
-      </form>
+        <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="busy || retry || !isBossId(shortId)" :loading="busy">{{ candidate ? '重新核验' : props.boss ? '核对并锁客' : '查询老板' }}</ArtButton>
+      </ArtSearchBar>
       <p v-if="shortId && !isBossId(shortId)" class="ui-caption">请输入 7–8 位数字短 ID</p>
       <div v-if="candidate" class="ui-status">
         <strong>{{ candidate.nickname }}</strong> · {{ candidate.bossShortId }}
         <p v-if="candidate.cooldownSeconds !== '0'">{{ remaining(candidate.cooldownSeconds) ? '冷却剩余 '+remaining(candidate.cooldownSeconds) : '预计冷却结束，请重新核验' }}</p>
-        <button v-else type="button" class="ui-btn ui-btn--primary" :disabled="busy" @click="submit">{{ retry ? '用原请求重试' : '确认锁客 5 小时' }}</button>
-        <button v-if="!retry" type="button" class="ui-btn" :disabled="busy" @click="reset(true)">取消</button>
+        <ArtButton type="primary" v-else class="ui-btn ui-btn--primary" :disabled="busy" @click="submit" :loading="busy">{{ retry ? '重试' : '确认锁客 5 小时' }}</ArtButton>
+        <ArtButton v-if="!retry" class="ui-btn" :disabled="busy" @click="reset(true)">取消</ArtButton>
       </div>
       <p v-if="result" class="ui-status" role="status">{{ shortId }} 已锁定 · 上海时间 {{ lockExpiry(result.expireAt) }} 到期</p>
-      <p v-if="error" class="ui-error" role="alert">{{ error }}</p>
+      <ElAlert v-if="error" class="ui-error" type="error" :closable="false"><template #title>{{ error }}</template></ElAlert>
     </template>
   </div>
 </template>

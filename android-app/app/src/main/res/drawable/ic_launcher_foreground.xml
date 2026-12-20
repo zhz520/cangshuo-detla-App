@@ -1,10 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:fillColor="#E5C07B"
-        android:pathData="M54,27L30,77H41.5L47.2,64H61.8L64.8,70.5L67.8,77H78L54,27ZM50.5,55L54,46.8L57.5,55H50.5Z" />
-</vector>
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/star_mark"
+    android:inset="16%" />

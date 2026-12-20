@@ -1,12 +1,20 @@
 
 <script setup lang="ts">
+import ArtButton from '../ui/art/ArtButton.vue'
 import {computed,defineAsyncComponent,markRaw,onMounted,onUnmounted,provide,ref,shallowRef,watch} from 'vue'
 import {ApiError,readableError} from '../core/api.ts'
 import {MERCHANT_CONTEXT} from '../core/context.ts'
 import {merchantId} from '../core/decimal.ts'
 import {allowed,matchRoute,routeHash,type MerchantRouteId,type RouteOptions} from '../core/routes.ts'
 import {createSession} from '../core/session.ts'
-import UiIcon from '../ui/UiIcon.vue'
+import ArtPageContent from '../ui/art/ArtPageContent.vue'
+import ArtLoading from '../ui/art/ArtLoading.vue'
+import LoginLeftView from '../ui/art/LoginLeftView.vue'
+import { ElForm, ElFormItem } from 'element-plus/es/components/form/index'
+import { ElInput } from 'element-plus/es/components/input/index'
+import { ElSelect, ElOption } from 'element-plus/es/components/select/index'
+import ArtIconButton from '../ui/art/ArtIconButton.vue'
+import ArtEmpty from '../ui/art/ArtEmpty.vue'
 import BrandMark from '../ui/BrandMark.vue'
 import WorkspaceFrame from './WorkspaceFrame.vue'
 import {routes} from './registry.ts'
@@ -34,7 +42,7 @@ const pageView=computed(()=>{
   const r=record.value
   let component=asyncViews.get(r.id)
   if(!component) {
-    component=markRaw(defineAsyncComponent({loader:r.load,onError:(_err,_retry,fail)=>{
+    component=markRaw(defineAsyncComponent({loader:r.load,loadingComponent:ArtLoading,delay:120,onError:(_err,_retry,fail)=>{
       if(route.value?.id===r.id) renderError.value='页面加载失败，请刷新后重试'
       fail()
     }}))
@@ -84,9 +92,6 @@ async function chooseClub(raw:string):Promise<void> {
   catch(e){if(turn===interaction&&!(e instanceof ApiError&&e.kind==='scope')) error.value=readableError(e)}
   finally {if(turn===interaction) changing.value=false}
 }
-function onClubChange(e:Event):void {
-  if(e.target instanceof HTMLSelectElement) void chooseClub(e.target.value)
-}
 async function signOut():Promise<void> {
   interaction++
   changing.value=false;error.value='';selectedClub.value='';password.value='';inputId.value=''
@@ -109,58 +114,61 @@ onUnmounted(()=>{
   if(timer)clearInterval(timer)
 })
 </script>
+
+<!-- Art Design Pro · src/views/auth/login/index.vue · MIT · same-origin staff login only -->
 <template>
-  <div v-if="restoring" class="auth-wrap" role="status"><div class="auth-brand"><BrandMark/>正在恢复会话…</div></div>
-  <div v-else-if="!loggedIn" class="auth-wrap">
-    <section class="auth-panel">
-      <div class="auth-brand"><BrandMark/><h1>商家工作台</h1></div>
-      <form class="auth-fields" @submit.prevent="signIn">
-        <label for="staff-id">手机号 / 员工短 ID</label>
-        <input id="staff-id" v-model.trim="inputId" class="ui-input" placeholder="请输入 11 位手机号或 7~8 位短 ID" inputmode="numeric" autocomplete="username"
-          pattern="(1[3-9][0-9]{9}|[0-9]{7,8})" maxlength="11" required>
-        <label for="staff-password">密码</label>
-        <div class="auth-password">
-          <input id="staff-password" v-model="password" class="ui-input" placeholder="请输入登录密码" :type="reveal?'text':'password'" autocomplete="current-password" required maxlength="256">
-          <button type="button" class="icon-action" :aria-label="reveal?'隐藏密码':'显示密码'" :aria-pressed="reveal" @click="reveal=!reveal">
-            <UiIcon :name="reveal?'hidden':'eye'"/>
-          </button>
-        </div>
-        <p v-if="error || message" class="ui-error" role="alert">{{ error || message }}</p>
-        <button class="ui-btn ui-btn--primary" type="submit" :disabled="busy">{{ busy ? '正在登录…' : '登录' }}</button>
-      </form>
-    </section>
-  </div>
-  <div v-else-if="!session" class="auth-wrap">
-    <section class="auth-panel ui-panel">
-      <div class="auth-brand"><BrandMark/><h1>选择门店</h1></div>
-      <form class="auth-fields" @submit.prevent="chooseClub(selectedClub)">
-        <label for="choose-club">授权门店</label>
-        <select id="choose-club" v-model="selectedClub" class="ui-input" required>
-          <option value="" disabled>请选择</option>
-          <option v-for="club in clubs" :key="club.clubId" :value="club.clubId">{{ club.clubName }}</option>
-        </select>
-        <p v-if="error || message" class="ui-error" role="alert">{{ error || message }}</p>
-        <button type="submit" class="ui-btn ui-btn--primary" :disabled="!selectedClub || busy || changing">{{ changing ? '正在核验…' : '进入门店' }}</button>
-        <button type="button" class="ui-btn" @click="signOut">退出</button>
-      </form>
-    </section>
+  <ArtLoading v-if="restoring" full/>
+  <div v-else-if="!loggedIn || !session" class="art-auth">
+    <LoginLeftView/>
+    <div class="auth-right-wrap">
+      <div class="form">
+        <div class="auth-brand"><BrandMark/>商家工作台</div>
+        <h1 class="title">{{ loggedIn ? '选择门店' : '登录' }}</h1>
+        <ElForm v-if="!loggedIn" class="auth-fields" size="large" @submit.prevent="signIn">
+          <ElFormItem>
+            <ElInput id="staff-id" class="custom-height" v-model.trim="inputId" aria-label="手机号或员工短 ID"
+              placeholder="手机号 / 员工短 ID" inputmode="numeric" autocomplete="username"
+              pattern="(1[3-9][0-9]{9}|[0-9]{7,8})" maxlength="11" required/>
+          </ElFormItem>
+          <ElFormItem>
+            <ElInput id="staff-password" class="custom-height" v-model="password" placeholder="密码" aria-label="密码"
+              :type="reveal?'text':'password'" autocomplete="current-password" required maxlength="256">
+              <template #suffix>
+                <ArtIconButton :icon="reveal?'hidden':'eye'" :aria-label="reveal?'隐藏密码':'显示密码'"
+                  :aria-pressed="reveal" @click="reveal=!reveal"/>
+              </template>
+            </ElInput>
+          </ElFormItem>
+          <p v-if="error || message" class="ui-error" role="alert">{{ error || message }}</p>
+          <ArtButton type="primary" native-type="submit" :disabled="busy" :loading="busy">登录
+          </ArtButton>
+        </ElForm>
+        <ElForm v-else class="auth-fields" size="large" @submit.prevent="chooseClub(selectedClub)">
+          <ElFormItem>
+            <ElSelect id="choose-club" v-model="selectedClub" aria-label="授权门店" placeholder="请选择门店">
+              <ElOption v-for="club in clubs" :key="club.clubId" :value="club.clubId" :label="club.clubName"/>
+            </ElSelect>
+          </ElFormItem>
+          <p v-if="error || message" class="ui-error" role="alert">{{ error || message }}</p>
+          <ArtButton type="primary" native-type="submit" :disabled="!selectedClub || busy || changing" :loading="busy || changing">进入门店
+          </ArtButton>
+          <ArtButton text @click="signOut">退出</ArtButton>
+        </ElForm>
+      </div>
+    </div>
   </div>
   <WorkspaceFrame v-else :key="session.epoch" :current="route?.id" :actor="session" @navigate="navigate">
     <template #account>
-      <select v-if="clubs.length > 1" class="ui-input club-select" aria-label="切换门店" :value="session.clubId" :disabled="changing" @change="onClubChange">
-        <option v-for="club in clubs" :key="club.clubId" :value="club.clubId">{{ club.clubName }}</option>
-      </select>
+      <ElSelect v-if="clubs.length > 1" class="club-select" aria-label="切换门店" :model-value="session.clubId" :disabled="changing" @change="chooseClub">
+        <ElOption v-for="club in clubs" :key="club.clubId" :value="club.clubId" :label="club.clubName"/>
+      </ElSelect>
       <span v-else class="merchant-club" :title="session.clubName">{{ session.clubName }}</span>
       <span class="merchant-user" :title="session.name">{{ session.name }}</span>
-      <button class="ui-btn ui-btn--quiet logout" type="button" @click="signOut">退出</button>
+      <ArtButton link class="logout" @click="signOut">退出</ArtButton>
     </template>
-      <div v-if="error" class="ui-error" role="alert">{{ error }}</div>
-      <div v-if="renderError" class="ui-error" role="alert">{{ renderError }}</div>
-      <Transition v-else-if="pageView && route" name="ui-view" mode="out-in">
-        <component :is="pageView" :key="session.epoch + ':' + route.id + ':' + hash"/>
-      </Transition>
-      <div v-else class="ui-empty">
-        {{ hash && hash !== '#/' ? (record ? '无权打开此页面' : '页面不存在') : '当前没有可访问的页面' }}
-      </div>
+    <div v-if="error" class="ui-error" role="alert">{{ error }}</div>
+    <div v-if="renderError" class="ui-error" role="alert">{{ renderError }}</div>
+    <ArtPageContent v-else-if="pageView && route" :view="pageView" :page-key="session.epoch + ':' + route.id + ':' + hash"/>
+    <ArtEmpty v-else>{{ hash && hash !== '#/' ? (record ? '无权打开此页面' : '页面不存在') : '当前没有可访问的页面' }}</ArtEmpty>
   </WorkspaceFrame>
 </template>

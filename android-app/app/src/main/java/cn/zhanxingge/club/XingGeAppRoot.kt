@@ -1,12 +1,18 @@
 package cn.zhanxingge.club
 
 import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.tappableElement
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -63,14 +69,12 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.cancelChildren
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -81,7 +85,7 @@ import cn.zhanxingge.club.core.designsystem.components.AppImageCache
 import cn.zhanxingge.club.core.designsystem.components.LocalTabActive
 import cn.zhanxingge.club.core.designsystem.components.FrostedTopToastHost
 import cn.zhanxingge.club.core.designsystem.components.InkDropThemeOverlay
-import cn.zhanxingge.club.core.designsystem.components.KookStyleNavIcon
+import cn.zhanxingge.club.core.designsystem.components.StarNavIcon
 import cn.zhanxingge.club.core.designsystem.components.NavTabIconKind
 import cn.zhanxingge.club.core.designsystem.components.RoleSwitcherSheet
 import cn.zhanxingge.club.core.designsystem.components.UnifiedConfirmDialog
@@ -103,14 +107,14 @@ import cn.zhanxingge.club.feature.boosterworkbench.BoosterScheduleScreen
 import cn.zhanxingge.club.feature.invitegate.ClubHomeScreen
 import cn.zhanxingge.club.feature.invitegate.ClubLicenseScreen
 import cn.zhanxingge.club.feature.invitegate.ClubSwitchScreen
-import cn.zhanxingge.club.feature.invitegate.FirstLaunchEntryGateScreen
+import cn.zhanxingge.club.core.designsystem.StarLoading
 import cn.zhanxingge.club.feature.invitegate.InviteCodeScreen
 import cn.zhanxingge.club.feature.invitegate.LoginScreen
 import cn.zhanxingge.club.feature.invitegate.OAuthReturnState
 import cn.zhanxingge.club.feature.invitegate.MaintenanceScreen
 import cn.zhanxingge.club.feature.invitegate.OfficialExperienceScreen
 import cn.zhanxingge.club.feature.invitegate.OnboardGamesScreen
-import cn.zhanxingge.club.feature.invitegate.OnboardGenderScreen
+import cn.zhanxingge.club.feature.invitegate.ProfileSetupScreen
 import cn.zhanxingge.club.feature.invitegate.PrivacyConsentScreen
 import cn.zhanxingge.club.feature.merchantworkbench.MerchantCatalogScreen
 import cn.zhanxingge.club.feature.merchantworkbench.MerchantCreateProxyOrderScreen
@@ -193,9 +197,7 @@ fun XingGeAppRoot(
     val cached = remember { prefs.savedAgreement() }
     var required by remember { mutableStateOf(cached ?: AppAgreement.bundledCopy) }
     var accepted by remember { mutableStateOf(prefs.getString("accepted", null)?.takeIf { cached != null }) }
-    var justAccepted by remember { mutableStateOf(false) }
     var pendingChange by remember { mutableStateOf(false) }
-    DevicePush.WatchPermission()
     if (accepted != required.version) {
         LaunchedEffect(Unit) { DevicePush.reset(app) }
         // 不构建 TokenVault、ClubApi、AppLiveStore 或图片加载器，协议全文也只来自本地。
@@ -209,7 +211,6 @@ fun XingGeAppRoot(
             saving = true
             val success = prefs.persistAgreement(command)
             if (writes.finish(command, success)) {
-                justAccepted = true
                 accepted = command.agreement.version
             }
             pendingChange = writes.needsStaging
@@ -231,7 +232,7 @@ fun XingGeAppRoot(
                         }
                     }, onDecline = { if (!saving) onDecline() }, message = error,
                         updated = !required.bundled, action = when {
-                            saving -> "正在保存"
+                            saving -> "加载中"
                             pendingChange -> "重试保存协议"
                             else -> "同意并继续"
                         })
@@ -240,7 +241,8 @@ fun XingGeAppRoot(
         }
         return
     }
-    SessionRoot(onUpdateStatusBarLightContent, justAccepted, invitation, consumeInvitation, required, onDecline) { next ->
+    DevicePush.WatchPermission()
+    SessionRoot(onUpdateStatusBarLightContent, invitation, consumeInvitation, required, onDecline) { next ->
         DevicePush.reset(app)
         pendingChange = true
         required = next
@@ -251,7 +253,6 @@ fun XingGeAppRoot(
 @Composable
 private fun SessionRoot(
     onUpdateStatusBarLightContent: (Boolean) -> Unit,
-    showFirstLogin: Boolean,
     invitation: String?,
     consumeInvitation: (String) -> Unit,
     agreement: AppAgreement,
@@ -263,14 +264,13 @@ private fun SessionRoot(
     var sessionPair by remember { mutableStateOf(vault.loadSession()) }
     val presented = sessionPair
     val token = presented.accessToken
-    var enteredDemoFromGate by remember { mutableStateOf(false) }
+    // Policy renewals and refresh rotations are not new logins.
+    var chooseClub by remember { mutableStateOf(true) }
+    var previewClub by remember { mutableStateOf<Long?>(null) }
     var generation by remember { mutableIntStateOf(0) }
     var updateRequested by remember { mutableStateOf(false) }
     var clearFailed by remember { mutableStateOf(false) }
-    var pendingInvite by remember { mutableStateOf<String?>(null) }
-    var fromLogin by remember { mutableStateOf<String?>(null) }
     var optionalUpdate by remember { mutableStateOf<AndroidRelease?>(null) }
-    var offerRecoveryLogin by remember { mutableStateOf(false) }
     val revocationScope = rememberCoroutineScope()
     val guest = remember(agreement) {
         ClubApi(BuildConfig.API_BASE_URL, BuildConfig.VERSION_NAME, buildCode = BuildConfig.VERSION_CODE)
@@ -286,7 +286,8 @@ private fun SessionRoot(
             val persisted = vault.saveSession(replacement.accessToken, replacement.refreshToken)
             if (replacement.accessToken.isEmpty() || !persisted) {
                 DevicePush.reset(context.applicationContext)
-                offerRecoveryLogin = true
+                chooseClub = true
+                previewClub = null
             }
             clearFailed = if (persisted) false
                 else replacement.accessToken.isEmpty() || !vault.saveSession("", "")
@@ -296,7 +297,6 @@ private fun SessionRoot(
         }, guest::rotateSession, revokeDiscarded = { revokeRefreshQuietly(it) })
     }
     LaunchedEffect(Unit) { HotUpdateManager.guardStartup(context, BuildConfig.VERSION_CODE) }
-    var offerLogin by remember { mutableStateOf(showFirstLogin && token.isBlank()) }
     // Only one account header may own a continuing, user-started listener. No foreground
     // client, store or navigation stack is transferred to another policy generation.
     val client = remember(presented, agreement) {
@@ -308,7 +308,6 @@ private fun SessionRoot(
     DisposableEffect(dispatch) { onDispose { dispatch.stop() } }
     key(generation, presented) {
         val turn = generation
-        var resumeLogin by remember { mutableStateOf(token.isBlank() && oauth.waiting) }
         val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
         val lease = remember { PolicyLease(agreement, BuildConfig.VERSION_CODE) { android.os.SystemClock.elapsedRealtime() } }
         val scope=rememberCoroutineScope()
@@ -418,21 +417,24 @@ private fun SessionRoot(
                     maintenance = init.child("maintenance").takeIf { it.flag("enabled") }
                     lease.bindScope(init)
                     val api = client.forSession(init.num("lastActiveClubId"), lease)
+                    // A public bootstrap must not become a workspace for a stale local credential.
+                    if (client.signedIn && !init.authenticatedBootstrap()) throw Rejected(40100)
                     val modes = init.rows("identities").filter { it.num("clubId") == api.club }.map { it.str("mode") }.toSet()
                     store = AppLiveStore(context.applicationContext, api, scope, reset@{ next, nextRefresh ->
                         if (!api.permitsReset(turn == generation && !retired, next)) return@reset
                         store?.stopDispatchListening()
                         DevicePush.reset(context.applicationContext)
                         if (next != null) {
-                            if (!client.signedIn && next.isNotBlank() && fromLogin != null) pendingInvite = fromLogin
-                            if (next.isBlank()) { pendingInvite = null; recovery.markExplicitExit(presented) }
-                            fromLogin = null
+                            chooseClub = true
+                            previewClub = null
+                            if (next.isBlank()) recovery.markExplicitExit(presented)
                             val refreshToSave = if (next.isBlank()) "" else nextRefresh.orEmpty()
                             val persisted = vault.saveSession(next, refreshToSave)
                             sessionPair = if (persisted) MobileCredentials(next, refreshToSave) else MobileCredentials()
                             clearFailed = !persisted && (next.isEmpty() || !vault.saveSession("", ""))
-                            offerLogin = false
-                            offerRecoveryLogin = false
+                        } else {
+                            previewClub = store?.previewAfterSwitch
+                            chooseClub = previewClub != null
                         }
                         recheck()
                         if (next == "" && client.signedIn) {
@@ -447,8 +449,8 @@ private fun SessionRoot(
                             }
                         }
                     }, init.officialVisit(api.club), modes, dispatch).also {
-                        if (maintenance == null) {
-                            if (offerLogin || invitation != null || pendingInvite != null) dispatch.stop()
+                        if (maintenance == null && api.signedIn) {
+                            if (invitation != null) dispatch.stop()
                             else it.restoreListening()
                             AppImageCache.bind(api)
                             it.start(init)
@@ -469,13 +471,13 @@ private fun SessionRoot(
                                 updateRequested = true
                                 generation++
                             }
-                            SessionRecoveryResult.RETRY -> errorMsg = "暂时无法恢复登录状态，请点击重新连接"
-                            SessionRecoveryResult.STORAGE_FAILED -> errorMsg = "无法保存安全登录状态，请检查存储后重试"
+                            SessionRecoveryResult.RETRY -> errorMsg = "连接失败，请重试"
+                            SessionRecoveryResult.STORAGE_FAILED -> errorMsg = "登录未保存，请检查存储空间"
                             else -> Unit // An updated pair already retires the keyed workspace.
                         }
                         return@LaunchedEffect
                     }
-                    errorMsg = e.message ?: "服务响应异常 (${e.code})"
+                    errorMsg = if (e.code == 42900) "操作频繁，请稍后再试" else "暂时无法连接，请重试"
                     return@LaunchedEffect
                 } catch (e: PolicyUnavailable) {
                     if (turn != generation || retired) return@LaunchedEffect
@@ -486,7 +488,7 @@ private fun SessionRoot(
                     if (turn != generation || retired) return@LaunchedEffect
                     dispatch.stop()
                     if (attempt >= 2) {
-                        errorMsg = "网络连接失败（${e.javaClass.simpleName}），请检查网络后重试"
+                        errorMsg = "连接失败，请检查网络"
                     } else {
                         delay(450)
                     }
@@ -498,36 +500,18 @@ private fun SessionRoot(
             MandatoryReleaseScreen(blocked, retry = { updateRequested = false; generation++ }, exit = exit)
         } else store?.let { current ->
             val policy = maintenance
-            val showInviteEntryGate = policy == null && !offerLogin && !resumeLogin &&
-                current.demo && current.joinedClubs.isEmpty() &&
-                current.entryConfig.entryMode == "INVITE_FIRST" &&
-                !enteredDemoFromGate && invitation == null && pendingInvite == null
             when {
                 policy != null -> EntryRoot(current, policy, agreement, oauth) { recheck() }
-                offerLogin || offerRecoveryLogin || resumeLogin -> EntryRoot(current, null, agreement, oauth) {
-                    fromLogin = null
-                    offerLogin = false; offerRecoveryLogin = false; resumeLogin = false
-                }
-                showInviteEntryGate -> XingGeTheme {
-                    Box(Modifier.fillMaxSize()) {
-                        FirstLaunchEntryGateScreen(
-                            store = current,
-                            onEnterDemo = { enteredDemoFromGate = true },
-                            onNeedLogin = { fromLogin = current.resolvedInvite; offerLogin = true }
-                        )
-                        FrostedTopToastHost(toast = current.activeToast)
-                        LaunchedEffect(current.activeToast?.id) {
-                            if (current.activeToast != null) { delay(2400); current.dismissToast() }
-                        }
-                    }
-                }
-                // A new Activity must start at a fresh bootstrap, never a restored account's routes.
+                !current.api.signedIn -> EntryRoot(current, null, agreement, oauth, exit)
                 else -> CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
-                    LiveRoot(current, onUpdateStatusBarLightContent, agreement, oauth, reloadPolicy = { recheck() },
-                        invite = invitation ?: pendingInvite, consumeInvite = {
-                            pendingInvite = null
-                            invitation?.let(consumeInvitation)
-                        }, afterLogin = { fromLogin = it }, onOfferUpdate = { optionalUpdate = it })
+                    ProfileAdmission(current) {
+                        LiveRoot(current, onUpdateStatusBarLightContent, agreement, reloadPolicy = { recheck() },
+                            invite = invitation, consumeInvite = { invitation?.let(consumeInvitation) },
+                            chooseClub = chooseClub, previewClub = previewClub,
+                            onEntered = { chooseClub = false; previewClub = null },
+                            onPreviewed = { previewClub = null },
+                            onOfferUpdate = { optionalUpdate = it })
+                    }
                     optionalUpdate?.let { rel ->
                         OptionalUpdateDialog(rel) { ignore ->
                             if (ignore) AppUpdateManager.dismiss(context, rel.latestCode)
@@ -558,21 +542,27 @@ private fun SessionRoot(
 
 @Composable
 private fun EntryRoot(store: AppLiveStore, policy: JsonObject?, agreement: AppAgreement, oauth: OAuthReturnState, proceed: () -> Unit) {
-    var page by remember { mutableStateOf(if (policy == null) AppRoutes.P03 else AppRoutes.P00) }
-    val back: () -> Unit = {
-        if (page == AppRoutes.P03 && policy == null) proceed()
-        else page = if (page == AppRoutes.P03) AppRoutes.P00 else AppRoutes.P03
-    }
-    BackHandler(enabled = page != AppRoutes.P00, onBack = back)
+    var showLogin by remember(policy) { mutableStateOf(policy == null) }
+    var document by remember { mutableStateOf<String?>(null) }
+    val back: () -> Unit = { if (policy != null) showLogin = false else proceed() }
+    BackHandler(enabled = showLogin, onBack = back)
     XingGeTheme {
         Box(Modifier.fillMaxSize().background(Color.White)) {
-            when (page) {
-                AppRoutes.P28_AGREE -> UserAgreementScreen(back, agreement)
-                AppRoutes.P28_PRIV -> PrivacyPolicyScreen(back, agreement)
-                AppRoutes.P03 -> LoginScreen(store, back, {
-                    if (it == AppRoutes.T1 && policy == null) proceed() else page = it
-                }, maintenance = policy != null, oauth = oauth)
-                else -> if (policy != null) MaintenanceScreen(store, policy, proceed) { page = AppRoutes.P03 }
+            if (showLogin) {
+                // Keep the form in composition while reading; passwords never enter saveable state.
+                Box(if (document != null) Modifier.clearAndSetSemantics {} else Modifier) {
+                    LoginScreen(store, back, { route ->
+                        if (route == AppRoutes.P28_AGREE || route == AppRoutes.P28_PRIV) document = route
+                    }, maintenance = policy != null, oauth = oauth)
+                }
+            } else if (policy != null) MaintenanceScreen(store, policy, proceed) { showLogin = true }
+            if (document != null) {
+                val close = { document = null }
+                BackHandler(onBack = close)
+                Box(Modifier.fillMaxSize().background(Color.White).navigationBarsPadding().pointerInput(Unit) {}) {
+                    if (document == AppRoutes.P28_AGREE) UserAgreementScreen(close, agreement)
+                    else PrivacyPolicyScreen(close, agreement)
+                }
             }
             FrostedTopToastHost(toast = store.activeToast)
             LaunchedEffect(store.activeToast?.id) {
@@ -582,16 +572,67 @@ private fun EntryRoot(store: AppLiveStore, policy: JsonObject?, agreement: AppAg
     }
 }
 
+/** Device-local completion only. Profile fields remain on the server in their original club. */
+@Composable
+private fun ProfileAdmission(store: AppLiveStore, content: @Composable () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val prefs = remember { context.getSharedPreferences("star.guide", android.content.Context.MODE_PRIVATE) }
+    val owner = store.api.currentBossId(store.userProfile.shortId)
+    val key = remember(owner) {
+        owner?.let {
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(it.encodeToByteArray())
+            android.util.Base64.encodeToString(digest, android.util.Base64.NO_WRAP)
+        }
+    }
+    var finished by remember(key) { mutableStateOf(key != null && prefs.getBoolean(key, false)) }
+    if (finished || !store.canEnterClub) {
+        content()
+        return
+    }
+    XingGeTheme {
+        Box(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.Center) {
+            when {
+                key != null -> ProfileSetupScreen(store) {
+                    if (store.api.policyActive) {
+                        prefs.edit().putBoolean(key, true).apply()
+                        finished = true
+                    }
+                }
+                store.profileLoading -> StarLoading()
+                else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("个人资料加载失败", color = AppColors.InkSecondary)
+                    androidx.compose.material3.TextButton(onClick = store::profile) { Text("重试") }
+                    androidx.compose.material3.TextButton(onClick = store::logout) { Text("切换账号") }
+                }
+            }
+            FrostedTopToastHost(toast = store.activeToast)
+            LaunchedEffect(store.activeToast?.id) {
+                if (store.activeToast != null) { delay(2200); store.dismissToast() }
+            }
+        }
+    }
+}
+
 @Composable
 private fun LiveRoot(
     store: AppLiveStore, onUpdateStatusBarLightContent: (Boolean) -> Unit,
-    agreement: AppAgreement, oauth: OAuthReturnState, reloadPolicy: () -> Unit,
-    invite: String?, consumeInvite: () -> Unit, afterLogin: (String?) -> Unit,
+    agreement: AppAgreement, reloadPolicy: () -> Unit,
+    invite: String?, consumeInvite: () -> Unit,
+    chooseClub: Boolean, previewClub: Long?, onEntered: () -> Unit, onPreviewed: () -> Unit,
     onOfferUpdate: (AndroidRelease) -> Unit = {}
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val initialShell = remember(store) { if (store.accountRole == AccountRole.TALENT) SHELL_TALENT else SHELL_PLAYER }
+    val canEnter = store.canEnterClub
+    val initialShell = remember(store) {
+        when {
+            !canEnter -> AppRoutes.P06
+            store.accountRole == AccountRole.TALENT -> SHELL_TALENT
+            chooseClub -> AppRoutes.P06
+            else -> SHELL_PLAYER
+        }
+    }
+    var selecting by remember { mutableStateOf(initialShell == AppRoutes.P06) }
     val currentRoute = backStackEntry?.destination?.route ?: initialShell
 
     // 工作台分别保留当前页和滚动状态。
@@ -615,13 +656,15 @@ private fun LiveRoot(
         }
     }
 
-    // Stable remembered navigation callbacks (ZERO lambda reallocation -> visited tabs NEVER recompose on switch!)
     val navigateTo: (String) -> Unit = remember(navController, store) {
         nav@{ route ->
             val work=route.startsWith("W") && route!=AppRoutes.W0
             val staff=route.startsWith("M") && route!=AppRoutes.M0
-            if (!store.api.signedIn && (work || staff || route in setOf(AppRoutes.W0,AppRoutes.M0,AppRoutes.PR1,AppRoutes.P12,AppRoutes.P13,AppRoutes.P14,AppRoutes.P15,AppRoutes.P17,AppRoutes.P22,AppRoutes.P25_VIP,AppRoutes.P26,AppRoutes.P26_GAME,AppRoutes.P26_FAV) || route.startsWith("P28-") && route !in setOf(AppRoutes.P28_AGREE,AppRoutes.P28_PRIV))) {
-                navController.navigate(AppRoutes.P03){launchSingleTop=true};return@nav
+            if (!store.api.signedIn || route == AppRoutes.P03) return@nav
+            if (route in AppRoutes.PLAYER_TABS && !store.canEnterClub) return@nav
+            if (selecting && route == AppRoutes.P06) {
+                navController.popBackStack(AppRoutes.P06, false)
+                return@nav
             }
             if (work && !store.allows(AccountRole.TALENT) || staff && !store.allows(AccountRole.MERCHANT) ||
                 route == AppRoutes.PR1 && !store.allows(AccountRole.PROMOTER) ||
@@ -640,9 +683,14 @@ private fun LiveRoot(
                     visitedPlayerTabs[route] = true
                     if (curRoute != SHELL_PLAYER) {
                         navController.navigate(SHELL_PLAYER) {
-                            popUpTo(SHELL_PLAYER) { inclusive = false }
+                            if (selecting) popUpTo(AppRoutes.P06) { inclusive = true }
+                            else popUpTo(SHELL_PLAYER) { inclusive = false }
                             launchSingleTop = true
                         }
+                    }
+                    if (selecting) {
+                        selecting = false
+                        onEntered()
                     }
                 }
                 in AppRoutes.TALENT_TABS -> {
@@ -683,9 +731,10 @@ private fun LiveRoot(
         }
     }
 
-    LaunchedEffect(store) {
-        if (invite == null && !store.demo && store.joinedClubs.none { it.id == store.api.club && it.active }) {
-            navigateTo(AppRoutes.P06)
+    LaunchedEffect(store, previewClub) {
+        if (previewClub != null) {
+            if (invite == null && canEnter && previewClub == store.api.club) navigateTo(AppRoutes.P07)
+            onPreviewed()
         }
     }
     LaunchedEffect(store, invite) {
@@ -725,7 +774,11 @@ private fun LiveRoot(
     }
 
     XingGeTheme(darkTheme = store.isDarkTheme) {
-    Box(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding()) {
+    val tabBar = currentRoute == SHELL_PLAYER || currentRoute == SHELL_MERCHANT ||
+        currentRoute == SHELL_TALENT || currentRoute == AppRoutes.T1_OFF
+    Box(Modifier.fillMaxSize().background(AppColors.BgCanvas).then(
+        if (tabBar) Modifier.tabBarInsets() else Modifier.navigationBarsPadding()
+    )) {
         // 导航只覆盖玩家页，不在详情返回时重建所有已访问的 LazyColumn。
         val inStore = currentRoute == SHELL_PLAYER
         val visibleEntries by navController.visibleEntries.collectAsState()
@@ -733,7 +786,7 @@ private fun LiveRoot(
         Box(Modifier.fillMaxSize().modalDepthBlur(store.activeDialog != null)) {
             // 详情完全覆盖后只隐藏渲染层。取消放置会使 LazyColumn 返回时重跑子组合和绘制。
             val visibility = if (inStore) Modifier else Modifier.clearAndSetSemantics {}
-            Column(Modifier.fillMaxSize().then(visibility).graphicsLayer {
+            if (!selecting) Column(Modifier.fillMaxSize().then(visibility).graphicsLayer {
                 alpha = if (placeStore) 1f else 0f
             }) {
                 val homeList = rememberLazyListState()
@@ -784,36 +837,35 @@ private fun LiveRoot(
         // 过渡期间挡住触摸，防止事件穿透到下层商品。
         val guard = if (inStore) Modifier else Modifier.pointerInput(Unit) {}
         Column(modifier = Modifier.fillMaxSize().then(guard).modalDepthBlur(store.activeDialog != null)) {
-            val navEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+            val navEase = remember { CubicBezierEasing(0.25f, 0.10f, 0.24f, 1f) }
             NavHost(
                 navController = navController,
                 startDestination = initialShell,
                 modifier = Modifier.weight(1f),
-                // 100% opaque layered horizontal slide (ZERO alpha dip / white flash / overall refresh feel!)
                 enterTransition = {
                     slideIntoContainer(
                         AnimatedContentTransitionScope.SlideDirection.Left,
-                        tween(260, easing = navEase)
+                        tween(410, easing = navEase)
                     )
                 },
                 exitTransition = {
                     slideOutOfContainer(
                         AnimatedContentTransitionScope.SlideDirection.Left,
-                        tween(260, easing = navEase),
+                        tween(410, easing = navEase),
                         targetOffset = { it / 4 }
                     )
                 },
                 popEnterTransition = {
                     slideIntoContainer(
                         AnimatedContentTransitionScope.SlideDirection.Right,
-                        tween(240, easing = navEase),
+                        tween(370, easing = navEase),
                         initialOffset = { it / 4 }
                     )
                 },
                 popExitTransition = {
                     slideOutOfContainer(
                         AnimatedContentTransitionScope.SlideDirection.Right,
-                        tween(240, easing = navEase)
+                        tween(370, easing = navEase)
                     )
                 }
             ) {
@@ -853,28 +905,10 @@ private fun LiveRoot(
                 }
 
                 // 启动与引导 + 俱乐部
-                composable(AppRoutes.P03) {
-                    LoginScreen(store, { afterLogin(null); goBack() }, { route ->
-                        if (route == AppRoutes.T1) afterLogin(null)
-                        navigateTo(route)
-                    }, oauth = oauth)
-                }
-                composable(AppRoutes.P03_A) { OnboardGenderScreen(store, goBack, navigateTo) }
-                composable(AppRoutes.P03_B) {
-                    OnboardGamesScreen(store, goBack) {
-                        if (navController.previousBackStackEntry?.destination?.route == AppRoutes.P03_A) {
-                            navController.popBackStack(AppRoutes.P03_A, true)
-                        } else goBack()
-                    }
-                }
-                composable(AppRoutes.P05) {
-                    LaunchedEffect(Unit) { afterLogin(null) }
-                    InviteCodeScreen(store, goBack) { route ->
-                        if (route == AppRoutes.P03) afterLogin(store.resolvedInvite)
-                        navigateTo(route)
-                    }
-                }
-                composable(AppRoutes.P06) { ClubSwitchScreen(store, goBack, navigateTo) }
+                composable(AppRoutes.P03_A) { ProfileSetupScreen(store, goBack) }
+                composable(AppRoutes.P03_B) { OnboardGamesScreen(store, goBack, goBack) }
+                composable(AppRoutes.P05) { InviteCodeScreen(store, goBack, navigateTo) }
+                composable(AppRoutes.P06) { ClubSwitchScreen(store, goBack, navigateTo, entry = selecting) }
                 composable(AppRoutes.P07) { ClubHomeScreen(store, goBack, navigateTo) }
                 composable(AppRoutes.P07_LIC) { ClubLicenseScreen(store, goBack) }
                 workspace(AppRoutes.T1_OFF, null) {
@@ -990,7 +1024,6 @@ private fun LiveRoot(
         // Global Frosted-White Top Toast Overlay
         FrostedTopToastHost(toast = store.activeToast)
 
-        // Global Blur-Scale Modal Dialog (1:1 blur-scale-modal-dialog.tsx)
         UnifiedConfirmDialog(state = store.activeDialog, onDismiss = { store.dismissDialog() })
 
         // Global Unified 1-Tap Role & Workspace Switcher Sheet
@@ -1005,7 +1038,6 @@ private fun LiveRoot(
             )
         }
 
-        // Global Ink Drop Circular Theme Flip Overlay (1:1 ink-drop-circular-theme-flip.tsx)
         InkDropThemeOverlay(
             triggerSeq = store.themeFlipSeq,
             originX = store.themeFlipOriginX.toFloat(),
@@ -1017,14 +1049,7 @@ private fun LiveRoot(
     }
 }
 
-private class TabDirectionTracker(var lastTab: String, var lastIdx: Int, var dir: Float = 1f)
-
-/**
- * 持久化多 Tab 渲染容器（100% 不透明 GPU 层级水平切换 · 零闪白 · 零整页刷新感）：
- * - 已访问的 Tab 常驻内存且保持滚动位置，不重建；
- * - 切换时旧页保持 alpha=1 在下层微移，新页 100% 不透明在上层顺滑滑入（彻底消除白底半透明闪烁）；
- * - 动画进度仅在 graphicsLayer 绘制阶段读取，切换全程 0 重组。
- */
+// Keep visited lists and scroll positions. Only the active page is drawn or exposed to TalkBack.
 @Composable
 private fun PersistentTabContainer(
     activeTab: String,
@@ -1033,67 +1058,15 @@ private fun PersistentTabContainer(
     tabs: List<String>,
     content: @Composable (String) -> Unit
 ) {
-    val activeIdx = tabs.indexOf(activeTab).coerceAtLeast(0)
-    val tracker = remember { TabDirectionTracker(activeTab, activeIdx) }
-    var previousTab by remember { mutableStateOf<String?>(null) }
-    var animStartedForTab by remember { mutableStateOf(activeTab) }
-    val transitionAnim = remember { Animatable(1f) }
-    val smoothEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
-
-    if (activeTab != tracker.lastTab) {
-        previousTab = tracker.lastTab
-        tracker.dir = if (activeIdx >= tracker.lastIdx) 1f else -1f
-        tracker.lastTab = activeTab
-        tracker.lastIdx = activeIdx
-    }
-
-    LaunchedEffect(activeTab) {
-        if (previousTab != null) {
-            transitionAnim.snapTo(0f)
-            animStartedForTab = activeTab
-            transitionAnim.animateTo(1f, tween(durationMillis = 220, easing = smoothEase))
-            previousTab = null
-        } else {
-            animStartedForTab = activeTab
-        }
-    }
-
-    val navDir = tracker.dir
-    val density = LocalDensity.current
-    val enterSlidePx = with(density) { 26.dp.toPx() }
-    val exitSlidePx = with(density) { 14.dp.toPx() }
-
-    Box(modifier = Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
+    Box(Modifier.fillMaxSize()) {
         tabs.forEach { tab ->
-            if (visited[tab] == true) {
-                key(tab) {
-                    val isSelected = tab == activeTab
-                    val isOutgoing = tab == previousTab && !isSelected
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .zIndex(if (isSelected) 2f else if (isOutgoing) 1f else 0f)
-                            .graphicsLayer {
-                                val p = if ((isSelected || isOutgoing) && animStartedForTab == activeTab) transitionAnim.value else 0f
-                                when {
-                                    isSelected -> {
-                                        alpha = 1f
-                                        translationX = if (previousTab != null) navDir * (1f - p) * enterSlidePx else 0f
-                                    }
-                                    isOutgoing -> {
-                                        alpha = 1f
-                                        translationX = -navDir * p * exitSlidePx
-                                    }
-                                    else -> {
-                                        alpha = 0f
-                                        translationX = 100_000f
-                                    }
-                                }
-                            }
-                    ) {
-                        CompositionLocalProvider(LocalTabActive provides (foreground && isSelected)) {
-                            content(tab)
-                        }
+            if (visited[tab] == true) key(tab) {
+                val selected = tab == activeTab
+                val layer = if (selected) Modifier else Modifier.clearAndSetSemantics {}
+                    .graphicsLayer { alpha = 0f; translationX = size.width + 1f }
+                Box(Modifier.fillMaxSize().then(layer)) {
+                    CompositionLocalProvider(LocalTabActive provides (foreground && selected)) {
+                        content(tab)
                     }
                 }
             }
@@ -1115,7 +1088,7 @@ private fun StoreBottomBar(activePlayerTab: String, unread: String?, navigateTo:
             Triple(AppRoutes.T5, "我的", NavTabIconKind.MINE)
         ).forEach { (route, label, kind) ->
             NavigationItem(route == activePlayerTab, { navigateTo(route) }, label, if (route == AppRoutes.T4) unread else null) { active ->
-                KookStyleNavIcon(kind, active, trigger = 0, size = AppIconSizes.NavTab, darkMode = AppColors.darkMode)
+                StarNavIcon(kind, active, size = AppIconSizes.NavTab, darkMode = AppColors.darkMode)
             }
         }
     }
@@ -1148,6 +1121,19 @@ private fun WorkbenchBottomBar(
     }
 }
 
+// Three-button navigation owns its whole touch area. A transparent gesture bar only needs
+// clearance for the handle. Consume the entire reported inset, so pages cannot add it again.
+@Composable
+private fun Modifier.tabBarInsets(): Modifier {
+    val density = LocalDensity.current
+    val bars = WindowInsets.navigationBars
+    val systemTaps = WindowInsets.tappableElement.getBottom(density)
+    val safe = with(density) { maxOf(systemTaps, minOf(bars.getBottom(density), 16.dp.roundToPx())).toDp() }
+    return windowInsetsPadding(bars.only(WindowInsetsSides.Horizontal))
+        .padding(bottom = safe)
+        .consumeWindowInsets(bars.only(WindowInsetsSides.Bottom))
+}
+
 @Composable
 private fun NavigationStrip(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().background(AppColors.BgSurface)) {
@@ -1166,17 +1152,17 @@ private fun androidx.compose.foundation.layout.RowScope.NavigationItem(
 ) {
     val haptic = LocalHapticFeedback.current
     Column(
-        Modifier.weight(1f).heightIn(min = 58.dp)
+        Modifier.weight(1f).heightIn(min = 50.dp)
             .selectable(selected = active, role = Role.Tab,
                 interactionSource = remember { MutableInteractionSource() }, indication = null) {
                 if (!active) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 select()
             }
-            .padding(vertical = 5.dp),
+            .padding(top = 3.dp, bottom = 1.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Box(Modifier.width(54.dp).height(30.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.width(52.dp).height(28.dp), contentAlignment = Alignment.Center) {
             icon(active)
             if (!count.isNullOrBlank()) {
                 TabBadgePill(if ((count.toLongOrNull() ?: 0L) > 99) "99+" else count,

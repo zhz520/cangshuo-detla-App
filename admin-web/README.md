@@ -2,6 +2,15 @@
 
 本目录独立运行 Vue 3、TypeScript、Vite。使用 Node 22.13.0、pnpm 10.2.0 和本机依赖缓存。只通过同源 Java 平台 API，不连接生产、不读取商家会话。
 
+## 界面与反馈约定
+
+- 先判断用户此时能做什么。启动、会话续期、翻页等正常等待只用四点动效与无障碍名称“加载中”，不展示“正在恢复安全会话”等实现步骤，不重复叠加骨架屏。失败时说清影响和下一步；资金、权限和不可撤销操作保留必要的后果与确认。
+- 统一使用 [Art 适配组件](src/components/art/) 和 Element Plus。新增列表用 ArtTable、ArtSearchBar，操作用 ArtButton，编辑用 ArtForm。保留密码、文件和原生约束校验；高风险表单使用 ArtSecureDialog 的浏览器顶层及原生取消事件，不缓存授权页面。
+- 只允许淡入或横向页面过渡，尊重减少动态效果设置，图标不加灰底、不做点击缩放。启动 HTML 与 ArtLoading 共用外置样式，禁止 CDN、动态插入 SVG 字符串或内联脚本。回归检查见 [art-ui.test.mjs](tests/art-ui.test.mjs)。
+- 上游固定在 [Art Design Pro f3aaf58](https://github.com/Daymychen/art-design-pro/tree/f3aaf58eec1a0e988f162352c33862327a484f95)，组件按本端权限、插槽和原生表单裁剪；[MIT 声明与来源](public/art-design-pro.LICENSE.txt) 随 dist 发布。
+
+## 本地验证
+
 ~~~powershell
 $env:Path = 'D:\codeStudy\nodejs;' + $env:Path
 $env:COREPACK_ENABLE_NETWORK = '0'

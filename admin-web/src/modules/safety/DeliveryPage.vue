@@ -1,8 +1,16 @@
 <script setup lang="ts">
+import ArtAction from '../../components/art/ArtAction.vue'
+import ArtCheck from '../../components/art/ArtCheck.vue'
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtLoading from '../../components/art/ArtLoading.vue'
+import ArtSearchBar from '../../components/art/ArtSearchBar.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
 import { useAdmin } from '../../core/context.ts'
 import { readableError } from '../../core/api.ts'
-import UiDrawer from '../../ui/UiDrawer.vue'
+import DeliveryEditors from './DeliveryEditors.vue'
+import { patchDraft, releaseDraft } from './deliveryDraft'
 import UiModal from '../../ui/UiModal.vue'
 import { toast } from '../../ui/toast.ts'
 import { defaultL1Config, patchCanActivate, patchDraftData, releaseCanActivate } from '../manage/drafts.ts'
@@ -32,16 +40,8 @@ const display = ref<ReturnType<typeof domains>>(), addHost = ref('')
 const pickedRel = ref<string[]>([]), pickedPatch = ref<string[]>([])
 const confirmBox = ref<{ title: string; message: string; danger?: boolean; run: () => Promise<void> } | null>(null)
 
-const relForm = reactive({
-  releaseId: '', clientType: 'APP_ANDROID' as Platform, versionCode: 2, versionName: '1.0.1',
-  updateMode: 'OPTIONAL' as 'OPTIONAL' | 'MANDATORY', minimumCode: 0, rolloutBps: 10000,
-  downloadUrl: '', apkSha256: '', apkBytes: 0, notes: '', status: 'DRAFT' as 'DRAFT' | 'ACTIVE' | 'DISABLED',
-})
-const patchForm = reactive({
-  patchId: '', clientType: 'APP_ANDROID' as Platform, patchKind: 'CONFIG' as 'CONFIG' | 'NATIVE_PATCH',
-  baseVersionCode: 1, patchVersion: 1, rolloutBps: 10000, downloadUrl: '', patchSha256: '',
-  patchSignature: '', patchBytes: 0, configText: defaultL1Config, notes: '', status: 'DRAFT' as 'DRAFT' | 'ACTIVE' | 'DISABLED',
-})
+const relForm = reactive(releaseDraft())
+const patchForm = reactive(patchDraft())
 const showRelForm = ref(false), showPatchForm = ref(false)
 
 const pool = computed(() => display.value?.pool.active?.origins ?? [])
@@ -209,159 +209,147 @@ onMounted(loadAll)
     <header class="ui-page-head">
       <h1>更新与热修复</h1>
       <div class="ui-toolbar">
-        <div class="ui-segmented" role="tablist">
-          <button type="button" :class="{ 'is-active': tab === 'releases' }" @click="tab = 'releases'">普通 / 强制更新</button>
-          <button type="button" :class="{ 'is-active': tab === 'patches' }" @click="tab = 'patches'">热更新 / 热修复</button>
-          <button type="button" :class="{ 'is-active': tab === 'domains' }" @click="tab = 'domains'">分享域名</button>
+        <div class="ui-segmented" role="group">
+          <ArtAction :aria-pressed="tab === 'releases'" @click="tab = 'releases'">普通 / 强制更新</ArtAction>
+          <ArtAction :aria-pressed="tab === 'patches'" @click="tab = 'patches'">热更新 / 热修复</ArtAction>
+          <ArtAction :aria-pressed="tab === 'domains'" @click="tab = 'domains'">分享域名</ArtAction>
         </div>
-        <button class="ui-btn" :disabled="busy || deskBusy" @click="loadAll">刷新</button>
+        <ArtButton class="ui-btn" :disabled="busy || deskBusy" @click="loadAll">刷新</ArtButton>
       </div>
     </header>
 
-    <p v-if="busy || deskBusy" class="ui-skeleton">加载中…</p>
+    <ArtLoading v-if="busy || deskBusy" />
     <p v-if="error || deskError" role="alert" class="ui-error">{{ error || deskError }}</p>
     <p v-if="deskNotice" role="status" class="ui-status">{{ deskNotice }}</p>
 
     <template v-if="tab === 'releases'">
-      <div v-if="superAdmin" class="ui-filter-bar">
-        <button class="ui-btn ui-btn--primary" @click="editRelease()">+ 新增版本包</button>
+      <ArtSearchBar v-if="superAdmin" class="ui-filter-bar">
+        <ArtButton type="primary" class="ui-btn ui-btn--primary" @click="editRelease()">+ 新增版本包</ArtButton>
         <div v-if="pickedRel.length" class="ui-toolbar">
-          <span class="ui-badge ui-badge--accent">已选 {{ pickedRel.length }}</span>
-          <button class="ui-btn" :disabled="busy" @click="askBatchReleases('DISABLE')">批量停用</button>
-          <button class="ui-btn ui-btn--danger" :disabled="busy" @click="askBatchReleases('DELETE')">批量删除</button>
+          <ElTag disable-transitions class="ui-badge ui-badge--accent">已选 {{ pickedRel.length }}</ElTag>
+          <ArtButton class="ui-btn" :disabled="busy" @click="askBatchReleases('DISABLE')">批量停用</ArtButton>
+          <ArtButton type="danger" plain class="ui-btn ui-btn--danger" :disabled="busy" @click="askBatchReleases('DELETE')">批量删除</ArtButton>
         </div>
-      </div>
+      </ArtSearchBar>
 
       <div v-if="releases.length" class="ui-table-wrap">
-        <table class="ui-table">
-          <thead><tr><th v-if="superAdmin" class="dv-chk"></th><th>平台</th><th>版本</th><th>类型</th><th>灰度</th><th>状态</th><th>更新时间</th><th v-if="superAdmin">操作</th></tr></thead>
-          <tbody>
-            <tr v-for="r in releases" :key="r.releaseId">
-              <td v-if="superAdmin" class="dv-chk"><input type="checkbox" :checked="pickedRel.includes(r.releaseId)" @change="toggleRel(r.releaseId)" /></td>
-              <td>{{ platforms[r.clientType] }}</td>
-              <td><strong>{{ r.versionName }}</strong> ({{ r.versionCode }})</td>
-              <td><span class="ui-badge" :class="r.updateMode === 'MANDATORY' ? 'ui-badge--warn' : 'ui-badge--accent'">{{ r.updateMode === 'MANDATORY' ? '强更 ≥ ' + r.minimumCode : '普通更新' }}</span></td>
-              <td>{{ r.rolloutBps / 100 }}%</td>
-              <td><span class="ui-badge" :class="r.status === 'ACTIVE' ? 'ui-badge--ok' : ''">{{ r.status === 'ACTIVE' ? '生效中' : r.status === 'DRAFT' ? '草稿' : '已停用' }}</span></td>
-              <td>{{ r.updatedAt.slice(0, 16).replace('T', ' ') }}</td>
-              <td v-if="superAdmin" class="dv-ops">
-                <button class="ui-btn--link" @click="editRelease(r)">编辑</button>
-                <button v-if="r.status !== 'ACTIVE' && releaseCanActivate(r.clientType, r.updateMode)" class="ui-btn--link" @click="askBatchReleases('ACTIVATE', [r.releaseId])">启用</button>
-                <button v-else-if="r.status === 'ACTIVE'" class="ui-btn--link" @click="askBatchReleases('DISABLE', [r.releaseId])">停用</button>
-                <button class="ui-btn--link-danger" @click="askBatchReleases('DELETE', [r.releaseId])">删除</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        <ArtTable :data="releases" row-key="releaseId">
+          <ElTableColumn v-if="superAdmin" width="48">
+            <template #default="{ row: r }"><ArtCheck><input type="checkbox" :checked="pickedRel.includes(r.releaseId)" @change="toggleRel(r.releaseId)" :aria-label="'选择版本 ' + r.versionName" /></ArtCheck></template>
+          </ElTableColumn>
+          <ElTableColumn label="平台" min-width="138">
+            <template #default="{ row: r }: { row: ReleaseRow }">{{ platforms[r.clientType] }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="版本" min-width="138">
+            <template #default="{ row: r }"><strong>{{ r.versionName }}</strong> ({{ r.versionCode }})</template>
+          </ElTableColumn>
+          <ElTableColumn label="类型" min-width="138">
+            <template #default="{ row: r }"><ElTag disable-transitions class="ui-badge" :class="r.updateMode === 'MANDATORY' ? 'ui-badge--warn' : 'ui-badge--accent'">{{ r.updateMode === 'MANDATORY' ? '强更 ≥ ' + r.minimumCode : '普通更新' }}</ElTag></template>
+          </ElTableColumn>
+          <ElTableColumn label="灰度" min-width="138">
+            <template #default="{ row: r }">{{ r.rolloutBps / 100 }}%</template>
+          </ElTableColumn>
+          <ElTableColumn label="状态" min-width="165">
+            <template #default="{ row: r }"><ElTag disable-transitions class="ui-badge" :class="r.status === 'ACTIVE' ? 'ui-badge--ok' : ''">{{ r.status === 'ACTIVE' ? '生效中' : r.status === 'DRAFT' ? '草稿' : '已停用' }}</ElTag></template>
+          </ElTableColumn>
+          <ElTableColumn label="更新时间" min-width="165">
+            <template #default="{ row: r }">{{ r.updatedAt.slice(0, 16).replace('T', ' ') }}</template>
+          </ElTableColumn>
+          <ElTableColumn v-if="superAdmin" label="操作" min-width="250">
+            <template #default="{ row: r }">
+              <ArtButton type="primary" link class="ui-btn--link" @click="editRelease(r)">编辑</ArtButton>
+              <ArtButton type="primary" link v-if="r.status !== 'ACTIVE' && releaseCanActivate(r.clientType, r.updateMode)" class="ui-btn--link" @click="askBatchReleases('ACTIVATE', [r.releaseId])">启用</ArtButton>
+              <ArtButton type="primary" link v-else-if="r.status === 'ACTIVE'" class="ui-btn--link" @click="askBatchReleases('DISABLE', [r.releaseId])">停用</ArtButton>
+              <ArtButton type="danger" link class="ui-btn--link-danger" @click="askBatchReleases('DELETE', [r.releaseId])">删除</ArtButton>
+            </template>
+          </ElTableColumn>
+        </ArtTable>
       </div>
-      <p v-else-if="!busy" class="ui-empty">暂无版本包记录</p>
+      <ElEmpty v-else-if="!busy" class="ui-empty" :image-size="82"><template #description>暂无版本包记录</template></ElEmpty>
     </template>
 
     <template v-else-if="tab === 'patches'">
-      <div v-if="superAdmin" class="ui-filter-bar">
-        <button class="ui-btn ui-btn--primary" @click="editPatch()">+ 新增热更新</button>
+      <ArtSearchBar v-if="superAdmin" class="ui-filter-bar">
+        <ArtButton type="primary" class="ui-btn ui-btn--primary" @click="editPatch()">+ 新增热更新</ArtButton>
         <div v-if="pickedPatch.length" class="ui-toolbar">
-          <span class="ui-badge ui-badge--accent">已选 {{ pickedPatch.length }}</span>
-          <button class="ui-btn" :disabled="busy" @click="askBatchPatches('DISABLE')">批量停用</button>
-          <button class="ui-btn ui-btn--danger" :disabled="busy" @click="askBatchPatches('DELETE')">批量删除</button>
+          <ElTag disable-transitions class="ui-badge ui-badge--accent">已选 {{ pickedPatch.length }}</ElTag>
+          <ArtButton class="ui-btn" :disabled="busy" @click="askBatchPatches('DISABLE')">批量停用</ArtButton>
+          <ArtButton type="danger" plain class="ui-btn ui-btn--danger" :disabled="busy" @click="askBatchPatches('DELETE')">批量删除</ArtButton>
         </div>
-      </div>
+      </ArtSearchBar>
 
       <div v-if="patches.length" class="ui-table-wrap">
-        <table class="ui-table">
-          <thead><tr><th v-if="superAdmin" class="dv-chk"></th><th>层级</th><th>基准版</th><th>补丁版</th><th>灰度</th><th>状态</th><th>说明</th><th v-if="superAdmin">操作</th></tr></thead>
-          <tbody>
-            <tr v-for="p in patches" :key="p.patchId">
-              <td v-if="superAdmin" class="dv-chk"><input type="checkbox" :checked="pickedPatch.includes(p.patchId)" @change="togglePatch(p.patchId)" /></td>
-              <td><span class="ui-badge ui-badge--accent">{{ p.patchKind === 'CONFIG' ? 'L1 远程配置' : 'L2 原生补丁' }}</span></td>
-              <td>{{ p.patchKind === 'NATIVE_PATCH' ? 'Build ' + p.baseVersionCode : '全局' }}</td>
-              <td><strong>#{{ p.patchVersion }}</strong></td>
-              <td>{{ p.rolloutBps / 100 }}%</td>
-              <td><span class="ui-badge" :class="p.status === 'ACTIVE' ? 'ui-badge--ok' : ''">{{ p.status === 'ACTIVE' ? '生效中' : p.status === 'DRAFT' ? '草稿' : '已停用' }}</span></td>
-              <td>{{ p.notes }}</td>
-              <td v-if="superAdmin" class="dv-ops">
-                <button class="ui-btn--link" @click="editPatch(p)">编辑</button>
-                <button v-if="p.status !== 'ACTIVE' && patchCanActivate(p.clientType, p.patchKind)" class="ui-btn--link" @click="askBatchPatches('ACTIVATE', [p.patchId])">启用</button>
-                <button v-else-if="p.status === 'ACTIVE'" class="ui-btn--link" @click="askBatchPatches('DISABLE', [p.patchId])">停用</button>
-                <button class="ui-btn--link-danger" @click="askBatchPatches('DELETE', [p.patchId])">删除</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        <ArtTable :data="patches" row-key="patchId">
+          <ElTableColumn v-if="superAdmin" width="48">
+            <template #default="{ row: p }"><ArtCheck><input type="checkbox" :checked="pickedPatch.includes(p.patchId)" @change="togglePatch(p.patchId)" :aria-label="'选择补丁 ' + p.patchVersion" /></ArtCheck></template>
+          </ElTableColumn>
+          <ElTableColumn label="层级" min-width="138">
+            <template #default="{ row: p }"><ElTag disable-transitions class="ui-badge ui-badge--accent">{{ p.patchKind === 'CONFIG' ? 'L1 远程配置' : 'L2 原生补丁' }}</ElTag></template>
+          </ElTableColumn>
+          <ElTableColumn label="基准版" min-width="138">
+            <template #default="{ row: p }">{{ p.patchKind === 'NATIVE_PATCH' ? 'Build ' + p.baseVersionCode : '全局' }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="补丁版" min-width="138">
+            <template #default="{ row: p }"><strong>#{{ p.patchVersion }}</strong></template>
+          </ElTableColumn>
+          <ElTableColumn label="灰度" min-width="138">
+            <template #default="{ row: p }">{{ p.rolloutBps / 100 }}%</template>
+          </ElTableColumn>
+          <ElTableColumn label="状态" min-width="165">
+            <template #default="{ row: p }"><ElTag disable-transitions class="ui-badge" :class="p.status === 'ACTIVE' ? 'ui-badge--ok' : ''">{{ p.status === 'ACTIVE' ? '生效中' : p.status === 'DRAFT' ? '草稿' : '已停用' }}</ElTag></template>
+          </ElTableColumn>
+          <ElTableColumn label="说明" min-width="210">
+            <template #default="{ row: p }">{{ p.notes }}</template>
+          </ElTableColumn>
+          <ElTableColumn v-if="superAdmin" label="操作" min-width="250">
+            <template #default="{ row: p }">
+              <ArtButton type="primary" link class="ui-btn--link" @click="editPatch(p)">编辑</ArtButton>
+              <ArtButton type="primary" link v-if="p.status !== 'ACTIVE' && patchCanActivate(p.clientType, p.patchKind)" class="ui-btn--link" @click="askBatchPatches('ACTIVATE', [p.patchId])">启用</ArtButton>
+              <ArtButton type="primary" link v-else-if="p.status === 'ACTIVE'" class="ui-btn--link" @click="askBatchPatches('DISABLE', [p.patchId])">停用</ArtButton>
+              <ArtButton type="danger" link class="ui-btn--link-danger" @click="askBatchPatches('DELETE', [p.patchId])">删除</ArtButton>
+            </template>
+          </ElTableColumn>
+        </ArtTable>
       </div>
-      <p v-else-if="!busy" class="ui-empty">暂无热更新记录</p>
+      <ElEmpty v-else-if="!busy" class="ui-empty" :image-size="82"><template #description>暂无热更新记录</template></ElEmpty>
     </template>
 
-    <section v-else-if="display" class="ui-panel">
+    <ArtCard as="section" v-else-if="display" class="ui-panel">
       <h2>分享域名池</h2>
       <div v-if="write" class="ui-toolbar">
-        <select v-model="addHost" aria-label="可用域名" class="ui-input">
-          <option value="">选择已核验域名</option>
-          <option v-for="h in available" :key="h.host" :value="h.host">{{ h.host }} · {{ health[h.state] }}</option>
-        </select>
-        <button class="ui-btn ui-btn--primary" :disabled="deskBusy || !addHost || pool.length >= 8 || statusOf(pool[0] ?? addHost) !== 'HEALTHY'"
-          @click="changePool([...pool, addHost], '添加 ' + addHost)">添加</button>
+        <ElSelect v-model="addHost" aria-label="可用域名" class="art-choice" :empty-values="[null, undefined]" :teleported="false">
+          <ElOption value="" label="选择已核验域名" />
+          <ElOption v-for="h in available" :key="h.host" :value="h.host" :label="(h.host) + ' · ' + (health[h.state])" />
+        </ElSelect>
+        <ArtButton type="primary" class="ui-btn ui-btn--primary" :disabled="deskBusy || !addHost || pool.length >= 8 || statusOf(pool[0] ?? addHost) !== 'HEALTHY'"
+          @click="changePool([...pool, addHost], '添加 ' + addHost)">添加</ArtButton>
       </div>
-      <p v-if="!display.owned.length" class="ui-empty dv-gap">未配置自有分享域名</p>
+      <ElEmpty v-if="!display.owned.length" class="ui-empty dv-gap" :image-size="82"><template #description>未配置自有分享域名</template></ElEmpty>
       <div v-if="pool.length" class="ui-table-wrap dv-gap">
-        <table class="ui-table">
-          <thead><tr><th>角色</th><th>域名</th><th>状态</th><th v-if="write">操作</th></tr></thead>
-          <tbody>
-            <tr v-for="(host, i) in pool" :key="host">
-              <td>{{ i ? '备用 ' + i : '主域名' }}</td><td>{{ host }}</td><td>{{ health[statusOf(host) ?? 'NOT_VERIFIABLE'] }}</td>
-              <td v-if="write" class="dv-ops">
-                <button v-if="i" class="ui-btn--link" :disabled="deskBusy || statusOf(host) !== 'HEALTHY'" @click="changePool([host, ...pool.filter(h => h !== host)], '切换主域名')">设为主域名</button>
-                <button class="ui-btn--link-danger" :disabled="deskBusy" @click="changePool(pool.filter(h => h !== host), '移除 ' + host)">移除</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        <ArtTable :data="pool" :row-key="(host: string) => host">
+          <ElTableColumn label="角色" min-width="138">
+            <template #default="{ row: host, $index: i }">{{ i ? '备用 ' + i : '主域名' }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="域名" min-width="138">
+            <template #default="{ row: host, $index: i }">{{ host }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="状态" min-width="165">
+            <template #default="{ row: host, $index: i }">{{ health[statusOf(host) ?? 'NOT_VERIFIABLE'] }}</template>
+          </ElTableColumn>
+          <ElTableColumn v-if="write" label="操作" min-width="250">
+            <template #default="{ row: host, $index: i }">
+              <ArtButton type="primary" link v-if="i" class="ui-btn--link" :disabled="deskBusy || statusOf(host) !== 'HEALTHY'" @click="changePool([host, ...pool.filter(h => h !== host)], '切换主域名')">设为主域名</ArtButton>
+              <ArtButton type="danger" link class="ui-btn--link-danger" :disabled="deskBusy" @click="changePool(pool.filter(h => h !== host), '移除 ' + host)">移除</ArtButton>
+            </template>
+          </ElTableColumn>
+        </ArtTable>
       </div>
-    </section>
+    </ArtCard>
 
-    <UiDrawer :open="showRelForm" :title="relForm.releaseId ? '编辑版本包' : '新增版本包'" @close="showRelForm = false">
-      <form id="rel-form" class="dv-form" @submit.prevent="saveRelease">
-        <label>平台<select v-model="relForm.clientType" class="ui-input" @change="constrainRelease"><option v-for="(n, k) in platforms" :key="k" :value="k">{{ n }}</option></select></label>
-        <label>更新类型<select v-model="relForm.updateMode" class="ui-input" @change="constrainRelease"><option value="OPTIONAL">普通更新</option><option value="MANDATORY">强制更新（草稿）</option></select></label>
-        <label>版本号<input v-model.trim="relForm.versionName" class="ui-input" required maxlength="31" placeholder="1.0.1" /></label>
-        <label>版本码<input v-model.number="relForm.versionCode" type="number" min="1" class="ui-input" required /></label>
-        <label v-if="relForm.updateMode === 'MANDATORY'">最低版本码<input v-model.number="relForm.minimumCode" type="number" min="1" :max="relForm.versionCode" class="ui-input" required /></label>
-        <label v-else>灰度（万分比）<input v-model.number="relForm.rolloutBps" type="number" min="0" max="10000" class="ui-input" required /></label>
-        <label>状态<select v-model="relForm.status" class="ui-input"><option value="DRAFT">草稿</option><option v-if="releaseCanActivate(relForm.clientType, relForm.updateMode)" value="ACTIVE">立即生效</option><option value="DISABLED">停用</option></select></label>
-        <label>APK 下载地址（HTTPS）<input v-model.trim="relForm.downloadUrl" class="ui-input" placeholder="https://club.idcgov.cn/releases/android/..." /></label>
-        <label>APK SHA-256<input v-model.trim="relForm.apkSha256" class="ui-input" maxlength="64" placeholder="64 位小写十六进制" /></label>
-        <label>安装包大小（字节）<input v-model.number="relForm.apkBytes" type="number" min="0" class="ui-input" /></label>
-        <label>更新说明<textarea v-model.trim="relForm.notes" class="ui-input" maxlength="600" required /></label>
-      </form>
-      <template #footer>
-        <button type="button" class="ui-btn" :disabled="busy" @click="showRelForm = false">取消</button>
-        <button type="submit" form="rel-form" class="ui-btn ui-btn--primary" :disabled="busy">保存</button>
-      </template>
-    </UiDrawer>
-
-    <UiDrawer :open="showPatchForm" :title="patchForm.patchId ? '编辑热更新' : '新增热更新'" @close="showPatchForm = false">
-      <form id="patch-form" class="dv-form" @submit.prevent="savePatch">
-        <label>平台<select v-model="patchForm.clientType" class="ui-input" @change="constrainPatch"><option v-for="(n, k) in platforms" :key="k" :value="k">{{ n }}</option></select></label>
-        <label>层级<select v-model="patchForm.patchKind" class="ui-input" @change="constrainPatch"><option value="CONFIG">L1 远程配置</option><option value="NATIVE_PATCH">L2 原生补丁（草稿）</option></select></label>
-        <label v-if="patchForm.patchKind === 'NATIVE_PATCH'">目标基准版本码<input v-model.number="patchForm.baseVersionCode" type="number" min="1" class="ui-input" required /></label>
-        <label>补丁版本号<input v-model.number="patchForm.patchVersion" type="number" min="1" class="ui-input" required /></label>
-        <label>灰度（万分比）<input v-model.number="patchForm.rolloutBps" type="number" min="0" max="10000" class="ui-input" required /></label>
-        <label>状态<select v-model="patchForm.status" class="ui-input"><option value="DRAFT">草稿</option><option v-if="patchCanActivate(patchForm.clientType, patchForm.patchKind)" value="ACTIVE">立即生效</option><option value="DISABLED">停用</option></select></label>
-        <template v-if="patchForm.patchKind === 'NATIVE_PATCH'">
-          <label>补丁 URL（HTTPS）<input v-model.trim="patchForm.downloadUrl" class="ui-input" required /></label>
-          <label>补丁 SHA-256<input v-model.trim="patchForm.patchSha256" class="ui-input" maxlength="64" required /></label>
-          <label>RSA 签名（可选）<input v-model.trim="patchForm.patchSignature" class="ui-input" maxlength="512" /></label>
-          <label>字节数<input v-model.number="patchForm.patchBytes" type="number" min="0" class="ui-input" /></label>
-        </template>
-        <label v-else>配置 JSON<textarea v-model="patchForm.configText" class="ui-input" rows="5" /></label>
-        <label>说明<input v-model.trim="patchForm.notes" class="ui-input" maxlength="600" required /></label>
-      </form>
-      <template #footer>
-        <button type="button" class="ui-btn" :disabled="busy" @click="showPatchForm = false">取消</button>
-        <button type="submit" form="patch-form" class="ui-btn ui-btn--primary" :disabled="busy">保存</button>
-      </template>
-    </UiDrawer>
-
+    <DeliveryEditors v-model:show-rel-form="showRelForm" v-model:show-patch-form="showPatchForm"
+      :busy="busy" :rel-form="relForm" :patch-form="patchForm"
+      @constrain-release="constrainRelease" @constrain-patch="constrainPatch"
+      @save-release="saveRelease" @save-patch="savePatch" />
     <UiModal
       :open="!!confirmBox"
       :title="confirmBox?.title ?? ''"
@@ -376,9 +364,6 @@ onMounted(loadAll)
 </template>
 
 <style scoped>
-.dv-form{display:grid;gap:14px}
-.dv-form label{display:grid;gap:6px;font-size:13px;color:var(--ui-text-secondary)}
-.dv-form .ui-input{width:100%}
 .dv-chk{width:38px}
 .dv-ops{display:flex;gap:4px;white-space:nowrap}
 .dv-gap{margin-top:14px}

@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtLoading from '../../components/art/ArtLoading.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import {ref,watch} from 'vue'
 import {useAdmin} from '../../core/context.ts'
 import {adminId} from '../../core/decimal.ts'
@@ -42,39 +46,52 @@ function refresh(){read(1);emit('refresh')}
 </script>
 
 <template>
-  <section v-if="clubId&&clubId!=='1'&&can('A3.read')" class="ui-panel">
-    <div class="ui-toolbar"><h2>收款配置复核</h2><button class="ui-btn" type="button" :disabled="loading" @click="read(page)">刷新</button></div>
-    <p v-if="loading" role="status">正在读取版本…</p>
+  <ArtCard as="section" v-if="clubId&&clubId!=='1'&&can('A3.read')" class="ui-panel">
+    <div class="ui-toolbar"><h2>收款配置复核</h2><ArtButton class="ui-btn" native-type="button" :disabled="loading" @click="read(page)">刷新</ArtButton></div>
+    <ArtLoading v-if="loading" />
     <p v-else-if="error" role="alert" class="ui-error">{{error}}</p>
     <template v-else-if="result">
       <p v-if="result.sandbox">仅限隔离沙箱。模拟激活须有对应商户的有效签名授权，无法用于生产收款。</p>
       <p v-else>真实激活已关闭。可提交版本并核准资料，核准不会更换收款账户或开启交易。正式激活还需要受信渠道接入与另行批准。</p>
       <p>资料核准为终态，修改请录入新版本。经办和复核须分别通过资金资格验证，互相代建、重置过账号的管理员不可互审。</p>
-      <p v-if="!result.items.length" class="ui-empty">暂无通过网页提交的收款版本。</p>
-      <div v-else class="ui-table-wrap"><table class="ui-table">
-        <thead><tr><th>版本 / 经办</th><th>商户 / 应用</th><th>凭证摘要前缀</th><th>结论 / 截止时间</th><th>独立复核</th></tr></thead>
-        <tbody><tr v-for="r in result.items" :key="clubId+':'+r.version">
-          <td>V{{r.version}}<br>#{{r.maker}}</td><td>{{r.receiver}}<br>{{r.app}}</td><td>{{r.prefix}}</td>
-          <td>{{states[r.state]}}<br>{{r.expires}}</td>
-          <td v-if="r.state!=='PENDING'">{{r.reason||'请重新录入版本'}}</td>
-          <td v-else-if="session?.actorId===r.maker">本人经办，须回避</td>
-          <td v-else-if="!can('A3.approve')">仅可查看</td>
-          <td v-else-if="!session?.financiallyAccredited">请先完成「资金资格」验证</td>
-          <td v-else>
-            <label>复核意见 <input v-model.trim="notes[r.version]" maxlength="240" class="ui-input" placeholder="请勿填写密钥或账号"></label>
-            <div class="ui-toolbar">
-              <FinanceAction v-for="action in (result.sandbox?['REVIEWED_INACTIVE','SANDBOX_ACTIVE','REJECTED']:['REVIEWED_INACTIVE','REJECTED'])"
-                :key="action" permission="A3.approve" :path="`/ops/finance/payments/${clubId}/${r.version}/review`"
-                :body="{terms:{action,scopeDigest:r.digest,reason:notes[r.version]}}" :disabled="(notes[r.version]?.length??0)<2"
-                :title="action==='REJECTED'?'驳回':action==='SANDBOX_ACTIVE'?'沙箱模拟激活':'仅核准资料'"
-                :danger="action!=='REVIEWED_INACTIVE'" @done="refresh"
-                :detail="`门店 #${clubId}，版本 V${r.version}，商户 ${r.receiver}。意见：${notes[r.version]}。`+
-                  (action==='SANDBOX_ACTIVE'?'仅在隔离环境切换模拟收款。':action==='REJECTED'?'驳回本版，不会改动现行配置。':'仅登记核准，不激活收款。')"/>
-            </div>
-          </td>
-        </tr></tbody>
-      </table></div>
+      <ElEmpty v-if="!result.items.length" class="ui-empty" :image-size="82"><template #description>暂无通过网页提交的收款版本。</template></ElEmpty>
+      <div v-else class="ui-table-wrap">
+        <ArtTable :data="result.items" :row-key="(r: any) => clubId+':'+r.version">
+          <ElTableColumn label="版本 / 经办" min-width="138">
+            <template #default="{ row: r }">V{{r.version}}<br>#{{r.maker}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="商户 / 应用" min-width="138">
+            <template #default="{ row: r }">{{r.receiver}}<br>{{r.app}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="凭证摘要前缀" min-width="138">
+            <template #default="{ row: r }">{{r.prefix}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="结论 / 截止时间" min-width="165">
+            <template #default="{ row: r }">{{states[r.state]}}<br>{{r.expires}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="独立复核" min-width="250">
+            <template #default="{ row: r }">
+              <template v-if="r.state!=='PENDING'">{{r.reason||'请重新录入版本'}}</template>
+              <template v-else-if="session?.actorId===r.maker">本人经办，须回避</template>
+              <template v-else-if="!can('A3.approve')">仅可查看</template>
+              <template v-else-if="!session?.financiallyAccredited">请先完成「资金资格」验证</template>
+              <template v-else>
+                          <label>复核意见 <ElInput v-model.trim="notes[r.version]" maxlength="240" class="art-field" placeholder="请勿填写密钥或账号" /></label>
+                          <div class="ui-toolbar">
+                            <FinanceAction v-for="action in (result.sandbox?['REVIEWED_INACTIVE','SANDBOX_ACTIVE','REJECTED']:['REVIEWED_INACTIVE','REJECTED'])"
+                              :key="action" permission="A3.approve" :path="`/ops/finance/payments/${clubId}/${r.version}/review`"
+                              :body="{terms:{action,scopeDigest:r.digest,reason:notes[r.version]}}" :disabled="(notes[r.version]?.length??0)<2"
+                              :title="action==='REJECTED'?'驳回':action==='SANDBOX_ACTIVE'?'沙箱模拟激活':'仅核准资料'"
+                              :danger="action!=='REVIEWED_INACTIVE'" @done="refresh"
+                              :detail="`门店 #${clubId}，版本 V${r.version}，商户 ${r.receiver}。意见：${notes[r.version]}。`+
+                                (action==='SANDBOX_ACTIVE'?'仅在隔离环境切换模拟收款。':action==='REJECTED'?'驳回本版，不会改动现行配置。':'仅登记核准，不激活收款。')"/>
+                          </div>
+                        </template>
+            </template>
+          </ElTableColumn>
+        </ArtTable>
+      </div>
       <PageControls :page="page" :has-more="result.more" :loading="loading" @change="read"/>
     </template>
-  </section>
+  </ArtCard>
 </template>

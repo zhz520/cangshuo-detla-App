@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ArtFilePicker from '../../components/art/ArtFilePicker.vue'
 import {onScopeDispose,ref} from 'vue'
 import {evidence,type ReceiptImage} from './privateFile.ts'
 const emit=defineEmits<{change:[file:ReceiptImage|null]}>()
@@ -17,7 +18,7 @@ onScopeDispose(()=>version++)
 </script>
 <template>
   <label>凭证影像（JPG / PNG，最多 1 MiB）
-    <input class="ui-input" type="file" accept="image/png,image/jpeg" @change="pick">
+    <ArtFilePicker accept="image/png,image/jpeg" @change="pick" />
   </label>
   <p v-if="error" class="ui-error" role="alert">文件不符合格式或大小限制。</p>
 </template>

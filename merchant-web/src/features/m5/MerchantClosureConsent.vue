@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import ArtRequiredCheck from '../../ui/art/ArtRequiredCheck.vue'
+import ArtButton from '../../ui/art/ArtButton.vue'
+import ArtLoading from '../../ui/art/ArtLoading.vue'
+import ArtForm from '../../ui/art/ArtForm.vue'
+import { ElInput } from 'element-plus/es/components/input/index'
+import { ElAlert } from 'element-plus/es/components/alert/index'
 import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useMerchant } from '../../core/context'
 import { failureText } from './useM5'
@@ -9,7 +15,7 @@ const statuses=['NONE','PENDING_OWNER','PENDING_VERIFIED_OWNER','DECLINED','EXPI
 type Status=typeof statuses[number]
 const statusText:Record<Status,string>={
   NONE:'暂无平台清偿工单。',PENDING_OWNER:'平台已登记，等待本人决定。门店仍可正常营业。',
-  PENDING_VERIFIED_OWNER:'已记录店主同意，待可信后端确认。门店仍正常接单，尚未进入清偿。',
+  PENDING_VERIFIED_OWNER:'店主已同意，待核准。门店仍正常接单，尚未进入清偿。',
   DECLINED:'您已拒绝本次工单。未停止下单。',EXPIRED:'工单已失效，未停止下单。',
   NEW_ORDERS_PAUSED:'已停止新订单。历史订单及售后仍可处理，尚未进入正式清偿或关店。',
   NOT_VERIFIABLE:'工单当前无法安全核验，未开放确认。',SETTLING:'已停止新增交易，正在清偿。历史订单和售后仍保留，尚未关店。',
@@ -68,31 +74,31 @@ async function send(){
 </script>
 
 <template>
-  <article class="ui-panel">
-    <header class="ui-page-head"><div><h2>平台清偿工单</h2><p>仅店主能确认。确认停单不等于关店。</p></div>
-      <button class="ui-btn" :disabled="busy" type="button" @click="load">刷新</button></header>
-    <p v-if="busy" class="ui-status" role="status">核验中…</p>
+  <article class="art-card ui-panel">
+    <header class="art-card-header ui-page-head"><div><h2>平台清偿工单</h2><p>仅店主能确认。确认停单不等于关店。</p></div>
+      <ArtButton class="ui-btn" :disabled="busy" @click="load">刷新</ArtButton></header>
+    <ArtLoading v-if="busy"/>
     <p v-if="notice" class="ui-status" role="status">{{notice}}</p>
-    <p v-if="error" class="ui-error" role="alert">{{error}}</p>
+    <ElAlert v-if="error" class="ui-error" type="error" :closable="false"><template #title>{{error}}</template></ElAlert>
     <p v-if="data">{{statusText[data.status]}}</p>
     <template v-if="data?.status==='PENDING_OWNER'">
       <p>工单 {{data.ticketId}} · {{data.reason}}</p>
       <div v-if="!choice" class="ui-toolbar">
-        <button class="ui-btn" type="button" :disabled="busy" @click="choose('DECLINE')">拒绝本次工单</button>
-        <button class="ui-btn ui-btn--primary" type="button" :disabled="busy" @click="choose('ACCEPT')">同意停止新订单</button>
+        <ArtButton class="ui-btn" :disabled="busy" @click="choose('DECLINE')">拒绝本次工单</ArtButton>
+        <ArtButton type="primary" class="ui-btn ui-btn--primary" :disabled="busy" @click="choose('ACCEPT')">同意停止新订单</ArtButton>
       </div>
-      <form v-else class="closure-confirm" @submit.prevent="send">
+      <ArtForm v-else class="closure-confirm" @submit.prevent="send">
         <p>{{choice==='ACCEPT'
-          ?'确认会登记本人同意，只有可信后端核准后才会停止新订单。旧订单、退款和售后仍可处理，关店另需平台异人复核。'
+          ?'确认后登记本人同意，核准后才会停止新订单。旧订单、退款和售后仍可处理，关店另需平台异人复核。'
           :'拒绝只处理本次工单，不会停止下单或变更资金。'}}</p>
-        <label>当前店主账号密码 <input class="ui-input" v-model="password" type="password" autocomplete="current-password"
+        <label>当前店主账号密码 <ElInput class="art-input" v-model="password" type="password" autocomplete="current-password"
           required maxlength="72"/></label>
-        <label><input v-model="confirm" type="checkbox" required/> 我已核实工单并确认上述操作</label>
+        <ArtRequiredCheck v-model="confirm">我已核实工单并确认上述操作</ArtRequiredCheck>
         <div class="ui-toolbar">
-          <button class="ui-btn" type="button" @click="reset">取消</button>
-          <button class="ui-btn ui-btn--primary" :disabled="busy||!confirm||!password">确认{{choice==='ACCEPT'?'登记同意':'拒绝'}}</button>
+          <ArtButton class="ui-btn" @click="reset">取消</ArtButton>
+          <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="busy||!confirm||!password">确认{{choice==='ACCEPT'?'登记同意':'拒绝'}}</ArtButton>
         </div>
-      </form>
+      </ArtForm>
     </template>
   </article>
 </template>

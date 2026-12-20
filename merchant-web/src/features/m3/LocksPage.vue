@@ -1,4 +1,12 @@
 <script setup lang="ts">
+import ArtButton from '../../ui/art/ArtButton.vue'
+import { ElTag } from 'element-plus/es/components/tag/index'
+import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtLoading from '../../ui/art/ArtLoading.vue'
+import ArtEmpty from '../../ui/art/ArtEmpty.vue'
+import { ElSelect, ElOption } from 'element-plus/es/components/select/index'
+import { ElInput } from 'element-plus/es/components/input/index'
+import { ElAlert } from 'element-plus/es/components/alert/index'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useMerchant } from '../../core/context'
 import { formatCents } from '../../core/decimal'
@@ -44,37 +52,43 @@ onBeforeUnmount(cancel)
 
 <template>
   <section v-if="available" class="ui-page">
-    <header class="ui-page-head">
+    <header class="art-card-header ui-page-head">
       <div><h1>锁客归因</h1></div>
       <div class="ui-toolbar">
-        <button v-if="can('cs.rank')" class="ui-btn" @click="navigate('m3.performance')">查看客服业绩</button>
-        <button v-if="session?.status==='OFF_DUTY' && can('staff.duty')" class="ui-btn" @click="navigate('m1.home')">去上班</button>
-        <button type="button" class="ui-btn" :disabled="busy" @click="load">刷新</button>
+        <ArtButton v-if="can('cs.rank')" class="ui-btn" @click="navigate('m3.performance')">查看客服业绩</ArtButton>
+        <ArtButton v-if="session?.status==='OFF_DUTY' && can('staff.duty')" class="ui-btn" @click="navigate('m1.home')">去上班</ArtButton>
+        <ArtButton class="ui-btn" :disabled="busy" @click="load">刷新</ArtButton>
       </div>
     </header>
-    <section class="ui-panel"><h2>锁定老板 · 5 小时归因</h2><LockForm @locked="query='';mode='';load()" /></section>
-    <section class="ui-panel">
+    <section class="art-card ui-panel"><h2>锁定老板 · 5 小时归因</h2><LockForm @locked="query='';mode='';load()" /></section>
+    <section class="art-card ui-panel">
       <h2>我当前锁定的老板</h2>
-      <p v-if="busy" class="ui-skeleton" role="status">正在读取…</p>
-      <p v-else-if="error" class="ui-error" role="alert">{{ error }}</p>
-      <p v-else-if="!rows.length" class="ui-empty">没有生效中的锁客</p>
+      <ArtLoading v-if="busy"/>
+      <ElAlert v-else-if="error" class="ui-error" type="error" :closable="false"><template #title>{{ error }}</template></ElAlert>
+      <ArtEmpty v-else-if="!rows.length">没有生效中的锁客</ArtEmpty>
       <template v-else>
       <div class="ui-toolbar">
-        <input type="search" v-model="query" class="ui-input" inputmode="numeric" maxlength="8" placeholder="搜索老板短 ID" aria-label="搜索老板短 ID" autocomplete="off">
-        <select v-model="mode" class="ui-input" aria-label="成交情况">
-          <option value="">全部成交状态</option><option value="converted">已有成交</option><option value="pending">尚未成交</option>
-        </select>
+        <ElInput type="search" clearable v-model="query" class="art-input" inputmode="numeric" maxlength="8" placeholder="搜索老板短 ID" aria-label="搜索老板短 ID" autocomplete="off"/>
+        <ElSelect v-model="mode" class="art-select" aria-label="成交情况" :empty-values="[null,undefined]">
+          <ElOption value="" label="全部成交状态"/><ElOption value="converted" label="已有成交"/><ElOption value="pending" label="尚未成交"/>
+        </ElSelect>
         <span class="ui-caption">匹配 {{ visible.length }} / {{ rows.length }}</span>
       </div>
-      <p v-if="!visible.length" class="ui-empty">没有符合筛选条件的锁客</p>
+      <ArtEmpty v-if="!visible.length">没有符合筛选条件的锁客</ArtEmpty>
       <div v-else class="ui-table-wrap">
-        <table class="ui-table">
-          <thead><tr><th>老板短 ID</th><th>剩余时间</th><th>到期时间（上海）</th><th>成交单数</th><th>归因业绩</th></tr></thead>
-          <tbody><tr v-for="row in visible" :key="row.id">
-            <td>{{ row.bossShortId }}</td><td><span class="ui-badge" :class="remaining(row.remainingSeconds)?'ui-badge--accent':'ui-badge--orange'">{{ remaining(row.remainingSeconds)??'临近到期，请刷新' }}</span></td>
-            <td>{{ lockExpiry(row.expireAt) }}</td><td>{{ row.orders }}</td><td>¥{{ formatCents(row.netCents) }}</td>
-          </tr></tbody>
-        </table>
+        <ArtTable :data="visible" row-key="id" :columns="[
+          { prop:'bossShortId', label:'老板短 ID', minWidth:112 },
+          { prop:'remainingSeconds', label:'剩余时间', minWidth:96 },
+          { prop:'expireAt', label:'到期时间（上海）', minWidth:164 },
+          { prop:'orders', label:'成交单数', minWidth:96 },
+          { prop:'netCents', label:'归因业绩', minWidth:96, align:'right' },
+        ]">
+          <template #bossShortId="{ row:row }">{{ row.bossShortId }}</template>
+          <template #remainingSeconds="{ row:row }"><ElTag disable-transitions class="ui-badge" :class="remaining(row.remainingSeconds)?'ui-badge--accent':'ui-badge--orange'">{{ remaining(row.remainingSeconds)??'临近到期，请刷新' }}</ElTag></template>
+          <template #expireAt="{ row:row }">{{ lockExpiry(row.expireAt) }}</template>
+          <template #orders="{ row:row }">{{ row.orders }}</template>
+          <template #netCents="{ row:row }">¥{{ formatCents(row.netCents) }}</template>
+        </ArtTable>
       </div>
       </template>
     </section>

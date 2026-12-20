@@ -1,10 +1,16 @@
 <script setup lang="ts">
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtDialog from '../../components/art/ArtDialog.vue'
+import ArtForm from '../../components/art/ArtForm.vue'
+import ArtSearchBar from '../../components/art/ArtSearchBar.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, Refresh, Search } from '@element-plus/icons-vue'
 import { useAdmin } from '../../core/context.ts'
 import { readableError } from '../../core/api.ts'
-import CrudToolbar from '../../components/eladmin/CrudToolbar.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 
 interface ClubOpt { clubId: string; clubName: string; officialDemo: boolean | number }
 interface CsStaffRow {
@@ -150,8 +156,8 @@ onBeforeUnmount(() => ctrl?.abort())
 </script>
 
 <template>
-  <div class="eladmin-page">
-    <div v-if="showSearch" class="eladmin-search-card">
+  <div class="art-page">
+    <ArtSearchBar v-if="showSearch" class="art-search-card">
       <el-radio-group v-model="filters.mode" @change="page = 1; load()">
         <el-radio-button value="ALL">全部模式</el-radio-button>
         <el-radio-button value="OFFICIAL_DEMO">官方体验站客服</el-radio-button>
@@ -161,12 +167,14 @@ onBeforeUnmount(() => ctrl?.abort())
         <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
       </el-select>
       <el-input v-model="filters.q" autocomplete="off" @clear="page = 1; load()" placeholder="客服昵称 / 短 ID" clearable style="width:180px" @keyup.enter="page = 1; load()" />
-      <el-button type="primary" :icon="Search" @click="page = 1; load()">搜索</el-button>
-      <el-button :icon="Refresh" @click="resetFilters">重置</el-button>
-    </div>
+      <template #actions>
+        <ArtButton type="primary" :icon="Search" @click="page = 1; load()">搜索</ArtButton>
+      <ArtButton :icon="Refresh" @click="resetFilters">重置</ArtButton>
+      </template>
+    </ArtSearchBar>
 
-    <div class="eladmin-table-card">
-      <CrudToolbar
+    <ArtCard as="div" class="art-table-card">
+      <ArtTableHeader
         v-model:table-size="tableSize" v-model:visible="visible" :optional-columns="optionalColumns"
         title="客服账号"
         :error="listError"
@@ -185,15 +193,15 @@ onBeforeUnmount(() => ctrl?.abort())
       >
         <template #left>
           <template v-if="superAdmin && picked.length">
-            <el-button size="small" type="success" plain @click="runBatch('ON_DUTY')">上岗</el-button>
-            <el-button size="small" type="warning" plain @click="runBatch('OFF_DUTY')">离岗</el-button>
-            <el-button size="small" plain @click="runBatch('ENABLE')">启用</el-button>
+            <ArtButton size="small" type="success" plain @click="runBatch('ON_DUTY')">上岗</ArtButton>
+            <ArtButton size="small" type="warning" plain @click="runBatch('OFF_DUTY')">离岗</ArtButton>
+            <ArtButton size="small" plain @click="runBatch('ENABLE')">启用</ArtButton>
           </template>
         </template>
-      </CrudToolbar>
+      </ArtTableHeader>
 
-      <el-table ref="table" :size="tableSize" v-loading="loading" :data="items" stripe max-height="max(320px, 64dvh)"
-        :empty-text="loading ? '加载中…' : listError ? '列表不可用' : '暂无匹配记录'"
+      <ArtTable ref="table" :size="tableSize" :loading="loading" :data="items" stripe max-height="max(320px, 64dvh)"
+        :empty-text="listError ? '列表不可用' : '暂无匹配记录'"
         @selection-change="(v: CsStaffRow[]) => picked = v">
         <el-table-column v-if="superAdmin" type="selection" width="46" />
         <el-table-column v-if="visible.includes('运行模式')" key="运行模式" label="运行模式" width="110" align="center">
@@ -225,13 +233,13 @@ onBeforeUnmount(() => ctrl?.abort())
         </el-table-column>
         <el-table-column v-if="superAdmin" label="操作" width="140" fixed="right" align="center">
           <template #default="{ row }">
-            <el-button link type="primary" size="small" :icon="Edit" @click="openEdit(row)">编辑</el-button>
-            <el-button v-if="!Number(row.isSuperManager)" link type="danger" size="small" :icon="Delete" @click="runDelete([row])">停用</el-button>
+            <ArtButton link type="primary" size="small" :icon="Edit" @click="openEdit(row)">编辑</ArtButton>
+            <ArtButton v-if="!Number(row.isSuperManager)" link type="danger" size="small" :icon="Delete" @click="runDelete([row])">停用</ArtButton>
           </template>
         </el-table-column>
-      </el-table>
+      </ArtTable>
 
-      <div v-if="!listError" class="eladmin-pager">
+      <div v-if="!listError" class="art-pager">
         <el-pagination
           v-model:current-page="page"
           v-model:page-size="size"
@@ -244,10 +252,10 @@ onBeforeUnmount(() => ctrl?.abort())
           @size-change="page = 1; load()"
         />
       </div>
-    </div>
+    </ArtCard>
 
-    <el-dialog v-model="dialogOpen" :title="form.staffId ? '编辑客服' : '新增客服'" width="500px" destroy-on-close>
-      <el-form label-width="96px">
+    <ArtDialog v-model="dialogOpen" :title="form.staffId ? '编辑客服' : '新增客服'" width="500px" destroy-on-close>
+      <ArtForm label-width="96px">
         <el-form-item label="所属俱乐部" required>
           <el-select v-model="form.clubId" :disabled="!!form.staffId" style="width:100%">
             <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName + (Number(c.officialDemo) ? '（官方）' : '')" :value="c.clubId" />
@@ -277,11 +285,11 @@ onBeforeUnmount(() => ctrl?.abort())
             <el-radio value="DISABLED">停用</el-radio>
           </el-radio-group>
         </el-form-item>
-      </el-form>
+      </ArtForm>
       <template #footer>
-        <el-button @click="dialogOpen = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="submitStaff">保存</el-button>
+        <ArtButton @click="dialogOpen = false">取消</ArtButton>
+        <ArtButton type="primary" :loading="saving" @click="submitStaff">保存</ArtButton>
       </template>
-    </el-dialog>
+    </ArtDialog>
   </div>
 </template>

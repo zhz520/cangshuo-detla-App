@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtForm from '../../components/art/ArtForm.vue'
+import ArtLoading from '../../components/art/ArtLoading.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import {onMounted,ref,computed} from 'vue'
 import {words,obj} from './contracts.ts'
 import {restrictionChoice,restrictionDraft,type RestrictionChoice,type RestrictionScope} from '../../features/compliance/restrictions.ts'
@@ -56,54 +61,79 @@ function restrict(){
 <template>
   <main class="ui-page">
     <header class="ui-page-head"><div><h1>违禁词与跨店限制</h1><p>新规则限制新增业务；查单、履约、售后、申诉和账号保护不受黑名单影响。</p></div>
-      <button class="ui-btn" :disabled="busy" @click="refresh()">刷新</button>
+      <ArtButton class="ui-btn" :disabled="busy" @click="refresh()">刷新</ArtButton>
     </header>
+    <ArtLoading v-if="busy" />
     <p v-if="error" class="ui-error" role="alert">{{error}}</p><p v-if="notice" class="ui-status" role="status">{{notice}}</p>
-    <section v-if="dictionary" class="ui-panel">
+    <ArtCard as="section" v-if="dictionary" class="ui-panel">
       <h2>全平台违禁词 · {{terms.length}} / 256</h2>
-      <div class="ui-toolbar"><input v-model.trim="query" class="ui-input" aria-label="搜索违禁词" placeholder="搜索词库">
-        <form v-if="write" class="ui-toolbar" @submit.prevent="save()">
-          <input v-model.trim="input" class="ui-input" required maxlength="30" aria-label="违禁词" :placeholder="editing?'修改 '+editing:'新违禁词'">
-          <button class="ui-btn ui-btn--primary" :disabled="busy||!editing&&terms.length>=256">{{editing?'保存修改':'新增'}}</button>
-          <button v-if="editing" type="button" class="ui-btn" @click="editing='';input=''">取消</button>
-        </form>
+      <div class="ui-toolbar"><ElInput v-model.trim="query" class="art-field" aria-label="搜索违禁词" placeholder="搜索词库" />
+        <ArtForm v-if="write" class="ui-toolbar" @submit.prevent="save()">
+          <ElInput v-model.trim="input" class="art-field" required maxlength="30" aria-label="违禁词" :placeholder="editing?'修改 '+editing:'新违禁词'" />
+          <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="busy||!editing&&terms.length>=256">{{editing?'保存修改':'新增'}}</ArtButton>
+          <ArtButton v-if="editing" native-type="button" class="ui-btn" @click="editing='';input=''">取消</ArtButton>
+        </ArtForm>
       </div>
-      <p v-if="!visible.length" class="ui-empty">{{terms.length?'没有匹配的条目':'尚未添加违禁词'}}</p>
-      <div v-else class="ui-table-wrap"><table class="ui-table"><thead><tr><th>违禁词</th><th v-if="write">操作</th></tr></thead>
-        <tbody><tr v-for="t in visible" :key="t"><td>{{t}}</td><td v-if="write">
-          <button class="ui-btn ui-btn--quiet" :disabled="busy" @click="editing=t;input=t">编辑</button>
-          <button class="ui-btn ui-btn--danger" :disabled="busy" @click="save(t)">删除</button>
-        </td></tr></tbody>
-      </table></div>
-    </section>
-    <section v-if="dictionary" class="ui-panel">
+      <ElEmpty v-if="!visible.length" class="ui-empty" :image-size="82"><template #description>{{terms.length?'没有匹配的条目':'尚未添加违禁词'}}</template></ElEmpty>
+      <div v-else class="ui-table-wrap">
+        <ArtTable :data="visible" :row-key="(t: string) => t">
+          <ElTableColumn label="违禁词" min-width="138">
+            <template #default="{ row: t }">{{t}}</template>
+          </ElTableColumn>
+          <ElTableColumn v-if="write" label="操作" min-width="250">
+            <template #default="{ row: t }">
+              <ArtButton link class="ui-btn ui-btn--quiet" :disabled="busy" @click="editing=t;input=t">编辑</ArtButton>
+              <ArtButton type="danger" plain class="ui-btn ui-btn--danger" :disabled="busy" @click="save(t)">删除</ArtButton>
+            </template>
+          </ElTableColumn>
+        </ArtTable>
+      </div>
+    </ArtCard>
+    <ArtCard as="section" v-if="dictionary" class="ui-panel">
       <h2>跨店黑名单</h2>
       <p>按已实名主体或唯一有效的推送设备登记匹配。未验证或匹配多台设备时拒绝变更。规则持续至人工解封，不回传实名或设备原始标识。</p>
-      <form v-if="write" class="ui-toolbar" @submit.prevent="restrict">
-        <input v-model.trim="shortId" class="ui-input" type="text" required autocomplete="off" maxlength="8" pattern="[0-9]{7,8}" placeholder="确认用户短号" aria-label="用户短号">
-        <select v-model="scope" class="ui-input" :disabled="!!selected" aria-label="限制范围">
-          <option value="PERSON">实名主体</option><option value="DEVICE">已验证设备登记</option>
-        </select>
-        <select v-if="!selected?.blocked" v-model="reason" class="ui-input" aria-label="限制原因">
-          <option value="FRAUD">欺诈</option><option value="HARASSMENT">骚扰</option><option value="PROHIBITED_CONTENT">违禁内容</option>
-        </select>
-        <button class="ui-btn ui-btn--primary" :disabled="busy">{{selected?.blocked?'确认解封':'确认拉黑'}}</button>
-        <button v-if="selected" class="ui-btn" type="button" @click="reset">取消 {{selected.target.slice(6)}}</button>
-      </form>
-      <p v-if="!choices.length" class="ui-empty">暂无跨店限制记录</p>
-      <div v-else class="ui-table-wrap"><table class="ui-table">
-        <thead><tr><th>脱敏编号</th><th>匹配依据</th><th>影响范围</th><th>原因</th><th>变更时间（UTC）</th><th>状态</th><th v-if="write">操作</th></tr></thead>
-        <tbody><tr v-for="c in choices" :key="c.target">
-          <td>{{c.target.slice(6)}}</td><td>{{c.scope==='PERSON'?'实名主体':'设备登记'}}</td><td>{{c.extended?'新单、私聊与售前':'仅聊天'}}</td>
-          <td>{{reasonName[c.reason]}}</td><td>{{c.date}}</td><td>{{c.blocked?'限制中':'已解除'}}</td>
-          <td v-if="write"><button class="ui-btn" :disabled="busy" @click="select(c)">{{c.blocked?'解封':'重新拉黑'}}</button></td>
-        </tr></tbody>
-      </table></div>
-      <div class="ui-toolbar">
-        <button v-if="cursor" class="ui-btn" :disabled="busy" @click="refresh('')">首页</button>
-        <button v-if="more" class="ui-btn" :disabled="busy" @click="refresh(choices.at(-1)?.target.slice(6))">下一页</button>
+      <ArtForm v-if="write" class="ui-toolbar" @submit.prevent="restrict">
+        <ElInput class="art-field" v-model.trim="shortId" type="text" required autocomplete="off" maxlength="8" pattern="[0-9]{7,8}" placeholder="确认用户短号" aria-label="用户短号" />
+        <ElSelect v-model="scope" class="art-choice" :disabled="!!selected" aria-label="限制范围" :teleported="false">
+          <ElOption value="PERSON" label="实名主体" /><ElOption value="DEVICE" label="已验证设备登记" />
+        </ElSelect>
+        <ElSelect v-if="!selected?.blocked" v-model="reason" class="art-choice" aria-label="限制原因" :teleported="false">
+          <ElOption value="FRAUD" label="欺诈" /><ElOption value="HARASSMENT" label="骚扰" /><ElOption value="PROHIBITED_CONTENT" label="违禁内容" />
+        </ElSelect>
+        <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="busy">{{selected?.blocked?'确认解封':'确认拉黑'}}</ArtButton>
+        <ArtButton v-if="selected" class="ui-btn" native-type="button" @click="reset">取消 {{selected.target.slice(6)}}</ArtButton>
+      </ArtForm>
+      <ElEmpty v-if="!choices.length" class="ui-empty" :image-size="82"><template #description>暂无跨店限制记录</template></ElEmpty>
+      <div v-else class="ui-table-wrap">
+        <ArtTable :data="choices" row-key="target">
+          <ElTableColumn label="脱敏编号" min-width="165">
+            <template #default="{ row: c }">{{c.target.slice(6)}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="匹配依据" min-width="138">
+            <template #default="{ row: c }">{{c.scope==='PERSON'?'实名主体':'设备登记'}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="影响范围" min-width="138">
+            <template #default="{ row: c }">{{c.extended?'新单、私聊与售前':'仅聊天'}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="原因" min-width="138">
+            <template #default="{ row: c }">{{reasonName[c.reason]}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="变更时间（UTC）" min-width="165">
+            <template #default="{ row: c }">{{c.date}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="状态" min-width="165">
+            <template #default="{ row: c }">{{c.blocked?'限制中':'已解除'}}</template>
+          </ElTableColumn>
+          <ElTableColumn v-if="write" label="操作" min-width="250">
+            <template #default="{ row: c }"><ArtButton class="ui-btn" :disabled="busy" @click="select(c)">{{c.blocked?'解封':'重新拉黑'}}</ArtButton></template>
+          </ElTableColumn>
+        </ArtTable>
       </div>
-    </section>
+      <div class="ui-toolbar">
+        <ArtButton v-if="cursor" class="ui-btn" :disabled="busy" @click="refresh('')">首页</ArtButton>
+        <ArtButton v-if="more" class="ui-btn" :disabled="busy" @click="refresh(choices.at(-1)?.target.slice(6))">下一页</ArtButton>
+      </div>
+    </ArtCard>
     <ConfirmAction v-if="confirm" :label="confirm.label" @cancel="confirm=null" @confirm="commit($event,refresh)"/>
   </main>
 </template>

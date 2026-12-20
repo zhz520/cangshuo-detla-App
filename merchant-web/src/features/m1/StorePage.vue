@@ -1,4 +1,17 @@
 <script setup lang="ts">
+import ArtConfirmButton from '../../ui/art/ArtConfirmButton.vue'
+import ArtRequiredCheck from '../../ui/art/ArtRequiredCheck.vue'
+import ArtRequiredSelect from '../../ui/art/ArtRequiredSelect.vue'
+import ArtFilePicker from '../../ui/art/ArtFilePicker.vue'
+import ArtButton from '../../ui/art/ArtButton.vue'
+import { ElCheckbox } from 'element-plus/es/components/checkbox/index'
+import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtLoading from '../../ui/art/ArtLoading.vue'
+import ArtEmpty from '../../ui/art/ArtEmpty.vue'
+import ArtForm from '../../ui/art/ArtForm.vue'
+import { ElSelect, ElOption } from 'element-plus/es/components/select/index'
+import { ElInput } from 'element-plus/es/components/input/index'
+import { ElAlert } from 'element-plus/es/components/alert/index'
 import { onScopeDispose, ref, watch } from 'vue'
 import { useMerchant } from '../../core/context.ts'
 import { bannerDraft, catalog, childPath, endpoints, library, license, message, newsDraft, publishFile,
@@ -121,8 +134,7 @@ function disclose() {
 }
 function revoke() {
   const info = licenseStatus.value.value
-  if (!can('catalog.write') || !session.value?.owner || !info?.canManage || !info.hasImage ||
-    !window.confirm('撤下当前公示图？')) return
+  if (!can('catalog.write') || !session.value?.owner || !info?.canManage || !info.hasImage) return
   off.value = ''
   action.run(() => api.prepareWrite('POST', childPath(endpoints.license, info.revision, 'revoke'),
     { decode: receipt }), licenseStatus.refresh)
@@ -135,127 +147,140 @@ watch(() => session.value?.epoch, () => {
 
 <template>
   <section class="ui-page">
-    <header class="ui-page-head"><div><h1>门店装修</h1><p>{{ session?.clubName }}</p></div></header>
+    <header class="art-card-header ui-page-head"><div><h1>门店装修</h1><p>{{ session?.clubName }}</p></div></header>
     <nav class="ui-toolbar" aria-label="装修内容">
-      <button class="ui-btn" :aria-pressed="section==='shop'" @click="section='shop';uploadTarget='price'">门头与价目图</button>
-      <button class="ui-btn" :aria-pressed="section==='banners'" @click="section='banners';uploadTarget='banner'">轮播图</button>
-      <button class="ui-btn" :aria-pressed="section==='news'" @click="section='news'">公告</button>
-      <button class="ui-btn" :aria-pressed="section==='license'" @click="section='license'">营业执照</button>
+      <ArtButton class="ui-btn" :aria-pressed="section==='shop'" @click="section='shop';uploadTarget='price'">门头与价目图</ArtButton>
+      <ArtButton class="ui-btn" :aria-pressed="section==='banners'" @click="section='banners';uploadTarget='banner'">轮播图</ArtButton>
+      <ArtButton class="ui-btn" :aria-pressed="section==='news'" @click="section='news'">公告</ArtButton>
+      <ArtButton class="ui-btn" :aria-pressed="section==='license'" @click="section='license'">营业执照</ArtButton>
     </nav>
-    <p v-if="off || action.error.value" class="ui-error" role="alert">{{ off || action.error.value }}
-      <button v-if="!off && action.canRetry.value" type="button" class="ui-btn" @click="action.retry">重试刚才操作</button></p>
+    <ElAlert v-if="off || action.error.value" class="ui-error" type="error" :closable="false"><template #title>{{ off || action.error.value }}
+      <ArtButton v-if="!off && action.canRetry.value" class="ui-btn" @click="action.retry">重试</ArtButton></template></ElAlert>
     <p v-else-if="action.status.value" class="ui-status" role="status">{{ action.status.value }}</p>
-    <article v-show="section==='shop'" class="ui-panel m1-compose">
+    <article v-show="section==='shop'" class="art-card ui-panel m1-compose">
       <h2>门头与价目图</h2>
-      <p v-if="shop.busy.value" class="ui-status">正在读取门店设置…</p>
-      <p v-else-if="shop.error.value" class="ui-error">{{ shop.error.value }} <button class="ui-btn" type="button" @click="shop.refresh">重试</button></p>
-      <form v-else-if="shop.value.value" class="m1-compose" @submit.prevent="saveStore">
+      <ArtLoading v-if="shop.busy.value"/>
+      <ElAlert v-else-if="shop.error.value" class="ui-error" type="error" :closable="false"><template #title>{{ shop.error.value }} <ArtButton class="ui-btn" @click="shop.refresh">重试</ArtButton></template></ElAlert>
+      <ArtForm v-else-if="shop.value.value" class="m1-compose" @submit.prevent="saveStore">
         <div class="ui-grid">
-          <label>门店名称 <input v-model="shopName" class="ui-input" required maxlength="64" :readonly="!can('catalog.write')"></label>
-          <label>营业时间 <input v-model="hours" class="ui-input" required maxlength="100" :readonly="!can('catalog.write')"></label>
+          <label>门店名称 <ElInput v-model="shopName" class="art-input" required maxlength="64" :readonly="!can('catalog.write')"/></label>
+          <label>营业时间 <ElInput v-model="hours" class="art-input" required maxlength="100" :readonly="!can('catalog.write')"/></label>
         </div>
-        <label>门头公告 <textarea v-model="notice" class="ui-input" rows="3" maxlength="500" :readonly="!can('catalog.write')"></textarea></label>
+        <label>门头公告 <ElInput type="textarea" v-model="notice" class="art-input" :rows="3" maxlength="500" :readonly="!can('catalog.write')"/></label>
         <label>价目图
-          <select v-model="priceMedia" class="ui-input" :disabled="!can('catalog.write')">
-            <option value="">不展示价目图</option>
-            <option v-if="priceMedia && !assets.value.value?.items.some(i => i.id === priceMedia)" :value="priceMedia">图片 #{{ priceMedia }}</option>
-            <option v-for="image in assets.value.value?.items" :key="image.id" :value="image.id">{{ image.label || '图片 #' + image.id }}</option>
-          </select>
+          <ElSelect v-model="priceMedia" class="art-select" :disabled="!can('catalog.write')" :empty-values="[null,undefined]">
+            <ElOption value="" label="不展示价目图"/>
+            <ElOption v-if="priceMedia && !assets.value.value?.items.some(i => i.id === priceMedia)" :value="priceMedia" :label="'图片 #' + (priceMedia)"/>
+            <ElOption v-for="image in assets.value.value?.items" :key="image.id" :value="image.id" :label="image.label || '图片 #' + image.id"/>
+          </ElSelect>
         </label>
         <div class="ui-toolbar">
-          <button v-if="can('catalog.write')" class="ui-btn ui-btn--primary" :disabled="action.busy.value">保存门店设置</button>
-          <button v-if="shop.value.value.priceListId && priceMedia === shop.value.value.priceListId"
-            type="button" class="ui-btn" :disabled="previewBusy" @click="getPrice">预览已保存价目图</button>
+          <ArtButton native-type="submit" type="primary" v-if="can('catalog.write')" class="ui-btn ui-btn--primary" :disabled="action.busy.value" :loading="action.busy.value">保存门店设置</ArtButton>
+          <ArtButton v-if="shop.value.value.priceListId && priceMedia === shop.value.value.priceListId"
+            class="ui-btn" :disabled="previewBusy" @click="getPrice">预览已保存价目图</ArtButton>
         </div>
-        <p v-if="previewError" class="ui-error">{{ previewError }}</p>
+        <ElAlert v-if="previewError" class="ui-error" type="error" :closable="false"><template #title>{{ previewError }}</template></ElAlert>
         <img v-if="preview" :src="preview" class="m1-preview" alt="门店价目图">
-      </form>
+      </ArtForm>
     </article>
-    <article v-if="can('catalog.write')" v-show="section==='shop'||section==='banners'" class="ui-panel m1-compose">
+    <article v-if="can('catalog.write')" v-show="section==='shop'||section==='banners'" class="art-card ui-panel m1-compose">
       <h2>选择或上传门店图片</h2>
       <div class="ui-toolbar">
-        <button type="button" class="ui-btn" :disabled="mediaOffset === 0 || assets.busy.value" @click="changeMediaPage(-1)">上一页</button>
-        <button type="button" class="ui-btn" :disabled="!assets.value.value?.hasMore || assets.busy.value" @click="changeMediaPage(1)">下一页</button>
-        <span v-if="assets.busy.value" class="ui-status">正在读取媒体…</span>
+        <ArtButton class="ui-btn" :disabled="mediaOffset === 0 || assets.busy.value" @click="changeMediaPage(-1)">上一页</ArtButton>
+        <ArtButton class="ui-btn" :disabled="!assets.value.value?.hasMore || assets.busy.value" @click="changeMediaPage(1)">下一页</ArtButton>
+        <ArtLoading v-if="assets.busy.value" inline/>
       </div>
-      <p v-if="assets.error.value" class="ui-error">{{ assets.error.value }} <button class="ui-btn" type="button" @click="assets.refresh">重试</button></p>
-      <form class="ui-toolbar" @submit.prevent="submitUpload">
+      <ElAlert v-if="assets.error.value" class="ui-error" type="error" :closable="false"><template #title>{{ assets.error.value }} <ArtButton class="ui-btn" @click="assets.refresh">重试</ArtButton></template></ElAlert>
+      <ArtForm class="ui-toolbar" @submit.prevent="submitUpload">
         <label>上传后用于
-          <select v-model="uploadTarget" class="ui-input"><option value="price">价目图</option><option value="banner">轮播图</option></select>
+          <ElSelect v-model="uploadTarget" class="art-select" :empty-values="[null,undefined]"><ElOption value="price" label="价目图"/><ElOption value="banner" label="轮播图"/></ElSelect>
         </label>
-        <label>JPG 或 PNG <input :key="fileEpoch" type="file" accept="image/png,image/jpeg" @change="uploadFile = selectedFile($event)"></label>
-        <button class="ui-btn" :disabled="!uploadFile || action.busy.value">上传并选中</button>
-      </form>
+        <ArtFilePicker label="选择图片（JPG / PNG）" :file="uploadFile" :key="fileEpoch" @change="uploadFile = selectedFile($event)"/>
+        <ArtButton native-type="submit" class="ui-btn" :disabled="!uploadFile || action.busy.value" :loading="action.busy.value">上传并选中</ArtButton>
+      </ArtForm>
       <p>上传后还需保存相应设置才会展示。</p>
-      <button v-if="uploadTarget==='banner' && section!=='banners'" class="ui-btn ui-btn--link" @click="section='banners'">前往轮播图</button>
-      <button v-if="uploadTarget==='price' && section!=='shop'" class="ui-btn ui-btn--link" @click="section='shop'">前往门头与价目图</button>
+      <ArtButton type="primary" link v-if="uploadTarget==='banner' && section!=='banners'" class="ui-btn ui-btn--link" @click="section='banners'">前往轮播图</ArtButton>
+      <ArtButton type="primary" link v-if="uploadTarget==='price' && section!=='shop'" class="ui-btn ui-btn--link" @click="section='shop'">前往门头与价目图</ArtButton>
     </article>
-    <p v-if="(section==='banners'||section==='news') && contents.busy.value" class="ui-skeleton" role="status">正在读取门店内容…</p>
-    <div v-if="contents.error.value && (section==='banners'||section==='news')" class="ui-error">{{ contents.error.value }} <button class="ui-btn" type="button" @click="contents.refresh">重新读取</button></div>
-    <article v-if="contents.value.value" v-show="section==='banners'" class="ui-panel m1-compose">
+    <ArtLoading v-if="(section==='banners'||section==='news') && contents.busy.value"/>
+    <ElAlert v-if="contents.error.value && (section==='banners'||section==='news')" class="ui-error" type="error" :closable="false"><template #title>{{ contents.error.value }} <ArtButton class="ui-btn" @click="contents.refresh">重试</ArtButton></template></ElAlert>
+    <article v-if="contents.value.value" v-show="section==='banners'" class="art-card ui-panel m1-compose">
       <h2>轮播图</h2>
-      <div v-if="contents.value.value.banners.length" class="ui-table-wrap"><table class="ui-table">
-        <thead><tr><th>标题</th><th>跳转商品</th><th>顺序</th><th>状态</th><th v-if="can('catalog.write')">操作</th></tr></thead>
-        <tbody><tr v-for="banner in contents.value.value.banners" :key="banner.id">
-          <td>{{ banner.title }}</td><td>{{ banner.productId ?? '未关联' }}</td><td>{{ banner.sortOrder }}</td><td>{{ banner.active ? '已启用' : '已停用' }}</td>
-          <td v-if="can('catalog.write')"><button type="button" class="ui-btn" :disabled="action.busy.value" @click="editBanner(banner)">编辑</button></td>
-        </tr></tbody></table></div>
-      <p v-else class="ui-empty">暂无轮播图。</p>
-      <form v-if="can('catalog.write')" class="m1-compose" @submit.prevent="saveBanner">
+      <div v-if="contents.value.value.banners.length" class="ui-table-wrap"><ArtTable :data="contents.value.value.banners" row-key="id" :columns="[
+          { prop:'title', label:'标题', minWidth:164 },
+          { prop:'productId', label:'跳转商品', minWidth:96 },
+          { prop:'sortOrder', label:'顺序', minWidth:96 },
+          { prop:'active', label:'状态', minWidth:96 },
+          ...(can('catalog.write') ? [{ prop:'actions', label:'操作', minWidth:144 }] : []),
+        ]">
+          <template #title="{ row:banner }">{{ banner.title }}</template>
+          <template #productId="{ row:banner }">{{ banner.productId ?? '未关联' }}</template>
+          <template #sortOrder="{ row:banner }">{{ banner.sortOrder }}</template>
+          <template #active="{ row:banner }">{{ banner.active ? '已启用' : '已停用' }}</template>
+          <template #actions="{ row:banner }"><ArtButton class="ui-btn" :disabled="action.busy.value" @click="editBanner(banner)">编辑</ArtButton></template>
+        </ArtTable></div>
+      <ArtEmpty v-else>暂无轮播图。</ArtEmpty>
+      <ArtForm v-if="can('catalog.write')" class="m1-compose" @submit.prevent="saveBanner">
         <strong>{{ bannerId ? '编辑轮播' : '新增轮播' }}</strong>
         <div class="ui-grid">
-          <label>标题 <input v-model="bannerTitle" class="ui-input" required maxlength="80"></label>
-          <label>跳转商品 <select v-model="bannerProduct" class="ui-input" required><option value="">选择商品</option>
-            <option v-for="product in contents.value.value.products" :key="product.id" :value="product.id">{{ product.title }}{{ product.active ? '' : '（未上架）' }}</option>
-          </select></label>
-          <label>图片 <select v-model="bannerMedia" class="ui-input" required><option value="">选择图片</option>
-            <option v-if="bannerMedia && !assets.value.value?.items.some(i => i.id === bannerMedia)" :value="bannerMedia">图片 #{{ bannerMedia }}</option>
-            <option v-for="image in assets.value.value?.items" :key="image.id" :value="image.id">{{ image.label || '图片 #' + image.id }}</option>
-          </select></label>
-          <label>顺序 <input v-model="bannerOrder" class="ui-input" required></label>
+          <label>标题 <ElInput v-model="bannerTitle" class="art-input" required maxlength="80"/></label>
+          <ArtRequiredSelect v-model="bannerProduct" label="跳转商品" placeholder="选择商品"
+            :options="contents.value.value.products.map(p=>({value:p.id,label:p.title+(p.active?'':'（未上架）')}))"/>
+          <ArtRequiredSelect v-model="bannerMedia" label="图片" placeholder="选择图片"
+            :options="[
+              ...(bannerMedia && !assets.value.value?.items.some(i=>i.id===bannerMedia) ? [{value:bannerMedia,label:'图片 #'+bannerMedia}] : []),
+              ...(assets.value.value?.items ?? []).map(i=>({value:i.id,label:i.label || '图片 #'+i.id}))
+            ]"/>
+          <label>顺序 <ElInput v-model="bannerOrder" class="art-input" required/></label>
         </div>
-        <div class="ui-toolbar"><label><input v-model="bannerActive" type="checkbox">启用</label>
-          <button class="ui-btn ui-btn--primary" :disabled="action.busy.value">保存轮播</button>
-          <button v-if="bannerId" type="button" class="ui-btn" :disabled="action.busy.value" @click="editBanner()">取消编辑</button></div>
-      </form>
+        <div class="ui-toolbar"><ElCheckbox v-model="bannerActive">启用</ElCheckbox>
+          <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="action.busy.value" :loading="action.busy.value">保存轮播</ArtButton>
+          <ArtButton v-if="bannerId" class="ui-btn" :disabled="action.busy.value" @click="editBanner()">取消编辑</ArtButton></div>
+      </ArtForm>
     </article>
-    <article v-if="contents.value.value" v-show="section==='news'" class="ui-panel m1-compose">
+    <article v-if="contents.value.value" v-show="section==='news'" class="art-card ui-panel m1-compose">
       <h2>门店公告</h2>
-      <div v-if="contents.value.value.announcements.length" class="ui-table-wrap"><table class="ui-table">
-        <thead><tr><th>标题</th><th>摘要</th><th>状态</th><th v-if="can('catalog.write')">操作</th></tr></thead>
-        <tbody><tr v-for="news in contents.value.value.announcements" :key="news.id">
-          <td>{{ news.title }}</td><td>{{ news.summary }}</td><td>{{ news.published ? '已发布' : '未发布' }}{{ news.pinned ? ' · 置顶' : '' }}</td>
-          <td v-if="can('catalog.write')"><button type="button" class="ui-btn" :disabled="action.busy.value" @click="editNews(news)">编辑</button></td>
-        </tr></tbody></table></div>
-      <p v-else class="ui-empty">暂无公告。</p>
-      <form v-if="can('catalog.write')" class="m1-compose" @submit.prevent="saveNews">
+      <div v-if="contents.value.value.announcements.length" class="ui-table-wrap"><ArtTable :data="contents.value.value.announcements" row-key="id" :columns="[
+          { prop:'title', label:'标题', minWidth:164 },
+          { prop:'summary', label:'摘要', minWidth:164 },
+          { prop:'published', label:'状态', minWidth:96 },
+          ...(can('catalog.write') ? [{ prop:'actions', label:'操作', minWidth:144 }] : []),
+        ]">
+          <template #title="{ row:news }">{{ news.title }}</template>
+          <template #summary="{ row:news }">{{ news.summary }}</template>
+          <template #published="{ row:news }">{{ news.published ? '已发布' : '未发布' }}{{ news.pinned ? ' · 置顶' : '' }}</template>
+          <template #actions="{ row:news }"><ArtButton class="ui-btn" :disabled="action.busy.value" @click="editNews(news)">编辑</ArtButton></template>
+        </ArtTable></div>
+      <ArtEmpty v-else>暂无公告。</ArtEmpty>
+      <ArtForm v-if="can('catalog.write')" class="m1-compose" @submit.prevent="saveNews">
         <strong>{{ newsId ? '编辑公告' : '新增公告' }}</strong>
-        <label>标题 <input v-model="newsTitle" class="ui-input" required maxlength="100"></label>
-        <label>摘要 <input v-model="newsSummary" class="ui-input" maxlength="256"></label>
-        <label>正文 <textarea v-model="newsBody" rows="5" maxlength="5000" required class="ui-input"></textarea></label>
-        <div class="ui-toolbar"><label><input v-model="pinned" type="checkbox">置顶</label>
-          <label><input v-model="published" type="checkbox">发布到门店</label>
-          <button class="ui-btn ui-btn--primary" :disabled="action.busy.value">保存公告</button>
-          <button v-if="newsId" type="button" class="ui-btn" :disabled="action.busy.value" @click="editNews()">取消编辑</button></div>
+        <label>标题 <ElInput v-model="newsTitle" class="art-input" required maxlength="100"/></label>
+        <label>摘要 <ElInput v-model="newsSummary" class="art-input" maxlength="256"/></label>
+        <label>正文 <ElInput type="textarea" v-model="newsBody" :rows="5" maxlength="5000" required class="art-input"/></label>
+        <div class="ui-toolbar"><ElCheckbox v-model="pinned">置顶</ElCheckbox>
+          <ElCheckbox v-model="published">发布到门店</ElCheckbox>
+          <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="action.busy.value" :loading="action.busy.value">保存公告</ArtButton>
+          <ArtButton v-if="newsId" class="ui-btn" :disabled="action.busy.value" @click="editNews()">取消编辑</ArtButton></div>
         <p>发布到门店公告栏，不会另发短信或消息推送。</p>
-      </form>
+      </ArtForm>
     </article>
-    <article v-show="section==='license'" class="ui-panel m1-compose">
+    <article v-show="section==='license'" class="art-card ui-panel m1-compose">
       <h2>营业执照公示</h2>
-      <p v-if="licenseStatus.busy.value" class="ui-status">正在读取公示状态…</p>
-      <p v-else-if="licenseStatus.error.value" class="ui-error">{{ licenseStatus.error.value }}
-        <button type="button" class="ui-btn" @click="licenseStatus.refresh">重试</button></p>
+      <ArtLoading v-if="licenseStatus.busy.value"/>
+      <ElAlert v-else-if="licenseStatus.error.value" class="ui-error" type="error" :closable="false"><template #title>{{ licenseStatus.error.value }}
+        <ArtButton class="ui-btn" @click="licenseStatus.refresh">重试</ArtButton></template></ElAlert>
       <template v-else-if="licenseStatus.value.value">
         <p class="ui-status">{{ licenseStatus.value.value.published ? '已公示' : '未公示' }}</p>
         <p v-if="!licenseStatus.value.value.canManage">只有拥有装修权限的当前店主可变更公示。</p>
         <p v-else-if="!licenseStatus.value.value.canPublish">验证服务未就绪，暂不能发布新公示图。</p>
-        <form v-if="licenseStatus.value.value.canPublish && session?.owner && can('catalog.write')" class="m1-compose" @submit.prevent="disclose">
-          <label>已打码执照 JPG 或 PNG（2 MiB 内） <input :key="'license-'+fileEpoch" type="file" accept="image/png,image/jpeg" @change="licenseFile = selectedFile($event)"></label>
-          <label><input v-model="redacted" type="checkbox" required>我已遮盖不宜公开的信息，仅上传用于公示的版本。</label>
-          <div><button class="ui-btn ui-btn--primary" :disabled="!redacted || !licenseFile || action.busy.value">发布公示图</button></div>
-        </form>
+        <ArtForm v-if="licenseStatus.value.value.canPublish && session?.owner && can('catalog.write')" class="m1-compose" @submit.prevent="disclose">
+          <ArtFilePicker label="选择已打码执照（JPG / PNG，2 MiB 内）" :file="licenseFile" :key="'license-'+fileEpoch" @change="licenseFile = selectedFile($event)"/>
+          <ArtRequiredCheck v-model="redacted">我已遮盖不宜公开的信息，仅上传用于公示的版本。</ArtRequiredCheck>
+          <div><ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="!redacted || !licenseFile || action.busy.value" :loading="action.busy.value">发布公示图</ArtButton></div>
+        </ArtForm>
         <div v-if="licenseStatus.value.value.canManage && licenseStatus.value.value.hasImage && session?.owner && can('catalog.write')">
-          <button type="button" class="ui-btn ui-btn--danger" :disabled="action.busy.value" @click="revoke">撤下公示</button>
+          <ArtConfirmButton :key="licenseStatus.value.value.revision" label="撤下公示" question="撤下当前公示图？"
+            :disabled="action.busy.value" @confirm="revoke"/>
         </div>
       </template>
     </article>

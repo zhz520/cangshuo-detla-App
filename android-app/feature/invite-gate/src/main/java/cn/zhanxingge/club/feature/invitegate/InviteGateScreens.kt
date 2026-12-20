@@ -1,9 +1,10 @@
 package cn.zhanxingge.club.feature.invitegate
 
-import androidx.compose.foundation.Canvas
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,29 +15,26 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
@@ -53,22 +51,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -76,25 +70,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import cn.zhanxingge.club.core.designsystem.components.AppImage
 import cn.zhanxingge.club.core.designsystem.components.AppTopBar
 import cn.zhanxingge.club.core.designsystem.components.Client3DIcon
 import cn.zhanxingge.club.core.designsystem.components.Client3DIconType
 import cn.zhanxingge.club.core.designsystem.components.CompactOrderButton
-import cn.zhanxingge.club.core.designsystem.components.ElasticNumberTicker
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.layout.heightIn
-import cn.zhanxingge.club.core.designsystem.components.ChoiceStrip
 import cn.zhanxingge.club.core.designsystem.components.EmptyResult
-import cn.zhanxingge.club.core.designsystem.components.SearchPillField
 import cn.zhanxingge.club.core.designsystem.components.NaturalVoiceBar
 import cn.zhanxingge.club.core.designsystem.components.OutlineButton
 import cn.zhanxingge.club.core.designsystem.components.PrimaryButton
+import cn.zhanxingge.club.core.designsystem.components.SearchPillField
 import cn.zhanxingge.club.core.designsystem.components.SettingRowItem
 import cn.zhanxingge.club.core.designsystem.components.SlidingUnderlineTabs
 import cn.zhanxingge.club.core.designsystem.components.SoftTag
@@ -166,34 +151,11 @@ fun MaintenanceScreen(store: AppLiveStore, policy: JsonObject, refresh: () -> Un
     }
 }
 
-/* ==================== P01 离线协议强弹窗：不依赖会话、网络或远程素材 ==================== */
-@Composable
-fun PrivacyConsentScreen(
-    onNavigate: (String) -> Unit, onAgree: () -> Unit, onDecline: () -> Unit,
-    message: String = "", updated: Boolean = false, action: String = "同意并继续"
-) {
-    Dialog(onDismissRequest = {}, properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)) {
-        Column(Modifier.clip(IosRoundedShape(24.dp)).background(AppColors.BgCanvas)
-            .verticalScroll(rememberScrollState()).padding(22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Client3DIcon(Client3DIconType.SHIELD, size = 58.dp)
-            Text(if (updated) "协议与隐私政策已更新" else "协议与隐私保护",
-                fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-            Text("使用${BrandConfig.APP_NAME}前，请阅读以下协议。登录时会处理手机号，并记录本次登录的设备型号和应用版本。",
-                fontSize = 14.sp, lineHeight = 21.sp, color = AppColors.InkSecondary)
-            SettingRowItem("《用户服务协议》", onClick = { onNavigate(AppRoutes.P28_AGREE) })
-            SettingRowItem("《隐私政策》", onClick = { onNavigate(AppRoutes.P28_PRIV) })
-            if (message.isNotBlank()) Text(message, color = AppColors.Crimson, fontSize = 12.sp)
-            PrimaryButton(action, onClick = onAgree, pill = true)
-            Text("不同意并退出", fontSize = 13.sp, color = AppColors.InkSecondary,
-                modifier = Modifier.clickable(onClick = onDecline).padding(8.dp))
-        }
-    }
-}
+private val LoginPhone = Regex("1[3-9][0-9]{9}")
 
 private fun Throwable.authMessage(): String = when ((this as? Rejected)?.code) {
     40100 -> "手机号、密码或验证码不正确"
-    50300 -> "短信服务暂未开通，请使用手机号密码登录"
+    50300 -> "暂时无法验证，请稍后重试或更换登录方式"
     else -> (this as? Rejected)?.message ?: "连接失败，请重试"
 }
 
@@ -207,67 +169,50 @@ internal fun LoginSoftField(
     password: Boolean = false,
     keyboardType: KeyboardType = KeyboardType.Text,
     leading: (@Composable () -> Unit)? = null,
-    trailing: (@Composable () -> Unit)? = null
+    trailing: (@Composable () -> Unit)? = null,
+    onDone: (() -> Unit)? = null
 ) {
-    var focused by remember { mutableStateOf(false) }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 54.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color.White)
-            .border(1.dp, if (focused) AppColors.FocusBlue else AppColors.BorderHairline, RoundedCornerShape(10.dp))
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        if (leading != null) leading()
-        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (value.isEmpty()) {
-                Text(placeholder, fontSize = 15.sp, color = AppColors.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    BasicTextField(
+        value = value, onValueChange = onValueChange,
+        modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(LoginField)
+            .semantics { contentDescription = placeholder },
+        enabled = enabled, singleLine = true,
+        textStyle = TextStyle(fontSize = 17.sp, color = LoginInk),
+        cursorBrush = SolidColor(LoginInk),
+        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType,
+            imeAction = if (onDone == null) ImeAction.Next else ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }),
+        decorationBox = { input ->
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 18.dp, end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                leading?.invoke()
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) Text(placeholder, color = LoginMuted, fontSize = 16.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    input()
+                }
+                trailing?.invoke()
             }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                enabled = enabled,
-                singleLine = true,
-                textStyle = TextStyle(
-                    fontSize = 15.sp,
-                    color = Color(0xFF14161A),
-                    fontWeight = FontWeight.Normal
-                ),
-                cursorBrush = SolidColor(Color(0xFF14161A)),
-                visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
-                keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-                modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
-            )
         }
-        if (trailing != null) trailing()
-    }
+    )
 }
 
 @Composable
-private fun SocialLoginIconButton(provider: SocialProvider, onClick: () -> Unit) {
+private fun SocialLoginIconButton(provider: SocialProvider, enabled: Boolean, onClick: () -> Unit) {
     val iconRes = when (provider) {
         SocialProvider.WECHAT -> R.drawable.ic_oauth_wechat
         SocialProvider.QQ -> R.drawable.ic_oauth_qq
         SocialProvider.APPLE -> return
     }
-    Box(
-        modifier = Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .background(Color.White)
-            .border(0.8.dp, Color(0xFFE6E8EE), CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Image(
-            painter = painterResource(iconRes),
-            contentDescription = provider.label,
-            modifier = Modifier.size(26.dp)
-        )
-    }
+    Image(
+        painter = painterResource(iconRes), contentDescription = "${provider.label}登录",
+        modifier = Modifier.size(52.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(11.dp)
+    )
 }
 
 @Composable
@@ -278,31 +223,28 @@ fun SmsCodeField(
     code: String,
     onCode: (String) -> Unit,
     pillStyle: Boolean = false,
-    bindSender: (suspend (JsonObject) -> kotlinx.serialization.json.JsonElement)? = null
+    bindSender: (suspend (JsonObject) -> kotlinx.serialization.json.JsonElement)? = null,
+    enabled: Boolean = true,
+    onSending: (Boolean) -> Unit = {},
+    onCodeDone: (() -> Unit)? = null,
+    authorize: ((() -> Unit) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
-    var wait by remember { mutableIntStateOf(0) }
+    var wait by remember(store, phone, purpose) { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
-    var captcha by remember { mutableStateOf<ImageBitmap?>(null) }
-    var challengeId by remember { mutableStateOf("") }
-    var answer by remember { mutableStateOf("") }
+    var error by remember(phone, purpose) { mutableStateOf("") }
+    var captcha by remember(phone, purpose) { mutableStateOf<ImageBitmap?>(null) }
+    var challengeId by remember(phone, purpose) { mutableStateOf("") }
+    var answer by remember(phone, purpose) { mutableStateOf("") }
     LaunchedEffect(wait > 0) {
         while (wait > 0) { delay(1000); wait-- }
     }
-    fun request() {
-        if (wait > 0 || busy) return
-        if (!phone.matches(Regex("1[3-9][0-9]{9}"))) {
-            error = "请先填写 11 位手机号"
-            return
-        }
-        if (captcha != null && answer.length != 5) {
-            error = "请输入 5 位图形验证码"
-            return
-        }
+    fun send(refresh: Boolean) {
+        if (busy || wait > 0 || !enabled || !store.api.policyActive) return
+        if (refresh) { captcha = null; answer = "" }
         error = ""
         busy = true
-        val recipient = phone
+        onSending(true)
         scope.launch {
             try {
                 if (captcha == null) {
@@ -313,87 +255,85 @@ fun SmsCodeField(
                         requireNotNull(android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)).asImageBitmap()
                     }
                 } else {
-                    val data = body("phone" to recipient, "purpose" to purpose, "challengeId" to challengeId, "answer" to answer)
+                    val data = body("phone" to phone, "purpose" to purpose, "challengeId" to challengeId, "answer" to answer)
                     captcha = null
                     answer = ""
                     val result = if (purpose == "OAUTH_BIND") requireNotNull(bindSender)(data)
                         else store.api.write(API + "auth/sms-code", data)
                     wait = result.num("retryAfter").toInt()
+                    onCode("")
                     store.showToast("验证码已发送，5 分钟内有效")
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                error = if ((e as? Rejected)?.code == 40000) "图形验证码错误或已失效，请重新获取" else e.authMessage()
-            } finally { busy = false }
+                error = when ((e as? Rejected)?.code) {
+                    40000 -> "图形验证码错误或已失效，请重新获取"
+                    50300 -> "暂时无法发送短信，请稍后再试"
+                    else -> e.authMessage()
+                }
+            } finally {
+                busy = false
+                onSending(false)
+            }
+        }
+    }
+    fun request(refresh: Boolean = false) {
+        if (wait > 0 || busy || !enabled) return
+        if (!phone.matches(LoginPhone)) {
+            error = "请先填写 11 位手机号"
+            return
+        }
+        if (!refresh && captcha != null && answer.length != 5) {
+            error = "请输入 5 位图形验证码"
+            return
+        }
+        // 登录和找回密码从首张图形验证码就需要确认；绑定、注销分别由授权流程和已登录账号发起。
+        when (purpose) {
+            "LOGIN", "RESET" -> authorize?.invoke { send(refresh) }
+            "OAUTH_BIND" -> if (bindSender != null) send(refresh)
+            "DELETE" -> if (store.api.signedIn) send(refresh)
+        }
+    }
+    val active = enabled && !busy
+    val label = when {
+        busy -> "加载中"
+        wait > 0 -> "${wait}s 后重发"
+        captcha != null -> "发送短信"
+        else -> "获取验证码"
+    }
+    val changeAnswer: (String) -> Unit = { answer = it.filter { c -> c in '0'..'9' }.take(5) }
+    val changeCode: (String) -> Unit = { onCode(it.filter { c -> c in '0'..'9' }.take(6)) }
+    val sendButton: @Composable () -> Unit = {
+        Text(label, color = if (active && wait == 0) LoginInk else LoginMuted,
+            fontSize = 14.sp, fontWeight = FontWeight.Medium,
+            modifier = Modifier.clickable(enabled = active && wait == 0, role = Role.Button) { request() }
+                .padding(horizontal = 6.dp, vertical = 14.dp))
+    }
+    captcha?.let { image ->
+        val picture: @Composable () -> Unit = {
+            Image(image, "图形验证码，点击换一张", modifier = Modifier.width(104.dp).height(44.dp)
+                .clickable(enabled = active, role = Role.Button) { request(refresh = true) })
+        }
+        if (pillStyle) {
+            LoginSoftField(answer, changeAnswer, "图形验证码", enabled = active, keyboardType = KeyboardType.Number,
+                trailing = picture, onDone = { request() })
+        } else {
+            UnderlineTextField(answer, changeAnswer, "图形验证码", trailing = picture)
         }
     }
     if (pillStyle) {
-        captcha?.let { image ->
-            LoginSoftField(
-                value = answer,
-                onValueChange = { answer = it.filter(Char::isDigit).take(5) },
-                placeholder = "请输入 5 位图形验证码",
-                keyboardType = KeyboardType.Number,
-                trailing = {
-                    Image(
-                        image,
-                        "验证码，点击换一张",
-                        modifier = Modifier
-                            .width(104.dp)
-                            .height(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(enabled = !busy) { captcha = null; answer = ""; request() }
-                    )
-                }
-            )
-        }
-        LoginSoftField(
-            value = code,
-            onValueChange = { onCode(it.filter(Char::isDigit).take(6)) },
-            placeholder = "请输入 6 位验证码",
-            keyboardType = KeyboardType.Number,
-            trailing = {
-                Text(
-                    text = when {
-                        busy -> "发送中…"
-                        wait > 0 -> "${wait}s"
-                        captcha != null -> "确认发送"
-                        else -> "获取验证码"
-                    },
-                    color = if (wait == 0 && !busy) Color(0xFF165DFF) else Color(0xFF9EA5B2),
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier
-                        .clickable(enabled = wait == 0 && !busy) { request() }
-                        .padding(horizontal = 4.dp, vertical = 6.dp)
-                )
-            }
-        )
+        LoginSoftField(code, changeCode, "短信验证码", enabled = active, keyboardType = KeyboardType.Number,
+            trailing = sendButton, onDone = onCodeDone)
     } else {
-        captcha?.let { image ->
-            UnderlineTextField(answer, { answer = it.filter(Char::isDigit).take(5) }, "图形验证码", trailing = {
-                Image(image, "验证码，点击换一张", modifier = Modifier.width(114.dp).height(42.dp)
-                    .clickable(enabled = !busy) { captcha = null; answer = ""; request() })
-            })
-        }
-        UnderlineTextField(code, { onCode(it.filter(Char::isDigit).take(6)) }, "短信验证码", trailing = {
-            Text(when {
-                busy -> "处理中…"
-                wait > 0 -> "${wait}s 后重发"
-                captcha != null -> "确认发送"
-                else -> "获取验证码"
-            }, color = AppColors.VoiceBlue, fontSize = 13.sp,
-                modifier = Modifier.clickable(enabled = wait == 0 && !busy) { request() }.padding(vertical = 12.dp))
-        })
+        UnderlineTextField(code, changeCode, "短信验证码", trailing = sendButton)
     }
-    if (error.isNotBlank()) Text(error, color = AppColors.Crimson, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
+    if (error.isNotBlank()) Text(error, color = AppColors.Crimson, fontSize = 13.sp,
+        modifier = Modifier.padding(start = 4.dp))
 }
 
-private enum class Entry(val title: String) {
-    PASSWORD("手机号密码登录"),
-    SMS("短信验证码登录"),
-    RESET("重置登录密码")
-}
+private enum class Entry { PASSWORD, SMS, RESET }
+
+private class LoginAction(val label: String, val proceed: () -> Unit)
 
 @Composable
 fun LoginScreen(
@@ -401,299 +341,240 @@ fun LoginScreen(
     maintenance: Boolean = false, oauth: OAuthReturnState? = null
 ) {
     val scope = rememberCoroutineScope()
-    var mode by remember { mutableStateOf(if (resetOnly) Entry.RESET else Entry.PASSWORD) }
-    var phone by remember { mutableStateOf("") }
-    var password by remember(mode) { mutableStateOf("") }
-    var repeat by remember(mode) { mutableStateOf("") }
-    var showPassword by remember(mode) { mutableStateOf(false) }
-    var code by remember(phone, mode) { mutableStateOf("") }
-    var agreed by remember { mutableStateOf(true) }
-    var error by remember(mode) { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
     val state = oauth ?: remember(store) { OAuthReturnState() }
-    val startOAuth = rememberOAuthLogin(store, state, agreed, busy, { busy = it }, { error = it })
+    var form by remember(store) { mutableStateOf(resetOnly || maintenance || state.waiting) }
+    var mode by remember(store) { mutableStateOf(if (resetOnly) Entry.RESET else Entry.PASSWORD) }
+    var phone by remember(store) { mutableStateOf("") }
+    // 表单只驻留在当前组合中，不写入系统状态或磁盘。协议正文由上层覆盖显示。
+    var password by remember(phone) { mutableStateOf("") }
+    var newPassword by remember(phone, mode) { mutableStateOf("") }
+    var repeat by remember(phone, mode) { mutableStateOf("") }
+    var showPassword by remember(phone, mode) { mutableStateOf(false) }
+    var loginCode by remember(phone) { mutableStateOf("") }
+    var resetCode by remember(phone, mode) { mutableStateOf("") }
+    val code = if (mode == Entry.RESET) resetCode else loginCode
+    var error by remember(phone, mode) { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var sending by remember { mutableStateOf(false) }
+    var pending by remember(store) { mutableStateOf<LoginAction?>(null) }
+    var smsConsent by remember(store, phone, mode) { mutableStateOf(false) }
+    var provider by remember(store) { mutableStateOf<SocialProvider?>(null) }
+    val startOAuth = rememberOAuthLogin(
+        store, state, agreed = provider != null || state.waiting, busy = busy || sending,
+        setBusy = { busy = it; if (!it) provider = null }, report = { error = it }
+    )
+    // 只在确认后启动新授权。浏览器返回的同一笔授权仅恢复回执，不重发 START。
+    LaunchedEffect(provider) {
+        provider?.let {
+            if (!state.waiting && store.api.policyActive) startOAuth(it) else provider = null
+        }
+    }
+    val locked = busy || sending || provider != null
+    fun navigateBack() {
+        if (locked) return
+        focus.clearFocus()
+        error = ""
+        when {
+            resetOnly -> onBack()
+            mode == Entry.RESET -> mode = Entry.PASSWORD
+            maintenance -> onBack()
+            else -> {
+                form = false
+                password = ""
+                loginCode = ""
+                showPassword = false
+                smsConsent = false
+                mode = Entry.PASSWORD
+            }
+        }
+    }
+    BackHandler(enabled = form) { navigateBack() }
+    fun openDocument(route: String) {
+        if (locked) return
+        focus.clearFocus()
+        pending = null
+        onNavigate(route)
+    }
+    fun confirm(label: String, proceed: () -> Unit) {
+        if (busy || sending || provider != null || pending != null || !store.api.policyActive) return
+        focus.clearFocus()
+        error = ""
+        pending = LoginAction(label, proceed)
+    }
     fun submit() {
-        if (busy) return
-        if (!resetOnly && !agreed) {
-            error = "请先阅读并同意《用户协议》和《隐私政策》"
-            return
-        }
-        error = when {
-            !phone.matches(Regex("1[3-9][0-9]{9}")) -> "请输入 11 位手机号"
-            mode == Entry.PASSWORD && password.isBlank() -> "请输入登录密码"
-            mode != Entry.PASSWORD && code.length != 6 -> "请输入 6 位短信验证码"
-            mode == Entry.RESET && (password.isBlank() || password.length < 8 || password.toByteArray().size > 72) -> "新密码至少 8 位"
-            mode == Entry.RESET && password != repeat -> "两次输入的密码不一致"
-            else -> ""
-        }
-        if (error.isNotEmpty()) return
+        if (busy || sending || !store.api.policyActive) return
         busy = true
+        error = ""
         scope.launch {
             try {
-                val label = android.os.Build.MODEL.take(64)
                 val api = store.api
-                when (mode) {
-                    Entry.PASSWORD -> {
-                        val res = api.write(API + "auth/password-login", body("phone" to phone, "password" to password, "deviceName" to label))
-                        store.acceptLogin(res.str("accessToken"), res.str("refreshToken"))
+                val device = android.os.Build.MODEL.take(64).ifBlank { "Android" }
+                if (mode == Entry.RESET) {
+                    api.write(API + "auth/reset-password",
+                        body("phone" to phone, "code" to code, "newPassword" to newPassword))
+                    ensureActive()
+                    if (resetOnly) store.logout() else {
+                        password = ""
+                        loginCode = ""
+                        mode = Entry.PASSWORD
+                        store.showToast("密码已更新，请重新登录", ToastTone.SUCCESS)
                     }
-                    Entry.SMS -> {
-                        val res = api.write(API + "auth/sms-login", body("phone" to phone, "code" to code, "deviceName" to label))
-                        store.acceptLogin(res.str("accessToken"), res.str("refreshToken"))
+                } else {
+                    val res = if (mode == Entry.PASSWORD) {
+                        api.write(API + "auth/password-login",
+                            body("phone" to phone, "password" to password, "deviceName" to device))
+                    } else {
+                        api.write(API + "auth/sms-login",
+                            body("phone" to phone, "code" to code, "deviceName" to device))
                     }
-                    Entry.RESET -> {
-                        api.write(API + "auth/reset-password",
-                            body("phone" to phone, "code" to code, "newPassword" to password))
-                        if (resetOnly) store.logout() else {
-                            mode = Entry.PASSWORD
-                            store.showToast("密码已更新，请重新登录", ToastTone.SUCCESS)
-                        }
-                    }
+                    ensureActive()
+                    if (api.policyActive) store.acceptLogin(res.str("accessToken"), res.str("refreshToken"))
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { error = e.authMessage() }
             finally { busy = false }
         }
     }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.White)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onBack),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                    contentDescription = "返回",
-                    tint = Color(0xFF14161A),
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-            if (!resetOnly && !maintenance) {
-                Text(
-                    "先逛逛",
-                    fontSize = 14.sp,
-                    color = Color(0xFF555C69),
-                    modifier = Modifier
-                        .clickable { onNavigate(AppRoutes.T1) }
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                )
-            }
+    fun requestSubmit() {
+        if (locked || pending != null) return
+        error = when {
+            !phone.matches(LoginPhone) -> "请输入正确的 11 位手机号"
+            mode == Entry.PASSWORD && password.isBlank() -> "请输入登录密码"
+            mode != Entry.PASSWORD && code.length != 6 -> "请输入 6 位短信验证码"
+            mode == Entry.RESET && (newPassword.isBlank() || newPassword.length < 8) -> "新密码至少 8 位"
+            mode == Entry.RESET && newPassword.toByteArray().size > 72 -> "新密码过长，请缩短后重试"
+            mode == Entry.RESET && newPassword != repeat -> "两次输入的密码不一致"
+            else -> ""
         }
+        if (error.isNotEmpty()) return
+        focus.clearFocus()
+        if (smsConsent && mode != Entry.PASSWORD) submit()
+        else confirm(if (mode == Entry.RESET) "同意并重置" else "同意并登录") { submit() }
+    }
+
+    Crossfade(form, animationSpec = tween(330), label = "login") { showForm ->
+        if (!showForm) {
+            LoginWelcome { form = true }
+            return@Crossfade
+        }
+        val enabled = form && !locked
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            Modifier.fillMaxSize().background(Color.White).systemBarsPadding().imePadding(),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(12.dp))
-            Text(
-                BrandConfig.APP_NAME,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = AppColors.InkSecondary
-            )
-            Text(
-                if (mode == Entry.RESET) mode.title else "登录",
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF14161A),
-                letterSpacing = (-0.4).sp
-            )
-            if (maintenance) {
-                Text("维护期间仅支持已注册账号登录查单", fontSize = 13.sp, color = AppColors.InkSecondary)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "返回", tint = LoginInk,
+                    modifier = Modifier.size(48.dp).clickable(enabled = enabled, role = Role.Button) { navigateBack() }
+                        .padding(9.dp)
+                )
             }
-            if (mode != Entry.RESET) {
-                ChoiceStrip(listOf("密码登录", "验证码登录"), if (mode == Entry.PASSWORD) "密码登录" else "验证码登录") {
-                    if (!busy) mode = if (it == "密码登录") Entry.PASSWORD else Entry.SMS
-                }
-            }
-            LoginSoftField(
-                value = phone,
-                onValueChange = { if (!busy) { error = ""; phone = it.filter(Char::isDigit).take(11) } },
-                placeholder = "请输入手机号",
-                enabled = !busy,
-                keyboardType = KeyboardType.Phone,
-                leading = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text("+86", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color(0xFF14161A))
-                        Box(Modifier.width(1.dp).height(16.dp).background(Color(0xFFDCDFE6)))
-                    }
-                }
-            )
-            if (mode == Entry.PASSWORD) {
+            Column(
+                Modifier.widthIn(max = 490.dp).fillMaxWidth().weight(1f)
+                    .verticalScroll(rememberScrollState()).padding(horizontal = 26.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(if (mode == Entry.RESET) "重置密码" else "登录${BrandConfig.APP_NAME}",
+                    fontSize = 27.sp, fontWeight = FontWeight.Bold, color = LoginInk)
+                if (maintenance) Text("维护期间仅支持已注册账号登录查单", fontSize = 14.sp, color = LoginMuted)
+                Spacer(Modifier.height(16.dp))
                 LoginSoftField(
-                    value = password,
-                    onValueChange = { if (!busy) { error = ""; password = it.take(72) } },
-                    placeholder = "请输入密码",
-                    enabled = !busy,
-                    password = !showPassword,
-                    keyboardType = KeyboardType.Password,
-                    trailing = {
-                        Icon(
-                            if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            contentDescription = if (showPassword) "隐藏密码" else "显示密码",
-                            tint = Color(0xFF8E96A4),
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clickable(enabled = !busy) { showPassword = !showPassword }.padding(10.dp)
+                    value = phone,
+                    onValueChange = { phone = it.filter { c -> c in '0'..'9' }.take(11) },
+                    placeholder = "请输入手机号", enabled = enabled, keyboardType = KeyboardType.Phone,
+                    leading = {
+                        Text("+86", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = LoginInk)
+                        Box(Modifier.width(1.dp).height(16.dp).background(Color(0xFFDADAE0)))
+                    }
+                )
+                if (mode == Entry.PASSWORD) {
+                    LoginSoftField(
+                        value = password, onValueChange = { error = ""; password = it.take(72) },
+                        placeholder = "请输入密码", enabled = enabled, password = !showPassword,
+                        keyboardType = KeyboardType.Password, onDone = { requestSubmit() },
+                        trailing = {
+                            Icon(if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showPassword) "隐藏密码" else "显示密码",
+                                tint = LoginMuted, modifier = Modifier.size(48.dp)
+                                    .clickable(enabled = enabled, role = Role.Button) { showPassword = !showPassword }
+                                    .padding(13.dp))
+                        }
+                    )
+                } else {
+                    androidx.compose.runtime.key(mode) {
+                        SmsCodeField(
+                            store, phone, if (mode == Entry.RESET) "RESET" else "LOGIN", code,
+                            onCode = {
+                                if (mode == Entry.RESET) resetCode = it else loginCode = it
+                                error = ""
+                            }, pillStyle = true, enabled = enabled,
+                            onSending = { sending = it },
+                            onCodeDone = if (mode == Entry.SMS) ::requestSubmit else null,
+                            authorize = { send ->
+                                if (smsConsent) send() else confirm("同意并获取验证码") {
+                                    smsConsent = true
+                                    send()
+                                }
+                            }
                         )
                     }
-                )
-            } else {
-                androidx.compose.runtime.key(mode) {
-                    SmsCodeField(
-                        store = store,
-                        phone = phone,
-                        purpose = if (mode == Entry.RESET) "RESET" else "LOGIN",
-                        code = code,
-                        onCode = { if (!busy) { code = it; error = "" } },
-                        pillStyle = true
-                    )
-                }
-                if (mode == Entry.RESET) {
-                    LoginSoftField(
-                        value = password,
-                        onValueChange = { password = it.take(72) },
-                        placeholder = "新密码（至少 8 位）",
-                        password = true, enabled = !busy, keyboardType = KeyboardType.Password
-                    )
-                    LoginSoftField(
-                        value = repeat,
-                        onValueChange = { repeat = it.take(72) },
-                        placeholder = "再次输入新密码",
-                        password = true, enabled = !busy, keyboardType = KeyboardType.Password
-                    )
-                }
-            }
-            if (error.isNotBlank()) {
-                Text(error, fontSize = 12.5.sp, color = AppColors.Crimson, modifier = Modifier.padding(start = 2.dp))
-            }
-            Spacer(Modifier.height(6.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (busy) Color(0xFF6B7280) else Color(0xFF14161A))
-                    .clickable(enabled = !busy) { submit() },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = when {
-                        busy -> "处理中…"
-                        mode == Entry.RESET -> "确认重置"
-                        mode == Entry.SMS && !maintenance -> "登录 / 注册"
-                        else -> "登录"
-                    },
-                    color = Color.White,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            if (!resetOnly) {
-                Text(
-                    if (mode == Entry.RESET) "返回密码登录" else "忘记密码",
-                    color = AppColors.InkSecondary, fontSize = 14.sp,
-                    modifier = Modifier.align(Alignment.End).clickable(enabled = !busy) {
-                        mode = if (mode == Entry.RESET) Entry.PASSWORD else Entry.RESET
-                    }.padding(vertical = 10.dp)
-                )
-                Spacer(Modifier.height(12.dp))
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(Modifier.width(32.dp).height(0.5.dp).background(Color(0xFFE5E7EB)))
-                        Text("其他登录方式", fontSize = 12.sp, color = Color(0xFF9EA5B2))
-                        Box(Modifier.width(32.dp).height(0.5.dp).background(Color(0xFFE5E7EB)))
+                    if (mode == Entry.RESET) {
+                        LoginSoftField(newPassword, { error = ""; newPassword = it.take(72) },
+                            "新密码（至少 8 位）", enabled = enabled, password = true, keyboardType = KeyboardType.Password)
+                        LoginSoftField(repeat, { error = ""; repeat = it.take(72) },
+                            "再次输入新密码", enabled = enabled, password = true, keyboardType = KeyboardType.Password,
+                            onDone = { requestSubmit() })
+                    } else if (!maintenance) {
+                        Text("未注册的手机号验证后将自动创建账号", fontSize = 13.sp, color = LoginMuted)
                     }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(28.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        listOf(SocialProvider.WECHAT, SocialProvider.QQ).forEach { provider ->
-                            SocialLoginIconButton(provider = provider) { startOAuth(provider) }
+                }
+                if (error.isNotBlank()) Text(error, fontSize = 14.sp, color = AppColors.Crimson)
+                Spacer(Modifier.height(2.dp))
+                AgreementLinks("", ::openDocument, compact = true)
+                val ready = phone.length == 11 && when (mode) {
+                    Entry.PASSWORD -> password.isNotBlank()
+                    Entry.SMS -> code.length == 6
+                    Entry.RESET -> code.length == 6 && newPassword.isNotEmpty() && repeat.isNotEmpty()
+                }
+                LoginButton(if (mode == Entry.RESET) "确认重置" else "登录",
+                    enabled = enabled && ready, loading = busy && provider == null, onClick = ::requestSubmit)
+                if (!resetOnly && mode != Entry.RESET) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(if (mode == Entry.SMS) "密码登录" else "验证码登录",
+                            color = LoginInk, fontSize = 14.sp,
+                            modifier = Modifier.clickable(enabled = enabled, role = Role.Button) {
+                                focus.clearFocus()
+                                mode = if (mode == Entry.SMS) Entry.PASSWORD else Entry.SMS
+                            }.padding(vertical = 13.dp))
+                        if (mode == Entry.PASSWORD) {
+                            Text("忘记密码", color = LoginMuted, fontSize = 14.sp,
+                                modifier = Modifier.clickable(enabled = enabled, role = Role.Button) {
+                                    focus.clearFocus()
+                                    mode = Entry.RESET
+                                }.padding(vertical = 13.dp))
                         }
                     }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 20.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .toggleable(value = agreed, role = Role.Checkbox, enabled = !busy) {
-                                agreed = it
-                                if (agreed && error.contains("同意")) error = ""
+                    Row(
+                        modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 32.dp),
+                        horizontalArrangement = Arrangement.spacedBy(26.dp)
+                    ) {
+                        listOf(SocialProvider.WECHAT, SocialProvider.QQ).forEach { social ->
+                            SocialLoginIconButton(social, enabled) {
+                                confirm("同意并使用${social.label}登录") { provider = social }
                             }
-                            .padding(vertical = 10.dp, horizontal = 4.dp)
-                            .size(18.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (agreed) Color(0xFF14161A) else Color.White)
-                            .border(1.dp, if (agreed) Color(0xFF14161A) else Color(0xFFCBD5E1), RoundedCornerShape(4.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (agreed) {
-                            Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(12.dp))
                         }
                     }
-                    Spacer(Modifier.width(7.dp))
-                    Text("已阅读并同意 ", fontSize = 12.sp, color = AppColors.InkSecondary)
-                    Text("《用户协议》", fontSize = 12.sp, color = Color(0xFF165DFF), modifier = Modifier.clickable { onNavigate(AppRoutes.P28_AGREE) })
-                    Text("《隐私政策》", fontSize = 12.sp, color = Color(0xFF165DFF), modifier = Modifier.clickable { onNavigate(AppRoutes.P28_PRIV) })
                 }
             }
         }
     }
-}
 
-/* ==================== P03-A 快速设置 · 性别 ==================== */
-@Composable
-fun OnboardGenderScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
-    Column(Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding()) {
-        AppTopBar("个人资料", onBack = onBack, trailing = {
-            Text("跳过", color = AppColors.VoiceBlue, modifier = Modifier.clickable {
-                onNavigate(AppRoutes.P03_B)
-            }.padding(vertical = 12.dp))
-        })
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-            Text("选择性别", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(16.dp))
-            listOf("男", "女", "保密").forEach { gender ->
-                val active = store.userProfile.gender == gender
-                SettingRowItem(gender, trailingText = if (active) "当前" else null,
-                    trailingColor = AppColors.VoiceBlue, onClick = {
-                        if (active) onNavigate(AppRoutes.P03_B)
-                        else store.showConfirm("保存性别为“$gender”？", "这会更新个人主页资料。", "保存并继续") {
-                            store.edit(store.userProfile.copy(gender = gender)) { onNavigate(AppRoutes.P03_B) }
-                        }
-                    })
-                HorizontalDivider(color = AppColors.DividerSubtle)
+    pending?.let { action ->
+        LoginConsentDialog(action.label, onOpen = ::openDocument, onCancel = { pending = null }) {
+            if (pending === action && !busy && !sending && store.api.policyActive) {
+                pending = null
+                action.proceed()
             }
         }
     }
@@ -747,8 +628,6 @@ fun InviteCodeScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (Strin
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             InvitationPanel(store) { onNavigate(AppRoutes.P03) }
-            if (store.demo) OutlineButton("返回官方体验空间", modifier = Modifier.fillMaxWidth(),
-                onClick = { onNavigate(AppRoutes.T1) })
         }
     }
 }
@@ -769,8 +648,7 @@ private fun InvitationPanel(store: AppLiveStore, onNeedLogin: () -> Unit) {
     if (store.resolvedInvite != null) {
         SurfaceCard(accentTint = AppColors.VoiceBlue) {
             Text(store.invitePreviewName, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-            Text(store.invitePreviewMeta, fontSize = 13.sp, color = AppColors.InkSecondary,
-                modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
+            Spacer(Modifier.height(12.dp))
             PrimaryButton(if (store.api.signedIn) "确认加入并进入" else "登录后确认加入",
                 modifier = Modifier.fillMaxWidth(), onClick = {
                     if (store.api.signedIn) store.join() else onNeedLogin()
@@ -778,51 +656,14 @@ private fun InvitationPanel(store: AppLiveStore, onNeedLogin: () -> Unit) {
         }
     }
     HorizontalDivider(color = AppColors.DividerSubtle)
-    Text("二维码仅在本机识别", fontSize = 13.sp, color = AppColors.InkSecondary)
     InvitationReader(store)
-}
-
-/* ==================== 首次进入运行模式门禁（邀请码进店 / 官方演示站列表） ==================== */
-@Composable
-fun FirstLaunchEntryGateScreen(
-    store: AppLiveStore,
-    onEnterDemo: () -> Unit,
-    onNeedLogin: () -> Unit
-) {
-    val cfg = store.entryConfig
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AppColors.BgCanvas)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Text(cfg.inviteGateTitle, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        if (cfg.inviteGateSubtitle.isNotBlank()) {
-            Text(cfg.inviteGateSubtitle, fontSize = 14.sp, color = AppColors.InkSecondary, lineHeight = 21.sp)
-        }
-        InvitationPanel(store, onNeedLogin)
-        if (cfg.officialDemoEnabled && store.resolvedInvite == null) {
-            SurfaceCard {
-                Text(cfg.officialDemoCardTitle, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                if (cfg.officialDemoCardDesc.isNotBlank()) {
-                    Text(cfg.officialDemoCardDesc, fontSize = 13.sp, color = AppColors.InkSecondary,
-                        lineHeight = 20.sp, modifier = Modifier.padding(top = 6.dp))
-                }
-                Spacer(Modifier.height(12.dp))
-                OutlineButton("进入官方体验空间", modifier = Modifier.fillMaxWidth(), onClick = onEnterDemo)
-            }
-        }
-    }
 }
 
 /* ==================== P06 切换/管理俱乐部 ==================== */
 @Composable
-fun ClubSwitchScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit) {
+fun ClubSwitchScreen(
+    store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -> Unit, entry: Boolean = false
+) {
     var settings by remember(store) { mutableStateOf<Long?>(null) }
     val scope = rememberCoroutineScope()
     fun checkLeave(id: Long, name: String) {
@@ -858,57 +699,53 @@ fun ClubSwitchScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (Strin
         it.name.contains(query.trim(), ignoreCase = true) || it.nickname.contains(query.trim(), ignoreCase = true)
     }
     Column(Modifier.fillMaxSize().background(AppColors.BgCanvas).navigationBarsPadding()) {
-        AppTopBar("切换俱乐部", onBack = onBack, grayBg = true, trailing = {
-            if (store.api.signedIn) Text("历史账单", color = AppColors.VoiceBlue, fontSize = 14.sp,
+        if (entry) {
+            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 22.dp, vertical = 22.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("选择俱乐部", modifier = Modifier.weight(1f), color = AppColors.InkPrimary,
+                    fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text("切换账号", color = AppColors.InkSecondary, fontSize = 14.sp,
+                    modifier = Modifier.clickable {
+                        store.showConfirm("退出当前账号？", "退出后可登录其他账号。", "退出", onConfirm = store::logout)
+                    }.padding(vertical = 12.dp))
+            }
+        } else AppTopBar("切换俱乐部", onBack = onBack, trailing = {
+            Text("历史账单", color = AppColors.InkPrimary, fontSize = 14.sp,
                 modifier = Modifier.clickable { onNavigate(AppRoutes.P28_ARCHIVE) }.padding(10.dp))
         })
         if (store.joinedClubs.size > 1 || query.isNotEmpty()) {
             SearchPillField(query, { query = it }, "搜索俱乐部或店内昵称", {},
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp)) {
             if (store.joinedClubs.isEmpty()) item {
                 if (store.demo && store.entryConfig.officialDemoEnabled) {
-                    SettingRowItem(store.entryConfig.officialDemoCardTitle, subtitle = store.entryConfig.officialDemoCardDesc,
-                        onClick = { onNavigate(AppRoutes.T1_OFF) })
-                } else EmptyResult("尚未加入私域俱乐部", "使用邀请码或二维码加入")
+                    ClubChoiceRow(store.entryConfig.officialDemoCardTitle, store.clubProfile.logoUrl,
+                        official = true, preview = { onNavigate(AppRoutes.P07) }, enter = { onNavigate(AppRoutes.T1) })
+                } else EmptyResult("暂无可进入的俱乐部")
             } else if (clubs.isEmpty()) item {
                 EmptyResult("没有匹配的俱乐部", action = "清空搜索") { query = "" }
             }
             items(clubs, key = { it.id }) { club ->
                 val current = store.api.club == club.id
                 val nickname = if (current) store.userProfile.nick.ifBlank { club.nickname } else club.nickname
-                SurfaceCard {
-                    Row(verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Client3DIcon(Client3DIconType.CLUB, 36.dp)
-                        Column(Modifier.weight(1f).clickable {
-                            when {
-                                !club.active -> store.showToast("该门店暂不可进入")
-                                current -> onNavigate(AppRoutes.P07)
-                                else -> store.switchClub(club.id)
+                Column {
+                    ClubChoiceRow(
+                        club.name, if (current) store.clubProfile.logoUrl else "",
+                        available = club.active, pinned = club.pinned && !entry,
+                        manage = if (entry && club.active) null else ({
+                            settings = if (settings == club.id) null else club.id
+                        }),
+                        preview = {
+                            if (current) onNavigate(AppRoutes.P07)
+                            else store.showConfirm("切换到「${club.name}」？", "切换后查看该店主页。", "切换并查看") {
+                                store.switchClub(club.id, preview = true)
                             }
-                        }) {
-                            Text(club.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                            Text(listOfNotNull(nickname.takeIf { it.isNotBlank() }, club.memberLevel.takeIf { it.isNotBlank() },
-                                if (club.booster) "签约达人" else "玩家", if (club.merchant) "商家" else null)
-                                .joinToString(" · "), fontSize = 12.sp, color = AppColors.InkMuted,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        },
+                        enter = {
+                            if (current) onNavigate(AppRoutes.T1) else store.switchClub(club.id)
                         }
-                        if (club.pinned && !current) SoftTag("置顶")
-                        if (current) SoftTag("当前", bg = AppColors.TintGold, fg = AppColors.GoldText)
-                        Text(if (settings == club.id) "收起" else "管理", color = AppColors.VoiceBlue, fontSize = 13.sp,
-                            modifier = Modifier.clickable { settings = if (settings == club.id) null else club.id }
-                                .padding(vertical = 12.dp, horizontal = 6.dp))
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    if (!club.active) Text("门店暂停服务", fontSize = 12.sp, color = AppColors.InkMuted)
-                    else if (current) OutlineButton("查看门店主页", compact = true,
-                        modifier = Modifier.fillMaxWidth(), onClick = { onNavigate(AppRoutes.P07) })
-                    else OutlineButton("切换至此店", compact = true, modifier = Modifier.fillMaxWidth(),
-                        onClick = { store.switchClub(club.id) })
+                    )
                     if (settings == club.id) {
                         SettingRowItem(if (club.pinned) "取消置顶" else "置顶此店",
                             onClick = { store.updateClub(club.id, pinned = !club.pinned) })
@@ -922,7 +759,7 @@ fun ClubSwitchScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (Strin
                 }
             }
         }
-        PrimaryButton("输入邀请码 / 扫码加入新俱乐部", modifier = Modifier.fillMaxWidth().padding(16.dp),
+        PrimaryButton("加入俱乐部", pill = true, modifier = Modifier.fillMaxWidth().padding(20.dp),
             onClick = { onNavigate(AppRoutes.P05) })
     }
 }
@@ -950,11 +787,9 @@ fun ClubHomeScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String)
                     Text(store.clubProfile.name, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     if (store.demo) SoftTag("官方体验")
                 }
-                val facts = listOfNotNull(
-                    store.clubProfile.hours.takeIf { it.isNotBlank() }?.let { "营业时间  $it" },
-                    store.clubProfile.score.takeIf { it.isNotBlank() }?.let { "评分  $it" }
+                if (store.clubProfile.hours.isNotBlank()) Text(
+                    "营业时间  ${store.clubProfile.hours}", fontSize = 13.sp, color = AppColors.InkSecondary
                 )
-                if (facts.isNotEmpty()) Text(facts.joinToString("    "), fontSize = 13.sp, color = AppColors.InkSecondary)
                 if (store.clubProfile.intro.isNotBlank()) Text(store.clubProfile.intro,
                     fontSize = 14.sp, lineHeight = 21.sp, color = AppColors.InkSecondary)
                 if (store.storefrontFailed) OutlineButton("重新加载门店信息", { store.refreshStorefront() })

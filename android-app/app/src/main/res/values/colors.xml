@@ -2,10 +2,10 @@
 <resources>
     <color name="bg_surface">#FFFFFFFF</color>
     <color name="bg_canvas">#FFFFFFFF</color>
-    <color name="ink_primary">#FF14161A</color>
+    <color name="ink_primary">#FF171821</color>
     <color name="ink_secondary">#FF585F6D</color>
     <color name="ink_muted">#FF949BA8</color>
-    <color name="brand_obsidian">#FF15171C</color>
-    <color name="brand_gold">#FFE5C07B</color>
+    <color name="brand_obsidian">#FF171821</color>
+    <color name="brand_gold">#FFFFD548</color>
     <color name="accent_crimson">#FFE53935</color>
 </resources>

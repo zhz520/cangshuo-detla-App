@@ -1,11 +1,19 @@
 <script setup lang="ts">
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtDialog from '../../components/art/ArtDialog.vue'
+import ArtDrawer from '../../components/art/ArtDrawer.vue'
+import ArtForm from '../../components/art/ArtForm.vue'
+import ArtLoading from '../../components/art/ArtLoading.vue'
+import ArtSearchBar from '../../components/art/ArtSearchBar.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Edit, Refresh, Search, View } from '@element-plus/icons-vue'
 import { useAdmin } from '../../core/context.ts'
 import { mainlandPhone, readableError } from '../../core/api.ts'
 import { isOrdinaryStatus, combinesStatusAndReset } from './accountEdit.ts'
-import CrudToolbar from '../../components/eladmin/CrudToolbar.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 
 interface ClubOpt { clubId: string; clubName: string }
 interface UserRow {
@@ -198,13 +206,14 @@ onBeforeUnmount(() => { ctrl?.abort(); detailCtrl?.abort(); clearForm() })
 </script>
 
 <template>
-  <div class="eladmin-page">
-    <div v-if="showSearch" class="eladmin-search-card">
+  <div class="art-page">
+    <ArtSearchBar v-if="showSearch" class="art-search-card">
       <el-input v-model="filters.q" autocomplete="off" @clear="page = 1; load()" placeholder="短 ID / 用户 ID" clearable maxlength="19" style="width:180px" @keyup.enter="page = 1; load()" />
       <el-select v-model="filters.clubId" filterable placeholder="按俱乐部筛选" clearable style="width:180px" @change="page = 1; load()">
         <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
       </el-select>
-      <el-select v-model="filters.status" placeholder="账号状态" clearable style="width:130px" @change="page = 1; load()">
+      <template #more>
+        <el-select v-model="filters.status" placeholder="账号状态" clearable style="width:130px" @change="page = 1; load()">
         <el-option v-for="(label, key) in statusLabel" :key="key" :label="label" :value="key" />
       </el-select>
       <el-select v-model="filters.ageStatus" placeholder="实名状态" clearable style="width:120px" @change="page = 1; load()">
@@ -212,14 +221,17 @@ onBeforeUnmount(() => { ctrl?.abort(); detailCtrl?.abort(); clearForm() })
         <el-option label="未认证" value="UNKNOWN" />
         <el-option label="未成年" value="MINOR" />
       </el-select>
-      <el-button type="primary" :icon="Search" @click="page = 1; load()">搜索</el-button>
-      <el-button :icon="Refresh" @click="resetFilters">重置</el-button>
-      <el-button v-if="canPhoneLookup" @click="navigate('a3b.storefront', { query: { mode: 'users' } })">手机号安全查询</el-button>
-      <el-button v-if="showClosureLink && can('A11.read')" type="warning" plain @click="navigate('a11.closures')">前往账号注销</el-button>
-    </div>
+      </template>
+      <template #actions>
+        <ArtButton type="primary" :icon="Search" @click="page = 1; load()">搜索</ArtButton>
+      <ArtButton :icon="Refresh" @click="resetFilters">重置</ArtButton>
+      <ArtButton v-if="canPhoneLookup" @click="navigate('a3b.storefront', { query: { mode: 'users' } })">手机号安全查询</ArtButton>
+      <ArtButton v-if="showClosureLink && can('A11.read')" type="warning" plain @click="navigate('a11.closures')">前往账号注销</ArtButton>
+      </template>
+    </ArtSearchBar>
 
-    <div class="eladmin-table-card">
-      <CrudToolbar
+    <ArtCard as="div" class="art-table-card">
+      <ArtTableHeader
         v-model:table-size="tableSize" v-model:visible="visible" :optional-columns="optionalColumns"
         title="用户列表"
         :error="listError"
@@ -236,16 +248,16 @@ onBeforeUnmount(() => { ctrl?.abort(); detailCtrl?.abort(); clearForm() })
       >
         <template #left>
           <template v-if="superAdmin && picked.length">
-            <el-button size="small" type="warning" plain @click="runBatch('FREEZE')">批量冻结</el-button>
-            <el-button size="small" type="success" plain @click="runBatch('UNFREEZE')">批量解冻</el-button>
-            <el-button size="small" plain @click="runBatch('REVOKE_SESSIONS')">踢下线</el-button>
-            <el-button size="small" type="info" plain @click="askClosure()">核查注销资格</el-button>
+            <ArtButton size="small" type="warning" plain @click="runBatch('FREEZE')">批量冻结</ArtButton>
+            <ArtButton size="small" type="success" plain @click="runBatch('UNFREEZE')">批量解冻</ArtButton>
+            <ArtButton size="small" plain @click="runBatch('REVOKE_SESSIONS')">踢下线</ArtButton>
+            <ArtButton size="small" type="info" plain @click="askClosure()">核查注销资格</ArtButton>
           </template>
         </template>
-      </CrudToolbar>
+      </ArtTableHeader>
 
-      <el-table ref="table" :size="tableSize" v-loading="loading" :data="items" stripe max-height="max(320px, 64dvh)"
-        :empty-text="loading ? '加载中…' : listError ? '列表不可用' : '暂无匹配记录'"
+      <ArtTable ref="table" :size="tableSize" :loading="loading" :data="items" stripe max-height="max(320px, 64dvh)"
+        :empty-text="listError ? '列表不可用' : '暂无匹配记录'"
         @selection-change="(v: UserRow[]) => picked = v">
         <el-table-column v-if="superAdmin" type="selection" width="46" :selectable="(r: UserRow) => r.status !== 'DELETED'" />
         <el-table-column v-if="visible.includes('手机号')" key="手机号" prop="phone" label="手机号" width="135">
@@ -253,7 +265,7 @@ onBeforeUnmount(() => { ctrl?.abort(); detailCtrl?.abort(); clearForm() })
         </el-table-column>
         <el-table-column label="短 ID" width="105">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openDetail(row)">{{ row.shortId }}</el-button>
+            <ArtButton link type="primary" @click="openDetail(row)">{{ row.shortId }}</ArtButton>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="100" align="center">
@@ -274,18 +286,18 @@ onBeforeUnmount(() => { ctrl?.abort(); detailCtrl?.abort(); clearForm() })
         </el-table-column>
         <el-table-column label="操作" width="210" fixed="right" align="center">
           <template #default="{ row }">
-            <el-button link type="primary" size="small" :icon="View" @click="openDetail(row)">详情</el-button>
+            <ArtButton link type="primary" size="small" :icon="View" @click="openDetail(row)">详情</ArtButton>
             <template v-if="superAdmin">
-              <el-button v-if="isOrdinaryStatus(row.status)" link type="primary" size="small" :icon="Edit" @click="openEdit(row)">编辑</el-button>
-              <el-button v-if="row.status === 'ACTIVE'" link type="warning" size="small" @click="runBatch('FREEZE', [row])">冻结</el-button>
-              <el-button v-else-if="row.status === 'FROZEN'" link type="success" size="small" @click="runBatch('UNFREEZE', [row])">解冻</el-button>
-              <el-button v-if="row.status !== 'DELETED'" link type="info" size="small" @click="askClosure([row])">核查</el-button>
+              <ArtButton v-if="isOrdinaryStatus(row.status)" link type="primary" size="small" :icon="Edit" @click="openEdit(row)">编辑</ArtButton>
+              <ArtButton v-if="row.status === 'ACTIVE'" link type="warning" size="small" @click="runBatch('FREEZE', [row])">冻结</ArtButton>
+              <ArtButton v-else-if="row.status === 'FROZEN'" link type="success" size="small" @click="runBatch('UNFREEZE', [row])">解冻</ArtButton>
+              <ArtButton v-if="row.status !== 'DELETED'" link type="info" size="small" @click="askClosure([row])">核查</ArtButton>
             </template>
           </template>
         </el-table-column>
-      </el-table>
+      </ArtTable>
 
-      <div v-if="!listError" class="eladmin-pager">
+      <div v-if="!listError" class="art-pager">
         <el-pagination
           v-model:current-page="page"
           v-model:page-size="size"
@@ -298,10 +310,10 @@ onBeforeUnmount(() => { ctrl?.abort(); detailCtrl?.abort(); clearForm() })
           @size-change="page = 1; load()"
         />
       </div>
-    </div>
+    </ArtCard>
 
-    <el-dialog v-model="dialogOpen" @close="clearForm" :title="form.userId ? '编辑用户 · ' + form.shortId : '新增用户'" width="480px" destroy-on-close>
-      <el-form label-width="116px" @submit.prevent="submitUser">
+    <ArtDialog v-model="dialogOpen" @close="clearForm" :title="form.userId ? '编辑用户 · ' + form.shortId : '新增用户'" width="480px" destroy-on-close>
+      <ArtForm label-width="116px" @submit.prevent="submitUser">
         <el-form-item v-if="!form.userId" label="手机号" required>
           <el-input v-model.trim="form.phone" maxlength="11" placeholder="11 位中国大陆手机号" />
         </el-form-item>
@@ -321,17 +333,17 @@ onBeforeUnmount(() => { ctrl?.abort(); detailCtrl?.abort(); clearForm() })
           </el-select>
         </el-form-item>
         <el-alert v-if="combinedChange" type="error" :closable="false" title="请分别提交状态修改和密码重置。" />
-      </el-form>
+      </ArtForm>
       <template #footer>
-        <el-button @click="clearForm">取消</el-button>
-        <el-button type="primary" :loading="saving" :disabled="combinedChange" @click="submitUser">保存</el-button>
+        <ArtButton @click="clearForm">取消</ArtButton>
+        <ArtButton type="primary" :loading="saving" :disabled="combinedChange" @click="submitUser">保存</ArtButton>
       </template>
-    </el-dialog>
+    </ArtDialog>
 
-    <el-drawer v-model="detailOpen" title="用户详情" size="560px">
-      <el-skeleton v-if="detailLoading" :rows="5" animated />
+    <ArtDrawer v-model="detailOpen" title="用户详情" size="560px">
+      <ArtLoading v-if="detailLoading" />
       <div v-else-if="detailError" class="ui-error" role="alert">
-        {{ detailError }} <button class="ui-btn ui-btn--link" @click="selectedUser && openDetail(selectedUser)">重试</button>
+        {{ detailError }} <ArtButton type="primary" link class="ui-btn ui-btn--link" @click="selectedUser && openDetail(selectedUser)">重试</ArtButton>
       </div>
       <div v-else>
         <template v-if="detail">
@@ -345,35 +357,35 @@ onBeforeUnmount(() => { ctrl?.abort(); detailCtrl?.abort(); clearForm() })
           </el-descriptions>
 
           <h4 style="margin:16px 0 8px">加入的俱乐部 ({{ detail.clubs.length }})</h4>
-          <el-table :data="detail.clubs" border size="small">
+          <ArtTable :data="detail.clubs" border size="small">
             <el-table-column prop="clubName" label="俱乐部" />
             <el-table-column prop="nickname" label="店内昵称" />
             <el-table-column prop="wealthLevel" label="Lv" width="55" align="center" />
             <el-table-column prop="status" label="状态" width="85" align="center" />
-          </el-table>
+          </ArtTable>
 
           <h4 v-if="detail.staffRoles.length" style="margin:16px 0 8px">员工/客服身份</h4>
-          <el-table v-if="detail.staffRoles.length" :data="detail.staffRoles" border size="small">
+          <ArtTable v-if="detail.staffRoles.length" :data="detail.staffRoles" border size="small">
             <el-table-column prop="clubName" label="俱乐部" />
             <el-table-column prop="staffName" label="昵称" />
             <el-table-column prop="staffStatus" label="状态" width="85" />
-          </el-table>
+          </ArtTable>
 
           <h4 v-if="detail.talents.length" style="margin:16px 0 8px">达人身份</h4>
-          <el-table v-if="detail.talents.length" :data="detail.talents" border size="small">
+          <ArtTable v-if="detail.talents.length" :data="detail.talents" border size="small">
             <el-table-column prop="clubName" label="俱乐部" />
             <el-table-column prop="stageNickname" label="艺名" />
             <el-table-column prop="auditStatus" label="状态" width="90" />
-          </el-table>
+          </ArtTable>
 
           <h4 style="margin:16px 0 8px">在线会话 ({{ detail.sessions.length }})</h4>
-          <el-table :data="detail.sessions" border size="small">
+          <ArtTable :data="detail.sessions" border size="small">
             <el-table-column prop="clientType" label="端类型" />
             <el-table-column prop="loginMethod" label="登录方式" width="90" />
             <el-table-column prop="expiresAt" label="过期时间" width="165" />
-          </el-table>
+          </ArtTable>
         </template>
       </div>
-    </el-drawer>
+    </ArtDrawer>
   </div>
 </template>

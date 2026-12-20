@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import ArtAction from '../../components/art/ArtAction.vue'
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtLoading from '../../components/art/ArtLoading.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
@@ -135,7 +139,7 @@ onBeforeUnmount(() => { ctrl?.abort(); messageCtrl?.abort() })
 </script>
 
 <template>
-  <div class="eladmin-page">
+  <div class="art-page">
     <el-alert v-if="!superAdmin || !can('A1.read')" type="info" :closable="false" title="客服记录仅供获准的平台超级管理员查看" />
     <el-tabs v-else v-model="tab" type="border-card">
       <el-tab-pane label="会话查阅" name="desk">
@@ -150,12 +154,13 @@ onBeforeUnmount(() => { ctrl?.abort(); messageCtrl?.abort() })
             <el-option label="已关闭" value="CLOSED" />
           </el-select>
           <el-input v-model="search" clearable placeholder="本页：俱乐部、短 ID、最近消息" class="cs-search" />
-          <el-button size="small" :icon="Refresh" :loading="loading" @click="loadConvs()">刷新</el-button>
+          <ArtButton size="small" :icon="Refresh" :loading="loading" @click="loadConvs()">刷新</ArtButton>
         </div>
 
         <div class="cs-split">
-          <div class="cs-list" v-loading="loading">
-            <button type="button"
+          <div class="cs-list" :aria-busy="loading">
+            <ArtLoading v-if="loading" mask />
+            <ArtAction type="button"
               v-for="c in visibleConvs"
               :key="c.clubId + ':' + c.conversationId"
               :aria-pressed="active === c"
@@ -172,7 +177,7 @@ onBeforeUnmount(() => { ctrl?.abort(); messageCtrl?.abort() })
               </div>
               <div class="cs-item-mid">老板 {{ c.customerShortId || '-' }} · {{ c.channel === 'PRESALE' ? '售前' : '售后' }} · 客服 {{ c.staffShortId || '—' }}</div>
               <div class="cs-item-msg">{{ c.lastMessage || '暂无消息' }}</div>
-            </button>
+            </ArtAction>
             <el-empty v-if="!visibleConvs.length && !loading" :description="search ? '本页没有匹配的会话' : '暂无会话'" :image-size="60" />
             <el-pagination
               v-if="convTotal > 20"
@@ -195,7 +200,8 @@ onBeforeUnmount(() => { ctrl?.abort(); messageCtrl?.abort() })
                 </div>
                 <el-input v-model="chatQuery" class="cs-search" clearable placeholder="检索最近 100 条消息" />
               </div>
-              <div ref="chatList" v-loading="reading" class="cs-msgs">
+              <div ref="chatList" :aria-busy="reading" class="cs-msgs">
+                <ArtLoading v-if="reading" mask />
                 <el-empty v-if="!reading && !visibleMessages.length" :image-size="56" :description="readFailed ? '读取失败，请重新选择会话' : chatQuery ? '未匹配到消息' : '暂无消息'" />
                 <div v-for="m in visibleMessages" :key="m.messageId" class="cs-msg" :class="{ mine: m.senderId !== active.customerId }">
                   <div class="cs-msg-meta">{{ m.senderShortId || m.senderId }} · {{ clock.format(new Date(m.sentAt)) }}</div>
@@ -212,9 +218,9 @@ onBeforeUnmount(() => { ctrl?.abort(); messageCtrl?.abort() })
       <el-tab-pane label="5 小时锁客" name="locks">
         <div class="cs-toolbar">
           <el-input v-model="search" clearable class="cs-search" placeholder="本页：俱乐部、客服、老板短 ID" />
-          <el-button size="small" :icon="Refresh" :loading="loading" @click="loadLocks()">刷新</el-button>
+          <ArtButton size="small" :icon="Refresh" :loading="loading" @click="loadLocks()">刷新</ArtButton>
         </div>
-        <el-table v-loading="loading" :data="visibleLocks" empty-text="本页暂无锁客记录">
+        <ArtTable :loading="loading" :data="visibleLocks" empty-text="本页暂无锁客记录">
           <el-table-column prop="clubName" label="俱乐部" min-width="140" />
           <el-table-column prop="csName" label="客服" width="120" />
           <el-table-column prop="bossShortId" label="老板短 ID" width="110" />
@@ -227,8 +233,8 @@ onBeforeUnmount(() => { ctrl?.abort(); messageCtrl?.abort() })
           </el-table-column>
           <el-table-column label="锁客时间" width="152"><template #default="{ row }">{{ clock.format(new Date(row.lockedAt)) }}</template></el-table-column>
           <el-table-column label="到期时间" width="152"><template #default="{ row }">{{ clock.format(new Date(row.expireAt)) }}</template></el-table-column>
-        </el-table>
-        <div class="eladmin-pager">
+        </ArtTable>
+        <div class="art-pager">
           <el-pagination v-model:current-page="lockPage" :total="lockTotal" :page-size="20" layout="total, prev, pager, next" @current-change="loadLocks()" />
         </div>
       </el-tab-pane>
@@ -240,6 +246,7 @@ onBeforeUnmount(() => { ctrl?.abort(); messageCtrl?.abort() })
 .cs-toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
 .cs-search { max-width: 242px; flex: 1 1 200px; }
 .cs-split { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 14px; min-height: 520px; }
+.cs-list, .cs-msgs { position: relative; min-height: 140px; }
 .cs-list { border: 1px solid var(--line); border-radius: 12px; padding: 8px; overflow-y: auto; max-height: 580px; }
 .cs-item { width: 100%; text-align: left; font: inherit; display: block; color: inherit; background: transparent; border: none; padding: 12px; border-radius: 9px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .cs-item:hover { background: var(--surface-subtle); }

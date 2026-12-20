@@ -1,4 +1,16 @@
 <script setup lang="ts">
+import ArtConfirmButton from '../../ui/art/ArtConfirmButton.vue'
+import { ElProgress } from 'element-plus/es/components/progress/index'
+import 'element-plus/es/components/progress/style/css.mjs'
+import ArtButton from '../../ui/art/ArtButton.vue'
+import { ElCheckbox } from 'element-plus/es/components/checkbox/index'
+import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtLoading from '../../ui/art/ArtLoading.vue'
+import ArtEmpty from '../../ui/art/ArtEmpty.vue'
+import ArtForm from '../../ui/art/ArtForm.vue'
+import { ElSelect, ElOption } from 'element-plus/es/components/select/index'
+import { ElInput } from 'element-plus/es/components/input/index'
+import { ElAlert } from 'element-plus/es/components/alert/index'
 import { computed, ref, watch } from 'vue'
 import { useMerchant } from '../../core/context.ts'
 import { channelTotals, formatBps, childPath, endpoints, inviteDraft, inviteRoute, invites, message, receipt } from './contracts.ts'
@@ -55,7 +67,7 @@ function submit() {
   } catch (problem) { formError.value = message(problem) }
 }
 function deactivate(item: Invite) {
-  if (!can('catalog.write') || session.value?.official || !item.active || !window.confirm('停用邀请码「' + item.code + '」？')) return
+  if (!can('catalog.write') || session.value?.official || !item.active) return
   action.run(() => api.prepareWrite('DELETE', childPath(endpoints.invites, item.codeId), { decode: receipt }),
     async () => { poster.value = null; await state.refresh() })
 }
@@ -72,81 +84,97 @@ async function copy(value: string) {
 
 <template>
   <section class="ui-page">
-    <header class="ui-page-head">
+    <header class="art-card-header ui-page-head">
       <div><h1>邀请码</h1></div>
-      <button v-if="can('catalog.write') && !session?.official" class="ui-btn ui-btn--primary" type="button" @click="edit('new')">新增邀请码</button>
+      <ArtButton type="primary" v-if="can('catalog.write') && !session?.official" class="ui-btn ui-btn--primary" @click="edit('new')">新增邀请码</ArtButton>
     </header>
-    <p v-if="session?.official" class="ui-empty">官方体验空间不发私域邀请码。</p>
+    <ArtEmpty v-if="session?.official">官方体验空间不发私域邀请码。</ArtEmpty>
     <template v-else>
-      <p v-if="action.error.value" class="ui-error" role="alert">{{ action.error.value }}
-        <button v-if="action.canRetry.value" type="button" class="ui-btn" @click="action.retry">重试刚才操作</button>
-      </p>
+      <ElAlert v-if="action.error.value" class="ui-error" type="error" :closable="false"><template #title>{{ action.error.value }}
+        <ArtButton v-if="action.canRetry.value" class="ui-btn" @click="action.retry">重试</ArtButton>
+      </template></ElAlert>
       <p v-else-if="action.status.value" class="ui-status" role="status">{{ action.status.value }}</p>
       <WorkDialog v-if="editing" :label="editing==='new'?'新增邀请码':'编辑邀请码'" :busy="action.busy.value" @cancel="editing=null">
-      <form class="m1-form" @submit.prevent="submit">
+      <ArtForm class="m1-form" @submit.prevent="submit">
         <div class="ui-grid">
-          <label>邀请码 <input v-model="code" class="ui-input" required maxlength="32" :disabled="editing !== 'new' && editing.joined !== '0'"></label>
-          <label>用途 <select v-model="target" class="ui-input" :disabled="editing !== 'new' && editing.joined !== '0'"><option value="CUSTOMER">顾客进店</option><option value="BOOSTER">达人招募</option></select></label>
-          <label>渠道 <input v-model="channel" class="ui-input" required maxlength="64"></label>
-          <label>人数上限（0 不限） <input v-model="maximum" class="ui-input" inputmode="numeric" required></label>
-          <label>保存后有效天数（0 长期） <input v-model="validity" class="ui-input" inputmode="numeric" required></label>
-          <label class="m1-check"><input v-model="active" type="checkbox">启用</label>
+          <label>邀请码 <ElInput v-model="code" class="art-input" required maxlength="32" :disabled="editing !== 'new' && editing.joined !== '0'"/></label>
+          <label>用途 <ElSelect v-model="target" class="art-select" :disabled="editing !== 'new' && editing.joined !== '0'" :empty-values="[null,undefined]"><ElOption value="CUSTOMER" label="顾客进店"/><ElOption value="BOOSTER" label="达人招募"/></ElSelect></label>
+          <label>渠道 <ElInput v-model="channel" class="art-input" required maxlength="64"/></label>
+          <label>人数上限（0 不限） <ElInput v-model="maximum" class="art-input" inputmode="numeric" required/></label>
+          <label>保存后有效天数（0 长期） <ElInput v-model="validity" class="art-input" inputmode="numeric" required/></label>
+          <ElCheckbox class="m1-check" v-model="active">启用</ElCheckbox>
         </div>
         <p v-if="editing !== 'new' && editing.expiresAt">原到期时间：{{ editing.expiresAt }}；请重新指定本次保存后的有效期。</p>
-        <p v-if="action.error.value" class="ui-error" role="alert">{{ action.error.value }}
-          <button v-if="action.canRetry.value" type="button" class="ui-btn" @click="action.retry">重试刚才操作</button>
-        </p>
-        <p v-if="formError" class="ui-error" role="alert">{{ formError }}</p>
-        <div class="ui-toolbar"><button class="ui-btn ui-btn--primary" :disabled="action.busy.value">保存</button>
-          <button class="ui-btn" type="button" :disabled="action.busy.value" @click="editing = null">取消</button></div>
-      </form>
+        <ElAlert v-if="action.error.value" class="ui-error" type="error" :closable="false"><template #title>{{ action.error.value }}
+          <ArtButton v-if="action.canRetry.value" class="ui-btn" @click="action.retry">重试</ArtButton>
+        </template></ElAlert>
+        <ElAlert v-if="formError" class="ui-error" type="error" :closable="false"><template #title>{{ formError }}</template></ElAlert>
+        <div class="ui-toolbar"><ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="action.busy.value" :loading="action.busy.value">保存</ArtButton>
+          <ArtButton class="ui-btn" :disabled="action.busy.value" @click="editing = null">取消</ArtButton></div>
+      </ArtForm>
       </WorkDialog>
-      <p v-if="clipboard && !poster" class="ui-error" role="alert">{{ clipboard }}</p>
+      <ElAlert v-if="clipboard && !poster" class="ui-error" type="error" :closable="false"><template #title>{{ clipboard }}</template></ElAlert>
       <p v-if="incomplete && !state.busy.value" class="ui-caption">部分顾客码缺少转化数据，对应渠道暂不汇总。</p>
-      <section v-if="channels.length && !state.busy.value" class="ui-panel">
+      <section v-if="channels.length && !state.busy.value" class="art-card ui-panel">
         <h2>渠道转化</h2>
         <p class="ui-caption">顾客码 · 付费人数仅计当前在店且最近一次入店后成功付款的顾客</p>
-        <div class="ui-table-wrap channel-table"><table class="ui-table">
-          <thead><tr><th>渠道</th><th>顾客码</th><th>当前在店</th><th>已付费</th><th>付费转化率</th></tr></thead>
-          <tbody><tr v-for="row in channels" :key="row.channel">
-            <td><button type="button" class="ui-btn ui-btn--link" :aria-pressed="source===row.channel" @click="filterChannel(source===row.channel?'':row.channel)">{{ row.channel }}</button></td>
-            <td>{{ row.codes }}</td><td>{{ row.current }}</td><td>{{ row.paid }}</td><td><div class="conversion"><progress v-if="row.ratio!==null" :value="row.ratio" max="10000" :aria-label="row.channel+'付费转化率'"></progress>
-                <strong>{{ formatBps(row.ratio) }}</strong></div></td>
-          </tr></tbody>
-        </table></div>
+        <div class="ui-table-wrap channel-table"><ArtTable :data="channels" row-key="channel" :columns="[
+            { prop:'channel', label:'渠道', minWidth:96 },
+            { prop:'codes', label:'顾客码', minWidth:96 },
+            { prop:'current', label:'当前在店', minWidth:96 },
+            { prop:'paid', label:'已付费', minWidth:96 },
+            { prop:'ratio', label:'付费转化率', minWidth:175 },
+          ]">
+            <template #channel="{ row:row }"><ArtButton type="primary" link class="ui-btn ui-btn--link" :aria-pressed="source===row.channel" @click="filterChannel(source===row.channel?'':row.channel)">{{ row.channel }}</ArtButton></template>
+            <template #codes="{ row:row }">{{ row.codes }}</template>
+            <template #current="{ row:row }">{{ row.current }}</template>
+            <template #paid="{ row:row }">{{ row.paid }}</template>
+            <template #ratio="{ row:row }">
+              <div class="conversion"><ElProgress v-if="row.ratio!==null" :percentage="row.ratio / 100" :show-text="false"
+                :aria-label="row.channel+'付费转化率'" :aria-valuetext="formatBps(row.ratio)"/>
+              <strong>{{ formatBps(row.ratio) }}</strong></div>
+            </template>
+          </ArtTable></div>
       </section>
-      <div class="ui-panel">
-        <header class="ui-toolbar"><h2>本店邀请码</h2><button type="button" class="ui-btn" :disabled="state.busy.value" @click="state.refresh">刷新</button></header>
+      <div class="art-card ui-panel">
+        <header class="ui-toolbar"><h2>本店邀请码</h2><ArtButton class="ui-btn" :disabled="state.busy.value" @click="state.refresh">刷新</ArtButton></header>
         <div class="ui-toolbar invite-filter">
-          <input class="ui-input" v-model="search" type="search" placeholder="查找邀请码" aria-label="查找邀请码" maxlength="32" autocomplete="off">
-          <select v-model="purpose" class="ui-input" aria-label="用途">
-            <option value="">全部用途</option><option value="CUSTOMER">顾客进店</option><option value="BOOSTER">达人招募</option>
-          </select>
-          <select v-model="source" class="ui-input" aria-label="渠道"><option value="">全部渠道</option>
-            <option v-for="name in channelList" :key="name" :value="name">{{ name }}</option>
-          </select>
-          <label><input v-model="usableOnly" type="checkbox">仅可用</label>
-          <button class="ui-btn" type="button" @click="filterChannel()">重置</button>
+          <ElInput class="art-input" v-model="search" type="search" clearable placeholder="查找邀请码" aria-label="查找邀请码" maxlength="32" autocomplete="off"/>
+          <ElSelect v-model="purpose" class="art-select" aria-label="用途" :empty-values="[null,undefined]">
+            <ElOption value="" label="全部用途"/><ElOption value="CUSTOMER" label="顾客进店"/><ElOption value="BOOSTER" label="达人招募"/>
+          </ElSelect>
+          <ElSelect v-model="source" class="art-select" aria-label="渠道" :empty-values="[null,undefined]"><ElOption value="" label="全部渠道"/>
+            <ElOption v-for="name in channelList" :key="name" :value="name" :label="name"/>
+          </ElSelect>
+          <ElCheckbox v-model="usableOnly">仅可用</ElCheckbox>
+          <ArtButton class="ui-btn" @click="filterChannel()">重置</ArtButton>
         </div>
         <p v-if="state.value.value && !state.busy.value" class="ui-caption" role="status">匹配 {{ filtered.length }} / {{ codes.length }} 个邀请码</p>
-        <p v-if="state.busy.value" class="ui-status" role="status">正在读取邀请码…</p>
-        <p v-else-if="state.error.value" class="ui-error" role="alert">{{ state.error.value }}</p>
-        <div v-else-if="filtered.length" class="ui-table-wrap"><table class="ui-table">
-          <thead><tr><th>邀请码</th><th>用途 / 渠道</th><th>已加入 / 上限</th><th v-if="showMetrics">在店 / 已付费 / 转化率</th><th>到期</th><th>状态</th><th>操作</th></tr></thead>
-          <tbody><tr v-for="item in filtered" :key="item.codeId">
-            <td>{{ item.code }}</td><td>{{ item.target === 'CUSTOMER' ? '顾客进店' : '达人招募' }} / {{ item.channel }}</td>
-            <td>{{ item.joined }} / {{ item.maxUses === '0' ? '不限' : item.maxUses }}</td>
-            <td v-if="showMetrics"><template v-if="item.conversion">{{ item.conversion.current }} / {{ item.conversion.paid }} / {{ formatBps(item.conversion.ratio) }}</template><span v-else>—</span></td>
-            <td>{{ item.expiresAt ?? '长期' }}</td>
-            <td>{{ !item.active ? '已停用' : item.usable ? '可用' : '已到期或已达上限' }}</td>
-            <td class="ui-toolbar">
-              <button v-if="item.usable" type="button" class="ui-btn" @click="choose(item)">查看邀请码</button>
-              <button v-if="can('catalog.write')" type="button" class="ui-btn" :disabled="action.busy.value" @click="edit(item)">编辑</button>
-              <button v-if="can('catalog.write') && item.active" type="button" class="ui-btn ui-btn--danger" :disabled="action.busy.value" @click="deactivate(item)">停用</button>
-            </td>
-          </tr></tbody>
-        </table></div>
-        <p v-else class="ui-empty">{{ codes.length ? '没有符合筛选的记录' : '暂无邀请码' }}</p>
+        <ArtLoading v-if="state.busy.value"/>
+        <ElAlert v-else-if="state.error.value" class="ui-error" type="error" :closable="false"><template #title>{{ state.error.value }}</template></ElAlert>
+        <div v-else-if="filtered.length" class="ui-table-wrap"><ArtTable :data="filtered" row-key="codeId" :columns="[
+            { prop:'code', label:'邀请码', minWidth:96 },
+            { prop:'target', label:'用途 / 渠道', minWidth:126 },
+            { prop:'joined', label:'已加入 / 上限', minWidth:140 },
+            ...(showMetrics ? [{ prop:'conversion', label:'在店 / 已付费 / 转化率', minWidth:224 }] : []),
+            { prop:'expiresAt', label:'到期', minWidth:164 },
+            { prop:'active', label:'状态', minWidth:96 },
+            { prop:'actions', label:'操作', minWidth:275 },
+          ]">
+            <template #code="{ row:item }">{{ item.code }}</template>
+            <template #target="{ row:item }">{{ item.target === 'CUSTOMER' ? '顾客进店' : '达人招募' }} / {{ item.channel }}</template>
+            <template #joined="{ row:item }">{{ item.joined }} / {{ item.maxUses === '0' ? '不限' : item.maxUses }}</template>
+            <template #conversion="{ row:item }"><template v-if="item.conversion">{{ item.conversion.current }} / {{ item.conversion.paid }} / {{ formatBps(item.conversion.ratio) }}</template><span v-else>—</span></template>
+            <template #expiresAt="{ row:item }">{{ item.expiresAt ?? '长期' }}</template>
+            <template #active="{ row:item }">{{ !item.active ? '已停用' : item.usable ? '可用' : '已到期或已达上限' }}</template>
+            <template #actions="{ row:item }">
+              <div class="ui-toolbar"><ArtButton v-if="item.usable" class="ui-btn" @click="choose(item)">查看邀请码</ArtButton>
+              <ArtButton v-if="can('catalog.write')" class="ui-btn" :disabled="action.busy.value" @click="edit(item)">编辑</ArtButton>
+              <ArtConfirmButton v-if="can('catalog.write') && item.active" :key="item.codeId" label="停用"
+                :question="'停用邀请码「'+item.code+'」？'" :disabled="action.busy.value" @confirm="deactivate(item)"/></div>
+            </template>
+          </ArtTable></div>
+        <ArtEmpty v-else>{{ codes.length ? '没有符合筛选的记录' : '暂无邀请码' }}</ArtEmpty>
       </div>
       <WorkDialog v-if="poster" :label="poster.target === 'CUSTOMER' ? '顾客进店码' : '达人招募码'" @cancel="poster=null;clipboard=''">
         <svg v-if="posterPath" class="m1-qr" viewBox="0 0 41 41" role="img" aria-label="顾客进店二维码" shape-rendering="crispEdges">
@@ -157,8 +185,8 @@ async function copy(value: string) {
         <p v-if="poster.target === 'CUSTOMER'">用 Android App 的进店扫描打开。当前没有可验证的 H5 分享地址。</p>
         <p v-else>当前没有可验证的 H5 招募地址。不要使用顾客扫码入口处理此码。</p>
         <div class="ui-toolbar">
-          <button type="button" class="ui-btn ui-btn--primary" @click="copy(poster.code)">复制邀请码</button>
-          <button type="button" class="ui-btn" @click="copy(inviteRoute(poster.code, poster.target))">复制相对路径</button>
+          <ArtButton type="primary" class="ui-btn ui-btn--primary" @click="copy(poster.code)">复制邀请码</ArtButton>
+          <ArtButton class="ui-btn" @click="copy(inviteRoute(poster.code, poster.target))">复制相对路径</ArtButton>
         </div>
         <p v-if="clipboard" class="ui-status" role="status">{{ clipboard }}</p>
       </WorkDialog>
@@ -169,7 +197,7 @@ async function copy(value: string) {
 <style scoped>
 .channel-table { max-height:350px; }
 .conversion { display:flex; gap:10px; align-items:center; }
-.conversion progress { width:84px; height:8px; accent-color:var(--ui-accent); }
+.conversion .el-progress { flex:1; min-width:56px; }
 .invite-filter { margin: 12px 0; }
 .m1-form { display:grid; gap:16px; }
 .m1-form label { display: grid; gap: .38rem; }

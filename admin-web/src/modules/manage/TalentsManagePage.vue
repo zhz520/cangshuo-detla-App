@@ -1,11 +1,17 @@
 <script setup lang="ts">
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtDialog from '../../components/art/ArtDialog.vue'
+import ArtForm from '../../components/art/ArtForm.vue'
+import ArtSearchBar from '../../components/art/ArtSearchBar.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, Refresh, Search } from '@element-plus/icons-vue'
 import { useAdmin } from '../../core/context.ts'
 import { readableError } from '../../core/api.ts'
 import { amountText, yuanToCents } from '../../core/decimal.ts'
-import CrudToolbar from '../../components/eladmin/CrudToolbar.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 import CatalogPicker from '../../features/a3b/CatalogPicker.vue'
 
 interface ClubOpt { clubId: string; clubName: string; officialDemo: boolean | number }
@@ -168,8 +174,8 @@ onBeforeUnmount(() => ctrl?.abort())
 </script>
 
 <template>
-  <div class="eladmin-page">
-    <div v-if="showSearch" class="eladmin-search-card">
+  <div class="art-page">
+    <ArtSearchBar v-if="showSearch" class="art-search-card">
       <el-select v-model="filters.clubId" filterable placeholder="全部俱乐部" clearable style="width:190px" @change="page = 1; load()">
         <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
       </el-select>
@@ -177,12 +183,14 @@ onBeforeUnmount(() => ctrl?.abort())
         <el-option v-for="(text, code) in statusLabels" :key="code" :label="text" :value="code" />
       </el-select>
       <el-input v-model="filters.q" maxlength="64" autocomplete="off" @clear="page = 1; load()" placeholder="艺名 / 游戏 / 短 ID" clearable style="width:200px" @keyup.enter="page = 1; load()" />
-      <el-button type="primary" :icon="Search" @click="page = 1; load()">搜索</el-button>
-      <el-button :icon="Refresh" @click="resetFilters">重置</el-button>
-    </div>
+      <template #actions>
+        <ArtButton type="primary" :icon="Search" @click="page = 1; load()">搜索</ArtButton>
+      <ArtButton :icon="Refresh" @click="resetFilters">重置</ArtButton>
+      </template>
+    </ArtSearchBar>
 
-    <div class="eladmin-table-card">
-      <CrudToolbar
+    <ArtCard as="div" class="art-table-card">
+      <ArtTableHeader
         v-model:table-size="tableSize" v-model:visible="visible" :optional-columns="optionalColumns"
         title="达人列表"
         :error="listError"
@@ -201,16 +209,16 @@ onBeforeUnmount(() => ctrl?.abort())
       >
         <template #left>
           <template v-if="superAdmin && picked.length">
-            <el-button size="small" type="success" plain @click="runBatch('APPROVE')">通过/上架</el-button>
-            <el-button size="small" plain @click="runBatch('ONLINE')">设为在线</el-button>
-            <el-button size="small" type="warning" plain @click="runBatch('OFFLINE')">设为离线</el-button>
-            <el-button size="small" type="danger" plain @click="runBatch('FREEZE')">冻结</el-button>
+            <ArtButton size="small" type="success" plain @click="runBatch('APPROVE')">通过/上架</ArtButton>
+            <ArtButton size="small" plain @click="runBatch('ONLINE')">设为在线</ArtButton>
+            <ArtButton size="small" type="warning" plain @click="runBatch('OFFLINE')">设为离线</ArtButton>
+            <ArtButton size="small" type="danger" plain @click="runBatch('FREEZE')">冻结</ArtButton>
           </template>
         </template>
-      </CrudToolbar>
+      </ArtTableHeader>
 
-      <el-table ref="table" :size="tableSize" v-loading="loading" :data="items" stripe max-height="max(320px, 64dvh)"
-        :empty-text="loading ? '加载中…' : listError ? '列表不可用' : '暂无匹配记录'"
+      <ArtTable ref="table" :size="tableSize" :loading="loading" :data="items" stripe max-height="max(320px, 64dvh)"
+        :empty-text="listError ? '列表不可用' : '暂无匹配记录'"
         @selection-change="(v: TalentRow[]) => picked = v">
         <el-table-column v-if="superAdmin" type="selection" width="46" />
         <el-table-column prop="clubName" label="俱乐部" min-width="140" show-overflow-tooltip />
@@ -230,13 +238,13 @@ onBeforeUnmount(() => ctrl?.abort())
         <el-table-column v-if="visible.includes('接单数')" key="接单数" prop="orderCount" label="接单数" width="80" align="center" />
         <el-table-column v-if="superAdmin" label="操作" width="140" fixed="right" align="center">
           <template #default="{ row }">
-            <el-button link type="primary" size="small" :icon="Edit" @click="openEdit(row)">编辑</el-button>
-            <el-button link type="danger" size="small" :icon="Delete" @click="runDelete([row])">停用</el-button>
+            <ArtButton link type="primary" size="small" :icon="Edit" @click="openEdit(row)">编辑</ArtButton>
+            <ArtButton link type="danger" size="small" :icon="Delete" @click="runDelete([row])">停用</ArtButton>
           </template>
         </el-table-column>
-      </el-table>
+      </ArtTable>
 
-      <div v-if="!listError" class="eladmin-pager">
+      <div v-if="!listError" class="art-pager">
         <el-pagination
           v-model:current-page="page"
           v-model:page-size="size"
@@ -249,10 +257,10 @@ onBeforeUnmount(() => ctrl?.abort())
           @size-change="page = 1; load()"
         />
       </div>
-    </div>
+    </ArtCard>
 
-    <el-dialog v-model="dialogOpen" :title="form.talentId ? '编辑达人' : '新增达人'" width="540px" destroy-on-close>
-      <el-form label-width="100px">
+    <ArtDialog v-model="dialogOpen" :title="form.talentId ? '编辑达人' : '新增达人'" width="540px" destroy-on-close>
+      <ArtForm label-width="100px">
         <el-form-item label="所属俱乐部" required>
           <el-select v-model="form.clubId" :disabled="!!form.talentId" style="width:100%" @change="form.status = form.clubId === '1' ? 'PUBLISHED' : 'APPROVED'; form.avatarMediaId = ''">
             <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
@@ -296,11 +304,11 @@ onBeforeUnmount(() => ctrl?.abort())
             </template>
           </el-select>
         </el-form-item>
-      </el-form>
+      </ArtForm>
       <template #footer>
-        <el-button @click="dialogOpen = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="submitTalent">保存</el-button>
+        <ArtButton @click="dialogOpen = false">取消</ArtButton>
+        <ArtButton type="primary" :loading="saving" @click="submitTalent">保存</ArtButton>
       </template>
-    </el-dialog>
+    </ArtDialog>
   </div>
 </template>

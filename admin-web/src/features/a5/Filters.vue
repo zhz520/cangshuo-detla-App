@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ArtDateField from '../../components/art/ArtDateField.vue'
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtForm from '../../components/art/ArtForm.vue'
 import {ref} from 'vue'
 import {adminId} from '../../core/decimal.ts'
 import {dateText} from '../a4/contracts.ts'
@@ -14,13 +17,13 @@ function apply(){
 function edited(){error.value='';emit('invalidate')}
 </script>
 <template>
-  <form class="ui-panel" @submit.prevent="apply">
+  <ArtForm class="ui-panel" @submit.prevent="apply">
     <div class="ui-toolbar">
-      <label>私域俱乐部编号 <input v-model="club" required class="ui-input" type="text" inputmode="numeric" maxlength="19" @input="edited"></label>
-      <label v-if="showDate">账期日期（北京时间） <input v-model="day" class="ui-input" type="date" min="2000-01-01" @input="edited"></label>
-      <button type="submit" class="ui-btn ui-btn--primary" :disabled="busy">查询</button>
+      <label>私域俱乐部编号 <ElInput class="art-field" v-model="club" required type="text" inputmode="numeric" maxlength="19" @input="edited" /></label>
+      <label v-if="showDate">账期日期（北京时间） <ArtDateField v-model="day" label="账期日期" :min-year="2000" @edit="edited" /></label>
+      <ArtButton type="primary" native-type="submit" class="ui-btn ui-btn--primary" :disabled="busy">查询</ArtButton>
     </div>
-    <p v-if="showDate">留空查询服务端认定的上一完整账日。未结束的账日不可查。</p>
+    <p v-if="showDate">留空默认上一个完整账日。</p>
     <p v-if="error" class="ui-error" role="alert">{{error}}</p>
-  </form>
+  </ArtForm>
 </template>

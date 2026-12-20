@@ -1,3 +1,4 @@
+<!-- Art Design Pro · charts/art-line-chart · MIT · exact cents labels and local ECharts canvas -->
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { init, use, graphic, type EChartsType } from 'echarts/core'
@@ -12,6 +13,40 @@ const surface = ref<HTMLDivElement>()
 let chart: EChartsType | undefined
 const resize = new ResizeObserver(() => chart?.resize())
 const themes = new MutationObserver(draw)
+const createSeriesItem = (config: {
+  name?: string
+  data: number[]
+  color?: string
+  smooth?: boolean
+  symbol?: string
+  symbolSize?: number
+  lineWidth?: number
+  areaStyle?: { color: InstanceType<typeof graphic.LinearGradient>; opacity: number }
+}) => {
+  return {
+    showSymbol: props.rows.length===7,
+    name: config.name,
+    data: config.data,
+    type: 'line' as const,
+    color: config.color,
+    smooth: config.smooth ?? false,
+    symbol: config.symbol ?? 'circle',
+    symbolSize: config.symbolSize ?? 6,
+    lineStyle: {
+      width: config.lineWidth ?? 2.5,
+      color: config.color
+    },
+    areaStyle: config.areaStyle,
+    emphasis: {
+      scale: false,
+      focus: 'series' as const,
+      lineStyle: {
+        width: (config.lineWidth ?? 2.5) + 1
+      }
+    }
+  }
+}
+
 function draw() {
   if (!chart || !surface.value) return
   const css = getComputedStyle(surface.value)
@@ -40,9 +75,15 @@ function draw() {
       axisTick:{show:false},axisLine:{lineStyle:{color:color('line')}},axisLabel:{color:color('muted'),margin:14}},
     yAxis:{type:'value',min:0,max:10000,interval:2500,splitLine:{lineStyle:{color:color('line'),type:'dashed'}},
       axisLabel:{color:color('muted'),formatter:(n:number)=>format(BigInt(n)*height/10000n)}},
-    series:[{type:'line',smooth:false,showSymbol:props.rows.length===7,symbolSize:7,lineStyle:{width:3},itemStyle:{color:accent},
+    series:[createSeriesItem({
+      name:props.label,
+      color:accent,
       data:values.map(n=>Number(n*10000n/height)),
-      areaStyle:{color:new graphic.LinearGradient(0,0,0,1,[{offset:0,color:accent},{offset:1,color:color('bg')}]),opacity:0.23}}],
+      areaStyle:{
+        color:new graphic.LinearGradient(0,0,0,1,[{offset:0,color:accent},{offset:1,color:color('bg')}]),
+        opacity:0.23
+      }
+    })],
   },true)
 }
 onMounted(() => {

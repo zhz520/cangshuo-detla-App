@@ -181,7 +181,11 @@ fun PrimaryButton(
     pill: Boolean = false,
     compact: Boolean = false,
     bgColor: Color = AppColors.Obsidian,
-    contentColor: Color = if (AppColors.darkMode && bgColor == AppColors.Obsidian) AppColors.ObsidianOnDark else Color.White
+    contentColor: Color = when (bgColor) {
+        AppColors.Gold, AppColors.GoldSoft -> AppColors.ObsidianOnDark
+        AppColors.Obsidian -> AppColors.Gold
+        else -> Color.White
+    }
 ) {
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }

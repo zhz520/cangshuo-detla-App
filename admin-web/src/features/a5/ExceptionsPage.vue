@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtLoading from '../../components/art/ArtLoading.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import {ref,shallowRef} from 'vue'
 import {useAdmin} from '../../core/context.ts'
 import {decodeExceptions,money} from '../a4/contracts.ts'
@@ -22,34 +25,67 @@ function clear(){subject.value=undefined;desk.clear()}
     <header class="ui-page-head"><div><h1>差错与红蓝冲正</h1><p>经办与复核必须为不同管理员。仅追加更正，保留原始分录。</p></div></header>
     <Filters :busy="desk.loading.value" @search="pick" @invalidate="clear"/>
     <Tickets v-if="subject" :key="subject.clubId" :club-id="subject.clubId" @refresh="load(1)"/>
-    <p v-if="desk.loading.value" class="ui-skeleton" role="status">正在读取差错记录……</p>
+    <ArtLoading v-if="desk.loading.value" />
     <p v-else-if="desk.error.value" class="ui-error" role="alert">{{desk.error.value}}</p>
     <template v-else-if="desk.result.value">
-      <section class="ui-panel" aria-label="差错与冲正">
+      <ArtCard as="section" class="ui-panel" aria-label="差错与冲正">
         <h2>差错记录 · 俱乐部 #{{subject?.clubId}}</h2>
         <p>仅限渠道金额与业务金额一致且控制分录错误的原单。</p>
-        <p v-if="!desk.result.value.cases.items.length" class="ui-empty">本页没有已登记差错，不表示全部已对平。</p>
-        <div v-else class="ui-table-wrap"><table class="ui-table"><thead><tr>
-          <th scope="col">原动作 / 账日</th><th scope="col">差错类目</th><th scope="col">已入账 / 应入账 / 渠道</th>
-          <th scope="col">经办记录</th><th scope="col">红字分录</th><th scope="col">蓝字分录</th><th scope="col">冲正账日</th>
-        </tr></thead><tbody><tr v-for="row in desk.result.value.cases.items" :key="row.actionId">
-          <td>{{row.actionId}} / {{row.businessDay}}</td><td>{{row.finding}}</td>
-          <td>{{money(row.postedCents)}} / {{money(row.businessCents)}} / {{money(row.billCents)}}</td><td>{{row.proposed?'有经办记录':'未登记经办'}}</td>
-          <td>{{row.redId??'未记录'}}</td><td>{{row.blueId??'未记录'}}</td><td>{{row.correctionDay??'未记录'}}</td>
-        </tr></tbody></table></div>
-      </section>
-      <section class="ui-panel" aria-label="财务异常告警">
+        <ElEmpty v-if="!desk.result.value.cases.items.length" class="ui-empty" :image-size="82"><template #description>本页没有已登记差错，不表示全部已对平。</template></ElEmpty>
+        <div v-else class="ui-table-wrap">
+          <ArtTable :data="desk.result.value.cases.items" row-key="actionId">
+            <ElTableColumn label="原动作 / 账日" min-width="138">
+              <template #default="{ row }">{{row.actionId}} / {{row.businessDay}}</template>
+            </ElTableColumn>
+            <ElTableColumn label="差错类目" min-width="138">
+              <template #default="{ row }">{{row.finding}}</template>
+            </ElTableColumn>
+            <ElTableColumn label="已入账 / 应入账 / 渠道" min-width="138">
+              <template #default="{ row }">{{money(row.postedCents)}} / {{money(row.businessCents)}} / {{money(row.billCents)}}</template>
+            </ElTableColumn>
+            <ElTableColumn label="经办记录" min-width="138">
+              <template #default="{ row }">{{row.proposed?'有经办记录':'未登记经办'}}</template>
+            </ElTableColumn>
+            <ElTableColumn label="红字分录" min-width="138">
+              <template #default="{ row }">{{row.redId??'未记录'}}</template>
+            </ElTableColumn>
+            <ElTableColumn label="蓝字分录" min-width="138">
+              <template #default="{ row }">{{row.blueId??'未记录'}}</template>
+            </ElTableColumn>
+            <ElTableColumn label="冲正账日" min-width="138">
+              <template #default="{ row }">{{row.correctionDay??'未记录'}}</template>
+            </ElTableColumn>
+          </ArtTable>
+        </div>
+      </ArtCard>
+      <ArtCard as="section" class="ui-panel" aria-label="财务异常告警">
         <h2>巡检告警</h2>
-        <p v-if="!desk.result.value.alerts.items.length" class="ui-empty">本页未查到告警记录。</p>
-        <div v-else class="ui-table-wrap"><table class="ui-table"><thead><tr>
-          <th scope="col">账日</th><th scope="col">检查项</th><th scope="col">状态</th><th scope="col">原因</th><th scope="col">异常数</th><th scope="col">观测时间</th>
-        </tr></thead><tbody><tr v-for="(row,i) in desk.result.value.alerts.items" :key="i">
-          <td>{{row.businessDay}}</td><td>{{row.checkNo}}</td><td>{{row.result==='NOT_VERIFIABLE'?'不可核验':row.result==='FAIL'?'有异常':'通过'}}</td>
-          <td>{{row.reason}}</td><td>{{row.result==='NOT_VERIFIABLE'?'不可判定':row.anomalies}}</td><td>{{row.observedAt}}</td>
-        </tr></tbody></table></div>
-      </section>
+        <ElEmpty v-if="!desk.result.value.alerts.items.length" class="ui-empty" :image-size="82"><template #description>本页未查到告警记录。</template></ElEmpty>
+        <div v-else class="ui-table-wrap">
+          <ArtTable :data="desk.result.value.alerts.items">
+            <ElTableColumn label="账日" min-width="138">
+              <template #default="{ row }">{{row.businessDay}}</template>
+            </ElTableColumn>
+            <ElTableColumn label="检查项" min-width="138">
+              <template #default="{ row }">{{row.checkNo}}</template>
+            </ElTableColumn>
+            <ElTableColumn label="状态" min-width="165">
+              <template #default="{ row }">{{row.result==='NOT_VERIFIABLE'?'不可核验':row.result==='FAIL'?'有异常':'通过'}}</template>
+            </ElTableColumn>
+            <ElTableColumn label="原因" min-width="138">
+              <template #default="{ row }">{{row.reason}}</template>
+            </ElTableColumn>
+            <ElTableColumn label="异常数" min-width="138">
+              <template #default="{ row }">{{row.result==='NOT_VERIFIABLE'?'不可判定':row.anomalies}}</template>
+            </ElTableColumn>
+            <ElTableColumn label="观测时间" min-width="165">
+              <template #default="{ row }">{{row.observedAt}}</template>
+            </ElTableColumn>
+          </ArtTable>
+        </div>
+      </ArtCard>
       <PageControls :page="current" :has-more="desk.result.value.cases.hasMore||desk.result.value.alerts.hasMore" :loading="desk.loading.value" @change="load"/>
     </template>
-    <p v-else class="ui-empty">输入俱乐部编号以查看差错记录和告警。</p>
+    <ElEmpty v-else class="ui-empty" :image-size="82"><template #description>输入俱乐部编号以查看差错记录和告警。</template></ElEmpty>
   </article>
 </template>

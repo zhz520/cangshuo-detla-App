@@ -1,11 +1,18 @@
 <script setup lang="ts">
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtDialog from '../../components/art/ArtDialog.vue'
+import ArtDrawer from '../../components/art/ArtDrawer.vue'
+import ArtForm from '../../components/art/ArtForm.vue'
+import ArtSearchBar from '../../components/art/ArtSearchBar.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, Folder, Refresh, Search } from '@element-plus/icons-vue'
 import { useAdmin } from '../../core/context.ts'
 import { readableError } from '../../core/api.ts'
 import { amountText, moneyText, yuanToCents } from '../../core/decimal.ts'
-import CrudToolbar from '../../components/eladmin/CrudToolbar.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 import CatalogPicker from '../../features/a3b/CatalogPicker.vue'
 
 interface ClubOpt { clubId: string; clubName: string; officialDemo: boolean | number }
@@ -205,13 +212,14 @@ onBeforeUnmount(() => ctrl?.abort())
 </script>
 
 <template>
-  <div class="eladmin-page">
-    <div v-if="showSearch" class="eladmin-search-card">
+  <div class="art-page">
+    <ArtSearchBar v-if="showSearch" class="art-search-card">
       <el-select v-model="filters.clubId" filterable placeholder="全部俱乐部" clearable style="width: 190px" @change="page = 1; load()">
         <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
       </el-select>
       <el-input v-model="filters.q" maxlength="64" autocomplete="off" @clear="page = 1; load()" placeholder="商品名称 / 游戏" clearable style="width: 200px" @keyup.enter="page = 1; load()" />
-      <el-select v-model="filters.platform" placeholder="全部端" clearable style="width: 120px" @change="page = 1; load()">
+      <template #more>
+        <el-select v-model="filters.platform" placeholder="全部端" clearable style="width: 120px" @change="page = 1; load()">
         <el-option label="端游" value="端游" />
         <el-option label="手游" value="手游" />
         <el-option label="双端" value="双端" />
@@ -220,12 +228,15 @@ onBeforeUnmount(() => ctrl?.abort())
         <el-option label="已上架" value="1" />
         <el-option label="已下架" value="0" />
       </el-select>
-      <el-button type="primary" :icon="Search" @click="page = 1; load()">搜索</el-button>
-      <el-button :icon="Refresh" @click="resetFilters">重置</el-button>
-    </div>
+      </template>
+      <template #actions>
+        <ArtButton type="primary" :icon="Search" @click="page = 1; load()">搜索</ArtButton>
+      <ArtButton :icon="Refresh" @click="resetFilters">重置</ArtButton>
+      </template>
+    </ArtSearchBar>
 
-    <div class="eladmin-table-card">
-      <CrudToolbar
+    <ArtCard as="div" class="art-table-card">
+      <ArtTableHeader
         v-model:table-size="tableSize" v-model:visible="visible" :optional-columns="optionalColumns"
         title="商品列表"
         :error="listError"
@@ -243,18 +254,18 @@ onBeforeUnmount(() => ctrl?.abort())
         @toggle-search="showSearch = !showSearch"
       >
         <template #left>
-          <el-button v-if="superAdmin" size="small" :icon="Folder" @click="catDrawerOpen = true">商品分类</el-button>
+          <ArtButton v-if="superAdmin" size="small" :icon="Folder" @click="catDrawerOpen = true">商品分类</ArtButton>
           <template v-if="superAdmin && picked.length">
-            <el-button size="small" type="success" plain @click="runBatch('ON_SALE')">上架</el-button>
-            <el-button size="small" type="warning" plain @click="runBatch('OFF_SALE')">下架</el-button>
-            <el-button size="small" type="danger" plain @click="runBatch('SET_HOT')">设爆火</el-button>
-            <el-button size="small" plain @click="runBatch('ADMIT_ANDROID')">安卓准入</el-button>
+            <ArtButton size="small" type="success" plain @click="runBatch('ON_SALE')">上架</ArtButton>
+            <ArtButton size="small" type="warning" plain @click="runBatch('OFF_SALE')">下架</ArtButton>
+            <ArtButton size="small" type="danger" plain @click="runBatch('SET_HOT')">设爆火</ArtButton>
+            <ArtButton size="small" plain @click="runBatch('ADMIT_ANDROID')">安卓准入</ArtButton>
           </template>
         </template>
-      </CrudToolbar>
+      </ArtTableHeader>
 
-      <el-table ref="table" :size="tableSize" v-loading="loading" :data="items" stripe max-height="max(320px, 64dvh)"
-        :empty-text="loading ? '加载中…' : listError ? '列表不可用' : '暂无匹配记录'"
+      <ArtTable ref="table" :size="tableSize" :loading="loading" :data="items" stripe max-height="max(320px, 64dvh)"
+        :empty-text="listError ? '列表不可用' : '暂无匹配记录'"
         @selection-change="(v: ProductRow[]) => picked = v">
         <el-table-column v-if="superAdmin" type="selection" width="46" />
         <el-table-column prop="clubName" label="俱乐部" min-width="140" show-overflow-tooltip />
@@ -276,13 +287,13 @@ onBeforeUnmount(() => ctrl?.abort())
         <el-table-column v-if="visible.includes('排序')" key="排序" prop="sortOrder" label="排序" width="70" align="center" />
         <el-table-column v-if="superAdmin" label="操作" width="140" fixed="right" align="center">
           <template #default="{ row }">
-            <el-button link type="primary" size="small" :icon="Edit" @click="openEdit(row)">编辑</el-button>
-            <el-button link type="danger" size="small" :icon="Delete" @click="runDelete([row])">删除</el-button>
+            <ArtButton link type="primary" size="small" :icon="Edit" @click="openEdit(row)">编辑</ArtButton>
+            <ArtButton link type="danger" size="small" :icon="Delete" @click="runDelete([row])">删除</ArtButton>
           </template>
         </el-table-column>
-      </el-table>
+      </ArtTable>
 
-      <div v-if="!listError" class="eladmin-pager">
+      <div v-if="!listError" class="art-pager">
         <el-pagination
           v-model:current-page="page"
           v-model:page-size="size"
@@ -295,10 +306,10 @@ onBeforeUnmount(() => ctrl?.abort())
           @size-change="page = 1; load()"
         />
       </div>
-    </div>
+    </ArtCard>
 
-    <el-dialog v-model="dialogOpen" :title="form.productId ? '编辑商品' : '新增商品'" width="560px" destroy-on-close>
-      <el-form label-width="96px">
+    <ArtDialog v-model="dialogOpen" :title="form.productId ? '编辑商品' : '新增商品'" width="560px" destroy-on-close>
+      <ArtForm label-width="96px">
         <el-form-item label="所属俱乐部" required>
           <el-select v-model="form.clubId" :disabled="!!form.productId" style="width:100%" @change="form.categoryId = ''; form.coverMediaId = ''">
             <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
@@ -342,15 +353,15 @@ onBeforeUnmount(() => ctrl?.abort())
         <el-form-item label="排序权重">
           <el-input-number v-model="form.sortOrder" :min="0" :max="9999" />
         </el-form-item>
-      </el-form>
+      </ArtForm>
       <template #footer>
-        <el-button @click="dialogOpen = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="submitProduct">保存</el-button>
+        <ArtButton @click="dialogOpen = false">取消</ArtButton>
+        <ArtButton type="primary" :loading="saving" @click="submitProduct">保存</ArtButton>
       </template>
-    </el-dialog>
+    </ArtDialog>
 
-    <el-drawer v-model="catDrawerOpen" title="商品分类管理" size="520px">
-      <el-form label-width="84px" style="margin-bottom:16px">
+    <ArtDrawer v-model="catDrawerOpen" title="商品分类管理" size="520px">
+      <ArtForm label-width="84px" style="margin-bottom:16px">
         <el-form-item label="俱乐部">
           <el-select v-model="catForm.clubId" style="width:100%">
             <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
@@ -361,22 +372,22 @@ onBeforeUnmount(() => ctrl?.abort())
         </el-form-item>
         <el-form-item label="排序">
           <el-input-number v-model="catForm.sortOrder" :min="0" :max="9999" />
-          <el-button type="primary" style="margin-left:12px" :loading="saving" @click="submitCategory">
+          <ArtButton type="primary" style="margin-left:12px" :loading="saving" @click="submitCategory">
             {{ catForm.categoryId ? '保存修改' : '新增分类' }}
-          </el-button>
+          </ArtButton>
         </el-form-item>
-      </el-form>
-      <el-table :data="categories" border size="small">
+      </ArtForm>
+      <ArtTable :data="categories" border size="small">
         <el-table-column prop="clubName" label="俱乐部" min-width="110" show-overflow-tooltip />
         <el-table-column prop="name" label="分类名称" min-width="100" />
         <el-table-column prop="sortOrder" label="排序" width="60" align="center" />
         <el-table-column label="操作" width="110" align="center">
           <template #default="{ row }">
-            <el-button link type="primary" size="small" @click="Object.assign(catForm, { clubId: row.clubId, categoryId: row.categoryId, name: row.name, sortOrder: row.sortOrder, active: Boolean(Number(row.active)) })">编辑</el-button>
-            <el-button link type="danger" size="small" @click="deleteCategory(row)">删除</el-button>
+            <ArtButton link type="primary" size="small" @click="Object.assign(catForm, { clubId: row.clubId, categoryId: row.categoryId, name: row.name, sortOrder: row.sortOrder, active: Boolean(Number(row.active)) })">编辑</ArtButton>
+            <ArtButton link type="danger" size="small" @click="deleteCategory(row)">删除</ArtButton>
           </template>
         </el-table-column>
-      </el-table>
-    </el-drawer>
+      </ArtTable>
+    </ArtDrawer>
   </div>
 </template>

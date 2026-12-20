@@ -65,7 +65,7 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     var themeFlipOriginX by mutableDoubleStateOf(-1.0)
     var themeFlipOriginY by mutableDoubleStateOf(-1.0)
     var themeFlipSeq by mutableIntStateOf(0)
-    var homeGridMode by mutableStateOf(true)
+    var homeGridMode by mutableStateOf(false)
     var t2GridMode by mutableStateOf(true)
     var p09GridMode by mutableStateOf(false)
     var p10GridMode by mutableStateOf(false)
@@ -90,7 +90,6 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         }
     val resolvedInvite get() = entryState.text.takeIf { entryState.clubId != null }
     val invitePreviewName get() = entryState.name
-    val invitePreviewMeta get() = entryState.clubId?.let { "俱乐部 ID $it" }.orEmpty()
     var personalRec by mutableStateOf(true)
     var homeGameFilter by mutableStateOf("全部")
     var homePlatformFilter by mutableStateOf("全部端")
@@ -407,10 +406,13 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         stopDispatchListening()
         entrance.join()
     }
-    fun switchClub(target: Long) = run("change-club") {
+    var previewAfterSwitch: Long? = null
+        private set
+    fun switchClub(target: Long, preview: Boolean = false) = run("change-club") {
         if (joinedClubs.none { it.id == target && it.active }) throw Rejected(40301)
         stopDispatchListening()
-        entrance.switch(target)
+        previewAfterSwitch = target.takeIf { preview }
+        try { entrance.switch(target) } finally { previewAfterSwitch = null }
     }
     fun updateClub(target: Long, pinned: Boolean? = null, muted: Boolean? = null) = run("change-club") {
         val current = joinedClubs.singleOrNull { it.id == target } ?: throw Rejected(40301)
@@ -428,28 +430,22 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         if (confirmed.target == api.club) stopDispatchListening()
         entrance.leave(confirmed)
     }
+    val canEnterClub get() = api.signedIn && if (demo) {
+        joinedClubs.isEmpty() && entryConfig.officialDemoEnabled
+    } else joinedClubs.any { it.id == api.club && it.active }
+
     fun start(init:JsonElement) {
+        if (!api.signedIn || !init.authenticatedBootstrap()) return
         externalPromoter = init.canRefer(api.club, api.signedIn)
-        val ec = init.child("entryConfig")
-        if (ec.str("entryMode").isNotBlank()) {
-            val card = ec.child("officialDemoCard")
-            entryConfig = AppEntryConfig(
-                entryMode = ec.str("entryMode"),
-                inviteGateTitle = ec.str("inviteGateTitle").ifBlank { "欢迎进入专属俱乐部空间" },
-                inviteGateSubtitle = ec.str("inviteGateSubtitle").ifBlank { "输入俱乐部邀请码直达门店，或先浏览官方直营体验站" },
-                officialDemoEnabled = if (ec.str("officialDemoEnabled").isBlank()) true else ec.flag("officialDemoEnabled"),
-                officialDemoCardTitle = card.str("name").ifBlank { "官方直营体验空间" },
-                officialDemoCardDesc = card.str("desc")
-            )
-        }
+        entryConfig = AppEntryConfig(init.demoTitleFor(api.club).orEmpty())
         joinedClubs.replaceAllWith(init.rows("clubs").filter { it.num("clubId") > 0 }.map {
             ClubOption(it.str("clubName"), it.num("clubId"), it.str("nickname"), it.str("memberLevel"),
                 it.flag("pinned"), it.flag("muteNotifications"), it.flag("merchant"), it.flag("booster"),
                 it.str("status") == "ACTIVE")
         })
-        if (!demo && joinedClubs.none { it.id == api.club && it.active }) return
+        if (!canEnterClub) return
         refresh()
-        if(api.signedIn) run("socket") {
+        run("socket") {
             while (currentCoroutineContext().isActive) {
                 api.messages().collect { chatRevision++; inbox() }
                 delay(4000)
@@ -521,7 +517,8 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     private suspend fun applyCatalog(h: JsonElement) = with(h) {
             val c=h.child("club")
             company=c.str("company"); credit=c.str("creditCode")
-            clubProfile=clubProfile.copy(name=c.str("clubName"),intro=c.str("notice"),notice=c.str("notice"),score=c.str("rating"))
+            clubProfile=clubProfile.copy(name=c.str("clubName"),intro=c.str("notice"),notice=c.str("notice"),score=c.str("rating"),
+                logoUrl=api.storeImage(c.str("logoUrl")))
             banners=h.rows("banners").map { LiveBanner(it.str("title"),it.str("imageUrl"),it.storeBannerProduct().orEmpty()) }
             homeShortcuts = h.storeShortcutRows().orEmpty().map { sc ->
                 HomeShortcutItem(sc.num("slotNo").toInt(), sc.str("title").trim(),
@@ -654,7 +651,22 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         return RankingSnapshot(rows.map(::entry), if (hidden || mine.isEmpty()) null else entry(mine),
             java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")))
     }
-    fun profile() = read(API+"profile") { p ->
+    var profileLoading by mutableStateOf(true)
+        private set
+
+    fun profile() = run("load-profile") {
+        profileLoading = true
+        try {
+            val profile = api.get(API + "profile")
+            currentCoroutineContext().ensureActive()
+            if (closed || !api.policyActive) return@run
+            applyProfile(profile)
+        } finally {
+            profileLoading = false
+        }
+    }
+
+    private fun applyProfile(p: JsonElement) {
         userProfile=UserProfile(nick=p.str("nickname"),shortId=p.str("bossShortId"),gender=p.str("gender"),
             birthday=p.str("birthday"),city=p.str("city"),bio=p.str("signature"),hideWealth=p.flag("wealthStealth"),
             avatarUrl=p.str("avatarUrl"),backgroundUrl=p.str("backgroundUrl"))
@@ -670,7 +682,6 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
         val saved = api.write(API + "profile", body("nickname" to nickname), "PUT")
         currentCoroutineContext().ensureActive()
         if (saved.str("nickname") != nickname) throw Rejected(40907)
-        responses.remove("${api.club}:${api.mode}:${API}profile")
         userProfile = userProfile.copy(nick = nickname)
         val index = joinedClubs.indexOfFirst { it.id == api.club }
         if (index >= 0) joinedClubs[index] = joinedClubs[index].copy(nickname = nickname)

@@ -1,4 +1,14 @@
 <script setup lang="ts">
+import ArtDateField from '../../ui/art/ArtDateField.vue'
+import ArtButton from '../../ui/art/ArtButton.vue'
+import { ElCheckbox } from 'element-plus/es/components/checkbox/index'
+import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtLoading from '../../ui/art/ArtLoading.vue'
+import ArtEmpty from '../../ui/art/ArtEmpty.vue'
+import ArtForm from '../../ui/art/ArtForm.vue'
+import ArtSearchBar from '../../ui/art/ArtSearchBar.vue'
+import { ElSelect, ElOption } from 'element-plus/es/components/select/index'
+import { ElInput } from 'element-plus/es/components/input/index'
 import { computed, onMounted, ref } from 'vue'
 import { useMerchant } from '../../core/context'
 import { canInspectStore } from '../../core/storeSignals.ts'
@@ -55,20 +65,20 @@ function search(){
 </script>
 <template>
   <section class="ui-page">
-    <header class="ui-page-head"><h1>收款与账务</h1><button class="ui-btn" type="button" @click="refresh">刷新</button></header>
+    <header class="art-card-header ui-page-head"><h1>收款与账务</h1><ArtButton class="ui-btn" @click="refresh">刷新</ArtButton></header>
     <nav class="ui-toolbar" aria-label="财务视图">
-      <button class="ui-btn" type="button" :aria-pressed="tab==='ledger'" @click="tab='ledger';refresh()">抵扣金与分账</button>
-      <button v-if="canOwner" class="ui-btn" type="button" :aria-pressed="tab==='changes'" @click="tab='changes';refresh()">支付变更工单</button>
-      <button class="ui-btn" type="button" :aria-pressed="tab==='recovery'" @click="tab='recovery';refresh()">达人追偿</button>
-      <button v-if="session?.official===false" class="ui-btn" type="button" :aria-pressed="tab==='invoices'" @click="tab='invoices';refresh()">月度开票</button>
+      <ArtButton class="ui-btn" :aria-pressed="tab==='ledger'" @click="tab='ledger';refresh()">抵扣金与分账</ArtButton>
+      <ArtButton v-if="canOwner" class="ui-btn" :aria-pressed="tab==='changes'" @click="tab='changes';refresh()">支付变更工单</ArtButton>
+      <ArtButton class="ui-btn" :aria-pressed="tab==='recovery'" @click="tab='recovery';refresh()">达人追偿</ArtButton>
+      <ArtButton v-if="session?.official===false" class="ui-btn" :aria-pressed="tab==='invoices'" @click="tab='invoices';refresh()">月度开票</ArtButton>
     </nav>
     <ActionFeedback v-bind="{error:action.error.value,note:action.note.value,canRetry:action.canRetry.value}" @retry="action.retry" @clear="action.clear"/>
     <template v-if="tab==='ledger'">
-      <article class="ui-panel">
+      <article class="art-card ui-panel">
         <h2>微信分账授权</h2>
-        <p v-if="canObserve&&h.state.value==='loading'" role="status">正在核验本地观测</p>
+        <ArtLoading v-if="canObserve&&h.state.value==='loading'"/>
         <template v-else-if="canObserve&&h.data.value?.status==='LOCAL_OBSERVED'">
-          <p class="ui-status">本地已观测 · 非生产授权</p>
+          <p class="ui-status">仅有测试记录，尚未确认正式授权</p>
           <p>分账上限 {{h.data.value.maxSharingBps}} bps · {{timeText(h.data.value.observedAt)}}</p>
         </template>
         <p v-else class="ui-status">未核验 · 不代表当前可收款</p>
@@ -76,89 +86,136 @@ function search(){
       <PanelFeedback :state="f.state.value" :error="f.error.value" @reload="f.load"/>
       <template v-if="f.data.value">
         <div class="ui-grid">
-          <article class="ui-panel"><h2>可用抵扣金</h2><strong>{{centsText(f.data.value.account.availableCents)}}</strong></article>
-          <article class="ui-panel"><h2>预留抵扣金</h2><strong>{{centsText(f.data.value.account.reservedCents)}}</strong></article>
+          <article class="art-card ui-panel"><h2>可用抵扣金</h2><strong>{{centsText(f.data.value.account.availableCents)}}</strong></article>
+          <article class="art-card ui-panel"><h2>预留抵扣金</h2><strong>{{centsText(f.data.value.account.reservedCents)}}</strong></article>
         </div>
-        <article class="ui-panel">
+        <article class="art-card ui-panel">
           <div class="ui-toolbar"><h2>抵扣金流水（最近 100 条）</h2>
-            <select class="ui-input" v-model="ledgerKind" aria-label="流水类型"><option value="">全部类型</option>
-              <option v-for="k in new Set(f.data.value.ledger.map(row=>row.kind))" :key="k" :value="k">{{ label(k) }}</option></select>
+            <ElSelect class="art-select" v-model="ledgerKind" aria-label="流水类型" :empty-values="[null,undefined]"><ElOption value="" label="全部类型"/>
+              <ElOption v-for="k in new Set(f.data.value.ledger.map(row=>row.kind))" :key="k" :value="k" :label="label(k)"/></ElSelect>
           </div>
-          <div v-if="entries.length" class="ui-table-wrap"><table class="ui-table">
-            <thead><tr><th>流水序号</th><th>类型</th><th>可用变动</th><th>变动后</th><th>预留变动</th><th>发生时间</th></tr></thead>
-            <tbody><tr v-for="row in entries" :key="row.seq">
-              <td>{{row.seq}}</td><td>{{label(row.kind)}}</td><td>{{centsText(row.deltaCents)}}</td><td>{{centsText(row.balanceCents)}}</td>
-              <td>{{centsText(row.heldCents)}}</td><td>{{timeText(row.createdAt)}}</td>
-            </tr></tbody>
-          </table></div><p v-else class="ui-empty">{{ f.data.value.ledger.length?'没有符合筛选条件的流水':'暂无抵扣金流水' }}</p>
+          <div v-if="entries.length" class="ui-table-wrap"><ArtTable :data="entries" row-key="seq" :columns="[
+              { prop:'seq', label:'流水序号', minWidth:96 },
+              { prop:'kind', label:'类型', minWidth:96 },
+              { prop:'deltaCents', label:'可用变动', minWidth:96, align:'right' },
+              { prop:'balanceCents', label:'变动后', minWidth:96, align:'right' },
+              { prop:'heldCents', label:'预留变动', minWidth:96, align:'right' },
+              { prop:'createdAt', label:'发生时间', minWidth:164 },
+            ]">
+              <template #seq="{ row:row }">{{row.seq}}</template>
+              <template #kind="{ row:row }">{{label(row.kind)}}</template>
+              <template #deltaCents="{ row:row }">{{centsText(row.deltaCents)}}</template>
+              <template #balanceCents="{ row:row }">{{centsText(row.balanceCents)}}</template>
+              <template #heldCents="{ row:row }">{{centsText(row.heldCents)}}</template>
+              <template #createdAt="{ row:row }">{{timeText(row.createdAt)}}</template>
+            </ArtTable></div><ArtEmpty v-else>{{ f.data.value.ledger.length?'没有符合筛选条件的流水':'暂无抵扣金流水' }}</ArtEmpty>
         </article>
-        <article class="ui-panel">
+        <article class="art-card ui-panel">
           <div class="ui-toolbar"><h2>分账记录（最近 100 条）</h2>
-            <input v-model="orderId" class="ui-input" type="search" placeholder="订单 ID" inputmode="numeric" maxlength="19" autocomplete="off" aria-label="搜索分账订单">
-            <select class="ui-input" v-model="splitState" aria-label="分账状态"><option value="">全部状态</option>
-              <option v-for="s in new Set(f.data.value.splits.map(row=>row.status))" :key="s" :value="s">{{ label(s) }}</option></select>
+            <ElInput v-model="orderId" class="art-input" type="search" clearable placeholder="订单 ID" inputmode="numeric" maxlength="19" autocomplete="off" aria-label="搜索分账订单"/>
+            <ElSelect class="art-select" v-model="splitState" aria-label="分账状态" :empty-values="[null,undefined]"><ElOption value="" label="全部状态"/>
+              <ElOption v-for="s in new Set(f.data.value.splits.map(row=>row.status))" :key="s" :value="s" :label="label(s)"/></ElSelect>
           </div>
-          <div v-if="shares.length" class="ui-table-wrap"><table class="ui-table">
-            <thead><tr><th>订单</th><th>收款主体</th><th>状态</th><th>分账</th><th>抵扣</th><th>退分账</th><th>退回抵扣</th></tr></thead>
-            <tbody><tr v-for="row in shares" :key="row.orderId">
-              <td>{{row.orderId}}</td><td>{{row.maskedMerchant??'—'}}</td><td>{{label(row.status)}}</td>
-              <td>{{centsText(row.paidCents)}}</td><td>{{centsText(row.rebateCents)}}</td>
-              <td>{{centsText(row.returnedCents)}}</td><td>{{centsText(row.restoredCents)}}</td>
-            </tr></tbody>
-          </table></div><p v-else class="ui-empty">{{ f.data.value.splits.length?'没有符合筛选条件的分账':'暂无分账记录' }}</p>
+          <div v-if="shares.length" class="ui-table-wrap"><ArtTable :data="shares" row-key="orderId" :columns="[
+              { prop:'orderId', label:'订单', minWidth:96 },
+              { prop:'maskedMerchant', label:'收款主体', minWidth:96 },
+              { prop:'status', label:'状态', minWidth:96 },
+              { prop:'paidCents', label:'分账', minWidth:96, align:'right' },
+              { prop:'rebateCents', label:'抵扣', minWidth:96, align:'right' },
+              { prop:'returnedCents', label:'退分账', minWidth:96, align:'right' },
+              { prop:'restoredCents', label:'退回抵扣', minWidth:96, align:'right' },
+            ]">
+              <template #orderId="{ row:row }">{{row.orderId}}</template>
+              <template #maskedMerchant="{ row:row }">{{row.maskedMerchant??'—'}}</template>
+              <template #status="{ row:row }">{{label(row.status)}}</template>
+              <template #paidCents="{ row:row }">{{centsText(row.paidCents)}}</template>
+              <template #rebateCents="{ row:row }">{{centsText(row.rebateCents)}}</template>
+              <template #returnedCents="{ row:row }">{{centsText(row.returnedCents)}}</template>
+              <template #restoredCents="{ row:row }">{{centsText(row.restoredCents)}}</template>
+            </ArtTable></div><ArtEmpty v-else>{{ f.data.value.splits.length?'没有符合筛选条件的分账':'暂无分账记录' }}</ArtEmpty>
         </article>
       </template>
     </template>
     <template v-if="tab==='changes'&&canOwner">
-      <form class="ui-panel ui-toolbar" @submit.prevent="openChange">
-        <label>变更类型 <select v-model="kind" class="ui-input">
-          <option value="AUTHORIZATION">分账授权</option><option value="SUBJECT">主体资料</option><option value="SETTLEMENT">结算资料</option>
-        </select></label>
-        <label v-if="kind==='AUTHORIZATION'"><input v-model="suspension" type="checkbox"> 授权已停用</label>
-        <button class="ui-btn" :disabled="!action.beforeSubmit(canOwner)">提交平台</button>
-      </form>
+      <ArtForm class="art-card ui-panel ui-toolbar" @submit.prevent="openChange">
+        <label>变更类型 <ElSelect v-model="kind" class="art-select" :empty-values="[null,undefined]">
+          <ElOption value="AUTHORIZATION" label="分账授权"/><ElOption value="SUBJECT" label="主体资料"/><ElOption value="SETTLEMENT" label="结算资料"/>
+        </ElSelect></label>
+        <ElCheckbox v-if="kind==='AUTHORIZATION'" v-model="suspension">授权已停用</ElCheckbox>
+        <ArtButton native-type="submit" class="ui-btn" :disabled="!action.beforeSubmit(canOwner)" :loading="action.busy.value">提交平台</ArtButton>
+      </ArtForm>
       <PanelFeedback :state="c.state.value" :error="c.error.value" @reload="c.load"/>
-      <article v-if="c.data.value" class="ui-panel">
-        <h2>工单记录</h2><div v-if="c.data.value.items.length" class="ui-table-wrap"><table class="ui-table">
-          <thead><tr><th>工单</th><th>类型</th><th>原因</th><th>状态</th><th>提出时间</th><th>平台受理</th></tr></thead>
-          <tbody><tr v-for="row in c.data.value.items" :key="row.requestId"><td>{{row.requestId}}</td><td>{{label(row.category)}}</td>
-            <td>{{label(row.reasonCode)}}</td><td>{{label(row.status)}}</td><td>{{timeText(row.openedAt)}}</td><td>{{timeText(row.handledAt)}}</td></tr></tbody>
-        </table></div><p v-else class="ui-empty">此页无工单</p>
-        <div class="ui-toolbar"><button class="ui-btn" :disabled="cPage===1" @click="cPage--;c.load()">上一页</button>
-          <span>第 {{cPage}} 页</span><button class="ui-btn" :disabled="!c.data.value.hasMore" @click="cPage++;c.load()">下一页</button></div>
+      <article v-if="c.data.value" class="art-card ui-panel">
+        <h2>工单记录</h2><div v-if="c.data.value.items.length" class="ui-table-wrap"><ArtTable :data="c.data.value.items" row-key="requestId" :columns="[
+            { prop:'requestId', label:'工单', minWidth:96 },
+            { prop:'category', label:'类型', minWidth:96 },
+            { prop:'reasonCode', label:'原因', minWidth:96 },
+            { prop:'status', label:'状态', minWidth:96 },
+            { prop:'openedAt', label:'提出时间', minWidth:164 },
+            { prop:'handledAt', label:'平台受理', minWidth:164 },
+          ]">
+            <template #requestId="{ row:row }">{{row.requestId}}</template>
+            <template #category="{ row:row }">{{label(row.category)}}</template>
+            <template #reasonCode="{ row:row }">{{label(row.reasonCode)}}</template>
+            <template #status="{ row:row }">{{label(row.status)}}</template>
+            <template #openedAt="{ row:row }">{{timeText(row.openedAt)}}</template>
+            <template #handledAt="{ row:row }">{{timeText(row.handledAt)}}</template>
+          </ArtTable></div><ArtEmpty v-else>此页无工单</ArtEmpty>
+        <div class="ui-toolbar"><ArtButton class="ui-btn" :disabled="cPage===1" @click="cPage--;c.load()">上一页</ArtButton>
+          <span>第 {{cPage}} 页</span><ArtButton class="ui-btn" :disabled="!c.data.value.hasMore" @click="cPage++;c.load()">下一页</ArtButton></div>
       </article>
     </template>
     <template v-if="tab==='recovery'">
-      <form class="ui-toolbar" @submit.prevent="search">
-        <label>达人 ID <input class="ui-input" v-model.trim="player" inputmode="numeric" maxlength="19"></label><button class="ui-btn">查询</button>
-      </form>
+      <ArtSearchBar class="ui-toolbar" @submit.prevent="search">
+        <label>达人 ID <ElInput class="art-input" v-model.trim="player" inputmode="numeric" maxlength="19"/></label><ArtButton native-type="submit" class="ui-btn">查询</ArtButton>
+      </ArtSearchBar>
       <PanelFeedback :state="r.state.value" :error="r.error.value" @reload="r.load"/>
-      <article v-if="r.data.value" class="ui-panel">
-        <h2>追偿账本</h2><div v-if="r.data.value.items.length" class="ui-table-wrap"><table class="ui-table">
-          <thead><tr><th>流水</th><th>订单</th><th>达人</th><th>计入追偿</th><th>实追</th><th>当前待追</th><th>发生时间</th></tr></thead>
-          <tbody><tr v-for="row in r.data.value.items" :key="row.postingId">
-            <td>{{row.postingId}}</td><td>{{row.orderId}}</td><td>{{row.name}}</td><td>{{centsText(row.chargedCents)}}</td>
-            <td>{{centsText(row.recoveredCents)}}</td><td>{{centsText(row.currentDueCents)}}</td><td>{{timeText(row.postedAt)}}</td></tr></tbody>
-        </table></div><p v-else class="ui-empty">此页无追偿流水</p>
-        <div class="ui-toolbar"><button class="ui-btn" :disabled="rPage===1" @click="rPage--;r.load()">上一页</button>
-          <span>第 {{rPage}} 页</span><button class="ui-btn" :disabled="!r.data.value.hasMore" @click="rPage++;r.load()">下一页</button></div>
+      <article v-if="r.data.value" class="art-card ui-panel">
+        <h2>追偿账本</h2><div v-if="r.data.value.items.length" class="ui-table-wrap"><ArtTable :data="r.data.value.items" row-key="postingId" :columns="[
+            { prop:'postingId', label:'流水', minWidth:96 },
+            { prop:'orderId', label:'订单', minWidth:96 },
+            { prop:'name', label:'达人', minWidth:164 },
+            { prop:'chargedCents', label:'计入追偿', minWidth:96, align:'right' },
+            { prop:'recoveredCents', label:'实追', minWidth:96, align:'right' },
+            { prop:'currentDueCents', label:'当前待追', minWidth:96, align:'right' },
+            { prop:'postedAt', label:'发生时间', minWidth:164 },
+          ]">
+            <template #postingId="{ row:row }">{{row.postingId}}</template>
+            <template #orderId="{ row:row }">{{row.orderId}}</template>
+            <template #name="{ row:row }">{{row.name}}</template>
+            <template #chargedCents="{ row:row }">{{centsText(row.chargedCents)}}</template>
+            <template #recoveredCents="{ row:row }">{{centsText(row.recoveredCents)}}</template>
+            <template #currentDueCents="{ row:row }">{{centsText(row.currentDueCents)}}</template>
+            <template #postedAt="{ row:row }">{{timeText(row.postedAt)}}</template>
+          </ArtTable></div><ArtEmpty v-else>此页无追偿流水</ArtEmpty>
+        <div class="ui-toolbar"><ArtButton class="ui-btn" :disabled="rPage===1" @click="rPage--;r.load()">上一页</ArtButton>
+          <span>第 {{rPage}} 页</span><ArtButton class="ui-btn" :disabled="!r.data.value.hasMore" @click="rPage++;r.load()">下一页</ArtButton></div>
       </article>
     </template>
     <template v-if="tab==='invoices'&&session?.official===false">
-      <form v-if="canOwner&&i.state.value==='ready'" class="ui-panel ui-toolbar" @submit.prevent="applyInvoice">
-        <label>开票月份（北京时间） <input v-model="period" type="month" class="ui-input" required></label>
-        <button class="ui-btn" :disabled="!action.beforeSubmit(canOwner)">申请开票</button>
-      </form>
+      <ArtForm v-if="canOwner&&i.state.value==='ready'" class="art-card ui-panel ui-toolbar" @submit.prevent="applyInvoice">
+        <ArtDateField label="开票月份（北京时间）" v-model="period" type="month" required/>
+        <ArtButton native-type="submit" class="ui-btn" :disabled="!action.beforeSubmit(canOwner)" :loading="action.busy.value">申请开票</ArtButton>
+      </ArtForm>
       <PanelFeedback :state="i.state.value" :error="i.error.value" @reload="i.load"/>
-      <article v-if="i.data.value" class="ui-panel"><h2>月度申请</h2>
-        <div v-if="i.data.value.items.length" class="ui-table-wrap"><table class="ui-table">
-          <thead><tr><th>编号</th><th>账期</th><th>总计</th><th>折扣</th><th>净开票额</th><th>状态</th></tr></thead>
-          <tbody><tr v-for="row in i.data.value.items" :key="row.requestId">
-            <td>{{row.requestId}}</td><td>{{row.period}}</td><td>{{centsText(row.grossCents)}}</td><td>{{centsText(row.discountCents)}}</td>
-            <td>{{centsText(row.amountCents)}}</td><td>{{label(row.state)}}</td></tr></tbody>
-        </table></div><p v-else class="ui-empty">此页无开票申请</p>
-        <div class="ui-toolbar"><button class="ui-btn" :disabled="iPage===1" @click="iPage--;i.load()">上一页</button>
-          <span>第 {{iPage}} 页</span><button class="ui-btn" :disabled="!i.data.value.hasMore" @click="iPage++;i.load()">下一页</button></div>
+      <article v-if="i.data.value" class="art-card ui-panel"><h2>月度申请</h2>
+        <div v-if="i.data.value.items.length" class="ui-table-wrap"><ArtTable :data="i.data.value.items" row-key="requestId" :columns="[
+            { prop:'requestId', label:'编号', minWidth:96 },
+            { prop:'period', label:'账期', minWidth:96 },
+            { prop:'grossCents', label:'总计', minWidth:96, align:'right' },
+            { prop:'discountCents', label:'折扣', minWidth:96, align:'right' },
+            { prop:'amountCents', label:'净开票额', minWidth:96, align:'right' },
+            { prop:'state', label:'状态', minWidth:96 },
+          ]">
+            <template #requestId="{ row:row }">{{row.requestId}}</template>
+            <template #period="{ row:row }">{{row.period}}</template>
+            <template #grossCents="{ row:row }">{{centsText(row.grossCents)}}</template>
+            <template #discountCents="{ row:row }">{{centsText(row.discountCents)}}</template>
+            <template #amountCents="{ row:row }">{{centsText(row.amountCents)}}</template>
+            <template #state="{ row:row }">{{label(row.state)}}</template>
+          </ArtTable></div><ArtEmpty v-else>此页无开票申请</ArtEmpty>
+        <div class="ui-toolbar"><ArtButton class="ui-btn" :disabled="iPage===1" @click="iPage--;i.load()">上一页</ArtButton>
+          <span>第 {{iPage}} 页</span><ArtButton class="ui-btn" :disabled="!i.data.value.hasMore" @click="iPage++;i.load()">下一页</ArtButton></div>
       </article>
     </template>
   </section>

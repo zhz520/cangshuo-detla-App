@@ -1,11 +1,18 @@
 <script setup lang="ts">
+import ArtAction from '../../components/art/ArtAction.vue'
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtDrawer from '../../components/art/ArtDrawer.vue'
+import ArtLoading from '../../components/art/ArtLoading.vue'
+import ArtSearchBar from '../../components/art/ArtSearchBar.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search, View } from '@element-plus/icons-vue'
 import { useAdmin } from '../../core/context.ts'
 import { readableError } from '../../core/api.ts'
 import { moneyText } from '../../core/decimal.ts'
-import CrudToolbar from '../../components/eladmin/CrudToolbar.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 
 interface ClubOpt { clubId: string; clubName: string }
 interface OrderRow {
@@ -183,8 +190,8 @@ onBeforeUnmount(() => { ctrl?.abort(); detailCtrl?.abort() })
 </script>
 
 <template>
-  <div class="eladmin-page">
-    <div v-if="showSearch" class="eladmin-search-card">
+  <div class="art-page">
+    <ArtSearchBar v-if="showSearch" class="art-search-card">
       <el-radio-group v-model="filters.source" @change="page = 1; load()">
         <el-radio-button value="ALL">全部订单</el-radio-button>
         <el-radio-button value="REAL">私域真实单</el-radio-button>
@@ -194,15 +201,19 @@ onBeforeUnmount(() => { ctrl?.abort(); detailCtrl?.abort() })
       <el-select v-model="filters.clubId" filterable placeholder="全部俱乐部" clearable style="width:170px" @change="page = 1; load()">
         <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
       </el-select>
-      <el-select v-model="filters.status" placeholder="订单状态" clearable style="width:120px" @change="page = 1; load()">
+      <template #more>
+        <el-select v-model="filters.status" placeholder="订单状态" clearable style="width:120px" @change="page = 1; load()">
         <el-option v-for="(label, key) in statusLabel" :key="key" :label="label" :value="key" />
       </el-select>
-      <el-button type="primary" :icon="Search" @click="page = 1; load()">搜索</el-button>
-      <el-button :icon="Refresh" @click="resetFilters">重置</el-button>
-    </div>
+      </template>
+      <template #actions>
+        <ArtButton type="primary" :icon="Search" @click="page = 1; load()">搜索</ArtButton>
+      <ArtButton :icon="Refresh" @click="resetFilters">重置</ArtButton>
+      </template>
+    </ArtSearchBar>
 
-    <div class="eladmin-table-card">
-      <CrudToolbar
+    <ArtCard as="div" class="art-table-card">
+      <ArtTableHeader
         v-model:table-size="tableSize" v-model:visible="visible" :optional-columns="optionalColumns"
         title="订单列表"
         :error="listError"
@@ -216,15 +227,15 @@ onBeforeUnmount(() => { ctrl?.abort(); detailCtrl?.abort() })
       >
         <template #left>
           <template v-if="superAdmin && picked.length">
-            <el-button v-if="cancelSource === 'CANCEL'" size="small" type="danger" :loading="cancelling" plain @click="batchAction('CANCEL')">取消待支付真实单</el-button>
-            <el-button v-else-if="cancelSource === 'CANCEL_DEMO'" size="small" type="warning" :loading="cancelling" plain @click="batchAction('CANCEL_DEMO')">取消待支付体验单</el-button>
+            <ArtButton v-if="cancelSource === 'CANCEL'" size="small" type="danger" :loading="cancelling" plain @click="batchAction('CANCEL')">取消待支付真实单</ArtButton>
+            <ArtButton v-else-if="cancelSource === 'CANCEL_DEMO'" size="small" type="warning" :loading="cancelling" plain @click="batchAction('CANCEL_DEMO')">取消待支付体验单</ArtButton>
             <span v-else class="ui-muted">真实单与体验单请分开选择</span>
           </template>
         </template>
-      </CrudToolbar>
+      </ArtTableHeader>
 
-      <el-table ref="table" :size="tableSize" v-loading="loading" :data="items" stripe max-height="max(320px, 64dvh)"
-        :empty-text="loading ? '加载中…' : listError ? '列表不可用' : '暂无匹配记录'"
+      <ArtTable ref="table" :size="tableSize" :loading="loading" :data="items" stripe max-height="max(320px, 64dvh)"
+        :empty-text="listError ? '列表不可用' : '暂无匹配记录'"
         @selection-change="(v: OrderRow[]) => picked = v">
         <el-table-column v-if="superAdmin" type="selection" width="46" :selectable="cancellable" />
         <el-table-column label="类型" width="76" align="center">
@@ -234,7 +245,7 @@ onBeforeUnmount(() => { ctrl?.abort(); detailCtrl?.abort() })
         </el-table-column>
         <el-table-column label="订单号" min-width="180">
           <template #default="{ row }">
-            <button class="order-link ui-mono" @click="openDetail(row)">{{ row.orderNo }}</button>
+            <ArtAction class="order-link ui-mono" @click="openDetail(row)">{{ row.orderNo }}</ArtAction>
           </template>
         </el-table-column>
         <el-table-column prop="clubName" label="俱乐部" min-width="130" show-overflow-tooltip />
@@ -255,13 +266,13 @@ onBeforeUnmount(() => { ctrl?.abort(); detailCtrl?.abort() })
         </el-table-column>
         <el-table-column label="操作" width="130" fixed="right" align="center">
           <template #default="{ row }">
-            <el-button link type="primary" size="small" :icon="View" @click="openDetail(row)">详情</el-button>
-            <el-button v-if="superAdmin && cancellable(row)" :disabled="cancelling" link type="danger" size="small" @click="batchAction(Number(row.isDemo) ? 'CANCEL_DEMO' : 'CANCEL', [row])">取消</el-button>
+            <ArtButton link type="primary" size="small" :icon="View" @click="openDetail(row)">详情</ArtButton>
+            <ArtButton v-if="superAdmin && cancellable(row)" :disabled="cancelling" link type="danger" size="small" @click="batchAction(Number(row.isDemo) ? 'CANCEL_DEMO' : 'CANCEL', [row])">取消</ArtButton>
           </template>
         </el-table-column>
-      </el-table>
+      </ArtTable>
 
-      <div v-if="!listError" class="eladmin-pager">
+      <div v-if="!listError" class="art-pager">
         <el-pagination
           v-model:current-page="page"
           v-model:page-size="size"
@@ -274,12 +285,12 @@ onBeforeUnmount(() => { ctrl?.abort(); detailCtrl?.abort() })
           @size-change="page = 1; load()"
         />
       </div>
-    </div>
+    </ArtCard>
 
-    <el-drawer v-model="detailOpen" :title="'订单详情 · ' + (detailRow?.orderNo ?? '')" size="560px">
-      <el-skeleton v-if="detailLoading" :rows="5" animated />
+    <ArtDrawer v-model="detailOpen" :title="'订单详情 · ' + (detailRow?.orderNo ?? '')" size="560px">
+      <ArtLoading v-if="detailLoading" />
       <div v-else-if="detailError" class="ui-error" role="alert">
-        {{ detailError }} <button class="ui-btn ui-btn--link" @click="detailRow && openDetail(detailRow)">重试</button>
+        {{ detailError }} <ArtButton type="primary" link class="ui-btn ui-btn--link" @click="detailRow && openDetail(detailRow)">重试</ArtButton>
       </div>
       <div v-else-if="detail && detailRow" class="order-details">
           <div class="ui-toolbar">
@@ -299,28 +310,28 @@ onBeforeUnmount(() => { ctrl?.abort(); detailCtrl?.abort() })
 
           <template v-if="detail.players?.length">
             <h3>服务达人</h3>
-            <el-table :data="detail.players" size="small">
+            <ArtTable :data="detail.players" size="small">
               <el-table-column prop="stageNickname" label="艺名" />
               <el-table-column prop="state" label="状态" />
-            </el-table>
+            </ArtTable>
           </template>
           <template v-if="detail.refunds?.length">
             <h3>退款记录</h3>
-            <el-table :data="detail.refunds" size="small">
+            <ArtTable :data="detail.refunds" size="small">
               <el-table-column prop="refundId" label="退款编号" min-width="130" />
               <el-table-column label="退款金额" align="right" min-width="105">
                 <template #default="{ row }">{{ moneyText(row.amountCents) }}</template>
               </el-table-column>
               <el-table-column prop="status" label="状态" min-width="100" />
-            </el-table>
+            </ArtTable>
           </template>
           <template v-if="detail.complaints?.length">
             <h3>投诉记录</h3>
-            <el-table :data="detail.complaints" size="small">
+            <ArtTable :data="detail.complaints" size="small">
               <el-table-column prop="complaintId" label="投诉编号" min-width="120" />
               <el-table-column prop="reason" label="事由" min-width="150" />
               <el-table-column prop="status" label="状态" />
-            </el-table>
+            </ArtTable>
           </template>
           <h3>平台跟进备注（仅追加）</h3>
           <div v-if="superAdmin" class="ui-toolbar">
@@ -330,18 +341,18 @@ onBeforeUnmount(() => { ctrl?.abort(); detailCtrl?.abort() })
               <el-option label="争议标记" value="DISPUTE" />
               <el-option label="已解决" value="RESOLVED" />
             </el-select>
-            <el-button type="primary" size="small" :disabled="!noteForm.content.trim()" :loading="noteSaving" @click="addNote">登记</el-button>
+            <ArtButton type="primary" size="small" :disabled="!noteForm.content.trim()" :loading="noteSaving" @click="addNote">登记</ArtButton>
             <el-input v-model="noteForm.content" type="textarea" :rows="3" :disabled="noteSaving" placeholder="填写平台跟进记录…" show-word-limit maxlength="500" />
           </div>
-          <el-table :data="detail.notes ?? []" border size="small">
+          <ArtTable :data="detail.notes ?? []" border size="small">
             <el-table-column label="标签" width="90">
               <template #default="{ row }">{{ noteLabels[row.tag] ?? row.tag }}</template>
             </el-table-column>
             <el-table-column prop="content" label="内容" />
             <el-table-column prop="createdAt" label="时间" width="155" />
-          </el-table>
+          </ArtTable>
       </div>
-    </el-drawer>
+    </ArtDrawer>
   </div>
 </template>
 

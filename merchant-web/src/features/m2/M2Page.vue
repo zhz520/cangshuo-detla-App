@@ -1,4 +1,18 @@
 <script setup lang="ts">
+import ArtRequiredSelect from '../../ui/art/ArtRequiredSelect.vue'
+import ArtDateField from '../../ui/art/ArtDateField.vue'
+import { ElRadioGroup, ElRadio } from 'element-plus/es/components/radio/index'
+import ArtButton from '../../ui/art/ArtButton.vue'
+import { ElCheckbox, ElCheckboxGroup } from 'element-plus/es/components/checkbox/index'
+import { ElTag } from 'element-plus/es/components/tag/index'
+import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtLoading from '../../ui/art/ArtLoading.vue'
+import ArtEmpty from '../../ui/art/ArtEmpty.vue'
+import ArtForm from '../../ui/art/ArtForm.vue'
+import ArtSearchBar from '../../ui/art/ArtSearchBar.vue'
+import { ElSelect, ElOption } from 'element-plus/es/components/select/index'
+import { ElInput } from 'element-plus/es/components/input/index'
+import { ElAlert } from 'element-plus/es/components/alert/index'
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import ArtTimelineListCard from '../../ui/art/ArtTimelineListCard.vue'
 import WorkDialog from '../../ui/WorkDialog.vue'
@@ -169,7 +183,7 @@ function canBegin(kind:NonNullable<typeof action.value>,key:string) {
     return queue.value.some(r=>r.refundId===key&&!!stage(r))
 }
 function show(kind:NonNullable<typeof action.value>, key:string) {
-    if(busy.value||!canBegin(kind,key)){warning.value='当前会话无此操作资格。请重新读取记录。';return}
+    if(busy.value||!canBegin(kind,key)){warning.value='当前会话无此操作资格。请重试记录。';return}
     clearAction();notice.value='';action.value=kind;actionId.value=key
     const refund=activeRefund.value
     if(refund?.responsiblePlayerId)selectPlayer.value=refund.responsiblePlayerId
@@ -212,15 +226,15 @@ async function execute() {
     try{
         const out=await cmd.run(ctl.signal)
         if(!fresh())return
-        notice.value=cmd.after?.(out)??'操作已提交，以下为服务端最新状态。'
+        notice.value=cmd.after?.(out)??'已提交'
         writing.value=false;clearAction()
         if(view.value!=='m2.proxy')await readPage()
     }catch(e){
         if(!fresh())return
         const error=e as {kind?:string;code?:number}
         const uncertain=error?.kind==='transport'||error?.kind==='protocol'
-        warning.value=uncertain?'未收到可确认结果。请重试同一请求或先刷新记录，勿重复新建。':
-            error?.code===40203?'本店或当前渠道未开放，服务端拒绝本次提交。请刷新核对已有进度。':def(e)
+        warning.value=uncertain?'结果未确认，请重试或刷新记录，勿重复新建。':
+            error?.code===40203?'本店暂未开通此渠道，请刷新核对进度。':def(e)
         if(uncertain)cmd.confirmation.retryUnknown=true
         else pending.value=undefined
     }finally{if(fresh())writing.value=false}
@@ -229,7 +243,7 @@ function confirmAction(){
     if(!action.value||pending.value||writing.value)return
     try{
         const key=actionId.value,kind=action.value,decision=approve.value
-        if(busy.value||!canBegin(kind,key))throw new Error('当前会话无此操作资格。请重新读取记录。')
+        if(busy.value||!canBegin(kind,key))throw new Error('当前会话无此操作资格。请重试记录。')
         const selectedPlayer=selectPlayer.value
         let firstCheck=()=>canBegin(kind,key)
         const reason=draft.value.trim()
@@ -286,7 +300,7 @@ function confirmAction(){
             run:signal=>cmd.run(signal),after:out=>{
             const r=out as ReturnType<typeof writeResult>
             if(path.includes('/complaints/'))return r.refundId?'投诉已结案，退款单已进入客服初审，尚未退款。':'投诉已结案，未发起退款。'
-            return r.state?'服务端状态：'+label(r.state):'操作已完成。'
+            return r.state?'当前状态：'+label(r.state):'操作已完成。'
         }}
         warning.value=''
     }catch(e){warning.value=def(e)}
@@ -308,7 +322,7 @@ function confirmProxy() {
                 urgent:me.urgent,addonIds:[...me.addons],fields}
         }})
         pending.value={title:'仅创建待支付订单',summary:[sku.title+' · '+sku.name+' × '+me.quantity,'顾客短号 '+me.shortId.trim(),
-            '目录核对金额 '+amount(subtotal.value)+'，服务端重新校验。',...sku.addons.filter(a=>me.addons.includes(a.id)).map(a=>'加购：'+a.name)],
+            '预估金额 '+amount(subtotal.value)+'，以实际订单为准。',...sku.addons.filter(a=>me.addons.includes(a.id)).map(a=>'加购：'+a.name)],
             confirmation:{scope:scope(),version:render,retryUnknown:false},
             firstCheck:()=>can('orders.manage')&&can('catalog.read')&&choices.value.some(row=>row.id===sku.id),
             run:signal=>cmd.run(signal),after:out=>{
@@ -322,70 +336,86 @@ function confirmProxy() {
 
 <template>
 <section class="ui-page m2-workbench">
-    <header class="ui-page-head">
+    <header class="art-card-header ui-page-head">
         <div class="ui-toolbar"><h1>{{ currentTitle }}</h1>
-            <button v-if="session && !session.official && view!=='m2.proxy'" type="button" class="ui-btn ui-btn--quiet"
-                :disabled="busy || writing || !!pending" @click="readPage">刷新</button>
+            <ArtButton text v-if="session && !session.official && view!=='m2.proxy'" class="ui-btn ui-btn--quiet"
+                :disabled="busy || writing || !!pending" @click="readPage">刷新</ArtButton>
         </div>
-        <button v-if="session && !session.official && can('orders.manage') && can('catalog.read') && view!=='m2.proxy'"
-            class="ui-btn ui-btn--primary" :disabled="writing || !!pending" type="button" @click="navigate('m2.proxy')">人工代客建单</button>
+        <ArtButton type="primary" v-if="session && !session.official && can('orders.manage') && can('catalog.read') && view!=='m2.proxy'"
+            class="ui-btn ui-btn--primary" :disabled="writing || !!pending" @click="navigate('m2.proxy')">人工代客建单</ArtButton>
     </header>
-    <p v-if="!session || session.official" class="ui-empty">此处仅处理已授权的本店业务，不混入官方模拟单。</p>
+    <ArtEmpty v-if="!session || session.official">体验空间不提供此业务</ArtEmpty>
     <template v-else>
         <nav class="ui-toolbar" aria-label="订单与售后">
-            <button v-for="[tab,name] in headers.filter(p=>tabAllowed(p[0]))" :key="tab" class="ui-btn" type="button"
-                :aria-current="view===tab?'page':undefined" :disabled="writing || !!pending" @click="navigate(tab)">{{ name }}</button>
+            <ArtButton v-for="[tab,name] in headers.filter(p=>tabAllowed(p[0]))" :key="tab" class="ui-btn"
+                :aria-current="view===tab?'page':undefined" :disabled="writing || !!pending" @click="navigate(tab)">{{ name }}</ArtButton>
         </nav>
         <p v-if="notice" class="ui-status" role="status">{{ notice }}</p>
-        <p v-if="readError" class="ui-error" role="alert">{{ readError }} <button class="ui-btn" @click="readPage()">重新读取</button></p>
-        <p v-if="warning && !action && !pending" class="ui-error" role="alert">{{ warning }}</p>
-        <p v-if="busy" class="ui-skeleton" role="status">正在读取当前门店数据…</p>
-        <p v-if="view==='m2.orders' && !can('orders.read')" class="ui-empty">你的岗位无订单列表读权限，可使用上方已授权的换人接力或人工代客建单。</p>
+        <ElAlert v-if="readError" class="ui-error" type="error" :closable="false"><template #title>{{ readError }} <ArtButton class="ui-btn" @click="readPage()">重试</ArtButton></template></ElAlert>
+        <ElAlert v-if="warning && !action && !pending" class="ui-error" type="error" :closable="false"><template #title>{{ warning }}</template></ElAlert>
+        <ArtLoading v-if="busy"/>
+        <ArtEmpty v-if="view==='m2.orders' && !can('orders.read')">无权查看订单列表</ArtEmpty>
         <template v-if="listMode">
-            <form class="ui-panel search-orders" @submit.prevent="reloadNow">
-                <div class="ui-grid">
-                <label>订单编号<input v-model="filter.orderNo" class="ui-input" autocomplete="off" maxlength="32" /></label>
-                <label>商品 ID<input v-model.trim="filter.productId" class="ui-input" inputmode="numeric" /></label>
-                <label>达人 ID<input v-model.trim="filter.playerId" class="ui-input" inputmode="numeric" /></label>
-                <label v-if="view==='m2.orders'">状态<select v-model="filter.status" class="ui-input"><option value="">全部</option>
-                    <option v-for="v in orderStatuses" :key="v" :value="v">{{ label(v) }}</option></select></label>
-                <label v-else-if="view==='m2.active'">阶段<select v-model="statusSearch" class="ui-input"><option value="">进行中</option>
-                    <option value="WAIT_CONFIRM">待确认</option></select></label>
-                <label>加急<select v-model="filter.urgent" class="ui-input"><option value="">不限</option><option value="true">是</option><option value="false">否</option></select></label>
-                <label>起日（上海）<input v-model="filter.from" @change="preset=undefined" class="ui-input" type="date" /></label>
-                <label>止日（上海）<input v-model="filter.to" @change="preset=undefined" class="ui-input" type="date" /></label>
-                </div>
+            <ArtSearchBar class="art-card ui-panel search-orders" @submit.prevent="reloadNow" :items="[
+                { key:'orderNo', label:'订单编号' },
+                { key:'productId', label:'商品 ID' },
+                { key:'playerId', label:'达人 ID' },
+                { key:'status', label:'状态', hidden:view!=='m2.orders' },
+                { key:'statusSearch', label:'阶段', hidden:view!=='m2.active' },
+                { key:'urgent', label:'加急' },
+                { key:'from', label:'起日（上海）' },
+                { key:'to', label:'止日（上海）' },
+            ]">
+                <template #orderNo><ElInput v-model="filter.orderNo" class="art-input" autocomplete="off" maxlength="32"/></template>
+                <template #productId><ElInput v-model.trim="filter.productId" class="art-input" inputmode="numeric"/></template>
+                <template #playerId><ElInput v-model.trim="filter.playerId" class="art-input" inputmode="numeric"/></template>
+                <template #status><ElSelect v-model="filter.status" class="art-select" :empty-values="[null,undefined]"><ElOption value="" label="全部"/>
+                    <ElOption v-for="v in orderStatuses" :key="v" :value="v" :label="label(v)"/></ElSelect></template>
+                <template #statusSearch><ElSelect v-model="statusSearch" class="art-select" :empty-values="[null,undefined]"><ElOption value="" label="进行中"/>
+                    <ElOption value="WAIT_CONFIRM" label="待确认"/></ElSelect></template>
+                <template #urgent><ElSelect v-model="filter.urgent" class="art-select" :empty-values="[null,undefined]"><ElOption value="" label="不限"/><ElOption value="true" label="是"/><ElOption value="false" label="否"/></ElSelect></template>
+                <template #from><ArtDateField v-model="filter.from" @change="preset=undefined" hide-label label="起日（上海）" type="date"/></template>
+                <template #to><ArtDateField v-model="filter.to" @change="preset=undefined" hide-label label="止日（上海）" type="date"/></template>
                 <div class="ui-toolbar">
-                    <button v-for="days in [1,7,30]" :key="days" class="ui-btn ui-btn--quiet" type="button" :aria-pressed="preset===days"
-                        :disabled="busy" @click="quickDays(days)">{{ days===1?'今天':'近 '+days+' 天' }}</button>
-                    <button class="ui-btn ui-btn--primary" :disabled="busy || writing || !!pending">查询</button>
-                    <button class="ui-btn" type="button" :disabled="busy" @click="clearFilters">重置</button>
+                    <ArtButton text v-for="days in [1,7,30]" :key="days" class="ui-btn ui-btn--quiet" :aria-pressed="preset===days"
+                        :disabled="busy" @click="quickDays(days)">{{ days===1?'今天':'近 '+days+' 天' }}</ArtButton>
+                    <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="busy || writing || !!pending">查询</ArtButton>
+                    <ArtButton class="ui-btn" :disabled="busy" @click="clearFilters">重置</ArtButton>
                     <small v-if="changed">筛选条件尚未应用</small>
                 </div>
-            </form>
+            </ArtSearchBar>
             <div v-if="rows?.items.length" class="ui-table-wrap">
-                <table class="ui-table order-table"><thead><tr><th>订单 / 创建时间（上海）</th><th>商品规格</th><th>履约</th><th>应付 / 原路已退</th><th>售后</th><th>操作</th></tr></thead>
-                    <tbody><tr v-for="o in rows.items" :key="o.orderId">
-                        <td><button class="ui-btn ui-btn--link" @click="goto(o.orderId)">{{ o.orderNo }}</button><br><small>{{ shanghai(o.createdAt) }}</small></td>
-                        <td>{{ o.title }}<br><small>{{ o.skuName }}</small></td>
-                        <td><span class="ui-badge" :class="o.status==='COMPLETED'?'ui-badge--ok':'ui-badge--accent'">{{ label(o.status) }}</span>
-                            <span v-if="o.urgent" class="ui-badge ui-badge--warn">加急</span>
-                            <div v-if="o.replacementPending">换人待审</div></td>
-                        <td><strong>{{ amount(o.amountCents) }}</strong><br><small>{{ amount(o.returnedCents) }}</small></td>
-                        <td><div v-if="o.complaintStatus">{{ label(o.complaintStatus) }}</div>
-                            <span v-if="o.pendingCents!=='0'" class="ui-badge ui-badge--orange">待退 {{ amount(o.pendingCents) }}</span>
-                            <span v-else-if="!o.complaintStatus">—</span></td>
-                        <td><button class="ui-btn" @click="goto(o.orderId)">{{ o.status==='WAIT_GRAB' && can('orders.manage')?'查看与派单':'订单详情' }}</button></td>
-                    </tr></tbody>
-                </table>
+                <ArtTable class="order-table" :data="rows.items" row-key="orderId" :columns="[
+                  { prop:'orderId', label:'订单 / 创建时间（上海）', minWidth:218 },
+                  { prop:'title', label:'商品规格', minWidth:164 },
+                  { prop:'status', label:'履约', minWidth:96 },
+                  { prop:'amountCents', label:'应付 / 原路已退', minWidth:154, align:'right' },
+                  { prop:'complaintStatus', label:'售后', minWidth:96 },
+                  { prop:'actions', label:'操作', minWidth:144 },
+                ]">
+                  <template #orderId="{ row:o }"><ArtButton type="primary" link class="ui-btn ui-btn--link" @click="goto(o.orderId)">{{ o.orderNo }}</ArtButton><br><small>{{ shanghai(o.createdAt) }}</small></template>
+                  <template #title="{ row:o }">{{ o.title }}<br><small>{{ o.skuName }}</small></template>
+                  <template #status="{ row:o }">
+                    <ElTag disable-transitions class="ui-badge" :class="o.status==='COMPLETED'?'ui-badge--ok':'ui-badge--accent'">{{ label(o.status) }}</ElTag>
+                    <ElTag disable-transitions v-if="o.urgent" class="ui-badge ui-badge--warn">加急</ElTag>
+                    <div v-if="o.replacementPending">换人待审</div>
+                  </template>
+                  <template #amountCents="{ row:o }"><strong>{{ amount(o.amountCents) }}</strong><br><small>{{ amount(o.returnedCents) }}</small></template>
+                  <template #complaintStatus="{ row:o }">
+                    <div v-if="o.complaintStatus">{{ label(o.complaintStatus) }}</div>
+                    <ElTag disable-transitions v-if="o.pendingCents!=='0'" class="ui-badge ui-badge--orange">待退 {{ amount(o.pendingCents) }}</ElTag>
+                    <span v-else-if="!o.complaintStatus">—</span>
+                  </template>
+                  <template #actions="{ row:o }"><ArtButton class="ui-btn" @click="goto(o.orderId)">{{ o.status==='WAIT_GRAB' && can('orders.manage')?'查看与派单':'订单详情' }}</ArtButton></template>
+                </ArtTable>
             </div>
-            <p v-else-if="rows" class="ui-empty">没有符合筛选条件的订单。</p>
-            <div v-if="rows" class="ui-pager"><button class="ui-btn" :disabled="pageNum<=1" @click="goPage(-1)">上一页</button>
-                <span>第 {{ pageNum }} 页</span><button class="ui-btn" :disabled="!rows.hasMore" @click="goPage(1)">下一页</button></div>
+            <ArtEmpty v-else-if="rows">没有符合筛选条件的订单。</ArtEmpty>
+            <div v-if="rows" class="ui-pager"><ArtButton class="ui-btn" :disabled="pageNum<=1" @click="goPage(-1)">上一页</ArtButton>
+                <span>第 {{ pageNum }} 页</span><ArtButton class="ui-btn" :disabled="!rows.hasMore" @click="goPage(1)">下一页</ArtButton></div>
         </template>
 
         <template v-if="view==='m2.detail' && detail">
-            <article class="ui-panel">
+            <article class="art-card ui-panel">
                 <h2>{{ detail.title }} · {{ detail.skuName }}</h2>
                 <p>{{ detail.orderNo }} · {{ label(detail.status) }} · {{ label(detail.settlement) }}</p>
                 <dl class="ui-grid order-amounts">
@@ -394,24 +424,24 @@ function confirmProxy() {
                     <div><dt>待退占额</dt><dd>{{ amount(detail.pendingCents) }}</dd></div>
                 </dl>
                 <div v-if="detail.urgent||detail.complaintStatus||detail.replacementPending" class="ui-toolbar">
-                    <span v-if="detail.urgent" class="ui-badge ui-badge--warn">加急</span>
-                    <span v-if="detail.complaintStatus" class="ui-badge ui-badge--orange">投诉 · {{ label(detail.complaintStatus) }}</span>
-                    <span v-if="detail.replacementPending" class="ui-badge ui-badge--accent">换人待审</span>
+                    <ElTag disable-transitions v-if="detail.urgent" class="ui-badge ui-badge--warn">加急</ElTag>
+                    <ElTag disable-transitions v-if="detail.complaintStatus" class="ui-badge ui-badge--orange">投诉 · {{ label(detail.complaintStatus) }}</ElTag>
+                    <ElTag disable-transitions v-if="detail.replacementPending" class="ui-badge ui-badge--accent">换人待审</ElTag>
                 </div>
                 <p>创建时间 {{ shanghai(detail.createdAt) }} · 支付时间 {{ shanghai(detail.paidAt) }}</p>
-                <button v-if="detail.status==='WAIT_GRAB' && can('orders.manage')" class="ui-btn ui-btn--primary"
-                    :disabled="!!action || !!pending" @click="choosePlayer">查看合格达人并指派</button>
+                <ArtButton type="primary" v-if="detail.status==='WAIT_GRAB' && can('orders.manage')" class="ui-btn ui-btn--primary"
+                    :disabled="!!action || !!pending" @click="choosePlayer">查看合格达人并指派</ArtButton>
             </article>
-            <section class="ui-panel"><h2>履约达人</h2><p v-if="!detail.players.length">暂无履约达人。</p>
+            <section class="art-card ui-panel"><h2>履约达人</h2><p v-if="!detail.players.length">暂无履约达人。</p>
                 <ul><li v-for="p in detail.players" :key="p.playerId">{{ p.name }} · {{ label(p.state) }}
                     <span v-if="p.shareBps!==null"> · 分成 {{ p.shareBps }} bps</span></li></ul></section>
-            <section class="ui-panel">
+            <section class="art-card ui-panel">
                 <ArtTimelineListCard v-if="events.length" title="进度时间轴" :list="events" />
                 <p v-else class="ui-caption">本页暂无履约事件</p>
-                <div class="ui-toolbar"><button class="ui-btn" :disabled="writing || !!pending || timelinePage<=1" @click="goTimeline(-1)">上一页</button>
-                    <span>第 {{ timelinePage }} 页</span><button class="ui-btn" :disabled="writing || !!pending || !detail.timeline.hasMore" @click="goTimeline(1)">下一页</button></div>
+                <div class="ui-toolbar"><ArtButton class="ui-btn" :disabled="writing || !!pending || timelinePage<=1" @click="goTimeline(-1)">上一页</ArtButton>
+                    <span>第 {{ timelinePage }} 页</span><ArtButton class="ui-btn" :disabled="writing || !!pending || !detail.timeline.hasMore" @click="goTimeline(1)">下一页</ArtButton></div>
             </section>
-            <section class="ui-panel"><h2>退款与退佣进度</h2><p v-if="!detail.refunds.length">暂无退款记录。</p>
+            <section class="art-card ui-panel"><h2>退款与退佣进度</h2><p v-if="!detail.refunds.length">暂无退款记录。</p>
                 <article v-for="r in detail.refunds" :key="r.refundId" class="m2-item">
                     <h3>退款单 {{ r.refundId }}</h3><p>{{ label(r.status) }} · 申请 {{ amount(r.amountCents) }}</p>
                     <p>初审 {{ shanghai(r.reviewedAt) }} · 终审 {{ shanghai(r.approvedAt) }} · 更新 {{ shanghai(r.updatedAt) }}</p>
@@ -424,143 +454,147 @@ function confirmProxy() {
 
         <div v-if="['m2.refunds','m2.complaints','m2.replacements'].includes(view) && !busy && !readError" class="ui-filter-bar">
             <div class="ui-toolbar">
-                <input class="ui-input" type="search" v-model="afterQuery" maxlength="19" inputmode="numeric" autocomplete="off" aria-label="按编号筛选" placeholder="订单 ID / 申请 ID">
-                <select v-if="view==='m2.refunds'" class="ui-input" v-model="refundState" aria-label="退款进度">
-                    <option value="">全部进度</option><option v-for="s in new Set(queue.map(r=>r.status))" :value="s" :key="s">{{ label(s) }}</option>
-                </select>
-                <label><input v-model="actionable" type="checkbox">只看我可处理</label>
-                <button type="button" class="ui-btn ui-btn--quiet" @click="afterQuery='';refundState='';actionable=false">重置</button>
+                <ElInput class="art-input" type="search" clearable v-model="afterQuery" maxlength="19" inputmode="numeric" autocomplete="off" aria-label="按编号筛选" placeholder="订单 ID / 申请 ID"/>
+                <ElSelect v-if="view==='m2.refunds'" class="art-select" v-model="refundState" aria-label="退款进度" :empty-values="[null,undefined]">
+                    <ElOption value="" label="全部进度"/><ElOption v-for="s in new Set(queue.map(r=>r.status))" :value="s" :key="s" :label="label(s)"/>
+                </ElSelect>
+                <ElCheckbox v-model="actionable">只看我可处理</ElCheckbox>
+                <ArtButton text class="ui-btn ui-btn--quiet" @click="afterQuery='';refundState='';actionable=false">重置</ArtButton>
             </div>
             <span>当前列表 · 匹配 {{ view==='m2.refunds'?visibleRefunds.length:view==='m2.complaints'?visibleCases.length:visibleChanges.length }} 条</span>
         </div>
         <template v-if="view==='m2.refunds' && !busy && !readError">
             <p class="ui-status">客服先审，不同的店长或授权财务再终审。提交不表示已经到账，客户退款与平台退佣分别以渠道状态为准。</p>
-            <p v-if="!queue.length" class="ui-empty">暂无退款单。</p>
-            <p v-else-if="!visibleRefunds.length" class="ui-empty">没有符合条件的退款单。</p>
-            <article v-for="r in visibleRefunds" :key="r.refundId" class="ui-panel">
-                <header class="ui-page-head"><h2>退款单 {{ r.refundId }}</h2><strong>{{ amount(r.amountCents) }}</strong></header>
-                <div class="ui-toolbar"><span class="ui-badge ui-badge--accent">{{ label(r.status) }}</span>订单 {{ r.orderId }}</div>
+            <ArtEmpty v-if="!queue.length">暂无退款单。</ArtEmpty>
+            <ArtEmpty v-else-if="!visibleRefunds.length">没有符合条件的退款单。</ArtEmpty>
+            <article v-for="r in visibleRefunds" :key="r.refundId" class="art-card ui-panel">
+                <header class="art-card-header ui-page-head"><h2>退款单 {{ r.refundId }}</h2><strong>{{ amount(r.amountCents) }}</strong></header>
+                <div class="ui-toolbar"><ElTag disable-transitions class="ui-badge ui-badge--accent">{{ label(r.status) }}</ElTag>订单 {{ r.orderId }}</div>
                 <p>{{ r.reason }}</p>
                 <p v-if="r.responsibilityReason">归责依据：{{ r.responsibilityReason }}</p>
                 <p v-if="r.responsibleName">归责记录：{{ r.responsibleName }} · {{ r.confirmedStaffId?'异人确认':'待独立确认' }}</p>
                 <div class="ui-toolbar">
-                    <button class="ui-btn" @click="goto(r.orderId)">订单与渠道进度</button>
-                    <button v-if="stage(r)" class="ui-btn ui-btn--primary" :disabled="!!action || !!pending"
+                    <ArtButton class="ui-btn" @click="goto(r.orderId)">订单与渠道进度</ArtButton>
+                    <ArtButton type="primary" v-if="stage(r)" class="ui-btn ui-btn--primary" :disabled="!!action || !!pending"
                         @click="show('refund',r.refundId)">{{ !r.canApprove&&r.canReject?'仅可驳回':
-                            stage(r)==='cs-review'?'客服初审':'授权财务终审' }}</button>
+                            stage(r)==='cs-review'?'客服初审':'授权财务终审' }}</ArtButton>
                     <span v-else-if="r.status==='WAIT_MANAGER_APPROVE' && r.reviewerId===session.staffId">同一客服不可终审</span>
                 </div>
             </article>
         </template>
 
         <template v-if="view==='m2.complaints' && !busy && !readError">
-            <p v-if="!cases.length" class="ui-empty">暂无待处理投诉或申诉。</p>
-            <p v-else-if="!visibleCases.length" class="ui-empty">没有符合条件的投诉。</p>
-            <article v-for="c in visibleCases" :key="c.orderId" class="ui-panel">
+            <ArtEmpty v-if="!cases.length">暂无待处理投诉或申诉。</ArtEmpty>
+            <ArtEmpty v-else-if="!visibleCases.length">没有符合条件的投诉。</ArtEmpty>
+            <article v-for="c in visibleCases" :key="c.orderId" class="art-card ui-panel">
                 <h2>订单 {{ c.orderId }}</h2><p>{{ label(c.state) }} · {{ c.reason }}</p>
-                <div class="ui-toolbar"><button class="ui-btn" @click="goto(c.orderId)">订单详情</button>
-                    <button v-if="c.hasEvidence" class="ui-btn" @click="displayMedia(`/complaints/${c.orderId}/evidence`)">查看私密证据</button>
-                    <button v-if="c.canResolve===true && can('orders.manage')" class="ui-btn ui-btn--primary" :disabled="!!action || !!pending"
-                        @click="show('resolve',c.orderId)">提交裁决</button></div>
+                <div class="ui-toolbar"><ArtButton class="ui-btn" @click="goto(c.orderId)">订单详情</ArtButton>
+                    <ArtButton v-if="c.hasEvidence" class="ui-btn" @click="displayMedia(`/complaints/${c.orderId}/evidence`)">查看私密证据</ArtButton>
+                    <ArtButton type="primary" v-if="c.canResolve===true && can('orders.manage')" class="ui-btn ui-btn--primary" :disabled="!!action || !!pending"
+                        @click="show('resolve',c.orderId)">提交裁决</ArtButton></div>
             </article>
         </template>
 
         <template v-if="view==='m2.replacements' && !busy && !readError">
-            <p v-if="!change.length" class="ui-empty">暂无待审核的换人申请。</p>
-            <p v-else-if="!visibleChanges.length" class="ui-empty">没有符合条件的换人申请。</p>
-            <article v-for="r in visibleChanges" :key="r.requestId" class="ui-panel">
+            <ArtEmpty v-if="!change.length">暂无待审核的换人申请。</ArtEmpty>
+            <ArtEmpty v-else-if="!visibleChanges.length">没有符合条件的换人申请。</ArtEmpty>
+            <article v-for="r in visibleChanges" :key="r.requestId" class="art-card ui-panel">
                 <h2>换人申请 {{ r.requestId }}</h2><p>订单 {{ r.orderId }}</p><p>{{ label(r.kind) }} · {{ shanghai(r.createdAt) }}</p><p>{{ r.reason }}</p>
                 <p>原达人保留 {{ r.retainedBps }} bps<span v-if="r.targetId"> · 接替达人 {{ r.targetId }}</span></p>
-                <div class="ui-toolbar"><button v-if="can('orders.read')" class="ui-btn" @click="goto(r.orderId)">订单详情</button>
-                    <button v-if="r.canReview===true" class="ui-btn ui-btn--primary" :disabled="!!action || !!pending" @click="show('replace',r.requestId)">{{ r.needsStaleResolution?'关闭失效申请':'审核' }}</button></div>
+                <div class="ui-toolbar"><ArtButton v-if="can('orders.read')" class="ui-btn" @click="goto(r.orderId)">订单详情</ArtButton>
+                    <ArtButton type="primary" v-if="r.canReview===true" class="ui-btn ui-btn--primary" :disabled="!!action || !!pending" @click="show('replace',r.requestId)">{{ r.needsStaleResolution?'关闭失效申请':'审核' }}</ArtButton></div>
             </article>
         </template>
 
         <template v-if="view==='m2.reviews'">
-            <form class="ui-toolbar" @submit.prevent="reloadNow">
-                <label>达人 ID<input v-model="reviewPlayer" class="ui-input" inputmode="numeric" /></label>
-                <label>评分<select v-model="stars" class="ui-input"><option value="">全部</option>
-                    <option v-for="n in 5" :key="n" :value="String(n)">{{ n }} 星</option></select></label>
-                <button class="ui-btn" :disabled="busy">查询</button>
-            </form>
-            <p v-if="feedback && !feedback.items.length" class="ui-empty">没有符合条件的已发布评价。</p>
-            <article v-for="r in feedback?.items??[]" :key="r.reviewRef" class="ui-panel">
+            <ArtSearchBar class="ui-toolbar" @submit.prevent="reloadNow">
+                <label>达人 ID<ElInput v-model="reviewPlayer" class="art-input" inputmode="numeric"/></label>
+                <label>评分<ElSelect v-model="stars" class="art-select" :empty-values="[null,undefined]"><ElOption value="" label="全部"/>
+                    <ElOption v-for="n in 5" :key="n" :value="String(n)" :label="(n) + ' 星'"/></ElSelect></label>
+                <ArtButton native-type="submit" class="ui-btn" :disabled="busy">查询</ArtButton>
+            </ArtSearchBar>
+            <ArtEmpty v-if="feedback && !feedback.items.length">没有符合条件的已发布评价。</ArtEmpty>
+            <article v-for="r in feedback?.items??[]" :key="r.reviewRef" class="art-card ui-panel">
                 <h2>{{ r.name }} · {{ r.stars }} 星</h2><p>{{ r.publishedDay }}</p><p v-if="r.body">{{ r.body }}</p><p>{{ r.tags.join(' · ') }}</p>
-                <div class="ui-toolbar"><button v-for="n in Math.min(r.photoCount,6)" :key="n" class="ui-btn"
-                    @click="displayMedia(`/reviews/${r.reviewRef}/media/${n-1}`)">查看晒图 {{ n }}</button>
-                    <button v-if="r.canHide===true" class="ui-btn ui-btn--danger" :disabled="!!action || !!pending" @click="show('review',r.reviewRef)">违规下架</button></div>
+                <div class="ui-toolbar"><ArtButton v-for="n in Math.min(r.photoCount,6)" :key="n" class="ui-btn"
+                    @click="displayMedia(`/reviews/${r.reviewRef}/media/${n-1}`)">查看晒图 {{ n }}</ArtButton>
+                    <ArtButton type="danger" plain v-if="r.canHide===true" class="ui-btn ui-btn--danger" :disabled="!!action || !!pending" @click="show('review',r.reviewRef)">违规下架</ArtButton></div>
             </article>
-            <div v-if="feedback" class="ui-toolbar"><button class="ui-btn" :disabled="pageNum<=1" @click="goPage(-1)">上一页</button>
-                <span>第 {{ pageNum }} 页</span><button class="ui-btn" :disabled="!feedback.hasMore" @click="goPage(1)">下一页</button></div>
+            <div v-if="feedback" class="ui-toolbar"><ArtButton class="ui-btn" :disabled="pageNum<=1" @click="goPage(-1)">上一页</ArtButton>
+                <span>第 {{ pageNum }} 页</span><ArtButton class="ui-btn" :disabled="!feedback.hasMore" @click="goPage(1)">下一页</ArtButton></div>
         </template>
 
         <template v-if="view==='m2.proxy' && !busy && !readError">
-            <p v-if="!choices.length" class="ui-empty">当前没有已获 Android 准入、可正常售卖的规格。</p>
-            <article v-if="receipt" class="ui-panel"><h2>待支付订单 {{ receipt.orderId }}</h2><p>应付 {{ amount(receipt.payAmountCents) }}</p>
-                <button v-if="can('orders.read')" class="ui-btn" @click="goto(receipt.orderId)">查看订单</button>
+            <ArtEmpty v-if="!choices.length">暂无可售的 Android 规格</ArtEmpty>
+            <article v-if="receipt" class="art-card ui-panel"><h2>待支付订单 {{ receipt.orderId }}</h2><p>应付 {{ amount(receipt.payAmountCents) }}</p>
+                <ArtButton v-if="can('orders.read')" class="ui-btn" @click="goto(receipt.orderId)">查看订单</ArtButton>
             </article>
-            <form v-else-if="choices.length && !pending" class="ui-panel m2-form" @submit.prevent="confirmProxy">
+            <ArtForm v-else-if="choices.length && !pending" class="art-card ui-panel m2-form" @submit.prevent="confirmProxy">
                 <h2>填写顾客与服务信息</h2>
-                <label>顾客短号<input v-model="me.shortId" class="ui-input" autocomplete="off" inputmode="numeric" maxlength="8" required /></label>
-                <label>查找规格<input v-model="skuQuery" class="ui-input" type="search" placeholder="商品名 / SKU 名称或编号" autocomplete="off" @input="me.skuId='';resetChoice()"></label>
+                <label>顾客短号<ElInput v-model="me.shortId" class="art-input" autocomplete="off" inputmode="numeric" maxlength="8" required/></label>
+                <label>查找规格<ElInput v-model="skuQuery" class="art-input" type="search" clearable placeholder="商品名 / SKU 名称或编号" autocomplete="off" @input="me.skuId='';resetChoice()"/></label>
                 <p v-if="!skuMatches.length" class="ui-caption">没有匹配的可售规格</p>
-                <label>服务规格<select v-model="me.skuId" class="ui-input" required @change="resetChoice"><option value="">请选择</option>
-                    <option v-for="s in skuMatches" :key="s.id" :value="s.id">{{ s.title }} · {{ s.name }} · {{ amount(s.priceCents) }} / {{ s.unit }}</option></select></label>
-                <label>数量<input v-model.number="me.quantity" class="ui-input" type="number" min="1" max="99" required /></label>
-                <label><input v-model="me.urgent" type="checkbox" />按加急提交</label>
-                <fieldset v-if="chosen?.addons.length"><legend>加购</legend><label v-for="a in chosen.addons" :key="a.id">
-                    <input v-model="me.addons" type="checkbox" :value="a.id" />{{ a.name }} · {{ amount(a.priceCents) }}</label></fieldset>
-                <label v-for="f in chosen?.fields??[]" :key="f">{{ fieldLabel[f] }}<input v-model="me.fields[f]"
-                    class="ui-input" :maxlength="f==='NOTE'?500:64" :required="!!chosen?.required && f!=='NOTE'" autocomplete="off" /></label>
-                <p v-if="subtotal">目录核对金额 {{ amount(subtotal) }}。不含指定达人等未开放选项；服务端提交时会复算。</p>
-                <p v-else-if="chosen" class="ui-error">当前规格、加购或数量未得出有效金额，不能建单。</p>
+                <ArtRequiredSelect v-model="me.skuId" @change="resetChoice" label="服务规格" placeholder="请选择"
+                  :options="skuMatches.map(s=>({value:s.id,label:s.title+' · '+s.name+' · '+amount(s.priceCents)+' / '+s.unit}))"/>
+                <label>数量<ElInput v-model.number="me.quantity" class="art-input" type="number" min="1" max="99" required/></label>
+                <ElCheckbox v-model="me.urgent">按加急提交</ElCheckbox>
+                <fieldset v-if="chosen?.addons.length"><legend>加购</legend>
+                    <ElCheckboxGroup v-model="me.addons">
+                        <ElCheckbox v-for="a in chosen.addons" :key="a.id" :value="a.id">{{ a.name }} · {{ amount(a.priceCents) }}</ElCheckbox>
+                    </ElCheckboxGroup>
+                </fieldset>
+                <label v-for="f in chosen?.fields??[]" :key="f">{{ fieldLabel[f] }}<ElInput v-model="me.fields[f]"
+                    class="art-input" :maxlength="f==='NOTE'?500:64" :required="!!chosen?.required && f!=='NOTE'" autocomplete="off"/></label>
+                <p v-if="subtotal">预估金额 {{ amount(subtotal) }}，不含指定达人等未开放选项。以实际订单为准。</p>
+                <ElAlert v-else-if="chosen" class="ui-error" type="error" :closable="false"><template #title>当前规格、加购或数量未得出有效金额，不能建单。</template></ElAlert>
                 <p>只建立待支付订单。顾客必须在自己的 Android App 付款，商家页面不会调起支付。</p>
-                <button class="ui-btn ui-btn--primary" type="submit" :disabled="!subtotal || !!pending">核对建单信息</button>
-            </form>
+                <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="!subtotal || !!pending">核对建单信息</ArtButton>
+            </ArtForm>
         </template>
 
         <WorkDialog v-if="action && !pending" :label="actionTitle[action]" @cancel="clearAction">
-        <form class="m2-form" @submit.prevent="confirmAction">
+        <ArtForm class="m2-form" @submit.prevent="confirmAction">
             <p v-if="action==='assign' && detail">订单 {{ detail.orderNo }} · {{ detail.title }} · {{ detail.skuName }}</p>
             <p v-else-if="activeRefund">订单 {{ activeRefund.orderId }} · 退款单 {{ activeRefund.refundId }} · {{ amount(activeRefund.amountCents) }}</p>
             <p v-else-if="action==='resolve'">订单 {{ actionId }} · {{ cases.find(c=>c.orderId===actionId)?.reason }}</p>
             <p v-else-if="action==='replace'">换人申请 {{ actionId }} · {{ change.find(c=>c.requestId===actionId)?.reason }}</p>
             <p v-else-if="action==='review'">{{ feedback?.items.find(r=>r.reviewRef===actionId)?.body }}</p>
             <template v-if="action==='assign'">
-                <p v-if="finding" class="ui-skeleton" role="status">正在核验候选资格…</p>
+                <ArtLoading v-if="finding"/>
                 <template v-else-if="available.length">
-                    <input v-model="playerQuery" class="ui-input" type="search" placeholder="达人昵称 / 编号" aria-label="筛选候选达人" autocomplete="off" @input="selectPlayer=''">
-                    <label>合格达人（{{ filteredCandidates.length }}）<select v-model="selectPlayer" class="ui-input" required><option value="">请选择</option>
-                        <option v-for="p in filteredCandidates" :key="p.playerId" :value="p.playerId">{{ p.name }} · {{ p.playerId }} · 等级 {{ p.levelId??'未设置' }}</option>
-                    </select></label>
+                    <ElInput v-model="playerQuery" class="art-input" type="search" clearable placeholder="达人昵称 / 编号" aria-label="筛选候选达人" autocomplete="off" @input="selectPlayer=''"/>
+                    <ArtRequiredSelect v-model="selectPlayer" :label="'合格达人（'+filteredCandidates.length+'）'" placeholder="请选择"
+                      :options="filteredCandidates.map(p=>({value:p.playerId,label:p.name+' · '+p.playerId+' · 等级 '+(p.levelId??'未设置')}))"/>
                 </template>
                 <p v-else-if="!warning">当前没有合格达人。</p>
-                <button class="ui-btn" type="button" :disabled="finding" @click="choosePlayer">刷新候选</button>
+                <ArtButton class="ui-btn" :disabled="finding" @click="choosePlayer">刷新候选</ArtButton>
             </template>
             <p v-if="staleReplacement">原订单已离开履约中，本次只标记失效，不执行换人。</p>
             <fieldset v-if="(action==='replace'&&!staleReplacement)||action==='refund'"><legend>审核结果</legend>
-                <label><input v-model="approve" type="radio" :value="true"
-                    :disabled="action==='refund' && (!activeRefund || !stage(activeRefund,true))" />批准</label>
-                <label><input v-model="approve" type="radio" :value="false"
-                    :disabled="action==='refund' && (!activeRefund || !stage(activeRefund,false))" />驳回</label>
+              <ElRadioGroup v-model="approve" aria-label="审核结果">
+                <ElRadio :value="true"
+                    :disabled="action==='refund' && (!activeRefund || !stage(activeRefund,true))">批准</ElRadio>
+                <ElRadio :value="false"
+                    :disabled="action==='refund' && (!activeRefund || !stage(activeRefund,false))">驳回</ElRadio>
+              </ElRadioGroup>
             </fieldset>
-            <label v-if="action==='review'">违规类别<select v-model="reviewReason" class="ui-input">
-                <option v-for="v in reviewReasons" :key="v" :value="v">{{ reviewReasonLabels[v] }}</option></select></label>
-            <label v-if="action==='resolve'||action==='replace'||action==='refund'">处理说明<textarea v-model="draft" class="ui-input" maxlength="255" :required="action!=='refund'" /></label>
-            <label v-if="action==='resolve'">拟退客户金额（整数分；留空只结案）<input v-model="refundAmount" class="ui-input" inputmode="numeric" maxlength="19" /></label>
+            <label v-if="action==='review'">违规类别<ElSelect v-model="reviewReason" class="art-select" :empty-values="[null,undefined]">
+                <ElOption v-for="v in reviewReasons" :key="v" :value="v" :label="reviewReasonLabels[v]"/></ElSelect></label>
+            <label v-if="action==='resolve'||action==='replace'||action==='refund'">处理说明<ElInput type="textarea" v-model="draft" class="art-input" maxlength="255" :required="action!=='refund'"/></label>
+            <label v-if="action==='resolve'">拟退客户金额（整数分；留空只结案）<ElInput v-model="refundAmount" class="art-input" inputmode="numeric" maxlength="19"/></label>
             <p v-if="action==='resolve'">产生的退款单仍需异人双审，并不直接退款。</p>
             <label v-if="action==='refund' && approve && activeRefund?.recoveryRule==='TEAM_CONFIRMED'">
-                责任达人 ID（可留空，不影响客户原路退款）<input v-model="selectPlayer" class="ui-input" inputmode="numeric" maxlength="19" /></label>
-            <p v-if="warning" class="ui-error" role="alert">{{ warning }}</p>
-            <div class="ui-toolbar"><button class="ui-btn" type="button" @click="clearAction">取消</button>
-                <button class="ui-btn ui-btn--primary" type="submit" :disabled="action==='assign' && (finding || !selectPlayer)">检查后继续</button></div>
-        </form>
+                责任达人 ID（可留空，不影响客户原路退款）<ElInput v-model="selectPlayer" class="art-input" inputmode="numeric" maxlength="19"/></label>
+            <ElAlert v-if="warning" class="ui-error" type="error" :closable="false"><template #title>{{ warning }}</template></ElAlert>
+            <div class="ui-toolbar"><ArtButton class="ui-btn" @click="clearAction">取消</ArtButton>
+                <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="action==='assign' && (finding || !selectPlayer)">检查后继续</ArtButton></div>
+        </ArtForm>
         </WorkDialog>
         <WorkDialog v-if="pending" :label="pending.title" :busy="writing" @cancel="clearAction">
-            <p v-if="warning" class="ui-error" role="alert">{{ warning }}</p><ul><li v-for="(line,n) in pending.summary" :key="n">{{ line }}</li></ul>
-            <p>确认无误后提交一次。网络结果未知时保留原请求重试。</p>
-            <div class="ui-toolbar"><button class="ui-btn" :disabled="writing" @click="clearAction">取消</button>
-                <button class="ui-btn ui-btn--primary" :disabled="writing" @click="execute">{{ writing?'提交中…':'确认提交（同次请求）' }}</button></div>
+            <ElAlert v-if="warning" class="ui-error" type="error" :closable="false"><template #title>{{ warning }}</template></ElAlert><ul><li v-for="(line,n) in pending.summary" :key="n">{{ line }}</li></ul>
+            <p>提交结果未确认时，请在此重试，勿重复新建。</p>
+            <div class="ui-toolbar"><ArtButton class="ui-btn" :disabled="writing" @click="clearAction">取消</ArtButton>
+                <ArtButton type="primary" class="ui-btn ui-btn--primary" :disabled="writing" @click="execute" :loading="writing">确认提交</ArtButton></div>
         </WorkDialog>
         <WorkDialog v-if="photo" label="受限图片预览" @cancel="closePhoto">
             <img class="m2-photo" :src="photo" alt="当前已授权的私有图片" />
@@ -571,11 +605,6 @@ function confirmProxy() {
 
 <style scoped>
 .m2-workbench label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem .6rem; }
-.search-orders .ui-grid { grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr)); margin-bottom:14px; }
-.search-orders .ui-grid label { display:grid; font-size:13px; color:var(--ui-text-secondary); }
-.search-orders .ui-grid .ui-input { width:100%; }
-.order-table td:nth-child(2) { min-width:150px; max-width:320px; overflow-wrap:anywhere; }
-.order-table td:not(:nth-child(2)) { white-space:nowrap; }
 .order-table .ui-btn--link { padding-inline:0; }
 .m2-workbench small, .event-list time { color:var(--ui-muted); }
 .m2-workbench .order-amounts { margin:16px 0; grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr)); }

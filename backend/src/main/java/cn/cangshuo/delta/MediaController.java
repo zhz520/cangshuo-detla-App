@@ -79,7 +79,7 @@ class MediaController {
     Api<?> upload(@RequestPart MultipartFile file,@RequestParam(defaultValue="CHAT") String scope) throws Exception {
         if("AVATAR".equals(scope)) {
             require(Set.of("image/png","image/jpeg").contains(Objects.toString(file.getContentType(),"")),40000);
-            return save(file,"STORE");
+            return save(file,scope);
         }
         if("VOICE".equals(scope)) {
             require("audio/wav".equals(file.getContentType()),40000);
@@ -103,13 +103,15 @@ class MediaController {
     Api<?> voucher(@RequestPart MultipartFile file) throws Exception { return save(file,"EVIDENCE"); }
     @PostMapping(value="/merchant-api/v1/media",params="!scope") @Access(value=MERCHANT,permission="catalog.write",write=true)
     Api<?> publish(@RequestPart MultipartFile file) throws Exception { return save(file,"STORE"); }
-    private Api<?> save(MultipartFile file,String scope) throws Exception {
+    private Api<?> save(MultipartFile file,String purpose) throws Exception {
+        // Avatars use STORE for club reads, not for publishing to the static directory.
+        String scope="AVATAR".equals(purpose)?"STORE":purpose;
         Asset asset=validate(file);
         byte[] hash=MessageDigest.getInstance("SHA-256").digest(asset.bytes());
         return writes.run(()->{
             if ("CHAT".equals(scope) && s.access().value()==MERCHANT) supportChat.lockStaff(s.club(),s.user());
             return s.club();
-        },List.of(scope,hash),()->{
+        },List.of(purpose,hash),()->{
             long id=Db.id();
             String digest=HexFormat.of().formatHex(hash);
             if("STORE".equals(scope) && s.access().value()==MERCHANT)
@@ -118,7 +120,7 @@ class MediaController {
                       AND content_digest=UNHEX(?) LIMIT 1 FOR SHARE
                     """,s.club(),digest)==null,40302);
             String path=null;
-            if(scope.equals("STORE") && s.club()==1 && !directory.isBlank() &&
+            if(purpose.equals("STORE") && s.club()==1 && !directory.isBlank() &&
                 db.find("SELECT 1 FROM club_tenant WHERE club_id=? AND is_official_demo=1",s.club())!=null) {
                 path=digest+switch(asset.mime()) { case "image/png" -> ".png"; case "image/jpeg" -> ".jpg"; default -> ".wav"; };
                 Path dir=Path.of(directory);

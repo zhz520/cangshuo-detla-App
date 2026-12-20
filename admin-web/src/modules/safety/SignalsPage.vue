@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import ArtDateField from '../../components/art/ArtDateField.vue'
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtForm from '../../components/art/ArtForm.vue'
+import ArtLoading from '../../components/art/ArtLoading.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import {ref} from 'vue'
 import {adminId} from '../../core/decimal.ts'
 import {obj} from './contracts.ts'
@@ -62,38 +68,47 @@ function act(action:'RESOLVED'|'DISMISSED'|'RESTRICTED'){
 <template>
   <main class="ui-page">
     <header class="ui-page-head"><div><h1>聊天合规巡检</h1><p>按北京时间检查已结束的业务日。每 3 小时抽取最多 32 条有效文本，规则信号供人工复核。</p></div></header>
-    <section class="ui-panel">
-      <form class="ui-toolbar" @submit.prevent="refresh">
-        <input v-model.trim="club" class="ui-input" aria-label="俱乐部编号" placeholder="俱乐部编号" required maxlength="19" :disabled="busy" @input="clear">
-        <input v-model="date" type="date" class="ui-input" aria-label="业务日，默认昨天" :disabled="busy" @input="clear">
-        <button class="ui-btn ui-btn--primary" :disabled="busy">查询</button>
-      </form>
-    </section>
+    <ArtCard as="section" class="ui-panel">
+      <ArtForm class="ui-toolbar" @submit.prevent="refresh">
+        <ElInput class="art-field" v-model.trim="club" aria-label="俱乐部编号" placeholder="俱乐部编号" required maxlength="19" :disabled="busy" @input="clear" />
+        <ArtDateField v-model="date" label="业务日，默认昨天" :disabled="busy" @edit="clear" />
+        <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="busy">查询</ArtButton>
+      </ArtForm>
+    </ArtCard>
+    <ArtLoading v-if="busy" />
     <p v-if="error" class="ui-error" role="alert">{{error}}</p><p v-if="notice" class="ui-status" role="status">{{notice}}</p>
-    <section v-if="data&&!data.observed" class="ui-panel">
+    <ArtCard as="section" v-if="data&&!data.observed" class="ui-panel">
       <h2>尚无当日巡检结果</h2>
-      <button v-if="write" class="ui-btn" :disabled="busy" @click="prepare('/ops/publishing/scan',{clubId:data.clubId,date:data.date},'对俱乐部 '+data.clubId+' 执行 '+data.date+' 的规则抽检。')">立即巡检</button>
-    </section>
-    <section v-if="detail" class="ui-panel">
+      <ArtButton v-if="write" class="ui-btn" :disabled="busy" @click="prepare('/ops/publishing/scan',{clubId:data.clubId,date:data.date},'对俱乐部 '+data.clubId+' 执行 '+data.date+' 的规则抽检。')">立即巡检</ArtButton>
+    </ArtCard>
+    <ArtCard as="section" v-if="detail" class="ui-panel">
       <h2>脱敏上下文</h2>
       <p>仅显示同一会话前后各两条消息的发言关系和风险类别，不回传原文、联系方式或附件。</p>
       <ul><li v-for="(line,i) in detail.items" :key="i">{{line.time}} {{line.author}} · {{line.category}}</li></ul>
       <div class="ui-toolbar" v-if="write">
-        <button class="ui-btn" :disabled="busy" @click="act('DISMISSED')">排除误报</button>
-        <button class="ui-btn ui-btn--primary" :disabled="busy" @click="act('RESOLVED')">标记已处理</button>
-        <button class="ui-btn ui-btn--danger" :disabled="busy" @click="act('RESTRICTED')">限制发言并结案</button>
+        <ArtButton class="ui-btn" :disabled="busy" @click="act('DISMISSED')">排除误报</ArtButton>
+        <ArtButton type="primary" class="ui-btn ui-btn--primary" :disabled="busy" @click="act('RESOLVED')">标记已处理</ArtButton>
+        <ArtButton type="danger" plain class="ui-btn ui-btn--danger" :disabled="busy" @click="act('RESTRICTED')">限制发言并结案</ArtButton>
       </div>
-    </section>
-    <section v-if="data?.observed" class="ui-panel">
+    </ArtCard>
+    <ArtCard as="section" v-if="data?.observed" class="ui-panel">
       <h2>{{data.date}} · 抽检 {{data.sampled}} 条，告警 {{data.alerts.length}} 条</h2>
-      <p class="ui-empty" v-if="!data.alerts.length">当日抽样未命中规则</p>
-      <div class="ui-table-wrap" v-else><table class="ui-table">
-        <thead><tr><th>时间</th><th>风险类别</th><th>状态</th><th>操作</th></tr></thead>
-        <tbody><tr v-for="row in data.alerts" :key="row.id"><td>{{row.time}}</td><td>{{categories[row.category]}}</td>
-          <td>{{state[row.disposition]}}</td><td><button v-if="write&&row.disposition==='OPEN'" class="ui-btn" :disabled="busy" @click="inspect(row.id)">查看脱敏上下文</button></td>
-        </tr></tbody>
-      </table></div>
-    </section>
+      <ElEmpty class="ui-empty" v-if="!data.alerts.length" :image-size="82"><template #description>当日抽样未命中规则</template></ElEmpty>
+      <div class="ui-table-wrap" v-else><ArtTable :data="data.alerts" row-key="id">
+  <ElTableColumn label="时间" min-width="165">
+    <template #default="{ row }">{{row.time}}</template>
+  </ElTableColumn>
+  <ElTableColumn label="风险类别" min-width="138">
+    <template #default="{ row }">{{categories[row.category]}}</template>
+  </ElTableColumn>
+  <ElTableColumn label="状态" min-width="165">
+    <template #default="{ row }">{{state[row.disposition]}}</template>
+  </ElTableColumn>
+  <ElTableColumn label="操作" min-width="250">
+    <template #default="{ row }"><ArtButton v-if="write&&row.disposition==='OPEN'" class="ui-btn" :disabled="busy" @click="inspect(row.id)">查看脱敏上下文</ArtButton></template>
+  </ElTableColumn>
+</ArtTable></div>
+    </ArtCard>
     <ConfirmAction v-if="confirm" :label="confirm.label" @cancel="confirm=null" @confirm="commit($event,refresh)"/>
   </main>
 </template>

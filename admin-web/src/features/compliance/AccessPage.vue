@@ -1,4 +1,13 @@
 <script setup lang="ts">
+import ArtCheck from '../../components/art/ArtCheck.vue'
+import ArtDateField from '../../components/art/ArtDateField.vue'
+import ArtField from '../../components/art/ArtField.vue'
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtForm from '../../components/art/ArtForm.vue'
+import ArtLoading from '../../components/art/ArtLoading.vue'
+import ArtSecureDialog from '../../components/art/ArtSecureDialog.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import LegacyQueue from '../../modules/finance/LegacyQueue.vue'
 import { computed,nextTick,onBeforeUnmount,onMounted,ref } from 'vue'
 import { useAdmin } from '../../core/context.ts'
@@ -51,7 +60,7 @@ const reviewerHint=computed(()=>{
     return '本页未见配齐的财务经办与复核，请分别委派两位人员并由本人换密后再办理双审。'
   return '本页已有财务经办与复核角色。实际审批还需核验账号关系、申请版本与利益冲突。'
 })
-const dialog=ref<HTMLDialogElement>(),action=ref<Action>('create'),selection=ref<Actor>()
+const dialog=ref<InstanceType<typeof ArtSecureDialog>>(),action=ref<Action>('create'),selection=ref<Actor>()
 const selectedRoles=ref<string[]>([]),enabled=ref(false),username=ref(''),formError=ref('')
 const editing=computed(()=>action.value==='create'||action.value==='access')
 const temporary=computed(()=>action.value==='create'||action.value==='reset')
@@ -104,7 +113,7 @@ async function open(kind:Action,row?:Actor){
   dialog.value?.showModal()
 }
 function close(){
-  dialog.value?.querySelector('form')?.reset()
+  dialog.value?.resetForm()
   dialog.value?.close()
 }
 function accepted(value:unknown){
@@ -169,110 +178,122 @@ onBeforeUnmount(()=>{life.abort();active?.abort();close()})
   <section class="ui-page">
     <header class="ui-page-head">
       <div><h1>管理员与审计</h1><p>独立平台账号 · 变更权限后即刻撤销旧会话</p></div>
-      <button v-if="manage&&tab==='actors'" class="ui-btn ui-btn--primary" :disabled="busy" @click="open('create')">
+      <ArtButton type="primary" v-if="manage&&tab==='actors'" class="ui-btn ui-btn--primary" :disabled="busy" @click="open('create')">
         <svg class="ui-icon" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         新建管理员
-      </button>
+      </ArtButton>
     </header>
     <nav class="ui-toolbar" aria-label="权限和记录">
-      <button class="ui-btn" :aria-pressed="tab==='actors'" :disabled="exporting" @click="switchTo('actors')">平台账号</button>
-      <button class="ui-btn" :aria-pressed="tab==='audit'" :disabled="exporting" @click="switchTo('audit')">操作审计</button>
+      <ArtButton class="ui-btn" :aria-pressed="tab==='actors'" :disabled="exporting" @click="switchTo('actors')">平台账号</ArtButton>
+      <ArtButton class="ui-btn" :aria-pressed="tab==='audit'" :disabled="exporting" @click="switchTo('audit')">操作审计</ArtButton>
     </nav>
     <p v-if="notice" class="ui-status" role="status">{{notice}}</p>
     <p v-if="error" class="ui-error" role="alert">{{error}}</p>
-    <section v-if="tab==='actors'" class="ui-panel grid">
+    <ArtCard as="section" v-if="tab==='actors'" class="ui-panel grid">
       <p v-if="manage&&!busy&&!error" class="callout">{{reviewerHint}} 创建或重置账号的管理员不能与该账号互审。</p>
       <div v-if="actorRows.length" class="ui-table-wrap">
-        <table class="ui-table">
-          <thead><tr><th>管理员</th><th>角色</th><th>状态</th><th>修订</th><th v-if="manage">操作</th></tr></thead>
-          <tbody>
-            <tr v-for="row in actorRows" :key="row.actorId">
-              <td><strong v-if="row.username">{{row.username}}</strong><small>{{row.actorId}}</small></td>
-              <td><span v-for="role in row.roles" :key="role" class="role">{{roleNames[role]??role}}</span></td>
-              <td>{{row.retired?'已注销':!row.enabled?'已停用':!row.live?'身份已失效':row.rotate?'待本人换密':'已启用'}}</td>
-              <td>{{row.revision}}</td>
-              <td v-if="manage">
-                <div v-if="editable(row)" class="ui-toolbar">
-                  <button class="ui-btn ui-btn--quiet" @click="open('access',row)">角色与启停</button>
-                  <button class="ui-btn ui-btn--quiet" @click="open('reset',row)">重置密码</button>
-                  <button v-if="!row.enabled" class="ui-btn ui-btn--danger" @click="open('retire',row)">注销</button>
-                </div>
-                <span v-else>{{row.actorId===session?.actorId?'当前账号':row.retired?'已归档':'受保护账号'}}</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        <ArtTable :data="actorRows" row-key="actorId">
+          <ElTableColumn label="管理员" min-width="138">
+            <template #default="{ row }"><strong v-if="row.username">{{row.username}}</strong><small>{{row.actorId}}</small></template>
+          </ElTableColumn>
+          <ElTableColumn label="角色" min-width="138">
+            <template #default="{ row }"><span v-for="role in row.roles" :key="role" class="role">{{roleNames[role]??role}}</span></template>
+          </ElTableColumn>
+          <ElTableColumn label="状态" min-width="165">
+            <template #default="{ row }">{{row.retired?'已注销':!row.enabled?'已停用':!row.live?'身份已失效':row.rotate?'待本人换密':'已启用'}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="修订" min-width="138">
+            <template #default="{ row }">{{row.revision}}</template>
+          </ElTableColumn>
+          <ElTableColumn v-if="manage" label="操作" min-width="250">
+            <template #default="{ row }">
+              <div v-if="editable(row)" class="ui-toolbar">
+                <ArtButton link class="ui-btn ui-btn--quiet" @click="open('access',row)">角色与启停</ArtButton>
+                <ArtButton link class="ui-btn ui-btn--quiet" @click="open('reset',row)">重置密码</ArtButton>
+                <ArtButton type="danger" plain v-if="!row.enabled" class="ui-btn ui-btn--danger" @click="open('retire',row)">注销</ArtButton>
+              </div>
+              <span v-else>{{row.actorId===session?.actorId?'当前账号':row.retired?'已归档':'受保护账号'}}</span>
+            </template>
+          </ElTableColumn>
+        </ArtTable>
       </div>
-      <p v-else-if="!busy&&!error" class="ui-empty">当前页暂无管理员。</p>
-    </section>
-    <section v-else class="ui-panel grid">
-      <form class="ui-toolbar" @submit.prevent="load(true)">
-        <label>操作人 ID<input v-model="actorFilter" class="ui-input" inputmode="numeric" pattern="[0-9]{1,19}" placeholder="全部"></label>
-        <label>模块<select v-model="moduleFilter" class="ui-input"><option value="">全部模块</option><option v-for="m in modules" :key="m">{{m}}</option></select></label>
-        <label>权限代码<input v-model="permissionFilter" class="ui-input" maxlength="32" placeholder="如 A12.write"></label>
-        <label>开始时间<input v-model="from" type="datetime-local" class="ui-input"></label>
-        <label>结束时间（不含）<input v-model="until" type="datetime-local" class="ui-input"></label>
-        <button class="ui-btn ui-btn--primary" :disabled="busy||exporting">筛选</button>
-        <button type="button" class="ui-btn" :disabled="busy||exporting" @click="download">{{exporting?'导出中…':'按筛选导出 CSV'}}</button>
-      </form>
+      <ElEmpty v-else-if="!busy&&!error" class="ui-empty" :image-size="82"><template #description>当前页暂无管理员。</template></ElEmpty>
+    </ArtCard>
+    <ArtCard as="section" v-else class="ui-panel grid">
+      <ArtForm class="ui-toolbar" @submit.prevent="load(true)">
+        <label>操作人 ID<ElInput v-model="actorFilter" class="art-field" inputmode="numeric" pattern="[0-9]{1,19}" placeholder="全部" /></label>
+        <label>模块<ElSelect v-model="moduleFilter" class="art-choice" :empty-values="[null, undefined]" :teleported="false"><ElOption value="" label="全部模块" /><ElOption v-for="m in modules" :key="m" :value="m" :label="(m)" /></ElSelect></label>
+        <label>权限代码<ElInput v-model="permissionFilter" class="art-field" maxlength="32" placeholder="如 A12.write" /></label>
+        <label>开始时间<ArtDateField v-model="from" label="开始时间" with-time /></label>
+        <label>结束时间（不含）<ArtDateField v-model="until" label="结束时间" with-time /></label>
+        <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="busy||exporting">筛选</ArtButton>
+        <ArtButton :loading="exporting" native-type="button" class="ui-btn" :disabled="busy||exporting" @click="download">按筛选导出 CSV</ArtButton>
+      </ArtForm>
       <div v-if="auditRows.length" class="ui-table-wrap">
-        <table class="ui-table">
-          <thead><tr><th>本地时间</th><th>操作人 ID</th><th>权限</th><th>动作 / 对象</th><th>结果</th></tr></thead>
-          <tbody>
-            <tr v-for="row in auditRows" :key="row.id">
-              <td>{{new Date(row.occurredAt).toLocaleString('zh-CN')}}</td><td>{{row.actorId??'未识别'}}</td>
-              <td>{{row.permission}}</td><td>{{row.operation}}<small>{{row.resource}}</small></td>
-              <td>{{row.outcome}}</td>
-            </tr>
-          </tbody>
-        </table>
+        <ArtTable :data="auditRows" row-key="id">
+          <ElTableColumn label="本地时间" min-width="165">
+            <template #default="{ row }">{{new Date(row.occurredAt).toLocaleString('zh-CN')}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="操作人 ID" min-width="138">
+            <template #default="{ row }">{{row.actorId??'未识别'}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="权限" min-width="138">
+            <template #default="{ row }">{{row.permission}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="动作 / 对象" min-width="165">
+            <template #default="{ row }">{{row.operation}}<small>{{row.resource}}</small></template>
+          </ElTableColumn>
+          <ElTableColumn label="结果" min-width="138">
+            <template #default="{ row }">{{row.outcome}}</template>
+          </ElTableColumn>
+        </ArtTable>
       </div>
-      <p v-else-if="!busy&&!error" class="ui-empty">暂无匹配的操作记录。</p>
-    </section>
+      <ElEmpty v-else-if="!busy&&!error" class="ui-empty" :image-size="82"><template #description>暂无匹配的操作记录。</template></ElEmpty>
+    </ArtCard>
     <footer class="ui-toolbar">
-      <button class="ui-btn" :disabled="busy||exporting" @click="load(true)">刷新至首页</button>
-      <button class="ui-btn" :disabled="busy||exporting||(tab==='actors'?actorRows.length:auditRows.length)<50" @click="next">下一页</button>
-      <span v-if="busy" role="status">正在加载…</span>
+      <ArtButton class="ui-btn" :disabled="busy||exporting" @click="load(true)">刷新至首页</ArtButton>
+      <ArtButton class="ui-btn" :disabled="busy||exporting||(tab==='actors'?actorRows.length:auditRows.length)<50" @click="next">下一页</ArtButton>
+      <ArtLoading v-if="busy" />
     </footer>
     <LegacyQueue kind="roles"/>
-    <dialog ref="dialog" class="ui-panel editor" aria-labelledby="edit-title" @cancel.prevent="!saving&&close()">
-      <form :key="action+(selection?.actorId??'new')" class="grid" autocomplete="off" @submit.prevent="save">
+    <ArtSecureDialog ref="dialog" class="ui-panel editor" aria-labelledby="edit-title" @cancel.prevent="!saving&&close()">
+      <ArtForm :key="action+(selection?.actorId??'new')" class="grid" autocomplete="off" @submit.prevent="save">
         <h2 id="edit-title">{{labels[action]}}</h2>
         <label v-if="action==='create'">登录账号
-          <input v-model.trim="username" name="username" class="ui-input" required maxlength="64" pattern="[a-z][a-z0-9_.\-]{2,63}" placeholder="小写字母开头，3 至 64 位" autocomplete="off">
+          <ArtField><input v-model.trim="username" name="username" required maxlength="64" pattern="[a-z][a-z0-9_.\-]{2,63}" placeholder="小写字母开头，3 至 64 位" autocomplete="off" /></ArtField>
         </label>
         <p v-else>{{selection?.username}} · {{selection?.actorId}} · 修订 {{selection?.revision}}</p>
         <fieldset v-if="editing">
           <legend>角色分配</legend>
           <div class="choices">
             <label v-for="role in roleRows.filter(r=>r.assignable)" :key="role.code" class="choice">
-              <input v-model="selectedRoles" type="checkbox" :value="role.code">
+              <ArtCheck><input v-model="selectedRoles" type="checkbox" :value="role.code" /></ArtCheck>
               <span>{{roleNames[role.code]??role.code}}<small>{{role.code}}</small></span>
             </label>
           </div>
           <p v-if="conflict" class="ui-error">同一业务范围不能兼任经办与复核。</p>
         </fieldset>
-        <label v-if="action==='access'" class="choice"><input v-model="enabled" type="checkbox">允许登录，取消勾选即停用</label>
+        <label v-if="action==='access'" class="choice"><ArtCheck><input v-model="enabled" type="checkbox" /></ArtCheck>允许登录，取消勾选即停用</label>
         <template v-if="temporary">
           <p class="callout">临时密码 24 小时有效，请通过私密渠道交给本人。登录后必须先换密，不会在后台显示密码。</p>
           <label>临时密码 · 至少 16 位，包含 8 种不同字符
-            <input type="password" name="newPassword" class="ui-input" required minlength="16" maxlength="72" autocomplete="off">
+            <ArtField secret><input type="password" name="newPassword" required minlength="16" maxlength="72" autocomplete="off" /></ArtField>
           </label>
-          <label>确认临时密码<input type="password" name="repeat" class="ui-input" required minlength="16" maxlength="72" autocomplete="off"></label>
+          <label>确认临时密码<ArtField secret><input type="password" name="repeat" required minlength="16" maxlength="72" autocomplete="off" /></ArtField></label>
         </template>
         <p v-if="action==='retire'" class="ui-error">注销无法恢复，账号不可复用。历史审批与审计记录将保留。</p>
         <label>输入我的当前密码确认
-          <input type="password" name="currentPassword" class="ui-input" required maxlength="72" autocomplete="off">
+          <ArtField secret><input type="password" name="currentPassword" required maxlength="72" autocomplete="off" /></ArtField>
         </label>
         <p v-if="formError" class="ui-error" role="alert">{{formError}}</p>
         <div class="ui-toolbar">
-          <button class="ui-btn" :class="action==='retire'?'ui-btn--danger':'ui-btn--primary'" :disabled="saving||(editing&&(!selectedRoles.length||conflict))">
-            {{saving?'提交中…':action==='retire'?'确认永久注销':'确认保存'}}
-          </button>
-          <button class="ui-btn" type="button" :disabled="saving" @click="close">取消</button>
+          <ArtButton native-type="submit" :loading="saving" class="ui-btn" :class="action==='retire'?'ui-btn--danger':'ui-btn--primary'" :disabled="saving||(editing&&(!selectedRoles.length||conflict))">
+            {{ action==='retire'?'确认永久注销':'确认保存'}}
+          </ArtButton>
+          <ArtButton class="ui-btn" native-type="button" :disabled="saving" @click="close">取消</ArtButton>
         </div>
-      </form>
-    </dialog>
+      </ArtForm>
+    </ArtSecureDialog>
   </section>
 </template>
 
@@ -287,7 +308,7 @@ fieldset { border:none;min-width:0;padding:0 }
 legend { margin-bottom:10px;font-weight:600 }
 .choices { display:grid;grid-template-columns:repeat(auto-fit,minmax(143px,1fr));gap:12px }
 .choice { display:flex;align-items:center;cursor:pointer }
-.choice input { accent-color:var(--ui-accent) }
+.choice { gap: 4px; }
 .role { display:inline-block;margin:2px 6px 2px 0;padding:4px 8px;border-radius:6px }
 .role,.callout,[aria-pressed=true] { background:var(--ui-accent-soft);color:var(--ui-accent) }
 .callout { padding:12px 16px;border-radius:10px;line-height:1.7;font-size:13px }

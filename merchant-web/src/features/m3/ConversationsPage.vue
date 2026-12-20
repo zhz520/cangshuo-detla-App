@@ -1,4 +1,14 @@
 <script setup lang="ts">
+import ArtRequiredSelect from '../../ui/art/ArtRequiredSelect.vue'
+import ArtFilePicker from '../../ui/art/ArtFilePicker.vue'
+import ArtButton from '../../ui/art/ArtButton.vue'
+import { ElCheckbox } from 'element-plus/es/components/checkbox/index'
+import ArtLoading from '../../ui/art/ArtLoading.vue'
+import ArtEmpty from '../../ui/art/ArtEmpty.vue'
+import ArtForm from '../../ui/art/ArtForm.vue'
+import { ElSelect, ElOption } from 'element-plus/es/components/select/index'
+import { ElInput } from 'element-plus/es/components/input/index'
+import { ElAlert } from 'element-plus/es/components/alert/index'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useMerchant } from '../../core/context'
 import { merchantId } from '../../core/decimal'
@@ -36,7 +46,6 @@ const buyer = ref<ReturnType<typeof context> | null>(null)
 const buyerError = ref('')
 const draft = ref('')
 const attachment = ref<File | null>(null)
-const fileInput = ref<HTMLInputElement | null>(null)
 const mutation = ref(false)
 const retryAvailable = ref(false)
 const marking = ref(false)
@@ -62,7 +71,7 @@ const inScope = (value: AbortController) => scope === value && !value.signal.abo
 const inRoom = (r: Room) => room === r && !r.life.signal.aborted && onDuty.value
 const channel = (value?: string) => value === 'PRESALE' ? '售前' : '售后'
 const linkStatus = (value: SignalState) => value === 'online' ? '实时在线' :
-  value === 'connecting' ? '正在连接' : '连接恢复中 · 通过接口补拉'
+  value === 'connecting' ? '连接中' : '重新连接中'
 
 function clearImages() {
   imageScope.invalidate()
@@ -87,7 +96,7 @@ function resetRoom() {
   showContext.value = false
   draft.value = ''
   attachment.value = null
-  if (fileInput.value) fileInput.value.value = ''
+
   action = undefined
   acknowledged = '0'
   mutation.value = false
@@ -341,14 +350,14 @@ async function execute() {
     if (staged.kind === 'close' || staged.kind === 'transfer') { resetRoom(); if (scope) void fetchQueue(scope); return }
     draft.value = ''
     attachment.value = null
-    if (fileInput.value) fileInput.value.value = ''
+
     await pull(r)
     if (inRoom(r)) scrollEnd()
   } catch (error) {
     if (inRoom(r) && !failRoom(r, error)) {
       retryAvailable.value = unresolved(error)
       if (!retryAvailable.value) action = undefined
-      roomError.value = retryAvailable.value ? '结果暂未确认，可用同一请求重试。' : usefulError(error, '会话操作未完成。')
+      roomError.value = retryAvailable.value ? '结果未确认，请在此重试。' : usefulError(error, '会话操作未完成。')
     }
   } finally { if (inRoom(r)) mutation.value = false }
 }
@@ -441,100 +450,101 @@ async function markRead() {
     if (inRoom(r) && !failRoom(r, error)) roomError.value = usefulError(error, '消息尚未标记已读。')
   } finally { if (inRoom(r)) marking.value = false }
 }
+function sendShortcut(event:Event) {
+  if (event instanceof KeyboardEvent && !event.isComposing && draft.value.trim()) void send()
+}
 </script>
 
 <template>
   <section class="ui-page">
-    <header class="ui-page-head">
+    <header class="art-card-header ui-page-head">
       <div><h1>客服会话</h1><p v-if="onDuty" role="status" class="ui-status">{{ linkStatus(signalState) }}</p></div>
-      <button v-if="onDuty" type="button" class="ui-btn" :disabled="queueLoading" @click="refreshQueue">刷新队列</button>
+      <ArtButton v-if="onDuty" class="ui-btn" :disabled="queueLoading" @click="refreshQueue">刷新队列</ArtButton>
     </header>
-    <p v-if="!onDuty" class="ui-empty">当前未上班。上班后可接待分派给你的会话。</p>
-    <p v-else-if="queueError" class="ui-error" role="alert">{{ queueError }}</p>
+    <ArtEmpty v-if="!onDuty">当前未上班。上班后可接待分派给你的会话。</ArtEmpty>
+    <ElAlert v-else-if="queueError" class="ui-error" type="error" :closable="false"><template #title>{{ queueError }}</template></ElAlert>
     <div v-if="onDuty" class="m3-desk">
-      <aside class="ui-panel m3-queue" aria-label="我的客服队列">
-        <input class="ui-input" v-model="searchName" type="search" maxlength="60" placeholder="搜索会话名称" autocomplete="off" aria-label="搜索会话名称">
+      <aside class="art-card ui-panel m3-queue" aria-label="我的客服队列">
+        <ElInput class="art-input" v-model="searchName" type="search" clearable maxlength="60" placeholder="搜索会话名称" autocomplete="off" aria-label="搜索会话名称"/>
         <div class="ui-toolbar">
         <label>会话类型
-          <select v-model="mode" class="ui-input">
-            <option value="ALL">全部</option><option value="PRESALE">售前</option><option value="AFTERSALE">售后</option>
-          </select>
+          <ElSelect v-model="mode" class="art-select" :empty-values="[null,undefined]">
+            <ElOption value="ALL" label="全部"/><ElOption value="PRESALE" label="售前"/><ElOption value="AFTERSALE" label="售后"/>
+          </ElSelect>
         </label>
-        <label><input type="checkbox" v-model="unreadOnly">只看未读</label>
+        <ElCheckbox v-model="unreadOnly">只看未读</ElCheckbox>
         </div>
-        <p v-if="!listVisible" class="ui-empty">{{ queueLoading ? '正在读取队列…' : '正在重新验证队列' }}</p>
-        <p v-else-if="!visibleQueue.length" class="ui-empty">当前没有符合筛选的待接待会话</p>
-        <button v-for="row in listVisible ? visibleQueue : []" :key="row.id" type="button" class="ui-btn m3-room"
+        <ArtLoading v-if="!listVisible && !queueError"/>
+        <ArtEmpty v-else-if="!listVisible">队列不可用</ArtEmpty>
+        <ArtEmpty v-else-if="!visibleQueue.length">当前没有符合筛选的待接待会话</ArtEmpty>
+        <ArtButton v-for="row in listVisible ? visibleQueue : []" :key="row.id" class="art-card-xs m3-room"
           :aria-pressed="currentId === row.id" @click="selectRoom(row.id)">
           <span><strong>{{ row.name }}</strong> <small>{{ channel(row.channel) }}</small>
             <strong v-if="row.unread !== '0'" class="m3-unread">{{ row.unread }} 条未读</strong></span>
           <small>{{ row.preview || '暂无消息' }}</small>
-        </button>
+        </ArtButton>
       </aside>
 
-      <article class="ui-panel m3-conversation" aria-label="当前会话">
-        <p v-if="!current" class="ui-empty">选择一条已分派会话查看消息。</p>
+      <article class="art-card ui-panel m3-conversation" aria-label="当前会话">
+        <ArtEmpty v-if="!current">选择一条已分派会话查看消息。</ArtEmpty>
         <template v-else>
           <header class="ui-toolbar">
             <div><strong v-if="validated">{{ current.name }} · {{ channel(current.channel) }}</strong>
               <strong v-else>会话核验</strong>
               <small class="ui-status">{{ linkStatus(roomSignal) }}</small>
             </div>
-            <button type="button" class="ui-btn" :disabled="!validated" :aria-expanded="showContext" @click="toggleContext">老板上下文</button>
-            <button type="button" class="ui-btn" :disabled="!validated || !history.length || marking" @click="markRead">标记已读</button>
-            <button type="button" class="ui-btn" :disabled="!validated || mutation || retryAvailable" :aria-expanded="showTransfer" @click="showCandidates">转接</button>
-            <button type="button" class="ui-btn" :disabled="!validated || mutation || retryAvailable" @click="hideTransfer(); askClose = !askClose">结束会话</button>
+            <ArtButton class="ui-btn" :disabled="!validated" :aria-expanded="showContext" @click="toggleContext">老板上下文</ArtButton>
+            <ArtButton class="ui-btn" :disabled="!validated || !history.length || marking" @click="markRead" :loading="marking">标记已读</ArtButton>
+            <ArtButton class="ui-btn" :disabled="!validated || mutation || retryAvailable" :aria-expanded="showTransfer" @click="showCandidates">转接</ArtButton>
+            <ArtButton class="ui-btn" :disabled="!validated || mutation || retryAvailable" @click="hideTransfer(); askClose = !askClose">结束会话</ArtButton>
           </header>
-          <form v-if="validated && showTransfer" class="ui-toolbar" @submit.prevent="transfer">
-            <p v-if="transferBusy" class="ui-status" role="status">正在读取当班候选…</p>
-            <p v-else-if="!staffOptions.length" class="ui-empty">本店没有可转接的当班客服</p>
+          <ArtForm v-if="validated && showTransfer" class="ui-toolbar" @submit.prevent="transfer">
+            <ArtLoading v-if="transferBusy"/>
+            <ArtEmpty v-else-if="!staffOptions.length">暂无可转接的当班客服</ArtEmpty>
             <template v-else>
-              <label>转接给 <select v-model="selectedStaff" class="ui-input" required>
-                <option disabled value="">选择当班客服</option>
-                <option v-for="staff in staffOptions" :key="staff.id" :value="staff.id">{{ staff.name }}</option>
-              </select></label>
+              <ArtRequiredSelect v-model="selectedStaff" label="转接给" placeholder="选择当班客服"
+                :options="staffOptions.map(staff=>({value:staff.id,label:staff.name}))"/>
               <span>转接不改变原有锁客归因。</span>
-              <button type="submit" class="ui-btn" :disabled="!selectedStaff || mutation">确认转接</button>
+              <ArtButton native-type="submit" class="ui-btn" :disabled="!selectedStaff || mutation" :loading="mutation">确认转接</ArtButton>
             </template>
-            <button type="button" class="ui-btn" @click="hideTransfer">取消</button>
-          </form>
+            <ArtButton class="ui-btn" @click="hideTransfer">取消</ArtButton>
+          </ArtForm>
           <div v-if="validated && askClose" class="ui-toolbar">
             <span>结束后，本次会话不能继续发送消息。</span>
-            <button type="button" class="ui-btn" @click="finishRoom">确认结束</button>
-            <button type="button" class="ui-btn" @click="askClose = false">取消</button>
+            <ArtButton class="ui-btn" @click="finishRoom">确认结束</ArtButton>
+            <ArtButton class="ui-btn" @click="askClose = false">取消</ArtButton>
           </div>
-          <p v-if="roomError" class="ui-error" role="alert">{{ roomError }}</p>
-          <button v-if="retryAvailable && validated" type="button" class="ui-btn" :disabled="mutation" @click="execute">用原请求重试</button>
-          <button v-else-if="!validated && !loading" type="button" class="ui-btn" @click="refreshRoom">重新验证</button>
-          <p v-if="!validated && loading" class="ui-empty">正在读取会话…</p>
+          <ElAlert v-if="roomError" class="ui-error" type="error" :closable="false"><template #title>{{ roomError }}</template></ElAlert>
+          <ArtButton v-if="retryAvailable && validated" class="ui-btn" :disabled="mutation" @click="execute">重试</ArtButton>
+          <ArtButton v-else-if="!validated && !loading" class="ui-btn" @click="refreshRoom">重新验证</ArtButton>
+          <ArtLoading v-if="!validated && loading"/>
           <div v-if="validated" ref="scrollbox" class="m3-feed" aria-label="会话消息" tabindex="0">
-            <button v-if="more && history.length" type="button" class="ui-btn" :disabled="historyBusy" @click="earlier">加载更早消息</button>
-            <p v-if="history.length === 0" class="ui-empty">还没有消息</p>
+            <ArtButton v-if="more && history.length" class="ui-btn" :disabled="historyBusy" @click="earlier" :loading="historyBusy">加载更早消息</ArtButton>
+            <ArtEmpty v-if="history.length === 0">还没有消息</ArtEmpty>
             <div v-for="msg in history" :key="msg.messageId" class="m3-message" :class="{ 'm3-mine': msg.mine }">
               <small>{{ msg.mine ? '我' : (msg.senderLabel || '老板') }}<span v-if="msg.sentAt"> · {{ msg.sentAt }}</span></small>
               <p v-if="msg.body">{{ msg.body }}</p>
               <img v-if="images[msg.messageId]" :src="images[msg.messageId]" alt="会话附件">
-              <button v-else-if="msg.url" type="button" class="ui-btn" @click="image(msg)">查看图片</button>
+              <ArtButton v-else-if="msg.url" class="ui-btn" @click="image(msg)">查看图片</ArtButton>
             </div>
           </div>
-          <p v-if="imageError" class="ui-error" role="alert">{{ imageError }}</p>
-          <form v-if="validated" class="m3-composer" @submit.prevent="send">
-            <textarea v-model="draft" class="ui-input" aria-label="回复消息" maxlength="2000" rows="3"
+          <ElAlert v-if="imageError" class="ui-error" type="error" :closable="false"><template #title>{{ imageError }}</template></ElAlert>
+          <ArtForm v-if="validated" class="m3-composer" @submit.prevent="send">
+            <ElInput type="textarea" v-model="draft" class="art-input" aria-label="回复消息" maxlength="2000" :rows="3"
               :disabled="mutation || retryAvailable || !!attachment" placeholder="回复消息（Ctrl + Enter 发送）"
-              @keydown.ctrl.enter.prevent="!$event.isComposing && draft.trim() && send()" />
+              @keydown.ctrl.enter.prevent="sendShortcut"/>
             <div class="ui-toolbar">
-              <label>发送图片 <input ref="fileInput" type="file" accept="image/png,image/jpeg" aria-label="发送图片"
-                :disabled="mutation || retryAvailable || !!draft.trim()" @change="chooseImage"></label>
-              <button type="submit" class="ui-btn ui-btn--primary" :disabled="mutation || retryAvailable || !draft.trim() && !attachment">发送</button>
+              <ArtFilePicker label="选择图片" :file="attachment" :disabled="mutation || retryAvailable || !!draft.trim()" @change="chooseImage"/>
+              <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="mutation || retryAvailable || !draft.trim() && !attachment" :loading="mutation">发送</ArtButton>
             </div>
-          </form>
+          </ArtForm>
         </template>
       </article>
 
-      <aside v-if="current && showContext && validated" class="ui-panel m3-context" aria-label="老板上下文">
+      <aside v-if="current && showContext && validated" class="art-card ui-panel m3-context" aria-label="老板上下文">
         <h2>老板上下文</h2>
-        <p v-if="buyerError" class="ui-error" role="alert">{{ buyerError }}</p>
-        <p v-else-if="!buyer" class="ui-empty">正在读取资料…</p>
+        <ElAlert v-if="buyerError" class="ui-error" type="error" :closable="false"><template #title>{{ buyerError }}</template></ElAlert>
+        <ArtLoading v-else-if="!buyer"/>
         <template v-else>
           <dl>
             <dt>昵称</dt><dd>{{ buyer.nickname || '未显示' }}</dd>
@@ -543,8 +553,8 @@ async function markRead() {
           </dl>
           <section v-if="buyer.orders !== null && can('orders.read')">
             <h3>最近订单</h3>
-            <p v-if="!buyer.orders.length" class="ui-empty">暂无订单</p>
-            <ul v-else><li v-for="order in buyer.orders" :key="order.id"><button v-if="!session?.official" type="button" class="ui-btn ui-btn--link" :disabled="mutation || retryAvailable || !!draft || !!attachment" @click="navigate('m2.detail',{params:{orderId:order.id}})">{{ order.number }}</button><span v-else>{{ order.number }}</span> · {{ order.status }}</li></ul>
+            <ArtEmpty v-if="!buyer.orders.length">暂无订单</ArtEmpty>
+            <ul v-else><li v-for="order in buyer.orders" :key="order.id"><ArtButton type="primary" link v-if="!session?.official" class="ui-btn ui-btn--link" :disabled="mutation || retryAvailable || !!draft || !!attachment" @click="navigate('m2.detail',{params:{orderId:order.id}})">{{ order.number }}</ArtButton><span v-else>{{ order.number }}</span> · {{ order.status }}</li></ul>
           </section>
           <LockForm :key="buyer.bossShortId" :boss="buyer.bossShortId" />
         </template>
@@ -560,9 +570,10 @@ async function markRead() {
 .m3-context { flex:1 1 230px; max-width:360px; min-width:0; }
 .m3-room { display:flex; width:100%; flex-direction:column; align-items:flex-start; gap:4px; margin-block:6px; text-align:left; }
 .m3-queue { max-height:72dvh; overflow:auto; }
-.m3-queue > input { width:100%; margin-bottom:12px; }
+.m3-queue > .art-input { width:100%; margin-bottom:12px; }
 .m3-queue .ui-toolbar { justify-content:space-between; font-size:13px; margin-bottom:12px; }
 .m3-room { border-color:transparent; padding:10px; }
+.m3-room:hover,.m3-room[aria-pressed=true] { background:var(--ui-accent-soft); color:var(--ui-accent); }
 .m3-room small { color:var(--ui-text-secondary); }
 .m3-conversation .ui-toolbar { justify-content:space-between; }
 .m3-room > small { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import ArtLineChartCard from '../../components/art/ArtLineChartCard.vue'
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtLoading from '../../components/art/ArtLoading.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import { computed, defineAsyncComponent, ref, shallowRef, watch } from 'vue'
 import { Download, Grid, TrendCharts } from '@element-plus/icons-vue'
 import { useAdmin } from '../../core/context'
@@ -7,6 +12,8 @@ import { analytics, conversion, metricText, reportCsv, type Analytics, type Metr
 
 const chartFailed = ref(false)
 const TrendChart = defineAsyncComponent({
+  loadingComponent: ArtLoading,
+  delay: 100,
   loader: () => import('./TrendChart.vue'),
   onError(_error, _retry, fail) {
     chartFailed.value = true
@@ -92,32 +99,27 @@ defineExpose({ reload: () => refresh.value++ })
 </script>
 
 <template>
-  <section v-if="can('A1.read')" class="analysis ui-panel">
+  <ArtCard as="section" v-if="can('A1.read')" class="analysis ui-panel">
     <header class="ui-page-head">
       <div>
         <h2>交易与增长</h2>
-        <p>上海时间 · 真实付款，退款前口径<span v-if="report"> · 截至 {{ new Date(report.asOf).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) }}</span></p>
+        <p>实付金额（退款前）<span v-if="report"> · 截至 {{ new Date(report.asOf).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) }}</span></p>
       </div>
       <div class="ui-toolbar">
         <el-radio-group v-model="days" aria-label="经营周期">
           <el-radio-button :value="7">近 7 天</el-radio-button>
           <el-radio-button :value="30">近 30 天</el-radio-button>
         </el-radio-group>
-        <el-button v-if="canExport" :icon="Download" :disabled="!report" @click="download">导出汇总</el-button>
+        <ArtButton v-if="canExport" :icon="Download" :disabled="!report" @click="download">导出汇总</ArtButton>
       </div>
     </header>
-    <div v-if="error" class="ui-error" role="alert">{{ error }} <button class="ui-btn ui-btn--link" @click="refresh++">重试</button></div>
-    <el-skeleton v-else-if="!report" :rows="6" animated />
+    <div v-if="error" class="ui-error" role="alert">{{ error }} <ArtButton type="primary" link class="ui-btn ui-btn--link" @click="refresh++">重试</ArtButton></div>
+    <ArtLoading v-else-if="!report" />
     <template v-else>
       <div role="group" aria-label="切换趋势指标" class="metrics">
-        <button v-for="card in cards" :key="card.key" :class="{ secondary: !card.points }"
-          :aria-pressed="metric === card.key" @click="metric = card.key; table = chartFailed">
-          <span>{{ card.name }}</span>
-          <svg v-if="card.points" aria-hidden="true" viewBox="0 0 88 26" preserveAspectRatio="none">
-            <polyline :points="card.points" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
-          </svg>
-          <strong>{{ card.value }}</strong>
-        </button>
+        <ArtLineChartCard v-for="card in cards" :key="card.key"
+          :label="card.name!" :value="card.value" :points="card.points"
+          :aria-pressed="metric === card.key" @click="metric = card.key; table = chartFailed" />
         <div class="conversion">
           <span>锁客转化率</span>
           <strong>{{ conversionRate }}</strong>
@@ -131,29 +133,44 @@ defineExpose({ reload: () => refresh.value++ })
         <section>
           <header class="ui-page-head">
             <h3>{{ table ? '每日明细' : labels[metric] + '趋势' }}</h3>
-            <span v-if="chartFailed" class="ui-muted" role="status">图表未能加载，已切换明细</span>
-            <el-button v-else link type="primary" :icon="table ? TrendCharts : Grid" @click="table = !table">
+            <span v-if="chartFailed" class="ui-muted" role="status">图表暂不可用</span>
+            <ArtButton v-else link type="primary" :icon="table ? TrendCharts : Grid" @click="table = !table">
               {{ table ? '查看趋势' : '每日明细' }}
-            </el-button>
+            </ArtButton>
           </header>
           <div v-if="table" class="ui-table-wrap daily" tabindex="0" aria-label="每日交易明细">
-            <table class="ui-table">
-              <thead><tr><th>日期</th><th v-for="label in labels" :key="label">{{ label }}</th></tr></thead>
-              <tbody>
-                <tr v-for="d in report.trend" :key="d.date">
-                  <td>{{ d.date }}</td><td>{{ metricText('gmvCents', BigInt(d.gmvCents)) }}</td>
-                  <td>{{ d.paidOrders }}</td><td>{{ d.buyers }}</td><td>{{ d.newUsers }}</td>
-                  <td>{{ d.csLocks }}</td><td>{{ d.csConverted }}</td>
-                  <td v-if="finance">{{ metricText('splitCents', BigInt(d.splitCents!)) }}</td>
-                </tr>
-              </tbody>
-            </table>
+            <ArtTable height="278" :data="report.trend" row-key="date">
+              <ElTableColumn label="日期" min-width="118" fixed="left">
+                <template #default="{ row: d }">{{ d.date }}</template>
+              </ElTableColumn>
+              <ElTableColumn label="实付 GMV" min-width="118" align="right">
+                <template #default="{ row: d }">{{ metricText('gmvCents', BigInt(d.gmvCents)) }}</template>
+              </ElTableColumn>
+              <ElTableColumn label="付款订单" min-width="118" align="right">
+                <template #default="{ row: d }">{{ d.paidOrders }}</template>
+              </ElTableColumn>
+              <ElTableColumn label="付款人数" min-width="118" align="right">
+                <template #default="{ row: d }">{{ d.buyers }}</template>
+              </ElTableColumn>
+              <ElTableColumn label="新注册用户" min-width="118" align="right">
+                <template #default="{ row: d }">{{ d.newUsers }}</template>
+              </ElTableColumn>
+              <ElTableColumn label="5 小时锁客" min-width="118" align="right">
+                <template #default="{ row: d }">{{ d.csLocks }}</template>
+              </ElTableColumn>
+              <ElTableColumn label="转化锁数" min-width="118" align="right">
+                <template #default="{ row: d }">{{ d.csConverted }}</template>
+              </ElTableColumn>
+              <ElTableColumn v-if="finance" label="现金分账" min-width="118" align="right">
+                <template #default="{ row: d }">{{ metricText('splitCents', BigInt(d.splitCents!)) }}</template>
+              </ElTableColumn>
+            </ArtTable>
           </div>
           <TrendChart v-else :metric="metric" :rows="report.trend" :label="labels[metric]!" />
         </section>
         <section class="leaders">
           <header class="ui-page-head"><h3>俱乐部 GMV 排行</h3><small class="ui-muted">TOP 10</small></header>
-          <p v-if="!ranking.length" class="ui-empty">本期暂无上榜俱乐部</p>
+          <ElEmpty v-if="!ranking.length" class="ui-empty" :image-size="82"><template #description>本期暂无上榜俱乐部</template></ElEmpty>
           <ol v-else tabindex="0" aria-label="俱乐部排行">
             <li v-for="(club, i) in ranking" :key="i">
               <b>{{ String(i + 1).padStart(2, '0') }}</b>
@@ -170,7 +187,7 @@ defineExpose({ reload: () => refresh.value++ })
         </section>
       </div>
     </template>
-  </section>
+  </ArtCard>
 </template>
 
 <style scoped>
@@ -179,27 +196,14 @@ defineExpose({ reload: () => refresh.value++ })
 .metrics:not(:has(button:nth-child(7))) .conversion { grid-column: span 2; }
 .summary { color: var(--muted); gap: 4px 18px; }
 .summary small { font-size: 12px; }
-.metrics button, .conversion { min-width: 0; text-align: left; font-size: 13px; padding: var(--space); color: var(--muted); border-radius: 12px; border: 1px solid var(--line); background: var(--surface); }
-.metrics button:not(.secondary) { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0 10px; }
-.metrics svg { justify-self: end; width: min(100%, 84px); height: 25px; color: var(--chart); overflow: hidden; }
-.metrics button:nth-child(2) svg { color: var(--ok); }
-.metrics button:nth-child(3) svg { color: var(--warn); }
-.metrics button:nth-child(4) svg { color: #9168dc; }
-.metrics .secondary, .conversion { padding: 9px 12px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px; }
-.metrics .secondary strong, .conversion strong { margin: 0; font-size: 15px; }
+.conversion { min-width: 0; text-align: left; font-size: 13px; padding: var(--space); color: var(--muted); border-radius: 12px; border: 1px solid var(--line); background: var(--surface); }
+.conversion { padding: 9px 12px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px; }
 .conversion { background: var(--surface-subtle); border: none; }
-.metrics strong { grid-column: 1 / -1; }
 .metrics button:hover, .metrics button[aria-pressed=true] { border-color: var(--chart); color: var(--chart); background: var(--accent-soft); }
-.metrics strong { display: block; margin-top: 8px; font-size: clamp(17px, 1.45vw, 23px); color: var(--ink); line-height: 1.18; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.metrics button[aria-pressed=true] strong { color: inherit; }
 .figures { grid-template-columns: minmax(0, 1.9fr) minmax(290px, 1fr); gap: 24px; }
 .figures header { min-height: 30px; margin-bottom: 12px; }
 .figures h3 { font-size: 15px; margin: 0; }
 .daily, ol { height: 278px; overflow: auto; margin: 0; padding: 0; }
-.daily td { white-space: nowrap; }
-.daily :is(td, th):not(:first-child) { text-align: right; }
-.daily tr > :first-child { position: sticky; left: 0; background: var(--surface-subtle); }
-.daily th:first-child { z-index: 2; }
 .leaders { border-left: 1px solid var(--line); padding-left: 20px; }
 li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 6px; padding: 5px 4px 12px 0; font-size: 13px; font-variant-numeric: tabular-nums; }
 li b, small { color: var(--muted); }
@@ -217,8 +221,6 @@ li:nth-child(-n+3) b { color: var(--chart); }
 @media (max-width: 760px), (min-width: 901px) and (max-width: 1040px) {
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .metrics button { padding: 12px; }
-  .metrics button:not(.secondary) { grid-template-columns: minmax(0, 1fr); }
-  .metrics svg { grid-column: 1; grid-row: 3; margin-top: 8px; justify-self: start; width: 100%; height: 18px; }
-  .metrics .secondary, .conversion { flex-direction: column; align-items: start; padding: 10px 12px; }
+  .conversion { flex-direction: column; align-items: start; padding: 10px 12px; }
 }
 </style>

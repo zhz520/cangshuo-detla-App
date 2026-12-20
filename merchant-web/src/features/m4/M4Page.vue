@@ -1,4 +1,18 @@
 <script setup lang="ts">
+import ArtRequiredSelect from '../../ui/art/ArtRequiredSelect.vue'
+import ArtFilePicker from '../../ui/art/ArtFilePicker.vue'
+import ArtAudio from '../../ui/art/ArtAudio.vue'
+import ArtDetails from '../../ui/art/ArtDetails.vue'
+import ArtButton from '../../ui/art/ArtButton.vue'
+import { ElCheckbox, ElCheckboxGroup } from 'element-plus/es/components/checkbox/index'
+import { ElTag } from 'element-plus/es/components/tag/index'
+import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtLoading from '../../ui/art/ArtLoading.vue'
+import ArtEmpty from '../../ui/art/ArtEmpty.vue'
+import ArtForm from '../../ui/art/ArtForm.vue'
+import { ElSelect, ElOption } from 'element-plus/es/components/select/index'
+import { ElInput } from 'element-plus/es/components/input/index'
+import { ElAlert } from 'element-plus/es/components/alert/index'
 import {computed,onBeforeUnmount,reactive,ref,shallowRef,watch} from 'vue'
 import WorkDialog from '../../ui/WorkDialog.vue'
 import {useMerchant} from '../../core/context'
@@ -199,11 +213,11 @@ async function commit(){
         const err=e as {kind?:string;code?:number}
         if(err.kind==='transport'||err.kind==='protocol'){
             m.confirmation.retryUnknown=true
-            warning.value='未确认执行结果。可用原幂等键重试，不要另发一笔相同操作。'
+            warning.value='结果未确认，请在此重试，勿重复提交。'
         }else{
             pending.value=undefined
-            if(err.code===40907)warning.value='记录或引用已变更，请先重新读取再操作。'
-            else if(err.code===40203)warning.value='当前环境未开放该资金通道，没有执行退押。'
+            if(err.code===40907)warning.value='记录或引用已变更，请先重试再操作。'
+            else if(err.code===40203)warning.value='退押通道未开通，押金未退回。'
             else warning.value=displayError(e)
         }
     }finally{if(keep())submitting.value=false}
@@ -231,7 +245,7 @@ function editCategory(p?:Catalog['categories'][number]){
 }
 function save(){
     submit(()=>{
-        const note='商品内容或计价变更后，以服务端 Android 准入状态为准。'
+        const note='商品或价格变更后须重新确认 Android 准入。'
         if(editing.value==='product'){
             const old=catalog.value?.products.find(x=>x.productId===product.productId)
             if(!coverList.value.some(x=>x.mediaId===product.mediaId)&&old?.mediaId!==product.mediaId)
@@ -268,7 +282,7 @@ function save(){
                 throw new Error('独立店主复审仅适用于当前待审版本。')
             write('POST',`/profile-reviews/${a.row.playerId}/${a.row.revision}`,'players.manage',{action:a.action,reason:asText(reason.value,160)},
                 a.action==='APPROVE'?'批准发布当前名片版本':'驳回当前名片版本',[a.row.oldName+' → '+a.row.name,reason.value],
-                mutationValue,result=>result.state==='PUBLISHED'?'服务端已发布新名片版本。':'名片版本已驳回，保留线上旧版。',
+                mutationValue,result=>result.state==='PUBLISHED'?'新名片已发布。':'名片版本已驳回，保留线上旧版。',
                 ()=>session.value?.owner===true&&cards.value.some(x=>x.playerId===a.row.playerId&&x.revision===a.row.revision))
         }else if(editing.value==='player'&&teamAction.value){
             const item=teamAction.value
@@ -276,7 +290,7 @@ function save(){
             if(current?.canManage!==true||!allowedPlayerActions(current).includes(item.action))
                 throw new Error('当前账号或达人状态不允许该操作。')
             write('POST',`/players/${item.player.playerId}/review`,'players.manage',{action:item.action,reason:asText(reason.value,255)},
-                actionNames[item.action],[current.name,reason.value],mutationValue,result=>'服务端审核状态：'+String(result.status),
+                actionNames[item.action],[current.name,reason.value],mutationValue,result=>'审核状态：'+String(result.status),
                 ()=>roster.value.some(p=>p.playerId===item.player.playerId&&allowedPlayerActions(p).includes(item.action)))
         }
     })
@@ -287,7 +301,7 @@ function bulk(){submit(()=>{
     const extra=operation.value==='CATEGORY'?newCategory.value:operation.value==='PRICE'?newPrice.value:undefined
     const body=batchBody(operation.value,selected.value,extra)
     const info=operation.value==='DELETE'?'只归档商品、保留历史订单。':operation.value==='COPY'?'副本是下架草稿，不继承 Android 准入。':
-        operation.value==='ON'?'上架不代表已通过任何渠道准入。':'以服务端最新门店状态为准。'
+        operation.value==='ON'?'上架不代表已通过任何渠道准入。':'以门店最新状态为准。'
     const detail=operation.value==='PRICE'?'新价格 '+money(newPrice.value):operation.value==='CATEGORY'?'新分类 '+(catalog.value.categories.find(x=>x.categoryId===newCategory.value)?.name??''):''
     write('POST','/products/batch','catalog.write',body,'确认'+batchNames[operation.value],
         ['选中 '+selected.value.length+' 个商品',...(detail?[detail]:[]),info,
@@ -322,255 +336,275 @@ function reviewDeposit(no:string,approve:boolean){submit(()=>{
     const row=depositsList.value.find(d=>d.depositNo===no)
     if(row?.canReview!==true)throw new Error('当前账号不能审核此退押单，请由独立员工核对。')
     write('POST',`/deposits/${depositNo(no)}/review`,'withdraw.approve',{approve},approve?'终审退押申请':'驳回退押申请',
-        [row.depositNo+' · '+money(row.amountCents),approve?'只允许按原缴押单退回，通道不开放时服务端拒绝。':'驳回不发起退款。'],
-        depositResult,out=>out.status==='REFUNDED'?'服务端确认已原路退押。':out.status==='PAID'?'审核已驳回，保持原缴存状态。':'当前状态：'+out.status,
+        [row.depositNo+' · '+money(row.amountCents),approve?'押金仅可原路退回，通道未开通时无法退押。':'驳回不发起退款。'],
+        depositResult,out=>out.status==='REFUNDED'?'押金已原路退回。':out.status==='PAID'?'审核已驳回，保持原缴存状态。':'当前状态：'+out.status,
         ()=>depositsList.value.some(d=>d.depositNo===no&&d.canReview===true))
 })}
 </script>
 
 <template>
 <section class="ui-page m4">
-    <header class="ui-page-head"><div><h1>{{ tabs.find(p=>p.id===view)?.name??'商品与达人' }}</h1>
+    <header class="art-card-header ui-page-head"><div><h1>{{ tabs.find(p=>p.id===view)?.name??'商品与达人' }}</h1>
         <p v-if="session">{{ session.clubName }}</p></div>
-        <button v-if="session && !session.official" class="ui-btn" :disabled="blocked" @click="read">刷新</button>
+        <ArtButton v-if="session && !session.official" class="ui-btn" :disabled="blocked" @click="read">刷新</ArtButton>
     </header>
-    <p v-if="!session||session.official" class="ui-empty">请进入已授权的私域门店处理商品与达人业务。</p>
+    <ArtEmpty v-if="!session||session.official">切换至私域门店后可用</ArtEmpty>
     <template v-else>
         <nav class="ui-toolbar" aria-label="商品与达人">
-            <button v-for="tab in tabs.filter(p=>p.allowed())" :key="tab.id" class="ui-btn" :aria-current="view===tab.id?'page':undefined"
-                :disabled="submitting||!!pending" @click="navigate(tab.id)">{{ tab.name }}</button>
+            <ArtButton v-for="tab in tabs.filter(p=>p.allowed())" :key="tab.id" class="ui-btn" :aria-current="view===tab.id?'page':undefined"
+                :disabled="submitting||!!pending" @click="navigate(tab.id)">{{ tab.name }}</ArtButton>
         </nav>
-        <p v-if="busy" class="ui-skeleton" role="status">正在读取本店数据…</p>
-        <p v-if="readError" class="ui-error" role="alert">{{ readError }}</p>
+        <ArtLoading v-if="busy"/>
+        <ElAlert v-if="readError" class="ui-error" type="error" :closable="false"><template #title>{{ readError }}</template></ElAlert>
         <p v-if="notice" class="ui-status" role="status">{{ notice }}</p>
-        <p v-if="warning && !editing && !pending" class="ui-error" role="alert">{{ warning }}</p>
-        <button v-if="(readError||warning)&&!pending" class="ui-btn" :disabled="busy" @click="read()">重新读取最新记录</button>
+        <ElAlert v-if="warning && !editing && !pending" class="ui-error" type="error" :closable="false"><template #title>{{ warning }}</template></ElAlert>
+        <ArtButton v-if="(readError||warning)&&!pending" class="ui-btn" :disabled="busy" @click="read()">重试最新记录</ArtButton>
 
-        <p v-if="view==='m4.catalog'&&!can('catalog.read')" class="ui-empty">你没有商品读权限，可切换至已获授权的达人或退押模块。</p>
+        <ArtEmpty v-if="view==='m4.catalog'&&!can('catalog.read')">无权查看商品</ArtEmpty>
         <template v-if="view==='m4.catalog'&&catalog&&can('catalog.read')">
             <div class="ui-filter-bar">
                 <div class="ui-toolbar">
-                    <input v-model="filter" class="ui-input" type="search" autocomplete="off" placeholder="商品 / SKU / 加购 / 游戏" aria-label="搜索商品或规格" />
-                    <select class="ui-input" v-model="categoryFilter" aria-label="分类筛选"><option value="">全部分类</option>
-                        <option v-for="c in catalog.categories" :key="c.categoryId" :value="c.categoryId">{{ c.name }}</option></select>
-                    <select class="ui-input" v-model="saleFilter" aria-label="上架状态"><option value="">全部商品</option><option value="on">已上架</option><option value="off">已下架</option></select>
-                    <select class="ui-input" v-model="skuFilter" aria-label="规格筛选"><option value="">全部规格</option><option value="missing">缺少 SKU</option>
-                        <option value="pending">有在售未准入 SKU</option><option value="live">有在售已准入 SKU</option></select>
-                    <button class="ui-btn ui-btn--quiet" @click="filter='';categoryFilter='';saleFilter='';skuFilter=''">重置</button>
+                    <ElInput v-model="filter" class="art-input" type="search" clearable autocomplete="off" placeholder="商品 / SKU / 加购 / 游戏" aria-label="搜索商品或规格"/>
+                    <ElSelect class="art-select" v-model="categoryFilter" aria-label="分类筛选" :empty-values="[null,undefined]"><ElOption value="" label="全部分类"/>
+                        <ElOption v-for="c in catalog.categories" :key="c.categoryId" :value="c.categoryId" :label="c.name"/></ElSelect>
+                    <ElSelect class="art-select" v-model="saleFilter" aria-label="上架状态" :empty-values="[null,undefined]"><ElOption value="" label="全部商品"/><ElOption value="on" label="已上架"/><ElOption value="off" label="已下架"/></ElSelect>
+                    <ElSelect class="art-select" v-model="skuFilter" aria-label="规格筛选" :empty-values="[null,undefined]"><ElOption value="" label="全部规格"/><ElOption value="missing" label="缺少 SKU"/>
+                        <ElOption value="pending" label="有在售未准入 SKU"/><ElOption value="live" label="有在售已准入 SKU"/></ElSelect>
+                    <ArtButton text class="ui-btn ui-btn--quiet" @click="filter='';categoryFilter='';saleFilter='';skuFilter=''">重置</ArtButton>
                 </div>
                 <div class="ui-toolbar">
-                <button v-if="can('catalog.write')" class="ui-btn ui-btn--primary" :disabled="blocked" @click="editProduct()">新建商品</button>
-                <button v-if="can('catalog.write')" class="ui-btn" :disabled="blocked" @click="editCategory()">新建分类</button>
+                <ArtButton type="primary" v-if="can('catalog.write')" class="ui-btn ui-btn--primary" :disabled="blocked" @click="editProduct()">新建商品</ArtButton>
+                <ArtButton v-if="can('catalog.write')" class="ui-btn" :disabled="blocked" @click="editCategory()">新建分类</ArtButton>
                 </div>
             </div>
-            <details class="ui-panel"><summary>分类与下单字段 · {{ catalog.categories.length }}</summary>
+            <ArtDetails class="art-card ui-panel"><template #title>分类与下单字段 · {{ catalog.categories.length }}</template>
                 <p v-if="!catalog.categories.length">暂无分类。</p>
                 <ul><li v-for="c in catalog.categories" :key="c.categoryId">
                     {{ c.name }} · {{ c.usesDefault?'店铺默认字段（选填）':c.orderFields.map(v=>fieldNames[v]).join('、')||'不要求字段' }}
-                    <button v-if="can('catalog.write')" class="ui-btn" :disabled="blocked" @click="editCategory(c)">编辑分类</button>
+                    <ArtButton v-if="can('catalog.write')" class="ui-btn" :disabled="blocked" @click="editCategory(c)">编辑分类</ArtButton>
                 </li></ul>
-            </details>
-            <form v-if="can('catalog.write')" class="ui-toolbar ui-panel" @submit.prevent="bulk">
-                <button type="button" class="ui-btn" :disabled="!visibleProducts.length" @click="togglePage">{{ onPage && visibleProducts.length?'取消本页':'全选本页' }}</button>
-                <button v-if="selected.length" type="button" class="ui-btn ui-btn--link" @click="selected=[]">清空跨页选择</button>
-                <label>批量操作<select v-model="operation" class="ui-input"><option v-for="o in batchOps" :value="o" :key="o">{{ batchNames[o] }}</option></select></label>
-                <label v-if="operation==='CATEGORY'">目标分类<select v-model="newCategory" class="ui-input" required>
-                    <option value="">请选择</option><option v-for="c in catalog.categories" :key="c.categoryId" :value="c.categoryId">{{ c.name }}</option></select></label>
-                <label v-if="operation==='PRICE'">新价格（分）<input v-model.trim="newPrice" class="ui-input" inputmode="numeric" maxlength="10" required />{{ pricePreview(newPrice) }}</label>
-                <button class="ui-btn ui-btn--primary" :disabled="blocked||selected.length<1||selected.length>50">
-                    核对 {{ selected.length }} 个选中商品</button>
-            </form>
-            <p v-if="!shown.length" class="ui-empty">没有符合当前筛选的商品。</p>
+            </ArtDetails>
+            <ArtForm v-if="can('catalog.write')" class="art-card ui-toolbar ui-panel" @submit.prevent="bulk">
+                <ArtButton class="ui-btn" :disabled="!visibleProducts.length" @click="togglePage">{{ onPage && visibleProducts.length?'取消本页':'全选本页' }}</ArtButton>
+                <ArtButton type="primary" link v-if="selected.length" class="ui-btn ui-btn--link" @click="selected=[]">清空跨页选择</ArtButton>
+                <label>批量操作<ElSelect v-model="operation" class="art-select" :empty-values="[null,undefined]"><ElOption v-for="o in batchOps" :value="o" :key="o" :label="batchNames[o]"/></ElSelect></label>
+                <ArtRequiredSelect v-if="operation==='CATEGORY'" v-model="newCategory" label="目标分类" placeholder="请选择"
+                  :options="catalog.categories.map(c=>({value:c.categoryId,label:c.name}))"/>
+                <label v-if="operation==='PRICE'">新价格（分）<ElInput v-model.trim="newPrice" class="art-input" inputmode="numeric" maxlength="10" required/>{{ pricePreview(newPrice) }}</label>
+                <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="blocked||selected.length<1||selected.length>50">
+                    核对 {{ selected.length }} 个选中商品</ArtButton>
+            </ArtForm>
+            <ArtEmpty v-if="!shown.length">没有符合当前筛选的商品。</ArtEmpty>
             <div v-else class="ui-pager">
                 <span>匹配 {{ shown.length }} / {{ products.length }} 个商品</span>
                 <div class="ui-toolbar">
-                    <button class="ui-btn" :disabled="productPage===1" @click="productPage--">上一页</button>
+                    <ArtButton class="ui-btn" :disabled="productPage===1" @click="productPage--">上一页</ArtButton>
                     {{ productPage }} / {{ pageCount }}
-                    <button class="ui-btn" :disabled="productPage===pageCount" @click="productPage++">下一页</button>
+                    <ArtButton class="ui-btn" :disabled="productPage===pageCount" @click="productPage++">下一页</ArtButton>
                 </div>
             </div>
-            <article v-for="p in visibleProducts" :key="p.productId" class="ui-panel product-card">
-                <header class="ui-page-head">
-                <h2><label v-if="can('catalog.write')"><input v-model="selected" :value="p.productId" :aria-label="'选择 '+p.title" type="checkbox" :disabled="selected.length>=50&&!selected.includes(p.productId)" />{{ p.title }}</label><span v-else>{{ p.title }}</span></h2>
-                <span class="ui-badge" :class="p.onSale?'ui-badge--ok':'ui-badge--orange'">{{ p.onSale?'已上架':'已下架' }}</span>
+            <article v-for="p in visibleProducts" :key="p.productId" class="art-card ui-panel product-card">
+                <header class="art-card-header ui-page-head">
+                <h2><ElCheckbox v-if="can('catalog.write')" :model-value="selected.includes(p.productId)"
+                  :aria-label="'选择 '+p.title" :disabled="selected.length>=50&&!selected.includes(p.productId)"
+                  @change="checked=>selected=checked?[...selected,p.productId]:selected.filter(id=>id!==p.productId)">
+                  {{ p.title }}
+                </ElCheckbox><span v-else>{{ p.title }}</span></h2>
+                <ElTag disable-transitions class="ui-badge" :class="p.onSale?'ui-badge--ok':'ui-badge--orange'">{{ p.onSale?'已上架':'已下架' }}</ElTag>
                 </header>
                 <p>{{ p.productId }} · {{ p.category }} · {{ modeNames[p.purchaseMode] }} · {{ p.game }} / {{ p.platform }}</p>
-                <details><summary>商品说明</summary>{{ p.description }}</details>
+                <ArtDetails><template #title>商品说明</template>{{ p.description }}</ArtDetails>
                 <div v-if="can('catalog.write')" class="ui-toolbar">
-                    <button class="ui-btn ui-btn--primary" :disabled="blocked" @click="editSku(p.productId)">新增 SKU</button>
-                    <button class="ui-btn" :disabled="blocked" @click="editAddon(p.productId)">新增加购</button>
-                    <button class="ui-btn" :disabled="blocked" @click="editProduct(p)">编辑商品和封面</button>
+                    <ArtButton type="primary" class="ui-btn ui-btn--primary" :disabled="blocked" @click="editSku(p.productId)">新增 SKU</ArtButton>
+                    <ArtButton class="ui-btn" :disabled="blocked" @click="editAddon(p.productId)">新增加购</ArtButton>
+                    <ArtButton class="ui-btn" :disabled="blocked" @click="editProduct(p)">编辑商品和封面</ArtButton>
                 </div>
                 <div v-if="p.skus.length" class="ui-table-wrap">
-                  <table class="ui-table"><thead><tr><th>SKU / 编号</th><th>单价</th><th>销售状态</th><th>Android 准入</th><th v-if="can('catalog.write')">操作</th></tr></thead>
-                    <tbody><tr v-for="s in p.skus" :key="s.skuId">
-                        <td>{{ s.name }}<br><small>{{ s.skuId }}</small></td>
-                        <td><strong>{{ money(s.priceCents) }}</strong> / {{ s.unit }}</td>
-                        <td>{{ s.onSale?'在售':'停售' }}</td>
-                        <td><span class="ui-badge" :class="s.approved?'ui-badge--ok':'ui-badge--orange'">{{ s.approved?'已准入':'未准入' }}</span></td>
-                        <td v-if="can('catalog.write')"><div class="ui-toolbar">
-                            <button class="ui-btn ui-btn--link" :disabled="blocked" @click="editSku(p.productId,s)">编辑规格</button>
-                            <button class="ui-btn ui-btn--link" :disabled="blocked" @click="editSku(p.productId,s,true)">复制为停售规格</button>
-                        </div></td>
-                    </tr></tbody>
-                  </table>
+                  <ArtTable :data="p.skus" row-key="skuId" :columns="[
+                    { prop:'name', label:'SKU / 编号', minWidth:164 },
+                    { prop:'priceCents', label:'单价', minWidth:96, align:'right' },
+                    { prop:'onSale', label:'销售状态', minWidth:96 },
+                    { prop:'approved', label:'Android 准入', minWidth:168 },
+                    ...(can('catalog.write') ? [{ prop:'actions', label:'操作', minWidth:204 }] : []),
+                  ]">
+                    <template #name="{ row:s }">{{ s.name }}<br><small>{{ s.skuId }}</small></template>
+                    <template #priceCents="{ row:s }"><strong>{{ money(s.priceCents) }}</strong> / {{ s.unit }}</template>
+                    <template #onSale="{ row:s }">{{ s.onSale?'在售':'停售' }}</template>
+                    <template #approved="{ row:s }"><ElTag disable-transitions class="ui-badge" :class="s.approved?'ui-badge--ok':'ui-badge--orange'">{{ s.approved?'已准入':'未准入' }}</ElTag></template>
+                    <template #actions="{ row:s }">
+                      <div class="ui-toolbar">
+                      <ArtButton type="primary" link class="ui-btn ui-btn--link" :disabled="blocked" @click="editSku(p.productId,s)">编辑规格</ArtButton>
+                      <ArtButton type="primary" link class="ui-btn ui-btn--link" :disabled="blocked" @click="editSku(p.productId,s,true)">复制为停售规格</ArtButton>
+                      </div>
+                    </template>
+                  </ArtTable>
                 </div>
                 <p v-else class="ui-caption">尚未设置 SKU</p>
                 <div v-for="a in p.extras" :key="a.addonId" class="ui-toolbar">
                     加购 {{ a.name }} · {{ money(a.priceCents) }} · {{ a.active?'启用':'停用' }}
-                    <button v-if="can('catalog.write')" class="ui-btn ui-btn--link" :disabled="blocked" @click="editAddon(p.productId,a)">编辑加购</button>
+                    <ArtButton type="primary" link v-if="can('catalog.write')" class="ui-btn ui-btn--link" :disabled="blocked" @click="editAddon(p.productId,a)">编辑加购</ArtButton>
                 </div>
             </article>
         </template>
         <template v-if="view==='m4.media'&&assets">
-            <form v-if="can('catalog.write')" class="ui-panel ui-toolbar" @submit.prevent="uploadImage">
-                <label>PNG 或 JPEG<input class="ui-input" type="file" accept="image/png,image/jpeg" @change="filePick" /></label>
-                <button class="ui-btn ui-btn--primary" :disabled="blocked||!upload">核对上传</button>
-            </form>
+            <ArtForm v-if="can('catalog.write')" class="art-card ui-panel ui-toolbar" @submit.prevent="uploadImage">
+                <ArtFilePicker label="选择素材（PNG / JPEG）" :file="upload" @change="filePick"/>
+                <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="blocked||!upload">核对上传</ArtButton>
+            </ArtForm>
             <p v-if="replacement" class="ui-status">替换源：{{ replacement.label }}（{{ replacement.mediaId }}）。可翻页选择目标。
-                <button class="ui-btn" :disabled="blocked" @click="replacement=undefined">取消选择</button></p>
-            <p v-if="!assets.items.length" class="ui-empty">暂无本店已登记素材。</p>
-            <article v-for="a in assets.items" :key="a.mediaId" class="ui-panel">
+                <ArtButton class="ui-btn" :disabled="blocked" @click="replacement=undefined">取消选择</ArtButton></p>
+            <ArtEmpty v-if="!assets.items.length">暂无本店已登记素材。</ArtEmpty>
+            <article v-for="a in assets.items" :key="a.mediaId" class="art-card ui-panel">
                 <h2>{{ a.label||'未命名图片' }}</h2><p>{{ a.mediaId }} · {{ a.mime }} · {{ a.bytes }} 字节 <span v-if="a.pinned">· 已置顶</span></p>
                 <p v-if="a.truncated">引用超过可安全替换范围，当前不支持编辑、替换或归档。</p>
                 <ul v-if="a.references.length"><li v-for="(r,n) in a.references" :key="n">{{ r.kind }} · {{ r.refId }}</li></ul>
                 <p v-else>暂无可变引用。</p>
                 <div class="ui-toolbar">
-                    <button class="ui-btn" @click="image(`/media/library/${a.mediaId}/content`)">预览素材</button>
+                    <ArtButton class="ui-btn" @click="image(`/media/library/${a.mediaId}/content`)">预览素材</ArtButton>
                     <template v-if="can('catalog.write')">
-                        <button class="ui-btn" :disabled="blocked||a.truncated" @click="editAsset(a)">编辑标签与置顶</button>
-                        <button v-if="!replacement&&a.references.length" class="ui-btn" :disabled="blocked||a.truncated" @click="replacement=a">选择为源素材</button>
-                        <button v-if="replacement&&replacement.mediaId!==a.mediaId" class="ui-btn ui-btn--primary" :disabled="blocked" @click="useReplacement(a)">替换成此图</button>
-                        <button v-if="!a.references.length" class="ui-btn ui-btn--danger" :disabled="blocked||a.truncated" @click="archive(a)">归档</button>
+                        <ArtButton class="ui-btn" :disabled="blocked||a.truncated" @click="editAsset(a)">编辑标签与置顶</ArtButton>
+                        <ArtButton v-if="!replacement&&a.references.length" class="ui-btn" :disabled="blocked||a.truncated" @click="replacement=a">选择为源素材</ArtButton>
+                        <ArtButton type="primary" v-if="replacement&&replacement.mediaId!==a.mediaId" class="ui-btn ui-btn--primary" :disabled="blocked" @click="useReplacement(a)">替换成此图</ArtButton>
+                        <ArtButton type="danger" plain v-if="!a.references.length" class="ui-btn ui-btn--danger" :disabled="blocked||a.truncated" @click="archive(a)">归档</ArtButton>
                     </template>
                 </div>
             </article>
-            <div class="ui-toolbar"><button class="ui-btn" :disabled="blocked||mediaOffset===0" @click="go(-1)">上一页</button>
-                <button class="ui-btn" :disabled="blocked||!assets.hasMore" @click="go(1)">下一页</button></div>
+            <div class="ui-toolbar"><ArtButton class="ui-btn" :disabled="blocked||mediaOffset===0" @click="go(-1)">上一页</ArtButton>
+                <ArtButton class="ui-btn" :disabled="blocked||!assets.hasMore" @click="go(1)">下一页</ArtButton></div>
         </template>
         <template v-if="view==='m4.players'&&!busy&&!readError">
-            <p v-if="!roster.length" class="ui-empty">当前没有可查看的达人档案。</p>
+            <ArtEmpty v-if="!roster.length">当前没有可查看的达人档案。</ArtEmpty>
             <div v-else class="ui-filter-bar">
                 <div class="ui-toolbar">
-                    <input v-model="playerSearch" class="ui-input" type="search" placeholder="达人 / 编号 / 游戏" aria-label="搜索达人" autocomplete="off">
-                    <select v-model="playerState" class="ui-input" aria-label="审核状态"><option value="">所有审核状态</option>
-                        <option v-for="s in new Set(roster.map(p=>p.status))" :key="s" :value="s">{{ playerLabel(s) }}</option></select>
-                    <select v-model="dutyFilter" class="ui-input" aria-label="在岗状态"><option value="">所有在岗状态</option>
-                        <option v-for="s in new Set(roster.map(p=>p.duty))" :key="s" :value="s">{{ playerLabel(s) }}</option></select>
+                    <ElInput v-model="playerSearch" class="art-input" type="search" clearable placeholder="达人 / 编号 / 游戏" aria-label="搜索达人" autocomplete="off"/>
+                    <ElSelect v-model="playerState" class="art-select" aria-label="审核状态" :empty-values="[null,undefined]"><ElOption value="" label="所有审核状态"/>
+                        <ElOption v-for="s in new Set(roster.map(p=>p.status))" :key="s" :value="s" :label="playerLabel(s)"/></ElSelect>
+                    <ElSelect v-model="dutyFilter" class="art-select" aria-label="在岗状态" :empty-values="[null,undefined]"><ElOption value="" label="所有在岗状态"/>
+                        <ElOption v-for="s in new Set(roster.map(p=>p.duty))" :key="s" :value="s" :label="playerLabel(s)"/></ElSelect>
                 </div>
                 <span>当前列表 · 在岗 {{ roster.filter(p=>p.duty==='ON_DUTY').length }} · 待审 {{ roster.filter(p=>p.status==='PENDING').length }} · 匹配 {{ filteredPlayers.length }}</span>
             </div>
-            <article v-for="p in filteredPlayers" :key="p.playerId" class="ui-panel">
-                <h2>{{ p.name }}</h2><p>{{ p.playerId }} · {{ p.game }} · {{ playerLabel(p.status) }} · <span class="ui-badge" :class="p.duty==='ON_DUTY'?'ui-badge--ok':''">{{ playerLabel(p.duty) }}</span> · 等级 {{ p.levelId==='0'?'未设置':p.levelId }}</p>
+            <article v-for="p in filteredPlayers" :key="p.playerId" class="art-card ui-panel">
+                <h2>{{ p.name }}</h2><p>{{ p.playerId }} · {{ p.game }} · {{ playerLabel(p.status) }} · <ElTag disable-transitions class="ui-badge" :class="p.duty==='ON_DUTY'?'ui-badge--ok':''">{{ playerLabel(p.duty) }}</ElTag> · 等级 {{ p.levelId==='0'?'未设置':p.levelId }}</p>
                 <p v-if="p.rankLabel">申请段位：{{ p.rankLabel }}</p>
-                <div class="ui-toolbar"><button v-if="p.hasProof" class="ui-btn" @click="image(`/players/${p.playerId}/proof`)">查看本店申请证明</button>
-                    <button v-for="a in allowedPlayerActions(p)" :key="a" class="ui-btn" :class="a==='TERMINATE'?'ui-btn--danger':undefined"
-                    :disabled="blocked" @click="editPlayer(p,a)">{{ actionNames[a] }}</button></div>
+                <div class="ui-toolbar"><ArtButton v-if="p.hasProof" class="ui-btn" @click="image(`/players/${p.playerId}/proof`)">查看本店申请证明</ArtButton>
+                    <ArtButton type="danger" plain v-for="a in allowedPlayerActions(p)" :key="a" class="ui-btn" :class="a==='TERMINATE'?'ui-btn--danger':undefined"
+                    :disabled="blocked" @click="editPlayer(p,a)">{{ actionNames[a] }}</ArtButton></div>
             </article>
         </template>
         <template v-if="view==='m4.profiles'&&session.owner&&!busy&&!readError">
-            <p class="ui-status">仅店主审核服务端正在等待终审的独立名片版本。缺机器签名或证明过期的版本不得发布。</p>
-            <p v-if="!cards.length" class="ui-empty">服务端未返回待店主复审的名片。</p>
-            <article v-for="p in cards" :key="p.playerId+':'+p.revision" class="ui-panel">
+            <p class="ui-status">仅店主可终审。无有效审核凭证的名片不得发布。</p>
+            <ArtEmpty v-if="!cards.length">暂无待审名片</ArtEmpty>
+            <article v-for="p in cards" :key="p.playerId+':'+p.revision" class="art-card ui-panel">
                 <h2>{{ p.oldName }} → {{ p.name }}</h2><p>待审核版本 {{ p.revision }} · {{ p.specialty }} · {{ p.bio }}</p>
                 <div class="ui-toolbar">
-                    <button v-if="p.voiceSec" class="ui-btn" @click="image(`/profile-reviews/${p.playerId}/${p.revision}/voice`,true)">试听 {{ p.voiceSec }} 秒申请音频</button>
-                    <button class="ui-btn" :disabled="blocked" @click="reviewProfile(p,'REJECT')">驳回版本</button>
-                    <button class="ui-btn ui-btn--primary" :disabled="blocked" @click="reviewProfile(p,'APPROVE')">核对发布</button>
+                    <ArtButton v-if="p.voiceSec" class="ui-btn" @click="image(`/profile-reviews/${p.playerId}/${p.revision}/voice`,true)">试听 {{ p.voiceSec }} 秒申请音频</ArtButton>
+                    <ArtButton class="ui-btn" :disabled="blocked" @click="reviewProfile(p,'REJECT')">驳回版本</ArtButton>
+                    <ArtButton type="primary" class="ui-btn ui-btn--primary" :disabled="blocked" @click="reviewProfile(p,'APPROVE')">核对发布</ArtButton>
                 </div>
             </article>
         </template>
         <template v-if="view==='m4.terms'&&rules">
             <div class="ui-filter-bar">
                 <div class="ui-toolbar">
-                    <input v-model="playerSearch" class="ui-input" type="search" placeholder="本页达人 / 编号" aria-label="搜索本页达人" autocomplete="off">
-                    <button class="ui-btn" :aria-pressed="grabsFirst" @click="grabsFirst=!grabsFirst">本页抢单量优先</button>
+                    <ElInput v-model="playerSearch" class="art-input" type="search" clearable placeholder="本页达人 / 编号" aria-label="搜索本页达人" autocomplete="off"/>
+                    <ArtButton class="ui-btn" :aria-pressed="grabsFirst" @click="grabsFirst=!grabsFirst">本页抢单量优先</ArtButton>
                 </div>
                 <span>第 {{ termsPage }} 页 · {{ termsRows.length }} 人</span>
             </div>
-            <p v-if="!rules.items.length" class="ui-empty">暂无达人账务投影。</p>
-            <p v-else-if="!termsRows.length" class="ui-empty">本页没有符合条件的达人。</p>
-            <div v-else class="ui-table-wrap"><table class="ui-table"><thead><tr>
-                <th>达人</th><th>等级</th><th>分成</th><th>押金（已缴／应缴）</th><th>近一小时成功抢单</th>
-            </tr></thead><tbody><tr v-for="r in termsRows" :key="r.playerId">
-                <td>{{ r.name }}<br><small>{{ r.playerId }}</small></td><td>{{ r.levelId==='0'?'未设置':r.levelId }}</td><td>{{ formatCents(String(r.shareBps)) }}%</td>
-                <td>{{ money(r.paidDepositCents) }} / {{ money(r.requiredDepositCents) }}<br />
-                    门店默认 {{ money(r.defaultDepositCents) }}<span v-if="r.overrideDepositCents!==null"> · 单人覆盖 {{ money(r.overrideDepositCents) }}</span></td>
-                <td>{{ r.grabsLastHour }}</td>
-            </tr></tbody></table></div>
-            <div class="ui-toolbar"><button class="ui-btn" :disabled="blocked||termsPage===1" @click="go(-1)">上一页</button>
-                <button class="ui-btn" :disabled="blocked||!rules.hasMore" @click="go(1)">下一页</button></div>
+            <ArtEmpty v-if="!rules.items.length">暂无达人账务投影。</ArtEmpty>
+            <ArtEmpty v-else-if="!termsRows.length">本页没有符合条件的达人。</ArtEmpty>
+            <div v-else class="ui-table-wrap"><ArtTable :data="termsRows" row-key="playerId" :columns="[
+                { prop:'name', label:'达人', minWidth:164 },
+                { prop:'levelId', label:'等级', minWidth:96 },
+                { prop:'shareBps', label:'分成', minWidth:96, align:'right' },
+                { prop:'paidDepositCents', label:'押金（已缴／应缴）', minWidth:154, align:'right' },
+                { prop:'grabsLastHour', label:'近一小时成功抢单', minWidth:140 },
+              ]">
+                <template #name="{ row:r }">{{ r.name }}<br><small>{{ r.playerId }}</small></template>
+                <template #levelId="{ row:r }">{{ r.levelId==='0'?'未设置':r.levelId }}</template>
+                <template #shareBps="{ row:r }">{{ formatCents(String(r.shareBps)) }}%</template>
+                <template #paidDepositCents="{ row:r }">
+                  {{ money(r.paidDepositCents) }} / {{ money(r.requiredDepositCents) }}<br />
+                  门店默认 {{ money(r.defaultDepositCents) }}<span v-if="r.overrideDepositCents!==null"> · 单人覆盖 {{ money(r.overrideDepositCents) }}</span>
+                </template>
+                <template #grabsLastHour="{ row:r }">{{ r.grabsLastHour }}</template>
+              </ArtTable></div>
+            <div class="ui-toolbar"><ArtButton class="ui-btn" :disabled="blocked||termsPage===1" @click="go(-1)">上一页</ArtButton>
+                <ArtButton class="ui-btn" :disabled="blocked||!rules.hasMore" @click="go(1)">下一页</ArtButton></div>
         </template>
         <template v-if="view==='m4.deposits'&&!busy&&!readError">
-            <p class="ui-status">本队列只处理待审核退押。服务端重新核验原缴押单、无欠款和在途业务；不提供线下退款。</p>
-            <p v-if="!depositsList.length" class="ui-empty">暂无待审核的退押申请。</p>
-            <article v-for="d in depositsList" :key="d.depositNo" class="ui-panel"><h2>缴押单 {{ d.depositNo }}</h2>
+            <p class="ui-status">退押须无欠款及在途业务，押金仅可原路退回。</p>
+            <ArtEmpty v-if="!depositsList.length">暂无待审核的退押申请。</ArtEmpty>
+            <article v-for="d in depositsList" :key="d.depositNo" class="art-card ui-panel"><h2>缴押单 {{ d.depositNo }}</h2>
                 <p>达人 {{ d.playerId }} · {{ money(d.amountCents) }}</p>
                 <div v-if="d.canReview===true && can('withdraw.approve')" class="ui-toolbar">
-                    <button class="ui-btn" :disabled="blocked" @click="reviewDeposit(d.depositNo,false)">驳回</button>
-                    <button class="ui-btn ui-btn--primary" :disabled="blocked" @click="reviewDeposit(d.depositNo,true)">核对原路退押</button>
+                    <ArtButton class="ui-btn" :disabled="blocked" @click="reviewDeposit(d.depositNo,false)">驳回</ArtButton>
+                    <ArtButton type="primary" class="ui-btn ui-btn--primary" :disabled="blocked" @click="reviewDeposit(d.depositNo,true)">核对原路退押</ArtButton>
                 </div><p v-else>当前账号不能审核此笔，需由有权的独立员工处理。</p></article>
         </template>
         <WorkDialog v-if="editing&&!pending" label="编辑与审核" @cancel="cancel">
-        <form class="m4-form" @submit.prevent="save">
+        <ArtForm class="m4-form" @submit.prevent="save">
             <template v-if="editing==='product'">
-                <h2>商品资料</h2><label>商品名<input v-model="product.title" class="ui-input" required maxlength="100" /></label>
-                <label>说明<textarea v-model="product.description" class="ui-input" required maxlength="4000" /></label>
-                <label>游戏<input v-model="product.game" class="ui-input" required maxlength="64" /></label>
-                <label>游戏端<input v-model="product.platform" class="ui-input" required maxlength="24" /></label>
-                <label>分类<select v-model="product.categoryId" class="ui-input" required><option value="">请选择</option>
-                    <option v-for="c in catalog?.categories??[]" :key="c.categoryId" :value="c.categoryId">{{ c.name }}</option></select></label>
-                <label>商品封面<select v-model="product.mediaId" class="ui-input" required>
-                    <option value="">请选择本店素材</option>
-                    <option v-if="product.mediaId&&!coverList.some(x=>x.mediaId===product.mediaId)" :value="product.mediaId">现用封面 {{ product.mediaId }}</option>
-                    <option v-for="a in coverList" :key="a.mediaId" :value="a.mediaId">{{ a.label }}（{{ a.mediaId }}）</option>
-                </select></label>
+                <h2>商品资料</h2><label>商品名<ElInput v-model="product.title" class="art-input" required maxlength="100"/></label>
+                <label>说明<ElInput type="textarea" v-model="product.description" class="art-input" required maxlength="4000"/></label>
+                <label>游戏<ElInput v-model="product.game" class="art-input" required maxlength="64"/></label>
+                <label>游戏端<ElInput v-model="product.platform" class="art-input" required maxlength="24"/></label>
+                <ArtRequiredSelect v-model="product.categoryId" label="分类" placeholder="请选择"
+                  :options="(catalog?.categories??[]).map(c=>({value:c.categoryId,label:c.name}))"/>
+                <ArtRequiredSelect v-model="product.mediaId" label="商品封面" placeholder="请选择本店素材"
+                  :options="[
+                      ...(product.mediaId && !coverList.some(x=>x.mediaId===product.mediaId) ? [{value:product.mediaId,label:'现用封面 '+product.mediaId}] : []),
+                      ...coverList.map(a=>({value:a.mediaId,label:a.label+'（'+a.mediaId+'）'}))
+                    ]"/>
                 <p v-if="!coverList.length&&!product.mediaId">新商品需要先到素材库上传封面。</p>
-                <label><input v-model="product.onSale" type="checkbox" />上架（不替代 Android 准入）</label>
+                <ElCheckbox v-model="product.onSale">上架（不替代 Android 准入）</ElCheckbox>
             </template>
             <template v-else-if="editing==='sku'">
-                <h2>{{ sku.skuId?'编辑规格':'新建规格' }} · {{ skuProduct?.title }}</h2><label>名称<input v-model="sku.name" class="ui-input" maxlength="80" required /></label>
-                <label>单位<input v-model="sku.unit" class="ui-input" maxlength="12" required /></label>
-                <label>价格（分）<input v-model.trim="sku.priceCents" class="ui-input" inputmode="numeric" pattern="[1-9][0-9]*" maxlength="10" required />
+                <h2>{{ sku.skuId?'编辑规格':'新建规格' }} · {{ skuProduct?.title }}</h2><label>名称<ElInput v-model="sku.name" class="art-input" maxlength="80" required/></label>
+                <label>单位<ElInput v-model="sku.unit" class="art-input" maxlength="12" required/></label>
+                <label>价格（分）<ElInput v-model.trim="sku.priceCents" class="art-input" inputmode="numeric" pattern="[1-9][0-9]*" maxlength="10" required/>
                     <strong>{{ pricePreview(sku.priceCents) }}</strong></label>
-                <label><input v-model="sku.onSale" type="checkbox" />在售</label>
+                <ElCheckbox v-model="sku.onSale">在售</ElCheckbox>
             </template>
             <template v-else-if="editing==='addon'">
-                <h2>加购</h2><label>名称<input v-model="addon.name" class="ui-input" maxlength="64" required /></label>
-                <label>价格（分）<input v-model.trim="addon.priceCents" class="ui-input" inputmode="numeric" pattern="[1-9][0-9]*" maxlength="10" required />{{ pricePreview(addon.priceCents) }}</label>
-                <label><input v-model="addon.active" type="checkbox" />启用</label>
+                <h2>加购</h2><label>名称<ElInput v-model="addon.name" class="art-input" maxlength="64" required/></label>
+                <label>价格（分）<ElInput v-model.trim="addon.priceCents" class="art-input" inputmode="numeric" pattern="[1-9][0-9]*" maxlength="10" required/>{{ pricePreview(addon.priceCents) }}</label>
+                <ElCheckbox v-model="addon.active">启用</ElCheckbox>
             </template>
             <template v-else-if="editing==='category'">
-                <h2>分类</h2><label>分类名<input v-model="category.name" class="ui-input" maxlength="64" required /></label>
+                <h2>分类</h2><label>分类名<ElInput v-model="category.name" class="art-input" maxlength="64" required/></label>
                 <fieldset><legend>启用的下单字段（备注为选填）</legend>
-                    <label v-for="f in fields" :key="f"><input v-model="category.orderFields" type="checkbox" :value="f" />{{ fieldNames[f] }}</label>
+                    <ElCheckboxGroup v-model="category.orderFields">
+                        <ElCheckbox v-for="f in fields" :key="f" :value="f">{{ fieldNames[f] }}</ElCheckbox>
+                    </ElCheckboxGroup>
                 </fieldset>
             </template>
             <template v-else-if="editing==='asset'">
-                <h2>素材资料</h2><label>标签<input v-model="assetLabel" class="ui-input" maxlength="64" required /></label>
-                <label><input v-model="pinned" type="checkbox" />置顶</label>
+                <h2>素材资料</h2><label>标签<ElInput v-model="assetLabel" class="art-input" maxlength="64" required/></label>
+                <ElCheckbox v-model="pinned">置顶</ElCheckbox>
             </template>
             <template v-else-if="profileAction">
                 <h2>店主名片复审 · {{ profileAction.row.name }}</h2>
-                <label>审核理由<textarea v-model="reason" class="ui-input" maxlength="160" required /></label>
+                <label>审核理由<ElInput type="textarea" v-model="reason" class="art-input" maxlength="160" required/></label>
             </template>
             <template v-else-if="teamAction">
                 <h2>{{ actionNames[teamAction.action] }} · {{ teamAction.player.name }}</h2>
-                <label>审核说明<textarea v-model="reason" class="ui-input" maxlength="255" required /></label>
-                <p>待结清款项、未决投诉、现有履约或本人申请会受到对应的服务端拦截。</p>
+                <label>审核说明<ElInput type="textarea" v-model="reason" class="art-input" maxlength="255" required/></label>
+                <p>有未结款项、投诉或履约时不可通过；不能审核本人申请。</p>
             </template>
-            <p v-if="warning" class="ui-error" role="alert">{{ warning }}</p>
-            <div class="ui-toolbar"><button class="ui-btn" type="button" @click="cancel">取消</button>
-                <button class="ui-btn ui-btn--primary" :disabled="blocked" type="submit">检查后继续</button></div>
-        </form>
+            <ElAlert v-if="warning" class="ui-error" type="error" :closable="false"><template #title>{{ warning }}</template></ElAlert>
+            <div class="ui-toolbar"><ArtButton class="ui-btn" @click="cancel">取消</ArtButton>
+                <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="blocked">检查后继续</ArtButton></div>
+        </ArtForm>
         </WorkDialog>
         <WorkDialog v-if="pending" :label="pending.title" :busy="submitting" @cancel="cancel">
-            <p v-if="warning" class="ui-error" role="alert">{{ warning }}</p><ul><li v-for="(s,n) in pending.details" :key="n">{{ s }}</li></ul>
-            <div class="ui-toolbar"><button class="ui-btn" :disabled="submitting" @click="cancel">取消</button>
-                <button class="ui-btn ui-btn--primary" :disabled="submitting" @click="commit">{{ submitting?'提交中…':'确认提交' }}</button></div>
+            <ElAlert v-if="warning" class="ui-error" type="error" :closable="false"><template #title>{{ warning }}</template></ElAlert><ul><li v-for="(s,n) in pending.details" :key="n">{{ s }}</li></ul>
+            <div class="ui-toolbar"><ArtButton class="ui-btn" :disabled="submitting" @click="cancel">取消</ArtButton>
+                <ArtButton type="primary" class="ui-btn ui-btn--primary" :disabled="submitting" @click="commit" :loading="submitting">确认提交</ArtButton></div>
         </WorkDialog>
         <WorkDialog v-if="preview" label="受限媒体预览" @cancel="wipePreview">
-            <audio v-if="previewVoice" :src="preview" controls preload="none" aria-label="申请人提交的待审语音"></audio>
+            <ArtAudio v-if="previewVoice" :key="preview" :src="preview" label="申请人提交的待审语音"/>
             <img v-else class="m4-photo" :src="preview" alt="当前授权的门店图片" />
         </WorkDialog>
     </template>
@@ -578,7 +612,7 @@ function reviewDeposit(no:string,approve:boolean){submit(()=>{
 </template>
 <style scoped>
 .product-card h2 { margin:0; }
-.product-card details { font-size:13px; margin-block:8px 14px; color:var(--ui-text-secondary); }
+.product-card .art-details { font-size:13px; margin-block:8px 14px; color:var(--ui-text-secondary); }
 .product-card .ui-table-wrap { margin-block:12px; }
 .product-card td strong { white-space:nowrap; }
 .m4 small { color:var(--ui-muted); }

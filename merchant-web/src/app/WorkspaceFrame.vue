@@ -1,9 +1,18 @@
+<!-- Art Design Pro · layouts/art-menus/art-sidebar-menu, art-header-bar, art-breadcrumb, art-settings-panel · MIT -->
 <script setup lang="ts">
+import ArtButton from '../ui/art/ArtButton.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { MerchantSessionView } from '../core/context.ts'
-import { allowed, type MerchantRouteId, type ModuleKey } from '../core/routes.ts'
+import { allowed, type MerchantRouteId } from '../core/routes.ts'
 import UiIcon from '../ui/UiIcon.vue'
 import BrandMark from '../ui/BrandMark.vue'
+import { ElMenu, ElSubMenu, ElMenuItem } from 'element-plus/es/components/menu/index'
+import { ElScrollbar } from 'element-plus/es/components/scrollbar/index'
+import { ElSwitch } from 'element-plus/es/components/switch/index'
+import ArtWorkTab from '../ui/art/ArtWorkTab.vue'
+import ArtGlobalSearch from '../ui/art/ArtGlobalSearch.vue'
+import ArtIconButton from '../ui/art/ArtIconButton.vue'
+import SettingDrawer from '../ui/art/SettingDrawer.vue'
 import { modules, routes } from './registry.ts'
 
 const props = defineProps<{actor: MerchantSessionView; current?: MerchantRouteId}>()
@@ -29,19 +38,13 @@ const groups = computed(() => modules.map(g => ({...g, links:links.value.filter(
 const active = computed(() => links.value.find(l => l.id === (props.current === 'm2.detail' ? 'm2.orders' : props.current)))
 const opened = ref<MerchantRouteId[]>(['m1.home'])
 const tabs = computed(() => opened.value.flatMap(id => links.value.filter(l => l.id === id)))
-const closed = ref(new Set<ModuleKey>(modules.slice(1).map(m => m.key)))
 const collapsed = ref(false), mobileOpen = ref(false)
 const screen = window.matchMedia('(max-width: 900px)')
 const mobile = ref(screen.matches)
 function resize() { mobile.value = screen.matches; mobileOpen.value = false }
-function toggleGroup(key: ModuleKey) {
-  if (collapsed.value && !mobile.value) { collapsed.value=false; closed.value.delete(key); return }
-  if (closed.value.has(key)) closed.value.delete(key)
-  else closed.value.add(key)
-}
 function go(id: MerchantRouteId) {
   mobileOpen.value = false
-  panel.value?.close()
+  searchOpen.value=false
   emit('navigate', id)
 }
 function closeTab(id: MerchantRouteId) {
@@ -50,60 +53,38 @@ function closeTab(id: MerchantRouteId) {
   if (active.value?.id === id) go(opened.value[index-1]!)
   opened.value.splice(index, 1)
 }
-const rail = ref<HTMLElement>(), sidebar = ref<HTMLElement>(), menuButton = ref<HTMLButtonElement>()
+const sidebar = ref<HTMLElement>(), menuButton = ref<InstanceType<typeof ArtIconButton>>()
 watch(mobileOpen,async show=>{
   await nextTick()
   if(show)sidebar.value?.querySelector<HTMLButtonElement>('.merchant-brand button')?.focus()
-  else menuButton.value?.focus({preventScroll:true})
+  else menuButton.value?.$el.focus({preventScroll:true})
 })
 watch(() => props.current, async () => {
   const page = active.value
   mobileOpen.value=false
   if (!page) return
-  closed.value.delete(page.group.key)
   if (!opened.value.includes(page.id)) opened.value.push(page.id)
   await nextTick()
   sidebar.value?.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'})
-  rail.value?.querySelector('[aria-current]')?.scrollIntoView({block:'nearest',inline:'nearest'})
 }, {immediate:true})
 
 const root = document.documentElement
 const dark = ref(root.dataset.theme === 'dark'), tight = ref(root.dataset.density === 'compact')
 const palette = {blue:'钴蓝',violet:'紫罗兰',jade:'青碧'}
 const accent = ref(root.dataset.accent ?? 'blue')
-watch(dark, v => { root.dataset.theme = v ? 'dark' : 'light' })
+watch(dark, v => { root.dataset.theme = v ? 'dark' : 'light'; root.classList.toggle('dark',v) })
 watch(tight, v => { root.dataset.density = v ? 'compact' : 'normal' })
 watch(accent, v => { root.dataset.accent = v })
-const panel = ref<HTMLDialogElement>(), mode = ref<'search'|'theme'>('search')
-const search = ref(''), cursor = ref(0), input = ref<HTMLInputElement>()
-const matches = computed(() => links.value.filter(l =>
-  [l.title, l.group.name, keywords[l.id]].join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
-watch(search, () => { cursor.value = 0 })
-async function open(which:'search'|'theme') {
-  mobileOpen.value = false
-  mode.value = which
-  search.value = ''
-  cursor.value = 0
-  await nextTick()
-  panel.value?.showModal()
-  input.value?.focus()
-}
-async function keydown(e: KeyboardEvent) {
+const searchOpen=ref(false), settingsOpen=ref(false)
+function keydown(e: KeyboardEvent) {
   if (e.isComposing) return
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-    if (document.querySelector('dialog[open]') && !panel.value?.open) return
+    // Closed dialogs may remain mounted. Never open search over an active review.
+    if (!searchOpen.value && Array.from(document.querySelectorAll<HTMLElement>('.el-overlay')).some(el=>el.getClientRects().length)) return
     e.preventDefault()
-    void open('search')
-  } else if (e.key === 'Escape') mobileOpen.value = false
-  else if (e.target === input.value && matches.value.length) {
-    if (e.key === 'Enter') { e.preventDefault(); go(matches.value[cursor.value]!.id); return }
-    if (!['ArrowDown','ArrowUp'].includes(e.key)) return
-    e.preventDefault()
-    const n = matches.value.length
-    cursor.value = (cursor.value + n + (e.key === 'ArrowDown' ? 1 : -1)) % n
-    await nextTick()
-    panel.value?.querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest'})
-  }
+    mobileOpen.value=false
+    searchOpen.value=true
+  } else if (e.key === 'Escape') mobileOpen.value=false
 }
 onMounted(() => { window.addEventListener('keydown',keydown); screen.addEventListener('change',resize) })
 onUnmounted(() => { window.removeEventListener('keydown',keydown); screen.removeEventListener('change',resize) })
@@ -112,60 +93,63 @@ onUnmounted(() => { window.removeEventListener('keydown',keydown); screen.remove
 <template>
   <div class="merchant-shell" :class="{ folded:collapsed && !mobile, 'nav-open': mobileOpen }">
     <div v-if="mobileOpen" class="nav-mask" @click="mobileOpen=false"></div>
-    <nav ref="sidebar" class="merchant-nav" aria-label="模块" :inert="mobile && !mobileOpen">
+    <nav ref="sidebar" class="merchant-nav menu-left" aria-label="模块" :inert="mobile && !mobileOpen">
       <div class="merchant-brand"><BrandMark/><span>商家工作台</span>
-        <button v-if="mobile" class="icon-action" aria-label="关闭导航" @click="mobileOpen=false"><UiIcon name="close"/></button>
+        <ArtIconButton v-if="mobile" icon="close" aria-label="关闭导航" @click="mobileOpen=false"/>
       </div>
-      <section v-for="g in groups" :key="g.key">
-        <button class="merchant-nav-item" :title="g.name" :aria-label="g.name"
-          :aria-expanded="!closed.has(g.key) && (!collapsed || mobile)" :class="{active: active?.group.key === g.key}" @click="toggleGroup(g.key)">
-          <UiIcon :name="g.icon"/><span>{{ g.name }}</span><UiIcon :name="closed.has(g.key)?'chevron-right':'chevron-down'"/>
-        </button>
-        <div v-if="!closed.has(g.key) && (!collapsed || mobile)" class="nav-children">
-          <button v-for="l in g.links" :key="l.id" :aria-current="l.id===active?.id?'page':undefined" @click="go(l.id)">{{ l.title }}</button>
-        </div>
-      </section>
+      <ElScrollbar>
+        <ElMenu :collapse="collapsed && !mobile" :collapse-transition="false"
+          :default-active="active?.id" :default-openeds="active ? [active.group.key] : []"
+          popper-class="menu-left-popper" :show-timeout="50" :hide-timeout="50">
+          <ElSubMenu v-for="item in groups" :key="item.key" :index="item.key" :title="item.name">
+            <template #title>
+              <div class="menu-icon"><UiIcon :name="item.icon"/></div>
+              <span class="menu-name">{{ item.name }}</span>
+            </template>
+            <ElMenuItem v-for="link in item.links" :key="link.id" :index="link.id"
+              :aria-current="link.id===active?.id?'page':undefined" @click="go(link.id)">
+              <template #title><span class="menu-name">{{ link.title }}</span></template>
+            </ElMenuItem>
+          </ElSubMenu>
+        </ElMenu>
+      </ElScrollbar>
     </nav>
     <div class="workspace" :inert="mobileOpen">
       <div class="workspace-head">
         <header class="merchant-top">
-          <button ref="menuButton" class="icon-action" aria-label="展开或收起导航" :aria-expanded="mobile?mobileOpen:!collapsed" @click="mobile ? mobileOpen=true : collapsed=!collapsed"><UiIcon :name="mobile || collapsed?'menu':'fold'"/></button>
-          <div v-if="active" class="merchant-top-crumb">{{ active.group.name }} <UiIcon name="chevron-right"/><strong>{{ current==='m2.detail'?'订单详情':active.title }}</strong></div>
+          <ArtIconButton ref="menuButton" :icon="mobile || collapsed?'menu':'fold'" aria-label="展开或收起导航"
+            :aria-expanded="mobile?mobileOpen:!collapsed" @click="mobile ? mobileOpen=true : collapsed=!collapsed"/>
+          <nav v-if="active" class="merchant-top-crumb" aria-label="面包屑">
+            <span>{{ active.group.name }}</span><span aria-hidden="true">/</span>
+            <strong aria-current="page">{{ current==='m2.detail'?'订单详情':active.title }}</strong>
+          </nav>
           <div class="merchant-top-actions">
-            <button class="icon-action command" aria-label="搜索菜单" aria-keyshortcuts="Control+k Meta+k" @click="open('search')"><UiIcon name="search"/><span>搜索菜单</span><kbd>Ctrl K</kbd></button>
-            <button class="icon-action" aria-label="紧凑密度" :aria-pressed="tight" title="紧凑密度" @click="tight=!tight"><UiIcon name="density"/></button>
-            <button class="icon-action" aria-label="暗色模式" :aria-pressed="dark" title="暗色模式" @click="dark=!dark"><UiIcon :name="dark?'sun':'moon'"/></button>
-            <button class="icon-action" aria-label="主题色板" title="主题色板" @click="open('theme')"><UiIcon name="settings"/></button>
+            <ArtIconButton icon="search" class="command" aria-label="搜索菜单" aria-keyshortcuts="Control+k Meta+k" @click="searchOpen=true">
+              <span>搜索菜单</span><kbd>Ctrl K</kbd>
+            </ArtIconButton>
+            <ArtIconButton icon="density" aria-label="紧凑密度" :aria-pressed="tight" title="紧凑密度" @click="tight=!tight"/>
+            <ArtIconButton :icon="dark?'sun':'moon'" aria-label="暗色模式" :aria-pressed="dark" title="暗色模式" @click="dark=!dark"/>
+            <ArtIconButton icon="settings" aria-label="主题色板" title="主题色板" @click="settingsOpen=true"/>
             <slot name="account"/>
           </div>
         </header>
-        <nav class="merchant-tabs" ref="rail" aria-label="已打开的页面">
-          <span class="tab-group" v-for="l in tabs" :key="l.id" :class="{active:l.id===active?.id}">
-            <button class="merchant-tab" :aria-current="l.id===active?.id?'page':undefined" @click="go(l.id)">{{ l.title }}</button>
-            <button v-if="l.id!=='m1.home'" class="icon-action" :aria-label="'关闭'+l.title" @click="closeTab(l.id)"><UiIcon name="close"/></button>
-          </span>
-        </nav>
+        <ArtWorkTab :list="tabs" :active-tab="active?.id" @navigate="go" @close="closeTab"/>
       </div>
       <main class="merchant-main"><slot/></main>
     </div>
-    <dialog class="ui-panel command-panel" ref="panel" :aria-label="mode==='theme'?'主题色板':'搜索菜单'" @click.self="panel?.close()">
-      <section v-if="mode==='theme'">
-        <header class="ui-page-head"><h2>主题色板</h2><button class="icon-action" aria-label="关闭" @click="panel?.close()"><UiIcon name="close"/></button></header>
-        <div class="ui-toolbar">
-          <button v-for="(name,key) in palette" :key="key" class="ui-btn" :data-accent="key" :aria-pressed="key===accent" @click="accent=key"><i class="swatch"/>{{ name }}</button>
-        </div>
-      </section>
-      <section v-else>
-        <div class="command-input"><UiIcon name="search"/><input v-model="search" ref="input" placeholder="搜索页面或功能" aria-label="搜索页面或功能" maxlength="64" autocomplete="off" role="combobox" aria-controls="matches" aria-expanded="true" :aria-activedescendant="matches.length?'cmd-'+cursor:undefined">
-          <button class="icon-action" aria-label="关闭" @click="panel?.close()"><UiIcon name="close"/></button>
-        </div>
-        <div class="command-list" id="matches" role="listbox">
-          <button v-for="(l,i) in matches" :key="l.id" :id="'cmd-'+i" role="option" :aria-selected="cursor===i" @click="go(l.id)">
-            <UiIcon :name="l.group.icon"/>{{ l.title }}<small>{{ l.group.name }}</small>
-          </button>
-          <p v-if="!matches.length" class="ui-empty">没有匹配的页面</p>
-        </div>
-      </section>
-    </dialog>
+    <ArtGlobalSearch v-model="searchOpen" :links="links" :keywords="keywords" @navigate="go"/>
+    <SettingDrawer v-model="settingsOpen">
+      <header class="ui-page-head"><h2>界面设置</h2><ArtIconButton icon="close" aria-label="关闭" @click="settingsOpen=false"/></header>
+      <p class="setting-title">主题色板</p>
+      <div class="ui-toolbar">
+        <ArtButton v-for="(name,key) in palette" :key="key" class="swatch" :data-accent="key"
+          :title="name" :aria-label="name" :aria-pressed="key===accent" @click="accent=key">
+          <UiIcon name="check" v-show="key===accent"/>
+        </ArtButton>
+      </div>
+      <p class="setting-title">显示</p>
+      <div class="setting-item">暗色模式<ElSwitch v-model="dark" aria-label="暗色模式"/></div>
+      <div class="setting-item">紧凑密度<ElSwitch v-model="tight" aria-label="紧凑密度"/></div>
+    </SettingDrawer>
   </div>
 </template>

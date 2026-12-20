@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtForm from '../../components/art/ArtForm.vue'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Check, Refresh } from '@element-plus/icons-vue'
@@ -56,18 +59,18 @@ onBeforeUnmount(() => ctrl?.abort())
 </script>
 
 <template>
-  <div class="eladmin-page">
-    <div class="eladmin-table-card" v-loading="loading">
+  <div class="art-page">
+    <ArtCard as="div" class="art-table-card" :loading="loading">
       <div class="settings-head">
         <strong style="font-size:15px">首次进入</strong>
         <div>
-          <el-button :icon="Refresh" :disabled="saving" :loading="loading" @click="load()">刷新</el-button>
-          <el-button v-if="superAdmin" type="primary" :icon="Check" :disabled="!ready || invalidMode" :loading="saving" @click="save">保存配置</el-button>
+          <ArtButton :icon="Refresh" :disabled="saving" :loading="loading" @click="load()">刷新</ArtButton>
+          <ArtButton v-if="superAdmin" type="primary" :icon="Check" :disabled="!ready || invalidMode" :loading="saving" @click="save">保存配置</ArtButton>
         </div>
       </div>
 
       <div v-if="ready" class="settings-grid">
-      <el-form label-position="top" :disabled="!superAdmin || saving">
+      <ArtForm label-position="top" :disabled="!superAdmin || saving">
         <el-form-item label="访客入口">
           <el-radio-group v-model="form.entryMode">
             <el-radio value="INVITE_FIRST">优先展示邀请码</el-radio>
@@ -95,7 +98,7 @@ onBeforeUnmount(() => ctrl?.abort())
           <el-tag :type="form.maintenanceEnabled ? 'warning' : 'info'">{{ form.maintenanceEnabled ? '维护中' : '正常运行' }}</el-tag>
           <span v-if="form.maintenanceEnabled && form.maintenanceMessage" class="maintenance-note">{{ form.maintenanceMessage }}</span>
         </el-form-item>
-      </el-form>
+      </ArtForm>
       <aside class="entry-preview">
         <small>访客预览</small>
         <el-alert v-if="invalidMode" type="warning" :closable="false" title="直接进入体验空间时必须开放体验站" />
@@ -109,10 +112,10 @@ onBeforeUnmount(() => ctrl?.abort())
             <p>{{ form.officialDemoCardDesc }}</p>
           </section>
         </template>
-        <el-button v-if="can('A1.read')" link type="primary" @click="navigate('a1.dashboard')">查看维护设置</el-button>
+        <ArtButton v-if="can('A1.read')" link type="primary" @click="navigate('a1.dashboard')">查看维护设置</ArtButton>
       </aside>
       </div>
-    </div>
+    </ArtCard>
   </div>
 </template>
 

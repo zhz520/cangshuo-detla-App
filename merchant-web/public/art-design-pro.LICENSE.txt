@@ -1,7 +1,21 @@
-Art Design Pro (Daymychen/art-design-pro)
+Art Design Pro (https://github.com/Daymychen/art-design-pro)
 Revision: f3aaf58eec1a0e988f162352c33862327a484f95
-Adapted from src/components/core/cards/art-timeline-list-card.
-Local changes: standalone Vue imports, accessibility, local styles and domain-specific display.
+Sources (relative to src/):
+  assets/svg/loading.ts, assets/images/svg/login_icon.svg
+  assets/styles/core/{app,router-transition}.scss
+  views/auth/login/index.vue, views/system/role/modules/role-edit-dialog.vue
+  components/core/views/login/LoginLeftView.vue
+  components/core/layouts/art-menus/art-sidebar-menu/{index,widget/SidebarSubmenu}.vue
+  components/core/layouts/{art-page-content,art-header-bar,art-work-tab,art-global-search,art-breadcrumb}/index.vue
+  components/core/layouts/art-settings-panel/widget/{ColorSettings,SettingDrawer,SectionTitle}.vue
+  components/core/widget/art-icon-button/index.vue
+  components/core/forms/{art-form,art-search-bar}/index.vue
+  components/core/tables/art-table/index.vue
+  components/core/cards/{art-timeline-list-card,art-data-list-card,art-stats-card}/index.vue
+  components/core/charts/art-line-chart/index.vue
+Local adaptations: standalone Vue 3 / Element Plus, local icons and CSS,
+CSP-safe templates, keyboard & reduced-motion support, merchant routes,
+server pagination, authorization, exact currency strings and scope disposal.
 
 MIT License
 

@@ -57,18 +57,14 @@ data class ClubProfile(
     val inviteCode: String = "",
     val intro: String = "",
     val notice: String = "",
-    val score: String = ""
+    val score: String = "",
+    val logoUrl: String = ""
 )
 
 @Immutable
-data class AppEntryConfig(
-    val entryMode: String = "INVITE_FIRST",
-    val inviteGateTitle: String = "欢迎进入专属俱乐部空间",
-    val inviteGateSubtitle: String = "输入俱乐部邀请码直达门店，或先浏览官方直营体验站",
-    val officialDemoEnabled: Boolean = true,
-    val officialDemoCardTitle: String = "官方直营体验空间",
-    val officialDemoCardDesc: String = "官方示范价目、9秒声线与完整下单流程体验"
-)
+data class AppEntryConfig(val officialDemoCardTitle: String = "") {
+    val officialDemoEnabled get() = officialDemoCardTitle.isNotBlank()
+}
 
 @Immutable
 data class HomeShortcutItem(

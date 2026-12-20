@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtLoading from '../../components/art/ArtLoading.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import {onBeforeUnmount,ref,shallowRef,watch} from 'vue'
 import {useAdmin} from '../../core/context'
 import {intakeQueueLabel,intakes,timestamp,type Intake} from './contracts'
@@ -82,15 +86,15 @@ function saved(status:string,club?:string){
 <template>
 <section class="ui-page">
   <header class="ui-page-head"><h1>入驻审核</h1>
-    <div class="ui-toolbar"><button v-if="can('A3.read')" class="ui-btn" @click="navigate('a3.clubs')">俱乐部列表</button>
-      <button class="ui-btn" :disabled="busy" @click="load()">刷新</button></div></header>
-  <p v-if="busy" class="ui-skeleton" role="status">读取申请中…</p>
+    <div class="ui-toolbar"><ArtButton v-if="can('A3.read')" class="ui-btn" @click="navigate('a3.clubs')">俱乐部列表</ArtButton>
+      <ArtButton class="ui-btn" :disabled="busy" @click="load()">刷新</ArtButton></div></header>
+  <ArtLoading v-if="busy" />
   <p v-if="error" class="ui-error" role="alert">{{error}}</p>
   <p v-if="notice" class="ui-status" role="status">{{notice}}</p>
-  <article v-if="chosen" class="ui-panel">
+  <ArtCard as="article" v-if="chosen" class="ui-panel">
     <header class="ui-page-head"><h2>申请 {{chosen.applicationId}}</h2><div class="ui-toolbar">
-      <button class="ui-btn" :disabled="busy" @click="load()">刷新此申请</button>
-      <button class="ui-btn" @click="reset">收起</button></div></header>
+      <ArtButton class="ui-btn" :disabled="busy" @click="load()">刷新此申请</ArtButton>
+      <ArtButton class="ui-btn" @click="reset">收起</ArtButton></div></header>
     <p v-if="details">{{details.name}} · {{details.company}} · {{details.type==='ENTERPRISE'?'企业':'个体户'}} · 信用代码尾号 {{details.creditSuffix}}</p>
     <p>营业执照：{{chosen.license.status==='LICENSE_LIVE'?'已收到核验记录':'待核验'}} ·
        经营授权：{{!chosen.delegated?'本人经营':chosen.mandate.status==='SEAL_DELEGATE'?'已收到委托签章':'待签章'}} ·
@@ -98,33 +102,47 @@ function saved(status:string,club?:string){
     <p v-if="details&&!details.verified" class="ui-status">{{evidenceReadinessNotice(details.evidenceReadiness)}}</p>
     <p v-if="chosen.webScreening==='RECORDED'&&!details?.screeningId" class="ui-status">队列已有初审记录，不能据此终审。请核对当前材料。</p>
     <template v-if="details?.verified">
-      <button class="ui-btn" @click="preview?clear():view()" :disabled="busy">{{preview?'关闭预览':'预览营业执照（仅限入驻审查，60 秒）'}}</button>
+      <ArtButton class="ui-btn" @click="preview?clear():view()" :disabled="busy">{{preview?'关闭预览':'预览营业执照（仅限入驻审查，60 秒）'}}</ArtButton>
       <img v-if="preview" class="lc-evidence" :src="preview" alt="入驻核验专用脱敏副本" @error="clear"/>
     </template>
     <template v-if="details&&can('A2.write')">
-      <label class="lc-reason">驳回原因<textarea v-model="reason" class="ui-input" maxlength="180" placeholder="请描述待补正的材料，不填写个人敏感信息。"/></label>
+      <label class="lc-reason">驳回原因<ElInput type="textarea" v-model="reason" class="art-field" maxlength="180" placeholder="请描述待补正的材料，不填写个人敏感信息。" /></label>
       <div class="ui-toolbar">
-        <button class="ui-btn" :disabled="busy||!reason.trim()" @click="decide('REJECT')">驳回</button>
-        <button class="ui-btn ui-btn--primary" :disabled="busy||!details.verified||!!reason.trim()" @click="decide('SCREEN')">
-          {{details.screeningId?'重新初审当前材料':'初审通过'}}</button>
+        <ArtButton class="ui-btn" :disabled="busy||!reason.trim()" @click="decide('REJECT')">驳回</ArtButton>
+        <ArtButton type="primary" class="ui-btn ui-btn--primary" :disabled="busy||!details.verified||!!reason.trim()" @click="decide('SCREEN')">
+          {{details.screeningId?'重新初审当前材料':'初审通过'}}</ArtButton>
       </div>
     </template>
     <p v-if="details?.screeningId" class="ui-status">当前材料的初审已登记。须由另一位管理员重新核验并终审，门店尚未变更。</p>
-    <button v-if="details?.screeningId&&can('A2.approve')&&(!details.transferClub||session?.roles.includes('SUPER_ADMIN'))"
+    <ArtButton type="primary" v-if="details?.screeningId&&can('A2.approve')&&(!details.transferClub||session?.roles.includes('SUPER_ADMIN'))"
       class="ui-btn ui-btn--primary" :disabled="busy||details.myScreening||!session?.financiallyAccredited"
-      @click="decide('FINAL')">{{details.transferClub?'终审并变更归属':'终审并创建俱乐部'}}</button>
-  </article>
-  <p v-if="data&&!data.items.length" class="ui-empty">没有当前页的入驻记录。</p>
-  <div v-if="data?.items.length" class="ui-table-wrap"><table class="ui-table"><thead>
-    <tr><th>申请编号</th><th>经营方式</th><th>状态</th><th>申请时间</th><th>截止时间</th><th>操作</th></tr></thead>
-    <tbody><tr v-for="r in data.items" :key="r.applicationId">
-      <td>{{r.applicationId}}</td><td>{{r.delegated?'委托':'本人'}}</td><td>{{intakeQueueLabel(r)}}</td>
-      <td>{{timestamp(r.submittedAt)}}</td><td>{{timestamp(r.expiresAt)}}</td>
-      <td><button class="ui-btn" :disabled="busy" @click="select(r)">{{(can('A2.write')||can('A2.approve'))&&r.state.startsWith('PENDING_')?'审查':'查看'}}</button></td>
-    </tr></tbody>
-  </table></div>
-  <div v-if="data" class="ui-toolbar"><button class="ui-btn" :disabled="busy||page===1" @click="load(-1)">上一页</button>
-    <span>第 {{page}} 页</span><button class="ui-btn" :disabled="busy||!data.hasMore" @click="load(1)">下一页</button></div>
+      @click="decide('FINAL')">{{details.transferClub?'终审并变更归属':'终审并创建俱乐部'}}</ArtButton>
+  </ArtCard>
+  <ElEmpty v-if="data&&!data.items.length" class="ui-empty" :image-size="82"><template #description>没有当前页的入驻记录。</template></ElEmpty>
+  <div v-if="data?.items.length" class="ui-table-wrap">
+    <ArtTable :data="data.items" row-key="applicationId">
+      <ElTableColumn label="申请编号" min-width="165">
+        <template #default="{ row: r }">{{r.applicationId}}</template>
+      </ElTableColumn>
+      <ElTableColumn label="经营方式" min-width="138">
+        <template #default="{ row: r }">{{r.delegated?'委托':'本人'}}</template>
+      </ElTableColumn>
+      <ElTableColumn label="状态" min-width="165">
+        <template #default="{ row: r }">{{intakeQueueLabel(r)}}</template>
+      </ElTableColumn>
+      <ElTableColumn label="申请时间" min-width="165">
+        <template #default="{ row: r }">{{timestamp(r.submittedAt)}}</template>
+      </ElTableColumn>
+      <ElTableColumn label="截止时间" min-width="165">
+        <template #default="{ row: r }">{{timestamp(r.expiresAt)}}</template>
+      </ElTableColumn>
+      <ElTableColumn label="操作" min-width="250">
+        <template #default="{ row: r }"><ArtButton class="ui-btn" :disabled="busy" @click="select(r)">{{(can('A2.write')||can('A2.approve'))&&r.state.startsWith('PENDING_')?'审查':'查看'}}</ArtButton></template>
+      </ElTableColumn>
+    </ArtTable>
+  </div>
+  <div v-if="data" class="ui-toolbar"><ArtButton class="ui-btn" :disabled="busy||page===1" @click="load(-1)">上一页</ArtButton>
+    <span>第 {{page}} 页</span><ArtButton class="ui-btn" :disabled="busy||!data.hasMore" @click="load(1)">下一页</ArtButton></div>
   <ConfirmAction v-if="action" v-bind="action" @cancel="action=undefined" @saved="saved"/>
 </section>
 </template>

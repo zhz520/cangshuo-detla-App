@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtLoading from '../../components/art/ArtLoading.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import {computed,onScopeDispose,ref,shallowRef,watch} from 'vue'
 import {useAdmin} from '../../core/context.ts'
 import {adminId,cursor} from '../../core/decimal.ts'
@@ -51,27 +55,35 @@ async function read(index:number){
 </script>
 
 <template>
-  <section v-if="permitted" class="ui-panel">
+  <ArtCard as="section" v-if="permitted" class="ui-panel">
     <header class="ui-toolbar">
       <h2>历史审批记录</h2>
-      <button type="button" class="ui-btn" :disabled="busy" @click="read(page)">{{live?'刷新':'查看旧流程'}}</button>
+      <ArtButton native-type="button" class="ui-btn" :disabled="busy" @click="read(page)">{{live?'刷新':'查看旧流程'}}</ArtButton>
     </header>
     <p v-if="live">旧记录仅供核对。新的管理操作须走本页表单与相应资格、复核要求，不能通过旧入口审批。</p>
     <p v-if="error" class="ui-error" role="alert">{{error}}</p>
-    <p v-else-if="busy" class="ui-status" role="status">读取中…</p>
-    <p v-else-if="rows && !rows.items.length" class="ui-empty">没有历史审批记录。</p>
+    <ArtLoading v-else-if="busy" />
+    <ElEmpty v-else-if="rows && !rows.items.length" class="ui-empty" :image-size="82"><template #description>没有历史审批记录。</template></ElEmpty>
     <div v-if="rows?.items.length" class="ui-table-wrap">
-      <table class="ui-table">
-        <thead><tr><th scope="col">记录</th><th scope="col">对象</th><th scope="col">状态</th><th scope="col">提交时间</th></tr></thead>
-        <tbody><tr v-for="row in rows.items" :key="row.reference">
-          <td>{{row.reference}}</td><td>{{row.target}}</td><td>{{row.state}}</td><td>{{row.at}}</td>
-        </tr></tbody>
-      </table>
+      <ArtTable :data="rows.items" row-key="reference">
+        <ElTableColumn label="记录" min-width="210">
+          <template #default="{ row }">{{row.reference}}</template>
+        </ElTableColumn>
+        <ElTableColumn label="对象" min-width="165">
+          <template #default="{ row }">{{row.target}}</template>
+        </ElTableColumn>
+        <ElTableColumn label="状态" min-width="165">
+          <template #default="{ row }">{{row.state}}</template>
+        </ElTableColumn>
+        <ElTableColumn label="提交时间" min-width="165">
+          <template #default="{ row }">{{row.at}}</template>
+        </ElTableColumn>
+      </ArtTable>
     </div>
     <div v-if="rows" class="ui-toolbar">
-      <button type="button" class="ui-btn" :disabled="page===1||busy" @click="read(page-1)">上一页</button>
+      <ArtButton native-type="button" class="ui-btn" :disabled="page===1||busy" @click="read(page-1)">上一页</ArtButton>
       <span>第 {{page}} 页</span>
-      <button type="button" class="ui-btn" :disabled="!rows.more||busy" @click="read(page+1)">下一页</button>
+      <ArtButton native-type="button" class="ui-btn" :disabled="!rows.more||busy" @click="read(page+1)">下一页</ArtButton>
     </div>
-  </section>
+  </ArtCard>
 </template>

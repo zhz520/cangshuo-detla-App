@@ -27,6 +27,35 @@ class ContractTest {
         assertNull(player.currentBossId("7281946"))
     }
 
+    private suspend fun verifyOnboardingAndJoin(first: ClubApi): ClubApi {
+        val code = body("inviteCode" to "潮汐aB8")
+        val target = first.get(API+"bootstrap")
+        assertEquals(1L,target.num("lastActiveClubId"))
+        assertTrue(target.authenticatedBootstrap())
+        assertNotNull(target.demoTitleFor(1))
+        val me = first.get(API + "profile")
+        assertEquals("7281946", first.currentBossId(me.str("bossShortId")))
+        val photo = first.media(first.get(STORE + "home").rows("banners").first().str("imageUrl"))
+        val uploaded = first.upload(photo, "image/png", avatar = true)
+        val mediaId = uploaded.num("mediaId")
+        assertTrue(mediaId > 0)
+        assertEquals("/api/v1/club/media/1/$mediaId", uploaded.str("url"))
+        first.write(API + "profile", body("nickname" to "星词", "gender" to "保密",
+            "avatarMediaId" to mediaId), "PUT")
+        val onboarded = first.get(API + "profile")
+        assertEquals("星词", onboarded.str("nickname"))
+        assertEquals("保密", onboarded.str("gender"))
+        assertEquals(uploaded.str("url"), onboarded.str("avatarUrl"))
+        val club = first.write(API+"clubs/resolve-invite",code).num("clubId")
+        val buyer = first.at(club)
+        buyer.write(API+"my-clubs/join",code)
+        buyer.write(API+"my-clubs/$club/preferences",body("pinned" to true),"PATCH")
+        assertEquals(40301,(runCatching { first.get(STORE+"home") }.exceptionOrNull() as Rejected).code)
+        assertNull(buyer.get(API + "bootstrap").demoTitleFor(1))
+        assertNotEquals("星词", buyer.get(API + "profile").str("nickname"))
+        return buyer
+    }
+
     @Test fun liveClubFlow() {
         val port = System.getenv("DELTA_TEST_PORT")?.toIntOrNull()
         val pwd = System.getenv("DELTA_TEST_SEED")
@@ -43,14 +72,9 @@ class ContractTest {
                 return ClubApi(origin,"2.0.4-debug",session.str("accessToken"),session.num("lastActiveClubId"),mode)
             }
             val first = login("7281946")
-            val code = body("inviteCode" to "潮汐aB8")
-            val target = first.get(API+"bootstrap")
-            assertEquals(1L,target.num("lastActiveClubId"))
-            val club = first.write(API+"clubs/resolve-invite",code).num("clubId")
-            val buyer = first.at(club)
-            buyer.write(API+"my-clubs/join",code)
-            buyer.write(API+"my-clubs/$club/preferences",body("pinned" to true),"PATCH")
-            assertEquals(40301,(runCatching { first.get(STORE+"home") }.exceptionOrNull() as Rejected).code)
+            assertFalse(boot.authenticatedBootstrap())
+            val buyer = verifyOnboardingAndJoin(first)
+            val club = buyer.club
             val home = buyer.get(STORE+"home")
             assertEquals("潮汐电竞",home.child("club").str("clubName"))
             val png = buyer.media(home.rows("banners").first().str("imageUrl"))

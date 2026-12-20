@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtSearchBar from '../../components/art/ArtSearchBar.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Check, Refresh } from '@element-plus/icons-vue'
@@ -133,18 +137,20 @@ onBeforeUnmount(() => { ctrl?.abort(); lookup?.abort() })
 </script>
 
 <template>
-  <div class="eladmin-page">
-    <div class="eladmin-search-card">
+  <div class="art-page">
+    <ArtSearchBar class="art-search-card">
       <el-select v-model="clubId" filterable remote :remote-method="loadClubs" :disabled="saving" style="width:260px" @change="load()">
         <el-option label="全局默认" value="0" />
         <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName + ' · ' + c.clubId" :value="c.clubId" />
       </el-select>
-      <el-button :icon="Refresh" :loading="loading" :disabled="saving" @click="load()">刷新</el-button>
-      <el-button v-if="superAdmin && ready && slots.length < 5" :disabled="saving" @click="addSlot">新增入口</el-button>
-      <el-button v-if="superAdmin" :disabled="!ready || !slots.length" type="primary" :icon="Check" :loading="saving" @click="save">{{ clubId === '0' ? '保存全局配置' : '保存门店配置' }}</el-button>
-    </div>
+      <template #actions>
+        <ArtButton :icon="Refresh" :loading="loading" :disabled="saving" @click="load()">刷新</ArtButton>
+      <ArtButton v-if="superAdmin && ready && slots.length < 5" :disabled="saving" @click="addSlot">新增入口</ArtButton>
+      <ArtButton v-if="superAdmin" :disabled="!ready || !slots.length" type="primary" :icon="Check" :loading="saving" @click="save">{{ clubId === '0' ? '保存全局配置' : '保存门店配置' }}</ArtButton>
+      </template>
+    </ArtSearchBar>
 
-    <section v-if="ready" class="eladmin-table-card">
+    <ArtCard as="section" v-if="ready" class="art-table-card">
       <strong>{{ inherited ? '当前继承全局 · 保存后门店独立配置' : '首页入口预览' }}</strong>
       <ol v-if="preview.length" class="shortcut-preview">
         <li v-for="item in preview" :key="item.slotNo">
@@ -153,9 +159,9 @@ onBeforeUnmount(() => { ctrl?.abort(); lookup?.abort() })
         </li>
       </ol>
       <el-empty v-else description="未启用入口" :image-size="48" />
-    </section>
-    <div class="eladmin-table-card">
-      <el-table v-loading="loading" :data="slots" border>
+    </ArtCard>
+    <ArtCard as="div" class="art-table-card">
+      <ArtTable :loading="loading" :data="slots" border>
         <el-table-column prop="slotNo" label="槽位" width="70" align="center" />
         <el-table-column label="显示名称" min-width="140">
           <template #default="{ row }">
@@ -192,8 +198,8 @@ onBeforeUnmount(() => { ctrl?.abort(); lookup?.abort() })
             <el-switch v-model="row.enabled" :disabled="!superAdmin || saving" />
           </template>
         </el-table-column>
-      </el-table>
-    </div>
+      </ArtTable>
+    </ArtCard>
   </div>
 </template>
 

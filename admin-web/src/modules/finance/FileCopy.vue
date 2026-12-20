@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ArtButton from '../../components/art/ArtButton.vue'
 import {onScopeDispose,ref,watch} from 'vue'
 import {useAdmin} from '../../core/context.ts'
 import {type AdminPath} from '../../core/api.ts'
@@ -41,9 +42,9 @@ watch([()=>session.value?.epoch,()=>props.path,()=>props.pdfAttachment],clear,{f
 onScopeDispose(clear)
 </script>
 <template>
-  <button type="button" class="ui-btn" :disabled="loading" @click="url?clear():load()">{{url?'关闭预览':label}}</button>
+  <ArtButton :loading="loading" native-type="button" class="ui-btn" :disabled="loading" @click="url?clear():load()">{{url?'关闭预览':label}}</ArtButton>
   <span v-if="failure" class="ui-error" role="alert">凭证读取或完整性核验失败。</span>
   <div v-if="url"><img :src="url" :alt="label" width="230"><br>
-    <a class="ui-btn" :href="url" download="财务凭证.jpg">下载凭证副本</a>
+    <ElLink type="primary" :href="url" download="财务凭证.jpg">下载凭证副本</ElLink>
   </div>
 </template>

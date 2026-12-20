@@ -1,4 +1,15 @@
 <script setup lang="ts">
+import ArtRequiredSelect from '../../ui/art/ArtRequiredSelect.vue'
+import ArtDateField from '../../ui/art/ArtDateField.vue'
+import ArtButton from '../../ui/art/ArtButton.vue'
+import { ElCheckbox, ElCheckboxGroup } from 'element-plus/es/components/checkbox/index'
+import { ElTag } from 'element-plus/es/components/tag/index'
+import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtEmpty from '../../ui/art/ArtEmpty.vue'
+import ArtForm from '../../ui/art/ArtForm.vue'
+import { ElSelect, ElOption } from 'element-plus/es/components/select/index'
+import { ElInput } from 'element-plus/es/components/input/index'
+import { ElAlert } from 'element-plus/es/components/alert/index'
 import { computed, onMounted, ref } from 'vue'
 import { useMerchant } from '../../core/context'
 import { ack, editor, shifts, label, assignableRole, editableRole, editableStaff, shift } from './contracts'
@@ -73,9 +84,9 @@ function save(){
   if(mode.value==='grant'&&rolesValid())
     return action.submit('PUT',`/staff/${who.staffId}/roles`,{query,body:{roleIds:grantIds.value},decode:ack},refresh)
   if(mode.value==='suspend'&&verified.value)
-    return action.submit('POST',`/staff/${who.staffId}/suspend`,{query,decode:ack},refresh,'已停职，并触发服务端待办交接。')
+    return action.submit('POST',`/staff/${who.staffId}/suspend`,{query,decode:ack},refresh,'已停职，已发起待办交接。')
   if(mode.value==='remove'&&verified.value)
-    return action.submit('DELETE',`/staff/${who.staffId}`,{query,decode:ack},refresh,'已办理离职，并触发服务端待办交接。')
+    return action.submit('DELETE',`/staff/${who.staffId}`,{query,decode:ack},refresh,'已办理离职，已发起待办交接。')
 }
 function rolesValid(){return grantIds.value.length>0&&grantIds.value.every(id=>eligibleRoles.value.some(r=>r.roleId===id))}
 function addShift(){
@@ -94,113 +105,131 @@ function cancelShift(v:ReturnType<typeof shifts>[number]){
 </script>
 <template>
   <section class="ui-page">
-    <header class="ui-page-head"><h1>员工与排班</h1><button type="button" class="ui-btn" @click="refresh">刷新</button></header>
+    <header class="art-card-header ui-page-head"><h1>员工与排班</h1><ArtButton class="ui-btn" @click="refresh">刷新</ArtButton></header>
     <nav class="ui-toolbar" aria-label="员工管理">
-      <button type="button" class="ui-btn" :aria-pressed="view==='staff'" @click="select('staff')">员工档案</button>
-      <button type="button" class="ui-btn" :aria-pressed="view==='roles'" @click="select('roles')">角色权限</button>
-      <button type="button" class="ui-btn" :aria-pressed="view==='rota'" @click="select('rota')">排班监控</button>
+      <ArtButton class="ui-btn" :aria-pressed="view==='staff'" @click="select('staff')">员工档案</ArtButton>
+      <ArtButton class="ui-btn" :aria-pressed="view==='roles'" @click="select('roles')">角色权限</ArtButton>
+      <ArtButton class="ui-btn" :aria-pressed="view==='rota'" @click="select('rota')">排班监控</ArtButton>
     </nav>
     <ActionFeedback v-if="!mode" v-bind="{error:action.error.value,note:action.note.value,canRetry:action.canRetry.value}" @retry="action.retry" @clear="action.clear"/>
     <PanelFeedback :state="crew.state.value" :error="crew.error.value" @reload="refresh"/>
     <template v-if="crew.data.value">
-      <article v-if="view==='staff'" class="ui-panel">
+      <article v-if="view==='staff'" class="art-card ui-panel">
         <div class="ui-toolbar"><h2>员工 · {{ staffRows.length }}</h2>
-          <input v-model="staffSearch" type="search" class="ui-input" aria-label="搜索员工或角色" placeholder="员工姓名 / 角色" autocomplete="off">
-          <select class="ui-input" v-model="duty" aria-label="在岗筛选"><option value="">全部在岗状态</option>
-            <option value="ON_DUTY">在岗</option><option value="OFF_DUTY">下班</option></select>
-          <button type="button" class="ui-btn ui-btn--primary" @click="choose('hire')">新增员工</button></div>
-        <div v-if="staffRows.length" class="ui-table-wrap"><table class="ui-table">
-          <thead><tr><th>员工</th><th>角色</th><th>雇佣状态</th><th>在岗状态</th><th>操作</th></tr></thead>
-          <tbody>
-            <tr v-for="s in staffRows" :key="s.staffId">
-              <td>{{s.name}} <small v-if="s.owner">店主</small><small v-else-if="s.self">本人</small></td>
-              <td>{{s.roleIds.map(roleName).join('、')}}</td><td>{{label(s.status)}}</td><td><span class="ui-badge" :class="s.dutyStatus==='ON_DUTY'?'ui-badge--ok':''">{{label(s.dutyStatus)}}</span>
-                <button v-if="s.status==='ACTIVE'" type="button" class="ui-btn ui-btn--link" @click="schedule(s)">排班</button></td>
-              <td><div v-if="editableStaff(s)" class="ui-toolbar">
-                <button type="button" class="ui-btn" @click="choose('grant',s)">调整角色</button>
-                <button type="button" class="ui-btn" @click="choose('suspend',s)">停职</button>
-                <button type="button" class="ui-btn" @click="choose('remove',s)">离职</button>
-              </div><span v-else>—</span></td>
-            </tr>
-          </tbody>
-        </table></div><p v-else class="ui-empty">暂无可见员工</p>
+          <ElInput v-model="staffSearch" type="search" clearable class="art-input" aria-label="搜索员工或角色" placeholder="员工姓名 / 角色" autocomplete="off"/>
+          <ElSelect class="art-select" v-model="duty" aria-label="在岗筛选" :empty-values="[null,undefined]"><ElOption value="" label="全部在岗状态"/>
+            <ElOption value="ON_DUTY" label="在岗"/><ElOption value="OFF_DUTY" label="下班"/></ElSelect>
+          <ArtButton type="primary" class="ui-btn ui-btn--primary" @click="choose('hire')">新增员工</ArtButton></div>
+        <div v-if="staffRows.length" class="ui-table-wrap"><ArtTable :data="staffRows" row-key="staffId" :columns="[
+            { prop:'name', label:'员工', minWidth:164 },
+            { prop:'roleIds', label:'角色', minWidth:164 },
+            { prop:'status', label:'雇佣状态', minWidth:96 },
+            { prop:'dutyStatus', label:'在岗状态', minWidth:96 },
+            { prop:'actions', label:'操作', minWidth:275 },
+          ]">
+            <template #name="{ row:s }">{{s.name}} <small v-if="s.owner">店主</small><small v-else-if="s.self">本人</small></template>
+            <template #roleIds="{ row:s }">{{s.roleIds.map(roleName).join('、')}}</template>
+            <template #status="{ row:s }">{{label(s.status)}}</template>
+            <template #dutyStatus="{ row:s }">
+              <ElTag disable-transitions class="ui-badge" :class="s.dutyStatus==='ON_DUTY'?'ui-badge--ok':''">{{label(s.dutyStatus)}}</ElTag>
+              <ArtButton type="primary" link v-if="s.status==='ACTIVE'" class="ui-btn ui-btn--link" @click="schedule(s)">排班</ArtButton>
+            </template>
+            <template #actions="{ row:s }">
+              <div v-if="editableStaff(s)" class="ui-toolbar">
+              <ArtButton class="ui-btn" @click="choose('grant',s)">调整角色</ArtButton>
+              <ArtButton class="ui-btn" @click="choose('suspend',s)">停职</ArtButton>
+              <ArtButton class="ui-btn" @click="choose('remove',s)">离职</ArtButton>
+              </div><span v-else>—</span>
+            </template>
+          </ArtTable></div><ArtEmpty v-else>暂无可见员工</ArtEmpty>
       </article>
-      <article v-if="view==='roles'" class="ui-panel">
-        <div class="ui-toolbar"><h2>角色</h2><button type="button" class="ui-btn" @click="choose('role')">新增角色</button></div>
-        <div v-if="crew.data.value.roles.length" class="ui-table-wrap"><table class="ui-table">
-          <thead><tr><th>角色</th><th>权限</th><th>推送事件</th><th>操作</th></tr></thead>
-          <tbody><tr v-for="r in crew.data.value.roles" :key="r.roleId">
-            <td>{{r.name}}</td><td>{{r.permissions.map(p=>crew.data.value?.catalog.find(item=>item.code===p)?.label??p).join('、')}}</td>
-            <td>{{r.pushEvents.map(e=>crew.data.value?.events.find(item=>item.code===e)?.label??e).join('、')||'—'}}</td>
-            <td><button v-if="editableRole(r)" type="button" class="ui-btn" @click="choose('role',undefined,r)">编辑</button><span v-else>受保护</span></td>
-          </tr></tbody>
-        </table></div><p v-else class="ui-empty">暂无角色</p>
+      <article v-if="view==='roles'" class="art-card ui-panel">
+        <div class="ui-toolbar"><h2>角色</h2><ArtButton class="ui-btn" @click="choose('role')">新增角色</ArtButton></div>
+        <div v-if="crew.data.value.roles.length" class="ui-table-wrap"><ArtTable :data="crew.data.value.roles" row-key="roleId" :columns="[
+            { prop:'name', label:'角色', minWidth:164 },
+            { prop:'permissions', label:'权限', minWidth:164 },
+            { prop:'pushEvents', label:'推送事件', minWidth:164 },
+            { prop:'actions', label:'操作', minWidth:144 },
+          ]">
+            <template #name="{ row:r }">{{r.name}}</template>
+            <template #permissions="{ row:r }">{{r.permissions.map(p=>crew.data.value?.catalog.find(item=>item.code===p)?.label??p).join('、')}}</template>
+            <template #pushEvents="{ row:r }">{{r.pushEvents.map(e=>crew.data.value?.events.find(item=>item.code===e)?.label??e).join('、')||'—'}}</template>
+            <template #actions="{ row:r }"><ArtButton v-if="editableRole(r)" class="ui-btn" @click="choose('role',undefined,r)">编辑</ArtButton><span v-else>受保护</span></template>
+          </ArtTable></div><ArtEmpty v-else>暂无角色</ArtEmpty>
       </article>
       <WorkDialog v-if="mode" :busy="action.busy.value" @cancel="reset" :label="mode==='hire'?'新增员工':mode==='grant'?'调整员工角色':mode==='role'?(targetRole?'编辑角色':'新增角色'):mode==='suspend'?'确认停职':'确认离职'">
-      <form class="staff-editor" @submit.prevent="save">
+      <ArtForm class="staff-editor" @submit.prevent="save">
         <strong v-if="targetStaff">{{ targetStaff.name }}</strong>
         <ActionFeedback v-bind="{error:action.error.value,note:'',canRetry:action.canRetry.value}" @retry="action.retry" @clear="action.clear"/>
-        <label v-if="mode==='hire'">本门店用户短 ID <input class="ui-input" v-model.trim="shortId" pattern="[0-9]{7,8}" inputmode="numeric" maxlength="8" required></label>
-        <label v-if="mode==='hire'||mode==='role'">名称 <input class="ui-input" v-model.trim="name" maxlength="64" required></label>
+        <label v-if="mode==='hire'">本门店用户短 ID <ElInput class="art-input" v-model.trim="shortId" pattern="[0-9]{7,8}" inputmode="numeric" maxlength="8" required/></label>
+        <label v-if="mode==='hire'||mode==='role'">名称 <ElInput class="art-input" v-model.trim="name" maxlength="64" required/></label>
         <fieldset v-if="mode==='hire'||mode==='grant'"><legend>选择角色（权限取并集）</legend>
-          <label v-for="r in eligibleRoles" :key="r.roleId">
-            <input v-model="grantIds" :value="r.roleId" type="checkbox"> {{r.name}}
-          </label>
-          <p v-if="!eligibleRoles.length" class="ui-empty">无可授予角色</p>
+          <ElCheckboxGroup v-model="grantIds">
+            <ElCheckbox v-for="r in eligibleRoles" :key="r.roleId" :value="r.roleId">{{r.name}}</ElCheckbox>
+          </ElCheckboxGroup>
+          <ArtEmpty v-if="!eligibleRoles.length">无可授予角色</ArtEmpty>
         </fieldset>
         <fieldset v-if="mode==='role'"><legend>可授予权限</legend>
-          <label v-for="p in permissionsToGrant" :key="p.code">
-            <input v-model="permissions" :value="p.code" type="checkbox"> {{p.label}}
-          </label>
+          <ElCheckboxGroup v-model="permissions">
+            <ElCheckbox v-for="p in permissionsToGrant" :key="p.code" :value="p.code">{{p.label}}</ElCheckbox>
+          </ElCheckboxGroup>
         </fieldset>
         <fieldset v-if="mode==='role'&&eligibleEvents.length"><legend>推送事件</legend>
-          <label v-for="e in eligibleEvents" :key="e.code"><input v-model="events" :value="e.code" type="checkbox"> {{e.label}}</label>
+          <ElCheckboxGroup v-model="events">
+            <ElCheckbox v-for="e in eligibleEvents" :key="e.code" :value="e.code">{{e.label}}</ElCheckbox>
+          </ElCheckboxGroup>
         </fieldset>
-        <label v-if="mode==='remove'||mode==='suspend'"><input v-model="verified" type="checkbox"> 我已确认人员及待办交接，员工权限将立即收回</label>
+        <ElCheckbox v-if="mode==='remove'||mode==='suspend'" v-model="verified">我已确认人员及待办交接，员工权限将立即收回</ElCheckbox>
         <div class="ui-toolbar">
-          <button class="ui-btn" :disabled="!action.beforeSubmit(allowed())||((mode==='remove'||mode==='suspend')&&!verified)">保存</button>
-          <button type="button" class="ui-btn" :disabled="action.busy.value" @click="reset">取消</button>
+          <ArtButton native-type="submit" class="ui-btn" :disabled="!action.beforeSubmit(allowed())||((mode==='remove'||mode==='suspend')&&!verified)" :loading="action.busy.value">保存</ArtButton>
+          <ArtButton class="ui-btn" :disabled="action.busy.value" @click="reset">取消</ArtButton>
         </div>
-      </form>
+      </ArtForm>
       </WorkDialog>
       <template v-if="view==='rota'">
-        <form class="ui-panel ui-toolbar" @submit.prevent="addShift">
-          <label>在职员工 <select class="ui-input" v-model="workWho" required>
-            <option value="" disabled>选择员工</option>
-            <option v-for="s in crew.data.value.staff.filter(x=>x.status==='ACTIVE')" :key="s.staffId" :value="s.staffId">{{s.name}}</option>
-          </select></label>
-          <label>上班（北京时间） <input class="ui-input" v-model="start" type="datetime-local" required></label>
-          <label>下班（北京时间） <input class="ui-input" v-model="end" type="datetime-local" required></label>
+        <ArtForm class="art-card ui-panel ui-toolbar" @submit.prevent="addShift">
+          <ArtRequiredSelect v-model="workWho" label="在职员工" placeholder="选择员工"
+            :options="crew.data.value.staff.filter(x=>x.status==='ACTIVE').map(s=>({value:s.staffId,label:s.name}))"/>
+          <ArtDateField label="上班（北京时间）" v-model="start" type="datetime-local" required/>
+          <ArtDateField label="下班（北京时间）" v-model="end" type="datetime-local" required/>
           <div class="ui-toolbar">
-            <button v-for="hours in [4,8,12]" :key="hours" type="button" class="ui-btn" :disabled="!start" @click="duration(hours)">{{ hours }} 小时</button>
-            <button class="ui-btn ui-btn--primary" :disabled="!!overlap || !action.beforeSubmit(allowed())">新增班次</button>
+            <ArtButton v-for="hours in [4,8,12]" :key="hours" class="ui-btn" :disabled="!start" @click="duration(hours)">{{ hours }} 小时</ArtButton>
+            <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="!!overlap || !action.beforeSubmit(allowed())" :loading="action.busy.value">新增班次</ArtButton>
           </div>
-          <p v-if="overlap" class="ui-error" role="alert">与 {{ timeText(overlap.startAt) }} 至 {{ timeText(overlap.endAt) }} 的班次重叠</p>
-        </form>
+          <ElAlert v-if="overlap" class="ui-error" type="error" :closable="false"><template #title>与 {{ timeText(overlap.startAt) }} 至 {{ timeText(overlap.endAt) }} 的班次重叠</template></ElAlert>
+        </ArtForm>
         <PanelFeedback :state="rota.state.value" :error="rota.error.value" @reload="rota.load"/>
         <div v-if="rota.data.value?.length" class="ui-filter-bar">
           <div class="ui-toolbar">
-            <select v-model="shiftStaff" class="ui-input" aria-label="按员工筛选班次" @change="cancelId=''"><option value="">全部员工</option>
-              <option v-for="s in crew.data.value.staff.filter(x=>x.status==='ACTIVE')" :key="s.staffId" :value="s.staffId">{{ s.name }}</option>
-            </select>
-            <label>排班日（上海） <input type="date" v-model="shiftDay" class="ui-input" @change="cancelId=''"></label>
-            <button type="button" class="ui-btn ui-btn--quiet" @click="shiftStaff='';shiftDay='';cancelId=''">重置</button>
+            <ElSelect v-model="shiftStaff" class="art-select" aria-label="按员工筛选班次" @change="cancelId=''" :empty-values="[null,undefined]"><ElOption value="" label="全部员工"/>
+              <ElOption v-for="s in crew.data.value.staff.filter(x=>x.status==='ACTIVE')" :key="s.staffId" :value="s.staffId" :label="s.name"/>
+            </ElSelect>
+            <ArtDateField label="排班日（上海）" type="date" v-model="shiftDay" @change="cancelId=''"/>
+            <ArtButton text class="ui-btn ui-btn--quiet" @click="shiftStaff='';shiftDay='';cancelId=''">重置</ArtButton>
           </div>
           <span>最近 {{ rota.data.value.length }} 个班次 · 匹配 {{ shiftRows.length }}</span>
         </div>
-        <div v-if="shiftRows.length" class="ui-panel ui-table-wrap"><table class="ui-table">
-          <thead><tr><th>员工</th><th>开始</th><th>结束</th><th>状态</th><th>操作</th></tr></thead>
-          <tbody><tr v-for="line in shiftRows" :key="line.staffId+line.startAt">
-            <td>{{line.name}}</td><td>{{timeText(line.startAt)}}</td><td>{{timeText(line.endAt)}}</td><td><span class="ui-badge" :class="line.state==='STARTED'?'ui-badge--ok':'ui-badge--accent'">{{label(line.state)}}</span></td>
-            <td><template v-if="line.state==='PLANNED'">
-              <button v-if="cancelId!==line.staffId+line.startAt" type="button" class="ui-btn" @click="cancelId=line.staffId+line.startAt">撤班</button>
+        <div v-if="shiftRows.length" class="art-card ui-panel ui-table-wrap"><ArtTable :data="shiftRows" :row-key="line => line.staffId+line.startAt" :columns="[
+            { prop:'name', label:'员工', minWidth:164 },
+            { prop:'startAt', label:'开始', minWidth:164 },
+            { prop:'endAt', label:'结束', minWidth:164 },
+            { prop:'state', label:'状态', minWidth:96 },
+            { prop:'actions', label:'操作', minWidth:275 },
+          ]">
+            <template #name="{ row:line }">{{line.name}}</template>
+            <template #startAt="{ row:line }">{{timeText(line.startAt)}}</template>
+            <template #endAt="{ row:line }">{{timeText(line.endAt)}}</template>
+            <template #state="{ row:line }"><ElTag disable-transitions class="ui-badge" :class="line.state==='STARTED'?'ui-badge--ok':'ui-badge--accent'">{{label(line.state)}}</ElTag></template>
+            <template #actions="{ row:line }">
+              <template v-if="line.state==='PLANNED'">
+              <ArtButton v-if="cancelId!==line.staffId+line.startAt" class="ui-btn" @click="cancelId=line.staffId+line.startAt">撤班</ArtButton>
               <div v-else class="ui-toolbar">
-                <button type="button" class="ui-btn ui-btn--danger" :disabled="!action.beforeSubmit(allowed())" @click="cancelShift(line)">确认撤班</button>
-                <button type="button" class="ui-btn" @click="cancelId=''">保留</button>
+              <ArtButton type="danger" plain class="ui-btn ui-btn--danger" :disabled="!action.beforeSubmit(allowed())" @click="cancelShift(line)">确认撤班</ArtButton>
+              <ArtButton class="ui-btn" @click="cancelId=''">保留</ArtButton>
               </div>
-            </template></td>
-          </tr></tbody>
-        </table></div><p v-else-if="rota.state.value==='ready'" class="ui-empty">{{ rota.data.value?.length?'没有符合筛选的班次':'暂无即将开始或执行中的班次' }}</p>
+              </template>
+            </template>
+          </ArtTable></div><ArtEmpty v-else-if="rota.state.value==='ready'">{{ rota.data.value?.length?'没有符合筛选的班次':'暂无即将开始或执行中的班次' }}</ArtEmpty>
       </template>
     </template>
   </section>

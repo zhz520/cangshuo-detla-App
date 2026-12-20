@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import ArtAudio from '../../components/art/ArtAudio.vue'
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtForm from '../../components/art/ArtForm.vue'
+import ArtLoading from '../../components/art/ArtLoading.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import {ref,watch,onBeforeUnmount} from 'vue'
 import {useAdmin} from '../../core/context.ts'
 import {adminId} from '../../core/decimal.ts'
@@ -32,9 +38,9 @@ function part(v:unknown){
   return {mime:contentType(p.mime),bytes:p.bytes,chunk:p.chunk,digest:p.digest,snapshot:p.snapshot,data:p.data}
 }
 type Item=ReturnType<typeof list>['items'][number]
-const inventory=ref<ReturnType<typeof list>>(),preview=ref<{url:string;item:Item;snapshot:string}>(),audio=ref<HTMLAudioElement>()
+const inventory=ref<ReturnType<typeof list>>(),preview=ref<{url:string;item:Item;snapshot:string}>(),audio=ref<InstanceType<typeof ArtAudio>>()
 function release(){
-  if(audio.value){audio.value.pause();audio.value.removeAttribute('src');audio.value.load()}
+  audio.value?.release()
   if(preview.value)URL.revokeObjectURL(preview.value.url)
   preview.value=undefined;confirm.value=null
 }
@@ -82,44 +88,56 @@ function review(allow:boolean){
 <template>
   <main class="ui-page">
     <header class="ui-page-head"><div><h1>音视图复核</h1><p>仅用于核验经营素材和达人语音，不展示私聊附件、证照或财务凭证。</p></div></header>
-    <form class="ui-panel ui-toolbar" @submit.prevent="refresh('0')">
-      <input v-model.trim="club" class="ui-input" required maxlength="19" placeholder="俱乐部编号" aria-label="俱乐部编号" :disabled="busy" @input="reset">
-      <select v-model="kind" class="ui-input" aria-label="素材类型" :disabled="busy" @change="reset">
-        <option value="STORE">经营素材</option><option value="CARD">达人语音</option>
-      </select>
-      <button class="ui-btn ui-btn--primary" :disabled="busy">查询</button>
-    </form>
+    <ArtForm class="ui-panel ui-toolbar" @submit.prevent="refresh('0')">
+      <ElInput class="art-field" v-model.trim="club" required maxlength="19" placeholder="俱乐部编号" aria-label="俱乐部编号" :disabled="busy" @input="reset" />
+      <ElSelect v-model="kind" class="art-choice" aria-label="素材类型" :disabled="busy" @change="reset" :teleported="false">
+        <ElOption value="STORE" label="经营素材" /><ElOption value="CARD" label="达人语音" />
+      </ElSelect>
+      <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary" :disabled="busy">查询</ArtButton>
+    </ArtForm>
+    <ArtLoading v-if="busy" />
     <p v-if="error" class="ui-error" role="alert">{{error}}</p><p v-if="notice" class="ui-status" role="status">{{notice}}</p>
-    <section v-if="preview" class="ui-panel">
+    <ArtCard as="section" v-if="preview" class="ui-panel">
       <h2>内容复核 · {{preview.item.id}}</h2>
-      <audio v-if="preview.item.mime==='audio/wav'" :src="preview.url" ref="audio" controls controlslist="nodownload"></audio>
+      <ArtAudio v-if="preview.item.mime==='audio/wav'" :key="preview.url" :src="preview.url" ref="audio" />
       <img v-else :src="preview.url" alt="待复核经营素材" referrerpolicy="no-referrer">
       <div class="ui-toolbar">
-        <button class="ui-btn" @click="release">关闭预览</button>
-        <button v-if="!preview.item.passed" class="ui-btn ui-btn--primary" :disabled="busy||preview.item.stage==='WAIT_SCAN'" @click="review(true)">复核通过</button>
-        <button class="ui-btn ui-btn--danger" :disabled="busy" @click="review(false)">驳回下架</button>
+        <ArtButton class="ui-btn" @click="release">关闭预览</ArtButton>
+        <ArtButton type="primary" v-if="!preview.item.passed" class="ui-btn ui-btn--primary" :disabled="busy||preview.item.stage==='WAIT_SCAN'" @click="review(true)">复核通过</ArtButton>
+        <ArtButton type="danger" plain class="ui-btn ui-btn--danger" :disabled="busy" @click="review(false)">驳回下架</ArtButton>
       </div>
-    </section>
-    <section v-if="inventory" class="ui-panel">
+    </ArtCard>
+    <ArtCard as="section" v-if="inventory" class="ui-panel">
       <h2>俱乐部 {{inventory.clubId}}</h2>
-      <p class="ui-empty" v-if="!inventory.items.length">本页没有可复核的素材</p>
-      <div v-else class="ui-table-wrap"><table class="ui-table">
-        <thead><tr><th>素材编号</th><th>版本</th><th>类型</th><th>状态</th><th v-if="write">操作</th></tr></thead>
-        <tbody><tr v-for="e in inventory.items" :key="e.id+':'+e.revision">
-          <td>{{e.id}}</td><td>{{e.revision}}</td><td>{{e.mime==='audio/wav'?'语音':'图片'}}</td>
-          <td>{{stages[e.stage]}}{{e.passed?' · 已通过复核':''}}</td>
-          <td v-if="write"><button class="ui-btn ui-btn--quiet" :disabled="busy" @click="open(e)">预览复核</button></td>
-        </tr></tbody>
-      </table></div>
-      <div class="ui-toolbar">
-        <button v-if="after!=='0'" class="ui-btn" :disabled="busy" @click="refresh('0')">首页</button>
-        <button v-if="inventory.more" class="ui-btn" :disabled="busy" @click="refresh(inventory.items.at(-1)?.id)">下一页</button>
+      <ElEmpty class="ui-empty" v-if="!inventory.items.length" :image-size="82"><template #description>本页没有可复核的素材</template></ElEmpty>
+      <div v-else class="ui-table-wrap">
+        <ArtTable :data="inventory.items" :row-key="(e: any) => e.id+':'+e.revision">
+          <ElTableColumn label="素材编号" min-width="165">
+            <template #default="{ row: e }">{{e.id}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="版本" min-width="138">
+            <template #default="{ row: e }">{{e.revision}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="类型" min-width="138">
+            <template #default="{ row: e }">{{e.mime==='audio/wav'?'语音':'图片'}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="状态" min-width="165">
+            <template #default="{ row: e }">{{stages[e.stage]}}{{e.passed?' · 已通过复核':''}}</template>
+          </ElTableColumn>
+          <ElTableColumn v-if="write" label="操作" min-width="250">
+            <template #default="{ row: e }"><ArtButton link class="ui-btn ui-btn--quiet" :disabled="busy" @click="open(e)">预览复核</ArtButton></template>
+          </ElTableColumn>
+        </ArtTable>
       </div>
-    </section>
+      <div class="ui-toolbar">
+        <ArtButton v-if="after!=='0'" class="ui-btn" :disabled="busy" @click="refresh('0')">首页</ArtButton>
+        <ArtButton v-if="inventory.more" class="ui-btn" :disabled="busy" @click="refresh(inventory.items.at(-1)?.id)">下一页</ArtButton>
+      </div>
+    </ArtCard>
     <ConfirmAction v-if="confirm" :label="confirm.label" @cancel="confirm=null" @confirm="commit($event,refresh)"/>
   </main>
 </template>
 <style scoped>
-img,audio{display:block;max-width:100%;max-height:360px;margin:16px 0}
+img{display:block;max-width:100%;max-height:360px;margin:16px 0}
 .ui-table-wrap+.ui-toolbar{margin-top:14px}
 </style>

@@ -1,4 +1,12 @@
 <script setup lang="ts">
+import ArtDateField from '../../ui/art/ArtDateField.vue'
+import ArtButton from '../../ui/art/ArtButton.vue'
+import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtLoading from '../../ui/art/ArtLoading.vue'
+import ArtEmpty from '../../ui/art/ArtEmpty.vue'
+import ArtSearchBar from '../../ui/art/ArtSearchBar.vue'
+import { ElInput } from 'element-plus/es/components/input/index'
+import { ElAlert } from 'element-plus/es/components/alert/index'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useMerchant } from '../../core/context'
 import { bps } from '../../core/decimal'
@@ -123,39 +131,49 @@ onBeforeUnmount(cancel)
 
 <template>
   <section v-if="allowed" class="ui-page">
-    <header class="ui-page-head"><h1>客服业绩</h1></header>
-    <form class="ui-toolbar ui-panel" @submit.prevent="search">
-      <button type="button" v-for="n in [1,7,30]" :key="n" class="ui-btn" :disabled="busy" @click="period(n)">{{ n===1?'今天':'近 '+n+' 天' }}</button>
-      <label>起始日 <input v-model="from" type="date" class="ui-input" required :max="localDate()"></label>
-      <label>截止日 <input v-model="to" type="date" class="ui-input" required :max="localDate()"></label>
-      <label>提成估算 (bps) <input v-model.trim="rate" type="text" inputmode="numeric" maxlength="5" class="ui-input" required></label>
-      <button type="submit" class="ui-btn" :disabled="busy">查询</button>
-    </form>
-    <p v-if="error" class="ui-error" role="alert">{{ error }}</p>
-    <p v-if="busy" class="ui-skeleton" role="status">正在读取业绩…</p>
-    <section v-if="data && applied" class="ui-panel">
+    <header class="art-card-header ui-page-head"><h1>客服业绩</h1></header>
+    <ArtSearchBar class="art-card ui-toolbar ui-panel" @submit.prevent="search">
+      <ArtButton v-for="n in [1,7,30]" :key="n" class="ui-btn" :disabled="busy" @click="period(n)">{{ n===1?'今天':'近 '+n+' 天' }}</ArtButton>
+      <ArtDateField label="起始日" v-model="from" type="date" required :max="localDate()"/>
+      <ArtDateField label="截止日" v-model="to" type="date" required :max="localDate()"/>
+      <label>提成估算 (bps) <ElInput v-model.trim="rate" type="text" inputmode="numeric" maxlength="5" class="art-input" required/></label>
+      <ArtButton native-type="submit" class="ui-btn" :disabled="busy">查询</ArtButton>
+    </ArtSearchBar>
+    <ElAlert v-if="error" class="ui-error" type="error" :closable="false"><template #title>{{ error }}</template></ElAlert>
+    <ArtLoading v-if="busy"/>
+    <section v-if="data && applied" class="art-card ui-panel">
       <div class="ui-toolbar">
         <span>{{ applied.from }} 至 {{ applied.to }}（上海）</span>
         <span>提成按 {{ formatReportCents(String(applied.commissionBps)) }}% 估算，非应付款</span>
-        <button v-if="canExport" class="ui-btn" type="button" :disabled="exporting" @click="download">导出 CSV</button>
+        <ArtButton v-if="canExport" class="ui-btn" :disabled="exporting" @click="download" :loading="exporting">导出 CSV</ArtButton>
       </div>
-      <p v-if="exportError" class="ui-error" role="alert">{{ exportError }}</p>
-      <p v-if="!data.items.length" class="ui-empty">所选日期没有客服业绩</p>
+      <ElAlert v-if="exportError" class="ui-error" type="error" :closable="false"><template #title>{{ exportError }}</template></ElAlert>
+      <ArtEmpty v-if="!data.items.length">所选日期没有客服业绩</ArtEmpty>
       <div v-else class="ui-table-wrap">
-        <table class="ui-table">
-          <thead><tr><th>客服</th><th>净业绩</th><th>支付单</th><th>归属调整</th><th>锁客</th><th>5 小时成交</th><th>转化率</th><th>估算提成</th></tr></thead>
-          <tbody><tr v-for="staff in data.items" :key="staff.id">
-            <td>{{ staff.name }}</td><td>¥{{ formatReportCents(staff.netCents) }}</td><td>{{ staff.orders }}</td>
-            <td>{{ staff.adjustments }}</td><td>{{ staff.lockCount }}</td><td>{{ staff.converted }}</td>
-            <td>{{ staff.conversionBps === null ? '—' : formatReportCents(String(staff.conversionBps)) + '%' }}</td>
-            <td>¥{{ formatReportCents(staff.estimatedCommissionCents) }}</td>
-          </tr></tbody>
-        </table>
+        <ArtTable :data="data.items" row-key="id" :columns="[
+          { prop:'name', label:'客服', minWidth:164 },
+          { prop:'netCents', label:'净业绩', minWidth:96, align:'right' },
+          { prop:'orders', label:'支付单', minWidth:96 },
+          { prop:'adjustments', label:'归属调整', minWidth:96 },
+          { prop:'lockCount', label:'锁客', minWidth:96 },
+          { prop:'converted', label:'5 小时成交', minWidth:112 },
+          { prop:'conversionBps', label:'转化率', minWidth:96, align:'right' },
+          { prop:'estimatedCommissionCents', label:'估算提成', minWidth:96, align:'right' },
+        ]">
+          <template #name="{ row:staff }">{{ staff.name }}</template>
+          <template #netCents="{ row:staff }">¥{{ formatReportCents(staff.netCents) }}</template>
+          <template #orders="{ row:staff }">{{ staff.orders }}</template>
+          <template #adjustments="{ row:staff }">{{ staff.adjustments }}</template>
+          <template #lockCount="{ row:staff }">{{ staff.lockCount }}</template>
+          <template #converted="{ row:staff }">{{ staff.converted }}</template>
+          <template #conversionBps="{ row:staff }">{{ staff.conversionBps === null ? '—' : formatReportCents(String(staff.conversionBps)) + '%' }}</template>
+          <template #estimatedCommissionCents="{ row:staff }">¥{{ formatReportCents(staff.estimatedCommissionCents) }}</template>
+        </ArtTable>
       </div>
       <div class="ui-toolbar">
-        <button type="button" class="ui-btn" :disabled="data.page <= 1" @click="go(-1)">上一页</button>
+        <ArtButton class="ui-btn" :disabled="data.page <= 1" @click="go(-1)">上一页</ArtButton>
         <span>第 {{ data.page }} 页</span>
-        <button type="button" class="ui-btn" :disabled="!data.hasMore" @click="go(1)">下一页</button>
+        <ArtButton class="ui-btn" :disabled="!data.hasMore" @click="go(1)">下一页</ArtButton>
       </div>
     </section>
   </section>

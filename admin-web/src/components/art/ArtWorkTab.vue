@@ -1,3 +1,4 @@
+<!-- Art Design Pro · layouts/art-work-tab · MIT · public/art-design-pro.LICENSE.txt -->
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ArrowDown, Close } from '@element-plus/icons-vue'
@@ -24,7 +25,7 @@ function scrollTabs(event: WheelEvent) {
   el.scrollLeft += event.deltaY * (event.deltaMode === 1 ? 16 : 1)
 }
 watch(() => props.activeId, () => {
-  track.value?.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  track.value?.querySelector('.activ-tab')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }, { flush: 'post' })
 
 const emit = defineEmits<{
@@ -36,13 +37,14 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <nav v-if="tabs.length" class="tags-view-container" aria-label="已打开页面">
+  <nav v-if="tabs.length" class="art-work-tab tab-card" aria-label="已打开页面">
     <div ref="track" class="tags-view-wrapper" @wheel="scrollTabs">
-      <div
+      <ul class="tabs-list">
+      <li
         v-for="tab in tabs"
         :key="tab.id"
-        class="tags-view-item"
-        :class="{ active: tab.id === activeId }"
+        class="art-card-xs tags-view-item"
+        :class="{ 'activ-tab': tab.id === activeId }"
         @auxclick.middle.prevent="!tab.affix && emit('close', tab.id)"
       >
         <button class="tags-title" :aria-current="tab.id === activeId ? 'page' : undefined" @click="emit('select', tab.id)">
@@ -51,7 +53,8 @@ const emit = defineEmits<{
         <button v-if="!tab.affix" class="tags-close" :aria-label="'关闭' + tab.title" @click="emit('close', tab.id)">
           <el-icon :size="13"><Close /></el-icon>
         </button>
-      </div>
+      </li>
+      </ul>
     </div>
     <el-dropdown trigger="click" size="small" @command="(cmd: string) => cmd === 'others' ? emit('close-others') : emit('close-all')">
       <button class="tags-more">标签操作<el-icon><ArrowDown /></el-icon></button>
@@ -66,17 +69,19 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
-.tags-view-container, .tags-view-wrapper, .tags-view-item, button { display: flex; align-items: center; gap: 7px; }
-.tags-view-container { flex: none; min-height: 46px; padding: 0 var(--space); border-bottom: 1px solid var(--line); background: var(--surface); }
+.tabs-list { display: flex; gap: 6px; padding: 0; margin: 0; list-style: none; }
+
+.art-work-tab, .tags-view-wrapper, .tags-view-item, button { display: flex; align-items: center; gap: 7px; }
+.art-work-tab { flex: none; min-height: 46px; padding: 0 var(--space); border-bottom: 1px solid var(--line); background: var(--surface); }
 .tags-view-wrapper { min-width: 0; overflow-x: auto; padding: 4px 0; flex: 1; scrollbar-width: thin; }
-.tags-view-item { flex: none; border-radius: 8px; border: 1px solid var(--line); color: var(--muted); font-size: 13px; white-space: nowrap; gap: 0; }
-.tags-view-item.active { color: var(--chart); background: var(--accent-soft); border-color: transparent; }
-button { cursor: pointer; font: inherit; color: inherit; background: none; border: 0; padding: 0 10px; height: 29px; }
+.tags-view-item { transition: border-color .2s, color .2s; flex: none; border-radius: 8px; border: 1px solid var(--line); color: var(--muted); font-size: 13px; white-space: nowrap; gap: 0; }
+.tags-view-item.activ-tab { color: var(--chart); background: var(--accent-soft); border-color: transparent; }
+button { cursor: pointer; font: inherit; color: inherit; background: none; border: 0; padding: 0 10px; height: 32px; }
 button:hover, .tags-more:hover { color: var(--chart); }
 .tags-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .tags-close { padding-left: 0; }
 .tags-close:hover { color: var(--danger); }
 .tags-more { padding: 0 0 0 6px; gap: 4px; cursor: pointer; white-space: nowrap; font-size: 12px; color: var(--muted); }
-:global(html[data-density="compact"] .tags-view-container) { min-height: 40px; }
-@media(max-width:700px) { .tags-view-container { padding: 0 12px; } }
+:global(html[data-density="compact"] .art-work-tab) { min-height: 40px; }
+@media(max-width:700px) { .art-work-tab { padding: 0 12px; } }
 </style>

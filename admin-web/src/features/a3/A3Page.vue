@@ -1,4 +1,12 @@
 <script setup lang="ts">
+import ArtAction from '../../components/art/ArtAction.vue'
+import ArtCheck from '../../components/art/ArtCheck.vue'
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtDrawer from '../../components/art/ArtDrawer.vue'
+import ArtForm from '../../components/art/ArtForm.vue'
+import ArtLoading from '../../components/art/ArtLoading.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import {computed,onBeforeUnmount,reactive,ref,shallowRef,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import {useAdmin} from '../../core/context'
@@ -217,165 +225,224 @@ function saved(result:string){
 <section class="ui-page">
   <header class="ui-page-head"><div><h1>{{title}}</h1><p v-if="activeClub">俱乐部 {{activeClub}}</p></div>
     <div class="ui-toolbar">
-      <button v-if="mode==='a3.clubs'&&can('A2.read')" class="ui-btn ui-btn--primary" @click="navigate('a2.intakes')">通过入驻审核创建俱乐部</button>
-      <button v-if="mode==='a3.clubs'&&can('A2.write')" class="ui-btn" @click="navigate('a2.intakes')">从入驻申请新建</button>
-      <button class="ui-btn" :disabled="busy" @click="read()">刷新</button>
+      <ArtButton type="primary" v-if="mode==='a3.clubs'&&can('A2.read')" class="ui-btn ui-btn--primary" @click="navigate('a2.intakes')">通过入驻审核创建俱乐部</ArtButton>
+      <ArtButton v-if="mode==='a3.clubs'&&can('A2.write')" class="ui-btn" @click="navigate('a2.intakes')">从入驻申请新建</ArtButton>
+      <ArtButton class="ui-btn" :disabled="busy" @click="read()">刷新</ArtButton>
     </div>
   </header>
   <nav class="ui-segmented" aria-label="俱乐部治理">
-    <button v-for="[r,name] in tabs" :key="r" type="button" :aria-pressed="mode===r" @click="navigate(r)">{{name}}</button>
+    <ArtAction v-for="[r,name] in tabs" :key="r" type="button" :aria-pressed="mode===r" @click="navigate(r)">{{name}}</ArtAction>
   </nav>
-  <p v-if="busy" class="ui-skeleton" role="status">读取中…</p>
+  <ArtLoading v-if="busy" />
   <p v-if="error" class="ui-error" role="alert">{{error}}</p>
   <p v-if="notice" class="ui-status" role="status">{{notice}}</p>
-  <section v-if="editor&&superAdmin" class="ui-panel">
+  <ArtCard as="section" v-if="editor&&superAdmin" class="ui-panel">
     <header class="ui-page-head"><h2>俱乐部 {{editor.id}} · {{display(editor.status)}}</h2>
-      <button class="ui-btn" @click="clear">收起</button></header>
-    <form class="lc-form" @submit.prevent="edit">
-      <label>俱乐部名称<input v-model="editor.name" class="ui-input" required maxlength="64"/></label>
+      <ArtButton class="ui-btn" @click="clear">收起</ArtButton></header>
+    <ArtForm class="lc-form" @submit.prevent="edit">
+      <label>俱乐部名称<ElInput v-model="editor.name" class="art-field" required maxlength="64" /></label>
       <CatalogPicker v-if="editor.status==='ACTIVE'" :key="editor.id" v-model="editor.logo" :club="editor.id" kind="assets" label="门店 Logo" optional/>
       <span v-else>恢复营业后可更换 Logo。</span>
-      <label class="wide">简介<textarea v-model="editor.profile" class="ui-input" maxlength="500"/></label>
+      <label class="wide">简介<ElInput type="textarea" v-model="editor.profile" class="art-field" maxlength="500" /></label>
       <div class="ui-toolbar wide">
-        <button class="ui-btn ui-btn--primary">保存资料</button>
+        <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary">保存资料</ArtButton>
         <span>店主短 ID：{{editor.owner}}</span>
-        <button v-if="!editor.official&&can('A2.write')" type="button" class="ui-btn" @click="navigate('a2.intakes')">审查主体授权并变更归属</button>
+        <ArtButton v-if="!editor.official&&can('A2.write')" native-type="button" class="ui-btn" @click="navigate('a2.intakes')">审查主体授权并变更归属</ArtButton>
       </div>
-    </form>
+    </ArtForm>
     <div v-if="!editor.official&&!editor.closing" class="ui-toolbar">
       <template v-if="editor.status==='ACTIVE'">
-        <button class="ui-btn" @click="status('DISABLE')">停用</button><button class="ui-btn" @click="status('FREEZE')">冻结</button>
+        <ArtButton class="ui-btn" @click="status('DISABLE')">停用</ArtButton><ArtButton class="ui-btn" @click="status('FREEZE')">冻结</ArtButton>
       </template>
-      <button v-if="editor.status==='INACTIVE'" class="ui-btn" @click="status('ENABLE')">启用</button>
-      <button v-if="editor.status==='FROZEN'" class="ui-btn" @click="status('UNFREEZE')">解冻</button>
+      <ArtButton v-if="editor.status==='INACTIVE'" class="ui-btn" @click="status('ENABLE')">启用</ArtButton>
+      <ArtButton v-if="editor.status==='FROZEN'" class="ui-btn" @click="status('UNFREEZE')">解冻</ArtButton>
     </div>
-  </section>
-  <section v-if="runoff" class="ui-panel">
-    <header class="ui-page-head"><h2>清偿预检 · {{selected}}</h2><button class="ui-btn" @click="clear">收起</button></header>
+  </ArtCard>
+  <ArtCard as="section" v-if="runoff" class="ui-panel">
+    <header class="ui-page-head"><h2>清偿预检 · {{selected}}</h2><ArtButton class="ui-btn" @click="clear">收起</ArtButton></header>
     <p>剩余抵扣金 ¥{{formatCents(runoff.rebate)}} · {{display(runoff.state)}}</p>
     <p v-if="runoff.blockers.length" class="ui-error">尚未清结：{{runoff.blockers.map(s=>labels[s]??'资金审计未通过').join('、')}}</p>
     <p v-if="runoff.newOrdersPaused" class="ui-status">已停止新订单；历史订单、售后仍可处理，尚未进入正式清偿或关店。</p>
     <p v-else-if="runoff.ticketExpired" class="ui-status">原工单已过期，尚未停止新订单。可重新登记并请店主确认。</p>
-    <p v-else-if="runoff.ownerRecorded" class="ui-status">已记录店主同意，待可信后端确认。门店仍正常接单，不能发起正式清偿核查。</p>
+    <p v-else-if="runoff.ownerRecorded" class="ui-status">已记录店主同意，待核实。门店仍正常接单，不能发起正式清偿核查。</p>
     <p v-else-if="runoff.platformPending" class="ui-status">平台登记，待门店经营人确认。门店仍正常营业。</p>
     <p v-if="!finance" class="ui-status">清偿操作需具备资金经办或复核资质。</p>
     <div v-else class="ui-toolbar">
       <template v-if="runoff.state==='ACTIVE'&&can('A3.write')&&!runoff.platformPending">
-        <label>平台工单原因 <input v-model="runoffReason" class="ui-input" maxlength="180" required/></label>
-        <button class="ui-btn" :disabled="busy||!runoffReason.trim()" @click="advance('START')">登记平台清偿工单</button>
+        <label>平台工单原因 <ElInput v-model="runoffReason" class="art-field" maxlength="180" required /></label>
+        <ArtButton class="ui-btn" :disabled="busy||!runoffReason.trim()" @click="advance('START')">登记平台清偿工单</ArtButton>
       </template>
       <span v-if="runoff.state==='SETTLING'&&!runoff.effectiveWrites">可信清偿写入服务未配置，当前只读核对，不能确认闭店或核销抵扣金。</span>
-      <button v-if="runoff.effectiveWrites&&runoff.state==='SETTLING'&&can('A3.write')" class="ui-btn" :disabled="!!runoff.blockers.length" @click="advance('CHECK')">提交核查</button>
-      <button v-if="runoff.effectiveWrites&&runoff.checkId&&can('A3.approve')" class="ui-btn" :disabled="runoff.myCheck||!!runoff.blockers.length" @click="advance('CLOSE')">终审关店</button>
+      <ArtButton v-if="runoff.effectiveWrites&&runoff.state==='SETTLING'&&can('A3.write')" class="ui-btn" :disabled="!!runoff.blockers.length" @click="advance('CHECK')">提交核查</ArtButton>
+      <ArtButton v-if="runoff.effectiveWrites&&runoff.checkId&&can('A3.approve')" class="ui-btn" :disabled="runoff.myCheck||!!runoff.blockers.length" @click="advance('CLOSE')">终审关店</ArtButton>
       <span v-if="runoff.myCheck">已核查，请另一人终审。</span>
     </div>
-  </section>
+  </ArtCard>
   <div v-if="mode==='a3.clubs'&&superAdmin&&pickedClubs.length" class="ui-batch-bar">
     <span>已选 <strong>{{pickedClubs.length}}</strong> 家俱乐部</span>
-    <button class="ui-btn ui-btn--primary" type="button" @click="batchNoticeOpen=true">批量更新公告</button>
-    <button class="ui-btn ui-btn--ghost" type="button" @click="pickedClubs=[]">取消选择</button>
+    <ArtButton type="primary" class="ui-btn ui-btn--primary" native-type="button" @click="batchNoticeOpen=true">批量更新公告</ArtButton>
+    <ArtButton link class="ui-btn ui-btn--ghost" native-type="button" @click="pickedClubs=[]">取消选择</ArtButton>
   </div>
-  <div v-if="tenants?.items.length" class="ui-table-wrap"><table class="ui-table">
-    <thead><tr>
-      <th v-if="superAdmin" style="width:2.4rem"><input type="checkbox" :checked="allClubsPicked" :disabled="!selectableClubs.length" aria-label="全选俱乐部" @change="toggleAllClubs"/></th>
-      <th>俱乐部</th><th>状态</th><th>收款配置</th><th>授权巡检</th><th>操作</th>
-    </tr></thead>
-    <tbody><tr v-for="c in tenants.items" :key="c.clubId">
-      <td v-if="superAdmin"><input type="checkbox" :checked="pickedClubs.includes(c.clubId)" :disabled="c.officialDemo||c.status==='CLOSED'" :aria-label="'选择 '+c.clubName" @change="toggleClub(c.clubId,$event)"/></td>
-      <td><strong>{{c.clubName}}</strong><br><small class="ui-muted">{{c.clubId}}</small></td>
-      <td><span class="ui-badge" :class="c.status==='ACTIVE'?'ui-badge--ok':c.status==='CLOSED'?'ui-badge--danger':'ui-badge--warn'">{{c.officialDemo?'官方体验':c.closingSince&&c.status!=='CLOSED'?'清偿中':display(c.status)}}</span></td>
-      <td>{{c.officialDemo?'不适用':c.paymentEnabled?'版本 '+c.activeVersion:'关闭'}}</td>
-      <td>{{display(c.lastInspection)}}<br><small v-if="c.validUntil" class="ui-muted">{{timestamp(c.validUntil)}}</small></td>
-      <td><div class="ui-toolbar">
-        <button v-if="superAdmin&&!c.officialDemo&&c.status!=='CLOSED'" class="ui-btn ui-btn--sm" @click="openQuickEdit(c)">快捷编辑</button>
-        <button v-if="superAdmin&&c.status!=='CLOSED'&&!c.closingSince" class="ui-btn ui-btn--sm" @click="inspect(c.clubId)">资料与状态</button>
-        <template v-if="!c.officialDemo">
-          <button v-if="superAdmin&&c.status!=='CLOSED'" class="ui-btn ui-btn--sm" @click="openInvites(c)">邀请码</button>
-          <button class="ui-btn ui-btn--sm" @click="navigate('a3.payments',{params:{clubId:c.clubId}})">支付版本</button>
-          <button class="ui-btn ui-btn--sm" @click="navigate('a3.referrals',{query:{clubId:c.clubId}})">变更请求</button>
-          <button v-if="c.status==='ACTIVE'" class="ui-btn ui-btn--sm" @click="inspect(c.clubId,true)">清偿</button>
-          <button v-if="superAdmin&&c.status!=='CLOSED'" class="ui-btn ui-btn--sm" @click="navigate('a3.closures',{query:{clubId:c.clubId}})">关店清偿</button>
+  <div v-if="tenants?.items.length" class="ui-table-wrap">
+    <ArtTable :data="tenants.items" row-key="clubId">
+      <ElTableColumn v-if="superAdmin" width="48">
+        <template #header><ArtCheck><input type="checkbox" :checked="allClubsPicked" :disabled="!selectableClubs.length" aria-label="全选俱乐部" @change="toggleAllClubs" /></ArtCheck></template>
+        <template #default="{ row: c }"><ArtCheck><input type="checkbox" :checked="pickedClubs.includes(c.clubId)" :disabled="c.officialDemo||c.status==='CLOSED'" :aria-label="'选择 '+c.clubName" @change="toggleClub(c.clubId,$event)" /></ArtCheck></template>
+      </ElTableColumn>
+      <ElTableColumn label="俱乐部" min-width="165">
+        <template #default="{ row: c }"><strong>{{c.clubName}}</strong><br><small class="ui-muted">{{c.clubId}}</small></template>
+      </ElTableColumn>
+      <ElTableColumn label="状态" min-width="165">
+        <template #default="{ row: c }"><ElTag disable-transitions class="ui-badge" :class="c.status==='ACTIVE'?'ui-badge--ok':c.status==='CLOSED'?'ui-badge--danger':'ui-badge--warn'">{{c.officialDemo?'官方体验':c.closingSince&&c.status!=='CLOSED'?'清偿中':display(c.status)}}</ElTag></template>
+      </ElTableColumn>
+      <ElTableColumn label="收款配置" min-width="138">
+        <template #default="{ row: c }">{{c.officialDemo?'不适用':c.paymentEnabled?'版本 '+c.activeVersion:'关闭'}}</template>
+      </ElTableColumn>
+      <ElTableColumn label="授权巡检" min-width="138">
+        <template #default="{ row: c }">{{display(c.lastInspection)}}<br><small v-if="c.validUntil" class="ui-muted">{{timestamp(c.validUntil)}}</small></template>
+      </ElTableColumn>
+      <ElTableColumn label="操作" min-width="250">
+        <template #default="{ row: c }">
+          <div class="ui-toolbar">
+            <ArtButton size="small" v-if="superAdmin&&!c.officialDemo&&c.status!=='CLOSED'" class="ui-btn ui-btn--sm" @click="openQuickEdit(c)">快捷编辑</ArtButton>
+            <ArtButton size="small" v-if="superAdmin&&c.status!=='CLOSED'&&!c.closingSince" class="ui-btn ui-btn--sm" @click="inspect(c.clubId)">资料与状态</ArtButton>
+            <template v-if="!c.officialDemo">
+              <ArtButton size="small" v-if="superAdmin&&c.status!=='CLOSED'" class="ui-btn ui-btn--sm" @click="openInvites(c)">邀请码</ArtButton>
+              <ArtButton size="small" class="ui-btn ui-btn--sm" @click="navigate('a3.payments',{params:{clubId:c.clubId}})">支付版本</ArtButton>
+              <ArtButton size="small" class="ui-btn ui-btn--sm" @click="navigate('a3.referrals',{query:{clubId:c.clubId}})">变更请求</ArtButton>
+              <ArtButton size="small" v-if="c.status==='ACTIVE'" class="ui-btn ui-btn--sm" @click="inspect(c.clubId,true)">清偿</ArtButton>
+              <ArtButton size="small" v-if="superAdmin&&c.status!=='CLOSED'" class="ui-btn ui-btn--sm" @click="navigate('a3.closures',{query:{clubId:c.clubId}})">关店清偿</ArtButton>
+            </template>
+          </div>
         </template>
-      </div></td>
-    </tr></tbody>
-  </table></div>
+      </ElTableColumn>
+    </ArtTable>
+  </div>
   <UiDrawer :open="quickOpen" title="快捷编辑俱乐部" :subtitle="'俱乐部 ID：'+quickForm.clubId" @close="quickOpen=false">
-    <form class="ui-form-grid" @submit.prevent="submitQuickEdit">
-      <label class="ui-field"><span>俱乐部名称</span><input v-model.trim="quickForm.clubName" class="ui-input" required maxlength="64"/></label>
-      <label class="ui-field"><span>俱乐部公告（留空保持不变）</span><textarea v-model="quickForm.noticeText" class="ui-input" rows="4" maxlength="500" placeholder="输入新的门店公告内容"/></label>
-    </form>
+    <ArtForm class="ui-form-grid" @submit.prevent="submitQuickEdit">
+      <label class="ui-field"><span>俱乐部名称</span><ElInput v-model.trim="quickForm.clubName" class="art-field" required maxlength="64" /></label>
+      <label class="ui-field"><span>俱乐部公告（留空保持不变）</span><ElInput type="textarea" v-model="quickForm.noticeText" class="art-field" rows="4" maxlength="500" placeholder="输入新的门店公告内容" /></label>
+    </ArtForm>
     <template #footer>
-      <button class="ui-btn" type="button" :disabled="quickSaving" @click="quickOpen=false">取消</button>
-      <button class="ui-btn ui-btn--primary" type="button" :disabled="quickSaving" @click="submitQuickEdit">{{quickSaving?'保存中…':'保存修改'}}</button>
+      <ArtButton class="ui-btn" native-type="button" :disabled="quickSaving" @click="quickOpen=false">取消</ArtButton>
+      <ArtButton type="primary" :loading="quickSaving" class="ui-btn ui-btn--primary" native-type="button" :disabled="quickSaving" @click="submitQuickEdit">保存修改</ArtButton>
     </template>
   </UiDrawer>
   <UiDrawer :open="batchNoticeOpen" title="批量更新俱乐部公告" :subtitle="'已选中 '+pickedClubs.length+' 家俱乐部'" @close="batchNoticeOpen=false">
-    <form class="ui-form-grid" @submit.prevent="submitBatchNotice">
-      <label class="ui-field"><span>统一公告内容</span><textarea v-model="batchNoticeText" class="ui-input" rows="5" maxlength="500" required placeholder="输入将同步下发至已选俱乐部的公告内容"/></label>
-    </form>
+    <ArtForm class="ui-form-grid" @submit.prevent="submitBatchNotice">
+      <label class="ui-field"><span>统一公告内容</span><ElInput type="textarea" v-model="batchNoticeText" class="art-field" rows="5" maxlength="500" required placeholder="输入将同步下发至已选俱乐部的公告内容" /></label>
+    </ArtForm>
     <template #footer>
-      <button class="ui-btn" type="button" :disabled="batchSaving" @click="batchNoticeOpen=false">取消</button>
-      <button class="ui-btn ui-btn--primary" type="button" :disabled="batchSaving" @click="submitBatchNotice">{{batchSaving?'提交中…':'确认下发'}}</button>
+      <ArtButton class="ui-btn" native-type="button" :disabled="batchSaving" @click="batchNoticeOpen=false">取消</ArtButton>
+      <ArtButton type="primary" :loading="batchSaving" class="ui-btn ui-btn--primary" native-type="button" :disabled="batchSaving" @click="submitBatchNotice">确认下发</ArtButton>
     </template>
   </UiDrawer>
   <template v-if="versions">
-    <section v-if="can('A3.write')&&page===1" class="ui-panel"><h2>录入版本 {{next}}</h2>
+    <ArtCard as="section" v-if="can('A3.write')&&page===1" class="ui-panel"><h2>录入版本 {{next}}</h2>
       <p v-if="!finance" class="ui-status">当前身份尚未核验资金经办资质。</p>
-      <form v-else class="lc-form" @submit.prevent="createVersion">
-        <label>微信子商户号<input v-model.trim="payment.receiver" class="ui-input" inputmode="numeric" required pattern="[1-9][0-9]{7,11}" maxlength="12"/></label>
-        <label>微信应用 ID<input v-model.trim="payment.app" class="ui-input" required pattern="wx[0-9a-f]{16}" maxlength="18"/></label>
-        <label class="wide">渠道授权材料 SHA-256<input v-model.trim="payment.evidence" class="ui-input" required pattern="[0-9a-f]{64}" maxlength="64"/></label>
+      <ArtForm v-else class="lc-form" @submit.prevent="createVersion">
+        <label>微信子商户号<ElInput v-model.trim="payment.receiver" class="art-field" inputmode="numeric" required pattern="[1-9][0-9]{7,11}" maxlength="12" /></label>
+        <label>微信应用 ID<ElInput v-model.trim="payment.app" class="art-field" required pattern="wx[0-9a-f]{16}" maxlength="18" /></label>
+        <label class="wide">渠道授权材料 SHA-256<ElInput v-model.trim="payment.evidence" class="art-field" required pattern="[0-9a-f]{64}" maxlength="64" /></label>
         <div class="ui-toolbar wide"><span>受控密钥别名：club-{{activeClub}}-v{{next}}</span>
-          <button class="ui-btn ui-btn--primary">提交异人复核</button></div>
-      </form>
-    </section>
+          <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary">提交异人复核</ArtButton></div>
+      </ArtForm>
+    </ArtCard>
     <PaymentActivation :key="activeClub+'-'+latest" :club-id="activeClub" @refresh="read()"/>
-    <div v-if="versions.items.length" class="ui-table-wrap"><table class="ui-table"><thead><tr><th>版本</th><th>状态</th><th>通道</th><th>商户号</th><th>渠道核验</th></tr></thead>
-      <tbody><tr v-for="v in versions.items" :key="v.version"><td>{{v.version}}</td><td>{{display(v.state)}}</td><td>{{display(v.channel)}}</td>
-        <td>{{v.maskedReceiver??'未披露'}}</td><td>{{v.verified?'已核验':'未核验'}}</td></tr></tbody></table></div>
+    <div v-if="versions.items.length" class="ui-table-wrap">
+      <ArtTable :data="versions.items" row-key="version">
+        <ElTableColumn label="版本" min-width="138">
+          <template #default="{ row: v }">{{v.version}}</template>
+        </ElTableColumn>
+        <ElTableColumn label="状态" min-width="165">
+          <template #default="{ row: v }">{{display(v.state)}}</template>
+        </ElTableColumn>
+        <ElTableColumn label="通道" min-width="138">
+          <template #default="{ row: v }">{{display(v.channel)}}</template>
+        </ElTableColumn>
+        <ElTableColumn label="商户号" min-width="138">
+          <template #default="{ row: v }">{{v.maskedReceiver??'未披露'}}</template>
+        </ElTableColumn>
+        <ElTableColumn label="渠道核验" min-width="138">
+          <template #default="{ row: v }">{{v.verified?'已核验':'未核验'}}</template>
+        </ElTableColumn>
+      </ArtTable>
+    </div>
   </template>
-  <div v-if="closing?.items.length" class="ui-table-wrap"><table class="ui-table"><thead><tr><th>俱乐部</th><th>申请</th><th>核查</th><th>终审</th></tr></thead>
-    <tbody><tr v-for="r in closing.items" :key="r.clubId"><td>{{r.name}} · {{r.clubId}}</td><td>{{runoffQueueLabel(r.source,r.platformStatus)}} · {{timestamp(r.requestedAt)}}
-      <small v-if="r.platformActor"><br/>平台经办 {{r.platformActor}} · {{timestamp(r.platformRequestedAt)}}</small></td>
-      <td>{{timestamp(r.checkedAt)}}</td><td><button v-if="!r.closedAt" class="ui-btn" @click="inspect(r.clubId,true)">进度与清偿</button>
-      <span v-else>{{timestamp(r.closedAt)}}</span></td></tr></tbody></table></div>
+  <div v-if="closing?.items.length" class="ui-table-wrap">
+    <ArtTable :data="closing.items" row-key="clubId">
+      <ElTableColumn label="俱乐部" min-width="165">
+        <template #default="{ row: r }">{{r.name}} · {{r.clubId}}</template>
+      </ElTableColumn>
+      <ElTableColumn label="申请" min-width="138">
+        <template #default="{ row: r }">
+          {{runoffQueueLabel(r.source,r.platformStatus)}} · {{timestamp(r.requestedAt)}}
+          <small v-if="r.platformActor"><br/>平台经办 {{r.platformActor}} · {{timestamp(r.platformRequestedAt)}}</small>
+        </template>
+      </ElTableColumn>
+      <ElTableColumn label="核查" min-width="138">
+        <template #default="{ row: r }">{{timestamp(r.checkedAt)}}</template>
+      </ElTableColumn>
+      <ElTableColumn label="终审" min-width="138">
+        <template #default="{ row: r }">
+          <ArtButton v-if="!r.closedAt" class="ui-btn" @click="inspect(r.clubId,true)">进度与清偿</ArtButton>
+          <span v-else>{{timestamp(r.closedAt)}}</span>
+        </template>
+      </ElTableColumn>
+    </ArtTable>
+  </div>
   <template v-if="mode==='a3.referrals'">
-    <form class="ui-toolbar" @submit.prevent="page=1;read()">
-      <label><input v-model="pending" type="checkbox"/> 仅待处理</label><span v-if="filterClub">门店 {{filterClub}}</span>
-      <button class="ui-btn">筛选</button><button v-if="filterClub" type="button" class="ui-btn" @click="navigate('a3.referrals')">全部门店</button>
-    </form>
-    <div v-if="inbox?.items.length" class="ui-table-wrap"><table class="ui-table"><thead><tr><th>门店</th><th>类别</th><th>发起时间</th><th>处理结果</th></tr></thead>
-      <tbody><tr v-for="r in inbox.items" :key="r.clubId+':'+r.requestId"><td>{{r.clubId}}</td><td>{{display(r.category)}} · {{display(r.reasonCode)}}</td>
-        <td>{{timestamp(r.openedAt)}}</td><td><div v-if="r.status==='OPEN'&&can('A3.write')" class="ui-toolbar">
-          <button class="ui-btn" @click="receipt(r,'DECLINED')">驳回</button><button class="ui-btn" @click="receipt(r,'REFERRED')">受理</button>
-        </div><span v-else>{{display(r.status)}} · {{timestamp(r.handledAt)}}</span></td></tr></tbody></table></div>
+    <ArtForm class="ui-toolbar" @submit.prevent="page=1;read()">
+      <label><ArtCheck><input v-model="pending" type="checkbox" /></ArtCheck> 仅待处理</label><span v-if="filterClub">门店 {{filterClub}}</span>
+      <ArtButton native-type="submit" class="ui-btn">筛选</ArtButton><ArtButton v-if="filterClub" native-type="button" class="ui-btn" @click="navigate('a3.referrals')">全部门店</ArtButton>
+    </ArtForm>
+    <div v-if="inbox?.items.length" class="ui-table-wrap">
+      <ArtTable :data="inbox.items" :row-key="(r: any) => r.clubId+':'+r.requestId">
+        <ElTableColumn label="门店" min-width="165">
+          <template #default="{ row: r }">{{r.clubId}}</template>
+        </ElTableColumn>
+        <ElTableColumn label="类别" min-width="138">
+          <template #default="{ row: r }">{{display(r.category)}} · {{display(r.reasonCode)}}</template>
+        </ElTableColumn>
+        <ElTableColumn label="发起时间" min-width="165">
+          <template #default="{ row: r }">{{timestamp(r.openedAt)}}</template>
+        </ElTableColumn>
+        <ElTableColumn label="处理结果" min-width="138">
+          <template #default="{ row: r }">
+            <div v-if="r.status==='OPEN'&&can('A3.write')" class="ui-toolbar">
+              <ArtButton class="ui-btn" @click="receipt(r,'DECLINED')">驳回</ArtButton><ArtButton class="ui-btn" @click="receipt(r,'REFERRED')">受理</ArtButton>
+            </div><span v-else>{{display(r.status)}} · {{timestamp(r.handledAt)}}</span>
+          </template>
+        </ElTableColumn>
+      </ArtTable>
+    </div>
   </template>
-  <p v-if="activeData&&!activeData.items.length" class="ui-empty">没有该条件下的记录。</p>
-  <div v-if="activeData" class="ui-toolbar"><button class="ui-btn" :disabled="busy||page===1" @click="read(-1)">上一页</button>
-    <span>第 {{page}} 页</span><button class="ui-btn" :disabled="busy||!activeData.hasMore" @click="read(1)">下一页</button></div>
-  <el-drawer v-model="inviteDrawerOpen" :title="'邀请码管理 · '+(inviteClub?.clubName??'')" size="500px">
+  <ElEmpty v-if="activeData&&!activeData.items.length" class="ui-empty" :image-size="82"><template #description>没有该条件下的记录。</template></ElEmpty>
+  <div v-if="activeData" class="ui-toolbar"><ArtButton class="ui-btn" :disabled="busy||page===1" @click="read(-1)">上一页</ArtButton>
+    <span>第 {{page}} 页</span><ArtButton class="ui-btn" :disabled="busy||!activeData.hasMore" @click="read(1)">下一页</ArtButton></div>
+  <ArtDrawer v-model="inviteDrawerOpen" :title="'邀请码管理 · '+(inviteClub?.clubName??'')" size="500px">
     <div style="display:flex;gap:8px;margin-bottom:14px">
       <el-input v-model="inviteForm.inviteCode" placeholder="新邀请码（汉字/字母/数字）" maxlength="16" />
       <el-input v-model="inviteForm.channelLabel" placeholder="渠道标签" style="width:130px" maxlength="32" />
-      <el-button type="primary" :loading="inviteSaving" @click="addInvite">新增</el-button>
+      <ArtButton type="primary" :loading="inviteSaving" @click="addInvite">新增</ArtButton>
     </div>
-    <el-table :data="invites" border size="small">
+    <ArtTable :data="invites" border size="small">
       <el-table-column prop="inviteCode" label="邀请码" width="120" />
       <el-table-column prop="channelLabel" label="渠道" />
       <el-table-column prop="joinedCount" label="已绑定" width="70" align="center" />
       <el-table-column prop="status" label="状态" width="80" align="center" />
       <el-table-column label="操作" width="70" align="center">
         <template #default="{ row }">
-          <el-button v-if="row.status==='ACTIVE'" link type="danger" size="small" @click="disableInvite(row.codeId)">停用</el-button>
+          <ArtButton v-if="row.status==='ACTIVE'" link type="danger" size="small" @click="disableInvite(row.codeId)">停用</ArtButton>
         </template>
       </el-table-column>
-    </el-table>
-  </el-drawer>
+    </ArtTable>
+  </ArtDrawer>
   <ConfirmAction v-if="action" v-bind="action" @cancel="action=undefined" @saved="saved"/>
 </section>
 </template>
 <style scoped>
 .lc-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(17rem,100%),1fr));gap:1rem;margin:1rem 0}
-.lc-form .wide{grid-column:1/-1}.lc-form .ui-input{width:100%;display:block;margin-top:.35rem}
+.lc-form .wide{grid-column:1/-1}.lc-form .art-field{width:100%;margin-top:.35rem}
 .ui-table td{overflow-wrap:anywhere}.ui-table small{font-variant-numeric:tabular-nums}
 </style>

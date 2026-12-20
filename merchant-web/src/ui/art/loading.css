@@ -1,0 +1,37 @@
+/* Art Design Pro, MIT: assets/svg/loading.ts + assets/styles/core/router-transition.scss */
+.art-loading {
+  display: grid; place-items: center; min-height: 148px;
+  --theme-color: var(--ui-accent, #365cf5);
+}
+.art-loading.full { position: fixed; inset: 0; z-index: 2001; background: var(--ui-bg, white); }
+.art-loading.mask {
+  position: absolute; inset: 0; z-index: 100; min-height: 0;
+  background: color-mix(in srgb, var(--ui-bg) 88%, transparent);
+  border-radius: inherit;
+}
+.art-loading.inline { display: inline-flex; min-height: 0; vertical-align: middle; --theme-color: currentColor; }
+.art-loading.inline svg { width: 1.2em; height: 1.2em; }
+.art-spinner {
+  transform-origin: 20px 20px;
+  animation: art-rotate 1.6s linear infinite;
+}
+.art-dot {
+  fill: var(--theme-color);
+  animation: art-dot-fade 1.6s infinite;
+}
+.art-dot:nth-child(1) { animation-delay: 0s; }
+.art-dot:nth-child(2) { animation-delay: 0.5s; }
+.art-dot:nth-child(3) { animation-delay: 1s; }
+.art-dot:nth-child(4) { animation-delay: 1.5s; }
+@keyframes art-rotate {
+  100% { transform: rotate(360deg); }
+}
+@keyframes art-dot-fade {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+
+@media (prefers-reduced-motion: reduce) {
+  .art-spinner, .art-dot { animation: none !important; }
+}

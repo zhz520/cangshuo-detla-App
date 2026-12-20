@@ -1,7 +1,16 @@
 Art Design Pro (Daymychen/art-design-pro)
 Revision: f3aaf58eec1a0e988f162352c33862327a484f95
-Adapted from src/components/core/cards/art-stats-card and src/components/core/tables/art-table-header.
-Local changes: standalone Vue imports, accessibility, local styles and domain-specific display.
+Source: github.com/Daymychen/art-design-pro at the revision above
+Adapted from src/components/core:
+  layouts/art-{header-bar,page-content,work-tab,breadcrumb,global-search,settings-panel}
+  layouts/art-menus/art-sidebar-menu (including widget/SidebarSubmenu)
+  views/login/{LoginLeftView,AuthTopBar}, base/art-back-to-top, widget/art-icon-button
+  forms/art-{form,search-bar}, tables/art-{table,table-header}
+  cards/art-{stats-card,line-chart-card,data-list-card}
+Also: src/views/auth/login, src/assets/{svg/loading.ts,images/svg/login_icon.svg},
+  src/assets/styles/core/{app,router-transition,el-ui}.scss
+Local adaptation: scoped Vue imports and slots, Element Plus, native secured forms,
+  accessible motion, custom CSS and routes. No upstream accounts, data, stores or CDN.
 
 MIT License
 

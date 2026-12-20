@@ -1,4 +1,12 @@
 <script setup lang="ts">
+import ArtDetails from '../../ui/art/ArtDetails.vue'
+import ArtButton from '../../ui/art/ArtButton.vue'
+import { ElTag } from 'element-plus/es/components/tag/index'
+import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtLoading from '../../ui/art/ArtLoading.vue'
+import ArtEmpty from '../../ui/art/ArtEmpty.vue'
+import ArtStatsCard from '../../ui/art/ArtStatsCard.vue'
+import { ElAlert } from 'element-plus/es/components/alert/index'
 import { computed } from 'vue'
 import { useMerchant } from '../../core/context.ts'
 import { canInspectStore } from '../../core/storeSignals.ts'
@@ -31,67 +39,70 @@ function toggleDuty() {
 
 <template>
   <section class="ui-page">
-    <header class="ui-page-head">
+    <header class="art-card-header ui-page-head">
       <div><h1>经营概览</h1><p>{{ session?.clubName }}</p></div>
       <div class="ui-toolbar">
-        <button v-if="can('orders.read') && !session?.official" class="ui-btn" :disabled="overview.busy.value" @click="overview.refresh">
+        <ArtButton v-if="can('orders.read') && !session?.official" class="ui-btn" :disabled="overview.busy.value" @click="overview.refresh">
           <UiIcon name="refresh"/>刷新概况
-        </button>
-        <span class="ui-badge" :class="onDuty ? 'ui-badge--ok' : 'ui-badge--orange'">{{ session?.status === 'ON_DUTY' ? '在岗' : session?.status === 'OFF_DUTY' ? '下班' : '状态未确认' }}</span>
-        <button v-if="can('staff.duty')" class="ui-btn ui-btn--primary" :disabled="action.busy.value" @click="toggleDuty">
-          {{ onDuty ? '下班' : '上班' }}
-        </button>
+        </ArtButton>
+        <ElTag disable-transitions class="ui-badge" :class="onDuty ? 'ui-badge--ok' : 'ui-badge--orange'">{{ session?.status === 'ON_DUTY' ? '在岗' : session?.status === 'OFF_DUTY' ? '下班' : '状态未确认' }}</ElTag>
+        <ArtButton type="primary" v-if="can('staff.duty')" class="ui-btn ui-btn--primary" :disabled="action.busy.value" @click="toggleDuty" :loading="action.busy.value">{{ onDuty ? '下班' : '上班' }}</ArtButton>
       </div>
     </header>
-    <p v-if="action.error.value" class="ui-error" role="alert">{{ action.error.value }}
-      <button v-if="action.canRetry.value" class="ui-btn" @click="action.retry">重试刚才操作</button>
-    </p>
+    <ElAlert v-if="action.error.value" class="ui-error" type="error" :closable="false"><template #title>{{ action.error.value }}
+      <ArtButton v-if="action.canRetry.value" class="ui-btn" @click="action.retry">重试</ArtButton>
+    </template></ElAlert>
     <p v-else-if="action.status.value" class="ui-status" role="status">{{ action.status.value }}</p>
-    <div v-if="session?.official" class="ui-empty">官方体验空间的模拟单不计入门店实收。</div>
-    <div v-else-if="!can('orders.read')" class="ui-empty">当前账号没有经营概览权限。</div>
+    <ArtEmpty v-if="session?.official">官方体验空间的模拟单不计入门店实收。</ArtEmpty>
+    <ArtEmpty v-else-if="!can('orders.read')">当前账号没有经营概览权限。</ArtEmpty>
     <AnalyticsPanel v-else/>
-    <div v-if="overview.busy.value && !overview.value.value" class="ui-skeleton" role="status">正在读取经营概览…</div>
-    <div v-else-if="overview.error.value" class="ui-error" role="alert">{{ overview.error.value }}
-      <button class="ui-btn" @click="overview.refresh">重试</button>
-    </div>
+    <ArtLoading v-if="overview.busy.value && !overview.value.value"/>
+    <ElAlert v-else-if="overview.error.value" class="ui-error" type="error" :closable="false"><template #title>{{ overview.error.value }}
+      <ArtButton class="ui-btn" @click="overview.refresh">重试</ArtButton>
+    </template></ElAlert>
     <template v-else-if="overview.value.value">
       <div class="ui-grid m1-metrics">
-        <article class="ui-panel"><h2>在岗员工</h2><p>{{ overview.value.value.onDuty }}</p></article>
-        <button class="ui-panel task" @click="navigate('m2.refunds')"><span>待审退款 <UiIcon name="chevron-right"/></span><p>{{ overview.value.value.pending }}</p></button>
-        <button v-if="can('cs.lock')" class="ui-panel task" @click="navigate('m3.conversations')"><span>我的未关闭会话 <UiIcon name="chevron-right"/></span><p>{{ overview.value.value.chats }}</p></button>
-        <article v-else class="ui-panel"><h2>我的未关闭会话</h2><p>{{ overview.value.value.chats }}</p></article>
+        <ArtStatsCard title="在岗员工" :count="overview.value.value.onDuty"/>
+        <ArtStatsCard title="待审退款" :count="overview.value.value.pending" interactive show-arrow @click="navigate('m2.refunds')"/>
+        <ArtStatsCard title="我的未关闭会话" :count="overview.value.value.chats" :interactive="can('cs.lock')" :show-arrow="can('cs.lock')"
+          @click="can('cs.lock') && navigate('m3.conversations')"/>
       </div>
-      <details class="ui-panel"><summary>近 7 天订单台账 · 按订单付款时间</summary>
+      <ArtDetails class="art-card ui-panel"><template #title>近 7 天订单台账 · 按订单付款时间</template>
         <p v-if="today" class="ui-muted">今日未全退订单 {{ today.paid }} 笔，扣除退款后 ¥{{ formatCents(today.netCents) }}。台账包含尚未匹配渠道回单的订单。</p>
         <div v-if="overview.value.value.days.length" class="ui-table-wrap">
-          <table class="ui-table">
-            <thead><tr><th scope="col">日期</th><th scope="col">有效支付单</th><th scope="col">净实收</th></tr></thead>
-            <tbody><tr v-for="day in overview.value.value.days" :key="day.dayLabel"><td>{{ day.dayLabel }}</td><td>{{ day.paid }}</td><td>¥{{ formatCents(day.netCents) }}</td></tr></tbody>
-          </table>
+          <ArtTable :data="overview.value.value.days" row-key="dayLabel" :columns="[
+            { prop:'dayLabel', label:'日期', minWidth:125 },
+            { prop:'paid', label:'有效支付单', minWidth:98 },
+            { prop:'netCents', label:'净实收', minWidth:96, align:'right' },
+          ]">
+            <template #dayLabel="{ row:day }">{{ day.dayLabel }}</template>
+            <template #paid="{ row:day }">{{ day.paid }}</template>
+            <template #netCents="{ row:day }">¥{{ formatCents(day.netCents) }}</template>
+          </ArtTable>
         </div>
-        <p v-else class="ui-empty">暂无记录。</p>
-      </details>
+        <ArtEmpty v-else>暂无记录。</ArtEmpty>
+      </ArtDetails>
     </template>
-    <article v-if="can('finance.read') && !session?.official" class="ui-panel">
+    <article v-if="can('finance.read') && !session?.official" class="art-card ui-panel">
       <h2>分账与抵扣金</h2>
       <div class="ui-grid m1-metrics">
         <div><h3>可用抵扣金</h3>
           <span v-if="rebate.value.value">¥{{ formatCents(rebate.value.value.availableCents) }}</span>
-          <span v-else-if="rebate.busy.value">读取中…</span>
+          <ArtLoading v-else-if="rebate.busy.value" inline/>
           <span v-else>{{ rebate.error.value || '暂无记录' }}</span>
-          <button v-if="rebate.error.value" class="ui-btn" type="button" @click="rebate.refresh">重试</button>
+          <ArtButton v-if="rebate.error.value" class="ui-btn" @click="rebate.refresh">重试</ArtButton>
         </div>
         <div><h3>分账授权</h3>
-          <span v-if="payment.value.value?.observedLocally">隔离环境有可核验记录 · 上限 {{ formatBps(payment.value.value.maximumBps) }}</span>
-          <span v-else-if="payment.busy.value">读取中…</span>
+          <span v-if="payment.value.value?.observedLocally">测试记录（非正式授权）· 上限 {{ formatBps(payment.value.value.maximumBps) }}</span>
+          <ArtLoading v-else-if="payment.busy.value" inline/>
           <span v-else>当前不可核验</span>
         </div>
       </div>
     </article>
-    <div v-if="shortcuts.length" class="ui-panel">
+    <div v-if="shortcuts.length" class="art-card ui-panel">
       <h2>快捷入口</h2>
       <div class="ui-toolbar">
-        <button v-for="route in shortcuts" :key="route.id" type="button" class="ui-btn" @click="navigate(route.id)">{{ route.title }}</button>
+        <ArtButton v-for="route in shortcuts" :key="route.id" class="ui-btn" @click="navigate(route.id)">{{ route.title }}</ArtButton>
       </div>
     </div>
   </section>
@@ -99,9 +110,4 @@ function toggleDuty() {
 
 <style scoped>
 .m1-metrics { grid-template-columns: repeat(auto-fit,minmax(min(155px,100%),1fr)); }
-.task { text-align:left; }
-.task:hover { border-color:var(--ui-accent); }
-.task span { display:flex; justify-content:space-between; align-items:center; }
-.m1-metrics h2,.task span { color:var(--ui-text-secondary); font-size: .9rem; font-weight: 600; }
-.m1-metrics .ui-panel p { color:var(--ui-text); font-weight:600; margin: .55rem 0 .1rem; font-size: 1.6rem; font-variant-numeric: tabular-nums; }
 </style>

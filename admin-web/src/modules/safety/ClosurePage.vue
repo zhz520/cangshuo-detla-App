@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtLoading from '../../components/art/ArtLoading.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import {ref,onMounted} from 'vue'
 import {adminId} from '../../core/decimal.ts'
 import {obj} from './contracts.ts'
@@ -55,38 +59,51 @@ function decide(action:'APPROVE'|'REJECT'|'EXECUTE'){
   <main class="ui-page">
     <header class="ui-page-head">
       <div><h1>账号注销审批</h1><p>按用户本人提交的申请逐单审核。冷静期结束后才可决策。</p></div>
-      <button class="ui-btn" :disabled="busy" @click="refresh()">刷新</button>
+      <ArtButton class="ui-btn" :disabled="busy" @click="refresh()">刷新</ArtButton>
     </header>
+    <ArtLoading v-if="busy" />
     <p v-if="error" class="ui-error" role="alert">{{error}}</p><p v-if="notice" class="ui-status" role="status">{{notice}}</p>
-    <section v-if="detail" class="ui-panel">
+    <ArtCard as="section" v-if="detail" class="ui-panel">
       <h2>清账预检 · {{detail.id}}</h2>
       <p>{{!detail.mature?'仍在冷静期':detail.cleared?'审批已通过，未执行注销':'等待审批'}}</p>
       <p v-if="detail.blockers.length" class="ui-error">{{detail.blockers.join('、')}}</p>
       <p v-else>本次预检未发现阻断项。提交时会再次核验全部俱乐部中的关联业务与同意记录。</p>
       <div v-if="detail.mature&&write" class="ui-toolbar">
-        <button class="ui-btn" :disabled="busy" @click="decide('REJECT')">驳回</button>
-        <button v-if="!detail.cleared" class="ui-btn ui-btn--primary" :disabled="busy||!!detail.blockers.length" @click="decide('APPROVE')">通过清账审核</button>
+        <ArtButton class="ui-btn" :disabled="busy" @click="decide('REJECT')">驳回</ArtButton>
+        <ArtButton type="primary" v-if="!detail.cleared" class="ui-btn ui-btn--primary" :disabled="busy||!!detail.blockers.length" @click="decide('APPROVE')">通过清账审核</ArtButton>
         <template v-else-if="!detail.blockers.length">
-          <input v-model.trim="typed" class="ui-input" placeholder="输入完整工单号" aria-label="确认注销工单号" maxlength="19" autocomplete="off">
-          <button class="ui-btn ui-btn--danger" :disabled="busy||typed!==detail.id" @click="decide('EXECUTE')">执行永久注销</button>
+          <ElInput v-model.trim="typed" class="art-field" placeholder="输入完整工单号" aria-label="确认注销工单号" maxlength="19" autocomplete="off" />
+          <ArtButton type="danger" plain class="ui-btn ui-btn--danger" :disabled="busy||typed!==detail.id" @click="decide('EXECUTE')">执行永久注销</ArtButton>
         </template>
       </div>
-    </section>
-    <section class="ui-panel">
+    </ArtCard>
+    <ArtCard as="section" class="ui-panel">
       <h2>待办工单</h2>
-      <div v-if="rows.length" class="ui-table-wrap"><table class="ui-table">
-        <thead><tr><th>工单号</th><th>申请时间（UTC）</th><th>可审核时间（UTC）</th><th>进度</th><th>操作</th></tr></thead>
-        <tbody><tr v-for="row in rows" :key="row.id">
-          <td>{{row.id}}</td><td>{{row.created.slice(0,16).replace('T',' ')}}</td><td>{{row.after.slice(0,16).replace('T',' ')}}</td>
-          <td>{{row.cleared?'待执行':'待审核'}}</td><td><button class="ui-btn" :disabled="busy" @click="inspect(row.id)">清账预检</button></td>
-        </tr></tbody>
-      </table></div>
-      <p v-else class="ui-empty">{{busy?'加载中…':'当前没有待办工单'}}</p>
-      <div class="ui-toolbar">
-        <button v-if="cursor!=='0'" class="ui-btn" :disabled="busy" @click="refresh('0')">首页</button>
-        <button v-if="rows.length===50" class="ui-btn" :disabled="busy" @click="refresh(rows.at(-1)?.id)">下一页</button>
+      <div v-if="rows.length" class="ui-table-wrap">
+        <ArtTable :data="rows" row-key="id">
+          <ElTableColumn label="工单号" min-width="138">
+            <template #default="{ row }">{{row.id}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="申请时间（UTC）" min-width="165">
+            <template #default="{ row }">{{row.created.slice(0,16).replace('T',' ')}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="可审核时间（UTC）" min-width="165">
+            <template #default="{ row }">{{row.after.slice(0,16).replace('T',' ')}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="进度" min-width="138">
+            <template #default="{ row }">{{row.cleared?'待执行':'待审核'}}</template>
+          </ElTableColumn>
+          <ElTableColumn label="操作" min-width="250">
+            <template #default="{ row }"><ArtButton class="ui-btn" :disabled="busy" @click="inspect(row.id)">清账预检</ArtButton></template>
+          </ElTableColumn>
+        </ArtTable>
       </div>
-    </section>
+      <ElEmpty v-else-if="!busy" class="ui-empty" :image-size="82"><template #description>当前没有待办工单</template></ElEmpty>
+      <div class="ui-toolbar">
+        <ArtButton v-if="cursor!=='0'" class="ui-btn" :disabled="busy" @click="refresh('0')">首页</ArtButton>
+        <ArtButton v-if="rows.length===50" class="ui-btn" :disabled="busy" @click="refresh(rows.at(-1)?.id)">下一页</ArtButton>
+      </div>
+    </ArtCard>
     <ConfirmAction v-if="confirm" :label="confirm.label" @cancel="confirm=null" @confirm="commit($event,refresh)"/>
   </main>
 </template>

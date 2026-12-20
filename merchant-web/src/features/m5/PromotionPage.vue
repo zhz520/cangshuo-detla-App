@@ -1,4 +1,13 @@
 <script setup lang="ts">
+import ArtRequiredSelect from '../../ui/art/ArtRequiredSelect.vue'
+import ArtFilePicker from '../../ui/art/ArtFilePicker.vue'
+import ArtButton from '../../ui/art/ArtButton.vue'
+import { ElCheckbox } from 'element-plus/es/components/checkbox/index'
+import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtEmpty from '../../ui/art/ArtEmpty.vue'
+import ArtForm from '../../ui/art/ArtForm.vue'
+import { ElSelect, ElOption } from 'element-plus/es/components/select/index'
+import { ElInput } from 'element-plus/es/components/input/index'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useMerchant } from '../../core/context'
 import { ack, fileAck, label, positive, promotion } from './contracts'
@@ -70,83 +79,114 @@ function postRebate(){
 </script>
 <template>
   <section class="ui-page">
-    <header class="ui-page-head"><h1>门店推广</h1><button class="ui-btn" type="button" @click="refresh">刷新</button></header>
+    <header class="art-card-header ui-page-head"><h1>门店推广</h1><ArtButton class="ui-btn" @click="refresh">刷新</ArtButton></header>
     <ActionFeedback v-bind="{error:action.error.value,note:action.note.value,canRetry:action.canRetry.value}" @retry="action.retry" @clear="action.clear"/>
-    <p v-if="dashboard.code.value===40400" class="ui-empty">此账号暂无可见的已激活推广档案。已提交的申请由平台认证。</p>
+    <ArtEmpty v-if="dashboard.code.value===40400">此账号暂无可见的已激活推广档案。已提交的申请由平台认证。</ArtEmpty>
     <PanelFeedback v-else :state="dashboard.state.value" :error="dashboard.error.value" @reload="refresh"/>
-    <form v-if="owner" class="ui-panel ui-toolbar" @submit.prevent="enterCode">
-      <label>推广方式 <select v-model="codeMode" class="ui-input">
-        <option v-if="!dashboard.data.value" value="apply">申请本店推广码</option><option value="bind">绑定推广归属</option>
-      </select></label>
-      <label>推广码 <input v-model.trim="codeInput" class="ui-input" maxlength="32" required></label>
-      <button class="ui-btn" :disabled="!action.beforeSubmit(owner)||(codeMode==='apply'&&!!dashboard.data.value)">提交</button>
-    </form>
+    <ArtForm v-if="owner" class="art-card ui-panel ui-toolbar" @submit.prevent="enterCode">
+      <label>推广方式 <ElSelect v-model="codeMode" class="art-select" :empty-values="[null,undefined]">
+        <ElOption v-if="!dashboard.data.value" value="apply" label="申请本店推广码"/><ElOption value="bind" label="绑定推广归属"/>
+      </ElSelect></label>
+      <label>推广码 <ElInput v-model.trim="codeInput" class="art-input" maxlength="32" required/></label>
+      <ArtButton native-type="submit" class="ui-btn" :disabled="!action.beforeSubmit(owner)||(codeMode==='apply'&&!!dashboard.data.value)" :loading="action.busy.value">提交</ArtButton>
+    </ArtForm>
     <template v-if="dashboard.data.value">
-      <article class="ui-panel">
+      <article class="art-card ui-panel">
         <h2>{{dashboard.data.value.levelName}}</h2>
         <p>推广码 <strong>{{dashboard.data.value.code}}</strong> · {{dashboard.data.value.shareBps}} bps · {{dashboard.data.value.lifetime?'终身归属':'按绑定期限'}}</p>
       </article>
-      <article class="ui-panel">
+      <article class="art-card ui-panel">
         <h2>一级推广归属</h2>
-        <div v-if="dashboard.data.value.clubs.length" class="ui-table-wrap"><table class="ui-table">
-          <thead><tr><th>归属门店</th><th>有效期</th><th>累计净额</th><th>本月</th><th>待审</th><th>已结</th><th>冻结</th><th>追偿</th><th>可申请</th></tr></thead>
-          <tbody><tr v-for="c in dashboard.data.value.clubs" :key="c.sourceClubId">
-            <td>{{c.name}}</td><td>{{c.lifetime?'终身':c.expiresAt??'—'}}</td><td>{{centsText(c.earnedCents)}}</td>
-            <td>{{centsText(c.monthCents)}}</td><td>{{centsText(c.heldCents)}}</td><td>{{centsText(c.settledCents)}}</td>
-            <td>{{centsText(c.frozenCents)}}</td><td>{{centsText(c.recoveryCents)}}</td><td>{{centsText(c.payableCents)}}</td>
-          </tr></tbody>
-        </table></div><p v-else class="ui-empty">暂无已归属门店</p>
+        <div v-if="dashboard.data.value.clubs.length" class="ui-table-wrap"><ArtTable :data="dashboard.data.value.clubs" row-key="sourceClubId" :columns="[
+            { prop:'name', label:'归属门店', minWidth:164 },
+            { prop:'lifetime', label:'有效期', minWidth:96 },
+            { prop:'earnedCents', label:'累计净额', minWidth:96, align:'right' },
+            { prop:'monthCents', label:'本月', minWidth:96, align:'right' },
+            { prop:'heldCents', label:'待审', minWidth:96, align:'right' },
+            { prop:'settledCents', label:'已结', minWidth:96, align:'right' },
+            { prop:'frozenCents', label:'冻结', minWidth:96, align:'right' },
+            { prop:'recoveryCents', label:'追偿', minWidth:96, align:'right' },
+            { prop:'payableCents', label:'可申请', minWidth:96, align:'right' },
+          ]">
+            <template #name="{ row:c }">{{c.name}}</template>
+            <template #lifetime="{ row:c }">{{c.lifetime?'终身':c.expiresAt??'—'}}</template>
+            <template #earnedCents="{ row:c }">{{centsText(c.earnedCents)}}</template>
+            <template #monthCents="{ row:c }">{{centsText(c.monthCents)}}</template>
+            <template #heldCents="{ row:c }">{{centsText(c.heldCents)}}</template>
+            <template #settledCents="{ row:c }">{{centsText(c.settledCents)}}</template>
+            <template #frozenCents="{ row:c }">{{centsText(c.frozenCents)}}</template>
+            <template #recoveryCents="{ row:c }">{{centsText(c.recoveryCents)}}</template>
+            <template #payableCents="{ row:c }">{{centsText(c.payableCents)}}</template>
+          </ArtTable></div><ArtEmpty v-else>暂无已归属门店</ArtEmpty>
       </article>
-      <article class="ui-panel">
+      <article class="art-card ui-panel">
         <div class="ui-toolbar"><h2>推广月结</h2>
-          <select v-model="period" class="ui-input" aria-label="推广账期"><option value="">全部账期</option>
-            <option v-for="p in new Set(dashboard.data.value.statements.map(s=>s.settleMonth))" :key="p" :value="p">{{p}}</option>
-          </select>
+          <ElSelect v-model="period" class="art-select" aria-label="推广账期" :empty-values="[null,undefined]"><ElOption value="" label="全部账期"/>
+            <ElOption v-for="p in new Set(dashboard.data.value.statements.map(s=>s.settleMonth))" :key="p" :value="p" :label="p"/>
+          </ElSelect>
         </div>
-        <div v-if="statements.length" class="ui-table-wrap"><table class="ui-table">
-          <thead><tr><th>账期</th><th>门店</th><th>佣金</th><th>退单扣减</th><th>违规扣罚</th><th>释放</th><th>净额</th></tr></thead>
-          <tbody><tr v-for="s in statements" :key="s.sourceClubId+s.settleMonth">
-            <td>{{s.settleMonth}}</td><td>{{s.name}}</td><td>{{centsText(s.earnedCents)}}</td><td>{{centsText(s.refundCents)}}</td>
-            <td>{{centsText(s.penaltyCents)}}</td><td>{{centsText(s.releaseCents)}}</td><td>{{centsText(s.netCents)}}</td>
-          </tr></tbody>
-        </table></div><p v-else class="ui-empty">暂无已封存账期</p>
+        <div v-if="statements.length" class="ui-table-wrap"><ArtTable :data="statements" :row-key="s => s.sourceClubId+s.settleMonth" :columns="[
+            { prop:'settleMonth', label:'账期', minWidth:96 },
+            { prop:'name', label:'门店', minWidth:164 },
+            { prop:'earnedCents', label:'佣金', minWidth:96, align:'right' },
+            { prop:'refundCents', label:'退单扣减', minWidth:96, align:'right' },
+            { prop:'penaltyCents', label:'违规扣罚', minWidth:96, align:'right' },
+            { prop:'releaseCents', label:'释放', minWidth:96, align:'right' },
+            { prop:'netCents', label:'净额', minWidth:96, align:'right' },
+          ]">
+            <template #settleMonth="{ row:s }">{{s.settleMonth}}</template>
+            <template #name="{ row:s }">{{s.name}}</template>
+            <template #earnedCents="{ row:s }">{{centsText(s.earnedCents)}}</template>
+            <template #refundCents="{ row:s }">{{centsText(s.refundCents)}}</template>
+            <template #penaltyCents="{ row:s }">{{centsText(s.penaltyCents)}}</template>
+            <template #releaseCents="{ row:s }">{{centsText(s.releaseCents)}}</template>
+            <template #netCents="{ row:s }">{{centsText(s.netCents)}}</template>
+          </ArtTable></div><ArtEmpty v-else>暂无已封存账期</ArtEmpty>
       </article>
-      <form v-if="owner&&eligible.length" class="ui-panel" @submit.prevent="requestFunds">
+      <ArtForm v-if="owner&&eligible.length" class="art-card ui-panel" @submit.prevent="requestFunds">
         <h2>提交推广结算申请</h2>
         <div class="ui-toolbar">
-          <label>来源门店 <select v-model="source" class="ui-input" required :disabled="action.busy.value||action.canRetry.value"><option value="" disabled>请选择</option>
-            <option v-for="c in eligible" :key="c.sourceClubId" :value="c.sourceClubId">{{c.name}} · {{centsText(c.payableCents)}}</option>
-          </select></label>
-          <label>申请金额（分） <input v-model.trim="value" class="ui-input" inputmode="numeric" maxlength="19" required></label>
-          <button type="button" v-if="selectedClub" class="ui-btn ui-btn--link" @click="value=selectedClub.payableCents">填入全部可申请金额</button>
-          <label>用途 <select v-model="kind" class="ui-input"><option value="rebate">转商业折扣抵扣金</option><option v-if="canUpload" value="invoice">企业凭票申请</option></select></label>
+          <ArtRequiredSelect v-model="source" :disabled="action.busy.value||action.canRetry.value" label="来源门店" placeholder="请选择"
+            :options="eligible.map(c=>({value:c.sourceClubId,label:c.name+' · '+centsText(c.payableCents)}))"/>
+          <label>申请金额（分） <ElInput v-model.trim="value" class="art-input" inputmode="numeric" maxlength="19" required/></label>
+          <ArtButton type="primary" link v-if="selectedClub" class="ui-btn ui-btn--link" @click="value=selectedClub.payableCents">填入全部可申请金额</ArtButton>
+          <label>用途 <ElSelect v-model="kind" class="art-select" :empty-values="[null,undefined]"><ElOption value="rebate" label="转商业折扣抵扣金"/><ElOption v-if="canUpload" value="invoice" label="企业凭票申请"/></ElSelect></label>
         </div>
         <p v-if="selectedClub && positive(value)" class="ui-caption">
           {{ selectedClub.name }} · 申请 {{ centsText(value) }} / 可申请 {{ centsText(selectedClub.payableCents) }}
         </p>
         <div v-if="kind==='invoice'" :key="source" class="ui-toolbar">
-          <label>私有发票凭证 <input type="file" accept="image/png,image/jpeg" class="ui-input" @change="chooseFile"></label>
-          <button type="button" class="ui-btn" :disabled="!doc||!action.beforeSubmit(canUpload)" @click="upload">附加凭证</button>
+          <ArtFilePicker label="选择发票凭证" :file="doc" @change="chooseFile"/>
+          <ArtButton class="ui-btn" :disabled="!doc||!action.beforeSubmit(canUpload)" @click="upload" :loading="action.busy.value">附加凭证</ArtButton>
           <span v-if="invoiceMediaId" class="ui-status">已附加凭证</span>
         </div>
-        <label><input v-model="acknowledged" type="checkbox"> 已核对来源与申请金额，由平台审核</label>
-        <button class="ui-btn" :disabled="!acknowledged||!action.beforeSubmit(owner)">提交审核</button>
-      </form>
-      <article class="ui-panel">
+        <ElCheckbox v-model="acknowledged">已核对来源与申请金额，由平台审核</ElCheckbox>
+        <ArtButton native-type="submit" class="ui-btn" :disabled="!acknowledged||!action.beforeSubmit(owner)" :loading="action.busy.value">提交审核</ArtButton>
+      </ArtForm>
+      <article class="art-card ui-panel">
         <h2>申请记录</h2>
-        <div v-if="dashboard.data.value.requests.length" class="ui-table-wrap"><table class="ui-table">
-          <thead><tr><th>申请</th><th>账期</th><th>方式</th><th>金额</th><th>税额</th><th>状态</th><th>操作</th></tr></thead>
-          <tbody><tr v-for="r in dashboard.data.value.requests" :key="r.requestId">
-            <td>{{r.requestId}}</td><td>{{r.settleMonth??'—'}}</td><td>{{label(r.kind)}}</td>
-            <td>{{centsText(r.amountCents)}}</td><td>{{centsText(r.taxCents)}}</td><td>{{label(r.state)}}</td>
-            <td>
+        <div v-if="dashboard.data.value.requests.length" class="ui-table-wrap"><ArtTable :data="dashboard.data.value.requests" row-key="requestId" :columns="[
+            { prop:'requestId', label:'申请', minWidth:96 },
+            { prop:'settleMonth', label:'账期', minWidth:96 },
+            { prop:'kind', label:'方式', minWidth:96 },
+            { prop:'amountCents', label:'金额', minWidth:96, align:'right' },
+            { prop:'taxCents', label:'税额', minWidth:96, align:'right' },
+            { prop:'state', label:'状态', minWidth:96 },
+            { prop:'actions', label:'操作', minWidth:204 },
+          ]">
+            <template #requestId="{ row:r }">{{r.requestId}}</template>
+            <template #settleMonth="{ row:r }">{{r.settleMonth??'—'}}</template>
+            <template #kind="{ row:r }">{{label(r.kind)}}</template>
+            <template #amountCents="{ row:r }">{{centsText(r.amountCents)}}</template>
+            <template #taxCents="{ row:r }">{{centsText(r.taxCents)}}</template>
+            <template #state="{ row:r }">{{label(r.state)}}</template>
+            <template #actions="{ row:r }">
               <template v-if="owner&&r.kind==='REBATE'&&r.state==='REVIEWED'">
-                <button v-if="todayRequest!==r.requestId" class="ui-btn" type="button" @click="todayRequest=r.requestId">转入抵扣金</button>
-                <button v-else type="button" class="ui-btn" :disabled="!action.beforeSubmit(owner)" @click="postRebate">确认转入 {{centsText(r.amountCents)}}</button>
+              <ArtButton v-if="todayRequest!==r.requestId" class="ui-btn" @click="todayRequest=r.requestId">转入抵扣金</ArtButton>
+              <ArtButton v-else class="ui-btn" :disabled="!action.beforeSubmit(owner)" @click="postRebate">确认转入 {{centsText(r.amountCents)}}</ArtButton>
               </template><span v-else>—</span>
-            </td>
-          </tr></tbody>
-        </table></div><p v-else class="ui-empty">暂无结算申请</p>
+            </template>
+          </ArtTable></div><ArtEmpty v-else>暂无结算申请</ArtEmpty>
       </article>
     </template>
   </section>

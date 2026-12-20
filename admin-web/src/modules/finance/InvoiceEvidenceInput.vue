@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ArtFilePicker from '../../components/art/ArtFilePicker.vue'
 import {onScopeDispose,ref} from 'vue'
 import {invoiceEvidence,type InvoiceAttachment} from './privateFile.ts'
 const emit=defineEmits<{change:[file:InvoiceAttachment|null]}>()
@@ -17,7 +18,7 @@ onScopeDispose(()=>version++)
 </script>
 <template>
   <label>发票原件或影像（PDF / JPG / PNG，最多 1 MiB）
-    <input class="ui-input" type="file" accept="application/pdf,image/png,image/jpeg,.pdf" @change="pick">
+    <ArtFilePicker accept="application/pdf,image/png,image/jpeg,.pdf" @change="pick" />
   </label>
   <p v-if="error" class="ui-error" role="alert">文件不在允许的格式或大小范围内。</p>
 </template>

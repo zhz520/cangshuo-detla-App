@@ -1,11 +1,17 @@
 <script setup lang="ts">
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtDialog from '../../components/art/ArtDialog.vue'
+import ArtForm from '../../components/art/ArtForm.vue'
+import ArtSearchBar from '../../components/art/ArtSearchBar.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, Refresh, Search } from '@element-plus/icons-vue'
 import { useAdmin } from '../../core/context.ts'
 import { adminId, platformClubScope } from '../../core/decimal.ts'
 import { readableError } from '../../core/api.ts'
-import CrudToolbar from '../../components/eladmin/CrudToolbar.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 import CatalogPicker from '../../features/a3b/CatalogPicker.vue'
 
 interface ClubOpt { clubId: string; clubName: string }
@@ -144,19 +150,21 @@ onBeforeUnmount(() => ctrl?.abort())
 </script>
 
 <template>
-  <div class="eladmin-page">
-    <div v-if="showSearch" class="eladmin-search-card">
+  <div class="art-page">
+    <ArtSearchBar v-if="showSearch" class="art-search-card">
       <el-select v-model="filterClubId" filterable style="width:200px" @change="load()">
         <el-option label="全部范围" value="-1" />
         <el-option label="全局生效（所有俱乐部）" value="0" />
         <el-option v-for="c in clubs" :key="c.clubId" :label="c.clubName" :value="c.clubId" />
       </el-select>
-      <el-button type="primary" :icon="Search" @click="load()">搜索</el-button>
-      <el-button :icon="Refresh" @click="filterClubId = '-1'; load()">重置</el-button>
-    </div>
+      <template #actions>
+        <ArtButton type="primary" :icon="Search" @click="load()">搜索</ArtButton>
+      <ArtButton :icon="Refresh" @click="filterClubId = '-1'; load()">重置</ArtButton>
+      </template>
+    </ArtSearchBar>
 
-    <div class="eladmin-table-card">
-      <CrudToolbar
+    <ArtCard as="div" class="art-table-card">
+      <ArtTableHeader
         v-model:table-size="tableSize" v-model:visible="visible" :optional-columns="optionalColumns"
         title="轮播图列表"
         :error="listError"
@@ -175,14 +183,14 @@ onBeforeUnmount(() => ctrl?.abort())
       >
         <template #left>
           <template v-if="superAdmin && picked.length">
-            <el-button size="small" type="success" plain @click="runBatch('ENABLE')">启用</el-button>
-            <el-button size="small" type="warning" plain @click="runBatch('DISABLE')">停用</el-button>
+            <ArtButton size="small" type="success" plain @click="runBatch('ENABLE')">启用</ArtButton>
+            <ArtButton size="small" type="warning" plain @click="runBatch('DISABLE')">停用</ArtButton>
           </template>
         </template>
-      </CrudToolbar>
+      </ArtTableHeader>
 
-      <el-table ref="table" :size="tableSize" v-loading="loading" :data="items" stripe max-height="max(320px, 64dvh)"
-        :empty-text="loading ? '加载中…' : listError ? '列表不可用' : '暂无匹配记录'"
+      <ArtTable ref="table" :size="tableSize" :loading="loading" :data="items" stripe max-height="max(320px, 64dvh)"
+        :empty-text="listError ? '列表不可用' : '暂无匹配记录'"
         @selection-change="(v: BannerRow[]) => picked = v">
         <el-table-column v-if="superAdmin" type="selection" width="46" />
         <el-table-column prop="clubName" label="生效范围" width="150" show-overflow-tooltip />
@@ -199,15 +207,15 @@ onBeforeUnmount(() => ctrl?.abort())
         </el-table-column>
         <el-table-column v-if="superAdmin" label="操作" width="130" fixed="right" align="center">
           <template #default="{ row }">
-            <el-button link type="primary" size="small" :icon="Edit" @click="openEdit(row)">编辑</el-button>
-            <el-button link type="danger" size="small" :icon="Delete" @click="runBatch('DELETE', [row])">删除</el-button>
+            <ArtButton link type="primary" size="small" :icon="Edit" @click="openEdit(row)">编辑</ArtButton>
+            <ArtButton link type="danger" size="small" :icon="Delete" @click="runBatch('DELETE', [row])">删除</ArtButton>
           </template>
         </el-table-column>
-      </el-table>
-    </div>
+      </ArtTable>
+    </ArtCard>
 
-    <el-dialog v-model="dialogOpen" :title="form.bannerId ? '编辑轮播图' : '新增轮播图'" width="540px" destroy-on-close>
-      <el-form label-width="96px">
+    <ArtDialog v-model="dialogOpen" :title="form.bannerId ? '编辑轮播图' : '新增轮播图'" width="540px" destroy-on-close>
+      <ArtForm label-width="96px">
         <el-form-item label="生效范围" required>
           <el-select v-model="form.clubId" :disabled="!!form.bannerId" style="width:100%" @change="form.imageUrl = ''; form.mediaId = ''; form.targetType = 'NONE'; form.targetValue = ''">
             <el-option label="全局生效（clubId = 0）" value="0" />
@@ -239,11 +247,11 @@ onBeforeUnmount(() => ctrl?.abort())
           <el-input-number v-model="form.sortOrder" :min="0" :max="9999" />
           <el-switch v-model="form.enabled" active-text="启用" style="margin-left:16px" />
         </el-form-item>
-      </el-form>
+      </ArtForm>
       <template #footer>
-        <el-button @click="dialogOpen = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="submitBanner">保存</el-button>
+        <ArtButton @click="dialogOpen = false">取消</ArtButton>
+        <ArtButton type="primary" :loading="saving" @click="submitBanner">保存</ArtButton>
       </template>
-    </el-dialog>
+    </ArtDialog>
   </div>
 </template>

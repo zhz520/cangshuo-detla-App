@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import ArtField from '../../components/art/ArtField.vue'
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtForm from '../../components/art/ArtForm.vue'
+import ArtSecureDialog from '../../components/art/ArtSecureDialog.vue'
 import {onScopeDispose,ref,shallowRef,watch} from 'vue'
 import {useAdmin} from '../../core/context.ts'
 import {AdminApiError,readableError,type AdminPath,type Mutation} from '../../core/api.ts'
@@ -9,7 +13,7 @@ const props=defineProps<{
 }>()
 const emit=defineEmits<{done:[state:string]}>()
 const {api,can,session}=useAdmin()
-const dialog=ref<HTMLDialogElement>(),password=ref<HTMLInputElement>(),error=ref(''),message=ref('')
+const dialog=ref<InstanceType<typeof ArtSecureDialog>>(),password=ref<HTMLInputElement>(),error=ref(''),message=ref('')
 const pending=shallowRef<Mutation<string>>(),sending=ref(false),snapshot=ref('')
 let controller:AbortController|undefined
 const labels:Record<string,string>={
@@ -65,24 +69,24 @@ onScopeDispose(clear)
 </script>
 <template>
   <template v-if="can(permission)">
-    <button class="ui-btn" :class="danger?'ui-btn--danger':'ui-btn--primary'" type="button"
-      :disabled="disabled || !!pending" @click="prepare">{{title}}</button>
+    <ArtButton class="ui-btn" :class="danger?'ui-btn--danger':'ui-btn--primary'" native-type="button"
+      :disabled="disabled || !!pending" @click="prepare">{{title}}</ArtButton>
     <span v-if="message" role="status" class="ui-status">{{message}}</span>
     <span v-if="error&&!pending" role="alert" class="ui-error">{{error}}</span>
-    <dialog ref="dialog" class="finance-confirm" :aria-label="title" @cancel.prevent="!sending&&clear()">
-      <form class="ui-panel" @submit.prevent="send">
+    <ArtSecureDialog ref="dialog" class="finance-confirm" :aria-label="title" @cancel.prevent="!sending&&clear()">
+      <ArtForm class="ui-panel" @submit.prevent="send">
         <h2>{{title}}</h2>
         <p>{{snapshot}}</p>
         <label>当前管理员密码
-          <input ref="password" class="ui-input" type="password" autocomplete="current-password" required maxlength="128" :disabled="sending">
+          <ArtField secret><input ref="password" type="password" autocomplete="current-password" required maxlength="128" :disabled="sending" /></ArtField>
         </label>
         <p v-if="error" role="alert" class="ui-error">{{error}}</p>
         <div class="ui-toolbar">
-          <button class="ui-btn" type="button" :disabled="sending" @click="clear">取消</button>
-          <button class="ui-btn" :class="danger?'ui-btn--danger':'ui-btn--primary'" type="submit" :disabled="sending">{{sending?'提交中…':'确认'+title}}</button>
+          <ArtButton class="ui-btn" native-type="button" :disabled="sending" @click="clear">取消</ArtButton>
+          <ArtButton :loading="sending" class="ui-btn" :class="danger?'ui-btn--danger':'ui-btn--primary'" native-type="submit" :disabled="sending">{{ '确认'+title}}</ArtButton>
         </div>
-      </form>
-    </dialog>
+      </ArtForm>
+    </ArtSecureDialog>
   </template>
 </template>
 <style scoped>

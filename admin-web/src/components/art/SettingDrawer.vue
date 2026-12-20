@@ -1,0 +1,54 @@
+<!-- Art Design Pro · layouts/art-settings-panel/widget/SettingDrawer.vue · MIT · public/art-design-pro.LICENSE.txt -->
+<template>
+  <div class="setting-drawer">
+    <ElDrawer
+      size="300px"
+      v-model="visible"
+      :lock-scroll="true"
+      title="界面设置"
+      append-to-body
+      :before-close="handleClose"
+      :destroy-on-close="false"
+      modal-class="setting-modal"
+      @open="handleOpen"
+      @close="handleDrawerClose"
+    >
+      <div class="drawer-con">
+        <slot />
+      </div>
+    </ElDrawer>
+  </div>
+</template>
+
+<script setup lang="ts">
+  import { computed } from 'vue'
+  interface Props {
+    modelValue: boolean
+  }
+
+  interface Emits {
+    (e: 'update:modelValue', value: boolean): void
+    (e: 'open'): void
+    (e: 'close'): void
+  }
+
+  const props = defineProps<Props>()
+  const emit = defineEmits<Emits>()
+
+  const visible = computed({
+    get: () => props.modelValue,
+    set: (value: boolean) => emit('update:modelValue', value)
+  })
+
+  const handleOpen = () => {
+    emit('open')
+  }
+
+  const handleDrawerClose = () => {
+    emit('close')
+  }
+
+  const handleClose = () => {
+    visible.value = false
+  }
+</script>

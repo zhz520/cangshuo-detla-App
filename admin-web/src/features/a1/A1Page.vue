@@ -1,4 +1,11 @@
+<!-- Art Design Pro · cards/art-data-list-card · MIT · public/art-design-pro.LICENSE.txt -->
 <script setup lang="ts">
+import ArtAction from '../../components/art/ArtAction.vue'
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtForm from '../../components/art/ArtForm.vue'
+import ArtLoading from '../../components/art/ArtLoading.vue'
+import { Refresh } from '@element-plus/icons-vue'
 import ArtStatsCard from '../../components/art/ArtStatsCard.vue'
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { useAdmin } from '../../core/context'
@@ -14,6 +21,12 @@ const panel = ref<InstanceType<typeof AnalyticsPanel>>()
 const form = reactive({ enabled: false, message: '', recoveryAt: '' })
 const busy = ref(false), error = ref('')
 let ctrl: AbortController | undefined
+
+function dashboardTime(asOf: string) {
+  // UTC_TIMESTAMP(3) may arrive without an offset. Never interpret it as browser-local time.
+  const utc = /(?:Z|[+-]\d{2}:\d{2})$/.test(asOf) ? asOf : asOf + 'Z'
+  return new Date(utc).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
+}
 
 const todo = computed(() => {
   const b = board.value
@@ -83,28 +96,26 @@ function saved() {
         <h1>经营大盘</h1>
       </div>
       <div class="ui-toolbar">
-        <button class="ui-btn" @click="navigate('a1.orders')">订单总览</button>
-        <button class="ui-btn" @click="navigate('a1.users')">用户管理</button>
-        <button class="ui-btn" @click="navigate('a3.products')">商家商品</button>
-        <button v-if="session?.roles.includes('SUPER_ADMIN')" class="ui-btn" @click="navigate('a1.cs-desk')">客服工作台</button>
-        <button v-if="can('A10.read')" class="ui-btn" @click="navigate('a10.settings')">App 设置</button>
-        <button class="ui-btn ui-btn--primary" :disabled="busy" @click="load(); panel?.reload()">
-          <svg class="ui-icon" :class="{ 'ui-spin': busy }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M20 7v5h-5M4 17v-5h5M5 9a7 7 0 0 1 12-3l3 3M4 15l3 3a7 7 0 0 0 12-3"/>
-          </svg>
+        <ArtButton class="ui-btn" @click="navigate('a1.orders')">订单总览</ArtButton>
+        <ArtButton class="ui-btn" @click="navigate('a1.users')">用户管理</ArtButton>
+        <ArtButton class="ui-btn" @click="navigate('a3.products')">商家商品</ArtButton>
+        <ArtButton v-if="session?.roles.includes('SUPER_ADMIN')" class="ui-btn" @click="navigate('a1.cs-desk')">客服工作台</ArtButton>
+        <ArtButton v-if="can('A10.read')" class="ui-btn" @click="navigate('a10.settings')">App 设置</ArtButton>
+        <ArtButton type="primary" class="ui-btn ui-btn--primary" :disabled="busy" @click="load(); panel?.reload()">
+          <ElIcon><Refresh /></ElIcon>
           <span>刷新</span>
-        </button>
+        </ArtButton>
       </div>
     </header>
 
     <AnalyticsPanel ref="panel" />
-    <p v-if="busy" class="ui-skeleton">加载经营数据…</p>
-    <p v-if="error" class="ui-error" role="alert">{{ error }} <button class="ui-btn ui-btn--link" @click="load">重新加载总览</button></p>
+    <ArtLoading v-if="busy" />
+    <p v-if="error" class="ui-error" role="alert">{{ error }} <ArtButton type="primary" link class="ui-btn ui-btn--link" @click="load">重新加载总览</ArtButton></p>
 
     <template v-if="board">
       <div class="ui-page-head">
         <h2>平台总览</h2>
-        <span class="db-time">更新于 {{ board.asOf.replace('T', ' ').replace(/(?:\.\d+)?Z?$/, '') }} UTC</span>
+        <span class="db-time">更新于 {{ dashboardTime(board.asOf) }}</span>
       </div>
       <div class="db-kpi-grid" :class="{ limited: !can('A5.read') }">
         <ArtStatsCard v-for="card in cards" :key="card.name"
@@ -113,42 +124,42 @@ function saved() {
       </div>
 
       <div class="db-split">
-        <section class="ui-panel">
+        <ArtCard as="section" class="ui-panel">
           <div class="db-sec-head">
             <h2>待办审批</h2>
-            <span class="ui-badge" :class="todo !== '0' ? 'ui-badge--orange' : ''">{{ todo }} 项</span>
+            <ElTag disable-transitions class="ui-badge" :class="todo !== '0' ? 'ui-badge--orange' : ''">{{ todo }} 项</ElTag>
           </div>
-          <div class="db-todo-list">
-            <button v-for="item in todos" :key="item.label" type="button" class="db-todo-row" :disabled="!item.can" @click="navigate(item.route)">
+          <ElScrollbar class="db-todo-list" max-height="280px">
+            <ArtAction v-for="item in todos" :key="item.label" class="db-todo-row" :disabled="!item.can" @click="navigate(item.route)">
               <span>{{ item.label }}</span>
               <span class="db-todo-right">
                 <strong class="db-todo-cnt" :class="{ 'has-work': item.count !== '0' }">{{ item.count }}</strong>
                 <span class="db-arrow" aria-hidden="true">›</span>
               </span>
-            </button>
-          </div>
+            </ArtAction>
+          </ElScrollbar>
           <div class="db-sys-meta">
             <span>未关闭会话 <strong>{{ board.chats }}</strong></span>
             <span>推送通道 <strong :class="board.push === 'CONFIGURED' ? 'text-ok' : ''">{{ board.push === 'CONFIGURED' ? '已配置' : '未配置' }}</strong></span>
           </div>
-        </section>
+        </ArtCard>
 
-        <section class="ui-panel">
+        <ArtCard as="section" class="ui-panel">
           <div class="db-sec-head">
             <h2>系统维护</h2>
-            <span class="ui-badge" :class="board.current.enabled ? 'ui-badge--warn' : 'ui-badge--ok'">
+            <ElTag disable-transitions class="ui-badge" :class="board.current.enabled ? 'ui-badge--warn' : 'ui-badge--ok'">
               <i class="ui-dot" :class="board.current.enabled ? 'ui-dot--warn' : ''" aria-hidden="true"></i>
               {{ board.current.enabled ? '维护中' : '正常服务' }}
-            </span>
+            </ElTag>
           </div>
-          <form v-if="can('A1.write')" class="db-form" @submit.prevent="confirm">
-            <label class="db-switch"><input v-model="form.enabled" type="checkbox" role="switch" /><span>开启维护模式</span></label>
-            <label class="db-field"><span>维护公告</span><textarea v-model="form.message" class="ui-input" maxlength="160" required /></label>
-            <label v-if="form.enabled" class="db-field"><span>预计恢复（UTC，可选）</span><input v-model="form.recoveryAt" class="ui-input" placeholder="如 2026-12-20T04:00:00Z" /></label>
-            <button class="ui-btn ui-btn--primary">发布维护设置</button>
-          </form>
+          <ArtForm v-if="can('A1.write')" class="db-form" @submit.prevent="confirm">
+            <ElSwitch v-model="form.enabled" active-text="开启维护模式" />
+            <label class="db-field"><span>维护公告</span><ElInput type="textarea" v-model="form.message" class="art-field" maxlength="160" required /></label>
+            <label v-if="form.enabled" class="db-field"><span>预计恢复（UTC，可选）</span><ElInput v-model="form.recoveryAt" class="art-field" placeholder="如 2026-12-20T04:00:00Z" /></label>
+            <ArtButton native-type="submit" type="primary" class="ui-btn ui-btn--primary">发布维护设置</ArtButton>
+          </ArtForm>
           <p v-else class="db-readonly">{{ board.current.message }} {{ board.current.recoveryAt }}</p>
-        </section>
+        </ArtCard>
       </div>
     </template>
 
@@ -166,7 +177,7 @@ function saved() {
 .db-sec-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
 .db-sec-head h2{margin:0}
 .db-todo-list{display:grid;gap:8px}
-.db-todo-row{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-radius:10px;border:1px solid var(--ui-line);background:var(--ui-surface-subtle);color:var(--ui-text);font-size:13.5px;font-weight:500}
+.db-todo-row{width:100%;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-radius:10px;border:1px solid var(--ui-line);background:var(--ui-surface-subtle);color:var(--ui-text);font-size:13.5px;font-weight:500}
 .db-todo-row:not(:disabled):hover{border-color:var(--ui-accent);background:var(--ui-bg);color:var(--ui-accent)}
 .db-todo-right{display:inline-flex;align-items:center;gap:8px}
 .db-todo-cnt{font-variant-numeric:tabular-nums;color:var(--ui-muted);font-size:14px}
@@ -176,13 +187,8 @@ function saved() {
 .db-sys-meta strong{color:var(--ui-text);margin-left:4px}
 .db-sys-meta .text-ok{color:var(--ui-success)}
 .db-form{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
-.db-switch input{appearance:none;width:34px;height:20px;border-radius:12px;background:var(--muted);padding:3px;margin:0 9px 0 0;cursor:pointer}
-.db-switch input::after{content:'';display:block;width:14px;height:14px;background:white;border-radius:50%}
-.db-switch input:checked{background:var(--accent)}
-.db-switch input:checked::after{margin-left:auto}
-.db-switch{display:inline-flex;align-items:center;font-size:13.5px;font-weight:500;cursor:pointer;justify-self:start}
 .db-field{display:grid;gap:6px;font-size:13px;color:var(--ui-text-secondary)}
-.db-field .ui-input{width:100%}
+.db-field .art-field{width:100%}
 .db-form button{justify-self:start}
 .db-readonly{font-size:13.5px;color:var(--ui-text-secondary)}
 @media(max-width:1024px){.db-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.db-split{grid-template-columns:1fr}}

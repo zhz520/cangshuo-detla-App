@@ -1,0 +1,26 @@
+/* Art Design Pro, MIT: assets/svg/loading.ts + assets/styles/core/router-transition.scss */
+.fade-enter-active, .fade-leave-active {
+  transition: opacity .25s cubic-bezier(.4,0,.6,1);
+  will-change: opacity;
+}
+.fade-enter-from, .fade-leave-to { opacity: 0; }
+.fade-enter-to, .fade-leave-from { opacity: 1; }
+.slide-right-enter-active, .slide-right-leave-active {
+  transition: opacity .25s cubic-bezier(.25,.1,.25,1), transform .25s cubic-bezier(.25,.1,.25,1);
+  will-change: opacity, transform;
+}
+.slide-right-leave-active { transition-duration: .175s; }
+.slide-right-enter-from { opacity: 0; transform: translate3d(15px,0,0); }
+.slide-right-enter-to { opacity: 1; transform: translate3d(0,0,0); }
+.slide-right-leave-to { opacity: 0; transform: translate3d(-15px,0,0); }
+@keyframes art-appear { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important; transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slide-right-enter-from, .slide-right-leave-to { transform: none; }
+}

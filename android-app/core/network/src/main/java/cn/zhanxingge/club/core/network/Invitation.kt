@@ -41,3 +41,14 @@ fun JsonElement.officialVisit(club: Long) = club > 0L && club == num("officialEx
 
 fun JsonElement.canRefer(club: Long, signedIn: Boolean) = signedIn && club > 0L &&
     club == num("lastActiveClubId") && (this as? JsonObject)?.get("externalPromoter") == JsonPrimitive(true)
+
+// A public bootstrap (including its demo id) never establishes a logged-in app session.
+fun JsonElement.authenticatedBootstrap() = (this as? JsonObject)?.get("identities") is JsonArray
+
+fun JsonElement.demoTitleFor(club: Long): String? {
+    if (!authenticatedBootstrap() || !officialVisit(club)) return null
+    val config = child("entryConfig")
+    val card = config.child("officialDemoCard")
+    if (config["officialDemoEnabled"] != JsonPrimitive(true) || card.num("clubId") != club) return null
+    return card.str("name").trim().takeIf(String::isNotBlank)
+}

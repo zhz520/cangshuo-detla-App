@@ -5,10 +5,22 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="referrer" content="strict-origin">
+    <link rel="stylesheet" href="/src/ui/art/loading.css">
     <title>商家工作台</title>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <div class="art-loading full" role="status" aria-label="加载中">
+        <svg class="art-loading-svg" aria-hidden="true" width="40" height="40" viewBox="0 0 40 40">
+          <g class="art-spinner">
+            <circle class="art-dot" cx="20" cy="8" r="4"/>
+            <circle class="art-dot" cx="32" cy="20" r="4"/>
+            <circle class="art-dot" cx="20" cy="32" r="4"/>
+            <circle class="art-dot" cx="8" cy="20" r="4"/>
+          </g>
+        </svg>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

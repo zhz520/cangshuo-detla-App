@@ -1,4 +1,13 @@
 <script setup lang="ts">
+import ArtAction from '../../components/art/ArtAction.vue'
+import ArtCheck from '../../components/art/ArtCheck.vue'
+import ArtField from '../../components/art/ArtField.vue'
+import ArtButton from '../../components/art/ArtButton.vue'
+import ArtCard from '../../components/art/ArtCard.vue'
+import ArtForm from '../../components/art/ArtForm.vue'
+import ArtLoading from '../../components/art/ArtLoading.vue'
+import ArtSearchBar from '../../components/art/ArtSearchBar.vue'
+import ArtTable from '../../components/art/ArtTable.vue'
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { useAdmin } from '../../core/context.ts'
 import { paymentMetadataKeys, readableError } from '../../core/api.ts'
@@ -136,102 +145,121 @@ onBeforeUnmount(() => ctrl?.abort())
     <header class="ui-page-head">
       <h1>短信与三方接入</h1>
       <div class="ui-toolbar">
-        <div class="ui-segmented" role="tablist">
-          <button type="button" :class="{ 'is-active': tab === 'config' }" @click="tab = 'config'">通道配置</button>
-          <button type="button" :class="{ 'is-active': tab === 'sms' }" @click="tab = 'sms'">短信记录 ({{ smsLogs.length }})</button>
-          <button type="button" :class="{ 'is-active': tab === 'push' }" @click="tab = 'push'">推送记录 ({{ pushLogs.length }})</button>
+        <div class="ui-segmented" role="group">
+          <ArtAction :aria-pressed="tab === 'config'" @click="tab = 'config'">通道配置</ArtAction>
+          <ArtAction :aria-pressed="tab === 'sms'" @click="tab = 'sms'">短信记录 ({{ smsLogs.length }})</ArtAction>
+          <ArtAction :aria-pressed="tab === 'push'" @click="tab = 'push'">推送记录 ({{ pushLogs.length }})</ArtAction>
         </div>
-        <button class="ui-btn" :disabled="busy" @click="load">刷新</button>
+        <ArtButton class="ui-btn" :disabled="busy" @click="load">刷新</ArtButton>
       </div>
     </header>
 
-    <p v-if="busy" class="ui-skeleton">加载中…</p>
+    <ArtLoading v-if="busy" />
     <p v-if="error" class="ui-error" role="alert">{{ error }}</p>
 
     <template v-if="tab === 'config'">
-      <div class="ui-filter-bar">
+      <ArtSearchBar class="ui-filter-bar">
         <div class="ui-toolbar">
-          <span class="ui-badge">在线推送设备 {{ activePushDevices }}</span>
-          <span v-for="o in oauthStats" :key="o.provider" class="ui-badge">{{ o.provider.toUpperCase() }} 绑定 {{ o.total }}</span>
+          <ElTag disable-transitions class="ui-badge">在线推送设备 {{ activePushDevices }}</ElTag>
+          <ElTag disable-transitions v-for="o in oauthStats" :key="o.provider" class="ui-badge">{{ o.provider.toUpperCase() }} 绑定 {{ o.total }}</ElTag>
         </div>
         <div v-if="superAdmin && picked.length" class="ui-toolbar">
-          <span class="ui-badge ui-badge--accent">已选 {{ picked.length }}</span>
-          <button class="ui-btn ui-btn--primary" :disabled="busy" @click="batchToggle(true)">批量启用</button>
-          <button class="ui-btn ui-btn--danger" :disabled="busy" @click="batchToggle(false)">批量停用</button>
+          <ElTag disable-transitions class="ui-badge ui-badge--accent">已选 {{ picked.length }}</ElTag>
+          <ArtButton type="primary" class="ui-btn ui-btn--primary" :disabled="busy" @click="batchToggle(true)">批量启用</ArtButton>
+          <ArtButton type="danger" plain class="ui-btn ui-btn--danger" :disabled="busy" @click="batchToggle(false)">批量停用</ArtButton>
         </div>
-      </div>
+      </ArtSearchBar>
 
       <div class="ch-grid">
-        <article v-for="item in items" :key="item.channelKey" class="ui-panel ch-card">
+        <ArtCard as="article" v-for="item in items" :key="item.channelKey" class="ui-panel ch-card">
           <div class="ch-top">
             <label class="ch-title">
-              <input v-if="superAdmin" type="checkbox" :checked="picked.includes(item.channelKey)" @change="togglePick(item.channelKey)" />
+              <ArtCheck v-if="superAdmin"><input type="checkbox" :checked="picked.includes(item.channelKey)" @change="togglePick(item.channelKey)" :aria-label="'选择通道 ' + item.displayName" /></ArtCheck>
               <strong>{{ item.displayName }}</strong>
             </label>
-            <span class="ui-badge" :class="item.enabled ? 'ui-badge--ok' : ''">{{ item.enabled ? '已启用' : '未启用' }}</span>
+            <ElTag disable-transitions class="ui-badge" :class="item.enabled ? 'ui-badge--ok' : ''">{{ item.enabled ? '已启用' : '未启用' }}</ElTag>
           </div>
           <div class="ch-meta">
-            <span class="ui-badge">{{ catLabel[item.category] ?? item.category }}</span>
-            <span class="ui-badge" :class="item.secretConfigured ? 'ui-badge--accent' : ''">{{ item.secretConfigured ? '密钥已存' : '未配密钥' }}</span>
-            <span class="ui-badge" :class="item.envReady ? 'ui-badge--ok' : ''">{{ item.envReady ? '进程已就绪' : '待环境启用' }}</span>
+            <ElTag disable-transitions class="ui-badge">{{ catLabel[item.category] ?? item.category }}</ElTag>
+            <ElTag disable-transitions class="ui-badge" :class="item.secretConfigured ? 'ui-badge--accent' : ''">{{ item.secretConfigured ? '密钥已存' : '未配密钥' }}</ElTag>
+            <ElTag disable-transitions class="ui-badge" :class="item.envReady ? 'ui-badge--ok' : ''">{{ item.envReady ? '进程已就绪' : '待环境启用' }}</ElTag>
           </div>
           <div class="ch-foot">
             <span class="ch-time">{{ item.updatedAt.slice(0, 16).replace('T', ' ') }}</span>
-            <button v-if="superAdmin" class="ui-btn" :disabled="busy" @click="openEdit(item)">配置</button>
+            <ArtButton v-if="superAdmin" class="ui-btn" :disabled="busy" @click="openEdit(item)">配置</ArtButton>
           </div>
-        </article>
+        </ArtCard>
       </div>
     </template>
 
     <div v-else-if="tab === 'sms'" class="ui-table-wrap">
-      <table v-if="smsLogs.length" class="ui-table">
-        <thead><tr><th>流水号</th><th>用途</th><th>状态</th><th>回执号</th><th>查证</th><th>时间</th></tr></thead>
-        <tbody>
-          <tr v-for="s in smsLogs" :key="s.issueId">
-            <td><code>{{ s.issueId }}</code></td><td>{{ s.purpose }}</td>
-            <td><span class="ui-badge" :class="s.state === 'DELIVERED' ? 'ui-badge--ok' : s.state === 'FAILED' ? 'ui-badge--warn' : ''">{{ s.state }}</span></td>
-            <td>{{ s.bizId || '-' }}</td><td>{{ s.checkSeq }}</td><td>{{ s.issuedAt.slice(0, 19).replace('T', ' ') }}</td>
-          </tr>
-        </tbody>
-      </table>
-      <p v-else class="ui-empty">暂无短信发送记录</p>
+      <ArtTable v-if="smsLogs.length" :data="smsLogs" row-key="issueId">
+        <ElTableColumn label="流水号" min-width="165">
+          <template #default="{ row: s }"><code>{{ s.issueId }}</code></template>
+        </ElTableColumn>
+        <ElTableColumn label="用途" min-width="138">
+          <template #default="{ row: s }">{{ s.purpose }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="状态" min-width="165">
+          <template #default="{ row: s }"><ElTag disable-transitions class="ui-badge" :class="s.state === 'DELIVERED' ? 'ui-badge--ok' : s.state === 'FAILED' ? 'ui-badge--warn' : ''">{{ s.state }}</ElTag></template>
+        </ElTableColumn>
+        <ElTableColumn label="回执号" min-width="138">
+          <template #default="{ row: s }">{{ s.bizId || '-' }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="查证" min-width="138">
+          <template #default="{ row: s }">{{ s.checkSeq }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="时间" min-width="165">
+          <template #default="{ row: s }">{{ s.issuedAt.slice(0, 19).replace('T', ' ') }}</template>
+        </ElTableColumn>
+      </ArtTable>
+      <ElEmpty v-else class="ui-empty" :image-size="82"><template #description>暂无短信发送记录</template></ElEmpty>
     </div>
 
     <div v-else class="ui-table-wrap">
-      <table v-if="pushLogs.length" class="ui-table">
-        <thead><tr><th>投递 ID</th><th>俱乐部</th><th>分类</th><th>状态</th><th>重试</th><th>时间</th></tr></thead>
-        <tbody>
-          <tr v-for="p in pushLogs" :key="p.deliveryId">
-            <td>{{ p.deliveryId }}</td><td>{{ p.clubId }}</td><td>{{ p.category }}</td>
-            <td><span class="ui-badge" :class="p.state === 'RECEIVED' || p.state === 'ACCEPTED' ? 'ui-badge--ok' : ''">{{ p.state }}</span></td>
-            <td>{{ p.attempts }}</td><td>{{ p.createdAt.slice(0, 19).replace('T', ' ') }}</td>
-          </tr>
-        </tbody>
-      </table>
-      <p v-else class="ui-empty">暂无推送投递记录</p>
+      <ArtTable v-if="pushLogs.length" :data="pushLogs" row-key="deliveryId">
+        <ElTableColumn label="投递 ID" min-width="138">
+          <template #default="{ row: p }">{{ p.deliveryId }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="俱乐部" min-width="165">
+          <template #default="{ row: p }">{{ p.clubId }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="分类" min-width="138">
+          <template #default="{ row: p }">{{ p.category }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="状态" min-width="165">
+          <template #default="{ row: p }"><ElTag disable-transitions class="ui-badge" :class="p.state === 'RECEIVED' || p.state === 'ACCEPTED' ? 'ui-badge--ok' : ''">{{ p.state }}</ElTag></template>
+        </ElTableColumn>
+        <ElTableColumn label="重试" min-width="138">
+          <template #default="{ row: p }">{{ p.attempts }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="时间" min-width="165">
+          <template #default="{ row: p }">{{ p.createdAt.slice(0, 19).replace('T', ' ') }}</template>
+        </ElTableColumn>
+      </ArtTable>
+      <ElEmpty v-else class="ui-empty" :image-size="82"><template #description>暂无推送投递记录</template></ElEmpty>
     </div>
 
     <UiDrawer :open="!!editing" :title="editing ? '配置 · ' + editing.displayName : ''" @close="closeEditor">
-      <form v-if="editing" id="ch-form" class="ch-form" @submit.prevent="save">
-        <label v-if="editing.channelKey !== 'PAY_WECHAT_ISV'" class="ch-switch">
-          <input v-model="form.enabled" type="checkbox" role="switch" /><span>启用配置</span>
-        </label>
+      <ArtForm v-if="editing" id="ch-form" class="ch-form" @submit.prevent="save">
+        <ElSwitch v-if="editing.channelKey !== 'PAY_WECHAT_ISV'" class="ch-switch"
+          v-model="form.enabled" active-text="启用配置" />
         <label v-for="(_, k) in form.config" :key="k" class="ch-field">
           <span>{{ fieldLabels[k] ?? k }}</span>
-          <input v-model="form.config[k]" class="ui-input" :readonly="k === 'provider'" maxlength="256" />
+          <ElInput v-model="form.config[k]" class="art-field" :readonly="k === 'provider'" maxlength="256" />
         </label>
         <label v-for="[sk, label] in (secretFields[editing.channelKey] ?? [])" :key="sk" class="ch-field">
           <span>{{ label }}{{ editing.secretConfigured ? '（已加密，留空不变）' : '' }}</span>
-          <input v-model="form.secrets[sk]" type="password" class="ui-input" autocomplete="off" placeholder="留空保持不变" />
+          <ArtField secret><input v-model="form.secrets[sk]" type="password" autocomplete="off" placeholder="留空保持不变" /></ArtField>
         </label>
         <label class="ch-field">
           <span>备注</span>
-          <input v-model="form.remark" class="ui-input" maxlength="255" />
+          <ElInput v-model="form.remark" class="art-field" maxlength="255" />
         </label>
-      </form>
+      </ArtForm>
       <template #footer>
-        <button type="button" class="ui-btn" :disabled="busy" @click="closeEditor">取消</button>
-        <button type="submit" form="ch-form" class="ui-btn ui-btn--primary" :disabled="busy">{{ busy ? '保存中…' : '保存' }}</button>
+        <ArtButton native-type="button" class="ui-btn" :disabled="busy" @click="closeEditor">取消</ArtButton>
+        <ArtButton type="primary" :loading="busy" native-type="submit" form="ch-form" class="ui-btn ui-btn--primary" :disabled="busy">{{ '保存' }}</ArtButton>
       </template>
     </UiDrawer>
   </section>
@@ -247,7 +275,7 @@ onBeforeUnmount(() => ctrl?.abort())
 .ch-form{display:grid;gap:14px}
 .ch-switch{display:inline-flex;align-items:center;font-weight:500;justify-self:start;cursor:pointer}
 .ch-field{display:grid;gap:6px;font-size:13px;color:var(--ui-text-secondary)}
-.ch-field .ui-input{width:100%}
+.ch-field :is(.art-field, .art-control){width:100%}
 @media(max-width:1080px){.ch-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:640px){.ch-grid{grid-template-columns:1fr}}
 </style>

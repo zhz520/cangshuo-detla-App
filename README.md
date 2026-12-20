@@ -3,7 +3,7 @@
 多俱乐部私域入驻电竞服务平台，包含 **Java 21 后端 + MySQL 8 数据库**、**安卓全原生三合一 App（玩家消费 / 达人工作台 / 商家工作台）**、**平台 PC 后台** 与 **商家 PC 工作台**。
 
 - **GitHub 仓库**：https://github.com/zhz520/cangshuo-detla-App.git
-- **线上入口（V057 商业体验版）**：主站/API `https://club.idcgov.cn` · 商家 PC `https://merchant.idcgov.cn` · 平台 PC `https://admin.idcgov.cn`
+- **线上入口（V057 · 星黄体验版 ecee228）**：主站/API `https://club.idcgov.cn` · 商家 PC `https://merchant.idcgov.cn` · 平台 PC `https://admin.idcgov.cn`
 - **后端与双 Web 已上线，Android 仅内测**：[体验调研与页面验收](./docs/UX_REVIEW.md) · [双后台路由与上线回执](./docs/DEPLOY_AND_UPDATE.md)
 - **工程必读规范**：[AGENTS.md](./AGENTS.md)
 - **开发路线与协作指南**：[VIBECODING.md](./VIBECODING.md)

@@ -6,7 +6,9 @@ import ArtDetails from '../../ui/art/ArtDetails.vue'
 import ArtButton from '../../ui/art/ArtButton.vue'
 import { ElCheckbox, ElCheckboxGroup } from 'element-plus/es/components/checkbox/index'
 import { ElTag } from 'element-plus/es/components/tag/index'
+import { ElTabs, ElTabPane } from 'element-plus/es/components/tabs/index'
 import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtTableHeader from '../../ui/art/ArtTableHeader.vue'
 import ArtLoading from '../../ui/art/ArtLoading.vue'
 import ArtEmpty from '../../ui/art/ArtEmpty.vue'
 import ArtForm from '../../ui/art/ArtForm.vue'
@@ -37,6 +39,15 @@ const tabs:readonly {id:MerchantRouteId;name:string;allowed:()=>boolean}[]=[
     {id:'m4.terms',name:'等级、押金与抢单',allowed:()=>can('players.manage')&&can('finance.read')},
     {id:'m4.deposits',name:'退押审核',allowed:()=>can('withdraw.approve')}
 ]
+const allowedTabs=computed(()=>tabs.filter(p=>p.allowed()))
+const activeTab=computed({
+    get:()=>allowedTabs.value.some(p=>p.id===view.value)?view.value:(allowedTabs.value[0]?.id??'m4.catalog'),
+    set:(val:string)=>{if(!submitting.value&&!pending.value&&val!==view.value)navigate(val as MerchantRouteId)},
+})
+const tableSize=ref<'small'|'default'|'large'>('default')
+const tableStripe=ref(true)
+const tableBorder=ref(false)
+const tableFullscreen=ref(false)
 const catalog=shallowRef<Catalog>()
 const assets=shallowRef<ReturnType<typeof media>>()
 const roster=shallowRef<ReturnType<typeof players>>([])
@@ -350,10 +361,9 @@ function reviewDeposit(no:string,approve:boolean){submit(()=>{
     </header>
     <ArtEmpty v-if="!session||session.official">切换至私域门店后可用</ArtEmpty>
     <template v-else>
-        <nav class="ui-toolbar" aria-label="商品与达人">
-            <ArtButton v-for="tab in tabs.filter(p=>p.allowed())" :key="tab.id" class="ui-btn" :aria-current="view===tab.id?'page':undefined"
-                :disabled="submitting||!!pending" @click="navigate(tab.id)">{{ tab.name }}</ArtButton>
-        </nav>
+        <ElTabs v-model="activeTab" :before-leave="() => !(submitting || !!pending)">
+            <ElTabPane v-for="tab in allowedTabs" :key="tab.id" :name="tab.id" :label="tab.name" />
+        </ElTabs>
         <ArtLoading v-if="busy"/>
         <ElAlert v-if="readError" class="ui-error" type="error" :closable="false"><template #title>{{ readError }}</template></ElAlert>
         <p v-if="notice" class="ui-status" role="status">{{ notice }}</p>
@@ -514,7 +524,17 @@ function reviewDeposit(no:string,approve:boolean){submit(()=>{
             </div>
             <ArtEmpty v-if="!rules.items.length">暂无达人账务投影。</ArtEmpty>
             <ArtEmpty v-else-if="!termsRows.length">本页没有符合条件的达人。</ArtEmpty>
-            <div v-else class="ui-table-wrap"><ArtTable :data="termsRows" row-key="playerId" :columns="[
+            <div v-else class="art-card ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+                <ArtTableHeader
+                    v-model:table-size="tableSize"
+                    v-model:stripe="tableStripe"
+                    v-model:border="tableBorder"
+                    v-model:fullscreen="tableFullscreen"
+                    title="等级、押金与抢单"
+                    :loading="busy"
+                    @refresh="read"
+                />
+                <ArtTable :data="termsRows" row-key="playerId" :loading="busy" :size="tableSize" :stripe="tableStripe" :border="tableBorder" :columns="[
                 { prop:'name', label:'达人', minWidth:164 },
                 { prop:'levelId', label:'等级', minWidth:96 },
                 { prop:'shareBps', label:'分成', minWidth:96, align:'right' },

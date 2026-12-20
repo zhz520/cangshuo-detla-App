@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import ArtAction from '../../components/art/ArtAction.vue'
 import ArtCheck from '../../components/art/ArtCheck.vue'
 import ArtButton from '../../components/art/ArtButton.vue'
 import ArtCard from '../../components/art/ArtCard.vue'
@@ -7,6 +6,7 @@ import ArtDrawer from '../../components/art/ArtDrawer.vue'
 import ArtForm from '../../components/art/ArtForm.vue'
 import ArtLoading from '../../components/art/ArtLoading.vue'
 import ArtTable from '../../components/art/ArtTable.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 import {computed,onBeforeUnmount,reactive,ref,shallowRef,watch} from 'vue'
 import {ElMessage} from 'element-plus'
 import {useAdmin} from '../../core/context'
@@ -16,8 +16,6 @@ import {hint,profile,settlement,runoffQueueLabel,type Action} from '../a1/lifecy
 import ConfirmAction from '../a1/ConfirmAction.vue'
 import CatalogPicker from '../a3b/CatalogPicker.vue'
 import PaymentActivation from '../../modules/finance/PaymentActivation.vue'
-import UiDrawer from '../../ui/UiDrawer.vue'
-import {toast} from '../../ui/toast'
 
 const {api,session,route,can,navigate}=useAdmin()
 const mode=computed(()=>route.value?.id??'a3.clubs')
@@ -27,6 +25,14 @@ const superAdmin=computed(()=>session.value?.roles.includes('SUPER_ADMIN'))
 const finance=computed(()=>session.value?.financiallyAccredited===true)
 const tabs=[['a3.clubs','俱乐部'],['a3.closures','关店清偿'],['a3.referrals','收款变更']] as const
 const title=computed(()=>mode.value==='a3.payments'?'微信支付配置':tabs.find(x=>x[0]===mode.value)?.[1]??'俱乐部')
+const activeTab=computed({
+  get:()=>mode.value==='a3.payments'?'a3.clubs':mode.value,
+  set:(val:string)=>{if(val!==mode.value)navigate(val as 'a3.clubs'|'a3.closures'|'a3.referrals')},
+})
+const tableSize=ref<'small'|'default'|'large'>('default')
+const tableStripe=ref(true)
+const tableBorder=ref(false)
+const tableFullscreen=ref(false)
 const page=ref(1),busy=ref(false),pending=ref(true),error=ref(''),notice=ref('')
 const tenants=shallowRef<ReturnType<typeof clubs>>(),versions=shallowRef<ReturnType<typeof paymentVersions>>()
 const closing=shallowRef<ReturnType<typeof closures>>(),inbox=shallowRef<ReturnType<typeof referrals>>()
@@ -93,21 +99,21 @@ function openQuickEdit(c:{clubId:string;clubName:string}){
   quickOpen.value=true
 }
 async function submitQuickEdit(){
-  if(!quickForm.clubName.trim()){toast.error('请填写俱乐部名称');return}
+  if(!quickForm.clubName.trim()){ElMessage.error('请填写俱乐部名称');return}
   quickSaving.value=true
   try{
     const body:Record<string,unknown>={clubId:quickForm.clubId,clubName:quickForm.clubName.trim()}
     if(quickForm.noticeText.trim())body.noticeText=quickForm.noticeText.trim()
     await api.prepareWrite('POST','/ops/manage/clubs/save',{body,decode:x=>x}).run()
     quickOpen.value=false
-    toast.success('俱乐部资料已更新')
+    ElMessage.success('俱乐部资料已更新')
     read()
-  }catch(e){toast.error(hint(e))}
+  }catch(e){ElMessage.error(hint(e))}
   finally{quickSaving.value=false}
 }
 async function submitBatchNotice(){
-  if(!pickedClubs.value.length){toast.error('请先勾选俱乐部');return}
-  if(!batchNoticeText.value.trim()){toast.error('请输入公告内容');return}
+  if(!pickedClubs.value.length){ElMessage.error('请先勾选俱乐部');return}
+  if(!batchNoticeText.value.trim()){ElMessage.error('请输入公告内容');return}
   batchSaving.value=true
   try{
     await api.prepareWrite('POST','/ops/manage/clubs/batch',{
@@ -118,9 +124,9 @@ async function submitBatchNotice(){
     batchNoticeOpen.value=false
     batchNoticeText.value=''
     pickedClubs.value=[]
-    toast.success(`已为 ${count} 家俱乐部更新公告`)
+    ElMessage.success(`已为 ${count} 家俱乐部更新公告`)
     read()
-  }catch(e){toast.error(hint(e))}
+  }catch(e){ElMessage.error(hint(e))}
   finally{batchSaving.value=false}
 }
 let ctrl:AbortController|undefined
@@ -230,9 +236,9 @@ function saved(result:string){
       <ArtButton class="ui-btn" :disabled="busy" @click="read()">刷新</ArtButton>
     </div>
   </header>
-  <nav class="ui-segmented" aria-label="俱乐部治理">
-    <ArtAction v-for="[r,name] in tabs" :key="r" type="button" :aria-pressed="mode===r" @click="navigate(r)">{{name}}</ArtAction>
-  </nav>
+  <ElTabs v-model="activeTab" class="a3-tabs">
+    <ElTabPane v-for="[r,name] in tabs" :key="r" :name="r" :label="name" />
+  </ElTabs>
   <ArtLoading v-if="busy" />
   <p v-if="error" class="ui-error" role="alert">{{error}}</p>
   <p v-if="notice" class="ui-status" role="status">{{notice}}</p>
@@ -283,8 +289,21 @@ function saved(result:string){
     <ArtButton type="primary" class="ui-btn ui-btn--primary" native-type="button" @click="batchNoticeOpen=true">批量更新公告</ArtButton>
     <ArtButton link class="ui-btn ui-btn--ghost" native-type="button" @click="pickedClubs=[]">取消选择</ArtButton>
   </div>
-  <div v-if="tenants?.items.length" class="ui-table-wrap">
-    <ArtTable :data="tenants.items" row-key="clubId">
+  <div v-if="tenants?.items.length" class="art-table-card" :class="{ 'art-table-fullscreen': tableFullscreen }">
+    <ArtTableHeader
+      v-model:table-size="tableSize"
+      v-model:stripe="tableStripe"
+      v-model:border="tableBorder"
+      v-model:fullscreen="tableFullscreen"
+      title="俱乐部列表"
+      :show-add="false"
+      :searchable="false"
+      :selected-count="pickedClubs.length"
+      :loading="busy"
+      @clear-selection="pickedClubs = []"
+      @refresh="read()"
+    />
+    <ArtTable :data="tenants.items" row-key="clubId" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
       <ElTableColumn v-if="superAdmin" width="48">
         <template #header><ArtCheck><input type="checkbox" :checked="allClubsPicked" :disabled="!selectableClubs.length" aria-label="全选俱乐部" @change="toggleAllClubs" /></ArtCheck></template>
         <template #default="{ row: c }"><ArtCheck><input type="checkbox" :checked="pickedClubs.includes(c.clubId)" :disabled="c.officialDemo||c.status==='CLOSED'" :aria-label="'选择 '+c.clubName" @change="toggleClub(c.clubId,$event)" /></ArtCheck></template>
@@ -318,7 +337,7 @@ function saved(result:string){
       </ElTableColumn>
     </ArtTable>
   </div>
-  <UiDrawer :open="quickOpen" title="快捷编辑俱乐部" :subtitle="'俱乐部 ID：'+quickForm.clubId" @close="quickOpen=false">
+  <ArtDrawer v-model="quickOpen" :title="'快捷编辑俱乐部 · '+quickForm.clubId" size="460px" destroy-on-close>
     <ArtForm class="ui-form-grid" @submit.prevent="submitQuickEdit">
       <label class="ui-field"><span>俱乐部名称</span><ElInput v-model.trim="quickForm.clubName" class="art-field" required maxlength="64" /></label>
       <label class="ui-field"><span>俱乐部公告（留空保持不变）</span><ElInput type="textarea" v-model="quickForm.noticeText" class="art-field" rows="4" maxlength="500" placeholder="输入新的门店公告内容" /></label>
@@ -327,8 +346,8 @@ function saved(result:string){
       <ArtButton class="ui-btn" native-type="button" :disabled="quickSaving" @click="quickOpen=false">取消</ArtButton>
       <ArtButton type="primary" :loading="quickSaving" class="ui-btn ui-btn--primary" native-type="button" :disabled="quickSaving" @click="submitQuickEdit">保存修改</ArtButton>
     </template>
-  </UiDrawer>
-  <UiDrawer :open="batchNoticeOpen" title="批量更新俱乐部公告" :subtitle="'已选中 '+pickedClubs.length+' 家俱乐部'" @close="batchNoticeOpen=false">
+  </ArtDrawer>
+  <ArtDrawer v-model="batchNoticeOpen" :title="'批量更新俱乐部公告（已选 '+pickedClubs.length+' 家）'" size="460px" destroy-on-close>
     <ArtForm class="ui-form-grid" @submit.prevent="submitBatchNotice">
       <label class="ui-field"><span>统一公告内容</span><ElInput type="textarea" v-model="batchNoticeText" class="art-field" rows="5" maxlength="500" required placeholder="输入将同步下发至已选俱乐部的公告内容" /></label>
     </ArtForm>
@@ -336,7 +355,7 @@ function saved(result:string){
       <ArtButton class="ui-btn" native-type="button" :disabled="batchSaving" @click="batchNoticeOpen=false">取消</ArtButton>
       <ArtButton type="primary" :loading="batchSaving" class="ui-btn ui-btn--primary" native-type="button" :disabled="batchSaving" @click="submitBatchNotice">确认下发</ArtButton>
     </template>
-  </UiDrawer>
+  </ArtDrawer>
   <template v-if="versions">
     <ArtCard as="section" v-if="can('A3.write')&&page===1" class="ui-panel"><h2>录入版本 {{next}}</h2>
       <p v-if="!finance" class="ui-status">当前身份尚未核验资金经办资质。</p>
@@ -349,8 +368,19 @@ function saved(result:string){
       </ArtForm>
     </ArtCard>
     <PaymentActivation :key="activeClub+'-'+latest" :club-id="activeClub" @refresh="read()"/>
-    <div v-if="versions.items.length" class="ui-table-wrap">
-      <ArtTable :data="versions.items" row-key="version">
+    <div v-if="versions.items.length" class="art-table-card" :class="{ 'art-table-fullscreen': tableFullscreen }">
+      <ArtTableHeader
+        v-model:table-size="tableSize"
+        v-model:stripe="tableStripe"
+        v-model:border="tableBorder"
+        v-model:fullscreen="tableFullscreen"
+        title="历史收款版本"
+        :show-add="false"
+        :searchable="false"
+        :loading="busy"
+        @refresh="read()"
+      />
+      <ArtTable :data="versions.items" row-key="version" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
         <ElTableColumn label="版本" min-width="138">
           <template #default="{ row: v }">{{v.version}}</template>
         </ElTableColumn>
@@ -369,8 +399,19 @@ function saved(result:string){
       </ArtTable>
     </div>
   </template>
-  <div v-if="closing?.items.length" class="ui-table-wrap">
-    <ArtTable :data="closing.items" row-key="clubId">
+  <div v-if="closing?.items.length" class="art-table-card" :class="{ 'art-table-fullscreen': tableFullscreen }">
+    <ArtTableHeader
+      v-model:table-size="tableSize"
+      v-model:stripe="tableStripe"
+      v-model:border="tableBorder"
+      v-model:fullscreen="tableFullscreen"
+      title="关店清偿列表"
+      :show-add="false"
+      :searchable="false"
+      :loading="busy"
+      @refresh="read()"
+    />
+    <ArtTable :data="closing.items" row-key="clubId" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
       <ElTableColumn label="俱乐部" min-width="165">
         <template #default="{ row: r }">{{r.name}} · {{r.clubId}}</template>
       </ElTableColumn>
@@ -396,8 +437,19 @@ function saved(result:string){
       <label><ArtCheck><input v-model="pending" type="checkbox" /></ArtCheck> 仅待处理</label><span v-if="filterClub">门店 {{filterClub}}</span>
       <ArtButton native-type="submit" class="ui-btn">筛选</ArtButton><ArtButton v-if="filterClub" native-type="button" class="ui-btn" @click="navigate('a3.referrals')">全部门店</ArtButton>
     </ArtForm>
-    <div v-if="inbox?.items.length" class="ui-table-wrap">
-      <ArtTable :data="inbox.items" :row-key="(r: any) => r.clubId+':'+r.requestId">
+    <div v-if="inbox?.items.length" class="art-table-card" :class="{ 'art-table-fullscreen': tableFullscreen }">
+      <ArtTableHeader
+        v-model:table-size="tableSize"
+        v-model:stripe="tableStripe"
+        v-model:border="tableBorder"
+        v-model:fullscreen="tableFullscreen"
+        title="收款变更请求"
+        :show-add="false"
+        :searchable="false"
+        :loading="busy"
+        @refresh="read()"
+      />
+      <ArtTable :data="inbox.items" :row-key="(r: any) => r.clubId+':'+r.requestId" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
         <ElTableColumn label="门店" min-width="165">
           <template #default="{ row: r }">{{r.clubId}}</template>
         </ElTableColumn>

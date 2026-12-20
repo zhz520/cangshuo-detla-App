@@ -5,7 +5,9 @@ import ArtRequiredSelect from '../../ui/art/ArtRequiredSelect.vue'
 import ArtFilePicker from '../../ui/art/ArtFilePicker.vue'
 import ArtButton from '../../ui/art/ArtButton.vue'
 import { ElCheckbox } from 'element-plus/es/components/checkbox/index'
+import { ElTabs, ElTabPane } from 'element-plus/es/components/tabs/index'
 import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtTableHeader from '../../ui/art/ArtTableHeader.vue'
 import ArtLoading from '../../ui/art/ArtLoading.vue'
 import ArtEmpty from '../../ui/art/ArtEmpty.vue'
 import ArtForm from '../../ui/art/ArtForm.vue'
@@ -26,6 +28,15 @@ const mediaOffset = ref(0)
 const assets = useRead(signal => api.get(endpoints.library, { decode: library, query: { offset: mediaOffset.value, limit: 30 }, signal }), () => can('catalog.read'))
 const action = useAction()
 const section=ref<'shop'|'banners'|'news'|'license'>('shop')
+const tableSize=ref<'small'|'default'|'large'>('default')
+const tableStripe=ref(true)
+const tableBorder=ref(false)
+const tableFullscreen=ref(false)
+function selectSection(name: string | number) {
+  section.value = name as 'shop' | 'banners' | 'news' | 'license'
+  if (name === 'shop') uploadTarget.value = 'price'
+  else if (name === 'banners') uploadTarget.value = 'banner'
+}
 const off = ref(''), shopName = ref(''), hours = ref(''), notice = ref(''), priceMedia = ref('')
 const uploadTarget = ref<'price' | 'banner'>('price')
 const uploadFile = ref<File>()
@@ -148,12 +159,12 @@ watch(() => session.value?.epoch, () => {
 <template>
   <section class="ui-page">
     <header class="art-card-header ui-page-head"><div><h1>门店装修</h1><p>{{ session?.clubName }}</p></div></header>
-    <nav class="ui-toolbar" aria-label="装修内容">
-      <ArtButton class="ui-btn" :aria-pressed="section==='shop'" @click="section='shop';uploadTarget='price'">门头与价目图</ArtButton>
-      <ArtButton class="ui-btn" :aria-pressed="section==='banners'" @click="section='banners';uploadTarget='banner'">轮播图</ArtButton>
-      <ArtButton class="ui-btn" :aria-pressed="section==='news'" @click="section='news'">公告</ArtButton>
-      <ArtButton class="ui-btn" :aria-pressed="section==='license'" @click="section='license'">营业执照</ArtButton>
-    </nav>
+    <ElTabs :model-value="section" @tab-change="selectSection">
+      <ElTabPane name="shop" label="门头与价目图" />
+      <ElTabPane name="banners" label="轮播图" />
+      <ElTabPane name="news" label="公告" />
+      <ElTabPane name="license" label="营业执照" />
+    </ElTabs>
     <ElAlert v-if="off || action.error.value" class="ui-error" type="error" :closable="false"><template #title>{{ off || action.error.value }}
       <ArtButton v-if="!off && action.canRetry.value" class="ui-btn" @click="action.retry">重试</ArtButton></template></ElAlert>
     <p v-else-if="action.status.value" class="ui-status" role="status">{{ action.status.value }}</p>
@@ -204,9 +215,17 @@ watch(() => session.value?.epoch, () => {
     </article>
     <ArtLoading v-if="(section==='banners'||section==='news') && contents.busy.value"/>
     <ElAlert v-if="contents.error.value && (section==='banners'||section==='news')" class="ui-error" type="error" :closable="false"><template #title>{{ contents.error.value }} <ArtButton class="ui-btn" @click="contents.refresh">重试</ArtButton></template></ElAlert>
-    <article v-if="contents.value.value" v-show="section==='banners'" class="art-card ui-panel m1-compose">
-      <h2>轮播图</h2>
-      <div v-if="contents.value.value.banners.length" class="ui-table-wrap"><ArtTable :data="contents.value.value.banners" row-key="id" :columns="[
+    <article v-if="contents.value.value" v-show="section==='banners'" class="art-card ui-panel m1-compose" :class="{ 'art-table-fullscreen': tableFullscreen }">
+      <ArtTableHeader
+        v-model:table-size="tableSize"
+        v-model:stripe="tableStripe"
+        v-model:border="tableBorder"
+        v-model:fullscreen="tableFullscreen"
+        title="轮播图"
+        :loading="contents.busy.value"
+        @refresh="contents.refresh"
+      />
+      <div v-if="contents.value.value.banners.length" class="ui-table-wrap"><ArtTable :data="contents.value.value.banners" row-key="id" :size="tableSize" :stripe="tableStripe" :border="tableBorder" :columns="[
           { prop:'title', label:'标题', minWidth:164 },
           { prop:'productId', label:'跳转商品', minWidth:96 },
           { prop:'sortOrder', label:'顺序', minWidth:96 },
@@ -238,9 +257,17 @@ watch(() => session.value?.epoch, () => {
           <ArtButton v-if="bannerId" class="ui-btn" :disabled="action.busy.value" @click="editBanner()">取消编辑</ArtButton></div>
       </ArtForm>
     </article>
-    <article v-if="contents.value.value" v-show="section==='news'" class="art-card ui-panel m1-compose">
-      <h2>门店公告</h2>
-      <div v-if="contents.value.value.announcements.length" class="ui-table-wrap"><ArtTable :data="contents.value.value.announcements" row-key="id" :columns="[
+    <article v-if="contents.value.value" v-show="section==='news'" class="art-card ui-panel m1-compose" :class="{ 'art-table-fullscreen': tableFullscreen }">
+      <ArtTableHeader
+        v-model:table-size="tableSize"
+        v-model:stripe="tableStripe"
+        v-model:border="tableBorder"
+        v-model:fullscreen="tableFullscreen"
+        title="门店公告"
+        :loading="contents.busy.value"
+        @refresh="contents.refresh"
+      />
+      <div v-if="contents.value.value.announcements.length" class="ui-table-wrap"><ArtTable :data="contents.value.value.announcements" row-key="id" :size="tableSize" :stripe="tableStripe" :border="tableBorder" :columns="[
           { prop:'title', label:'标题', minWidth:164 },
           { prop:'summary', label:'摘要', minWidth:164 },
           { prop:'published', label:'状态', minWidth:96 },

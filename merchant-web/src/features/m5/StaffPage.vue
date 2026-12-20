@@ -4,7 +4,9 @@ import ArtDateField from '../../ui/art/ArtDateField.vue'
 import ArtButton from '../../ui/art/ArtButton.vue'
 import { ElCheckbox, ElCheckboxGroup } from 'element-plus/es/components/checkbox/index'
 import { ElTag } from 'element-plus/es/components/tag/index'
+import { ElTabs, ElTabPane } from 'element-plus/es/components/tabs/index'
 import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtTableHeader from '../../ui/art/ArtTableHeader.vue'
 import ArtEmpty from '../../ui/art/ArtEmpty.vue'
 import ArtForm from '../../ui/art/ArtForm.vue'
 import { ElSelect, ElOption } from 'element-plus/es/components/select/index'
@@ -25,6 +27,10 @@ const action=useAction()
 type Editor=ReturnType<typeof editor>
 type Role=Editor['roles'][number]; type Staff=Editor['staff'][number]
 const view=ref<'staff'|'roles'|'rota'>('staff')
+const tableSize=ref<'small'|'default'|'large'>('default')
+const tableStripe=ref(true)
+const tableBorder=ref(false)
+const tableFullscreen=ref(false)
 const mode=ref<'hire'|'grant'|'role'|'suspend'|'remove'|null>(null)
 const targetStaff=ref<Staff|null>(null), targetRole=ref<Role|null>(null)
 const name=ref(''),shortId=ref(''),grantIds=ref<string[]>([]),permissions=ref<string[]>([]),events=ref<string[]>([])
@@ -106,21 +112,32 @@ function cancelShift(v:ReturnType<typeof shifts>[number]){
 <template>
   <section class="ui-page">
     <header class="art-card-header ui-page-head"><h1>员工与排班</h1><ArtButton class="ui-btn" @click="refresh">刷新</ArtButton></header>
-    <nav class="ui-toolbar" aria-label="员工管理">
-      <ArtButton class="ui-btn" :aria-pressed="view==='staff'" @click="select('staff')">员工档案</ArtButton>
-      <ArtButton class="ui-btn" :aria-pressed="view==='roles'" @click="select('roles')">角色权限</ArtButton>
-      <ArtButton class="ui-btn" :aria-pressed="view==='rota'" @click="select('rota')">排班监控</ArtButton>
-    </nav>
+    <ElTabs :model-value="view" @tab-change="(name) => select(name as 'staff'|'roles'|'rota')">
+      <ElTabPane name="staff" label="员工档案" />
+      <ElTabPane name="roles" label="角色权限" />
+      <ElTabPane name="rota" label="排班监控" />
+    </ElTabs>
     <ActionFeedback v-if="!mode" v-bind="{error:action.error.value,note:action.note.value,canRetry:action.canRetry.value}" @retry="action.retry" @clear="action.clear"/>
     <PanelFeedback :state="crew.state.value" :error="crew.error.value" @reload="refresh"/>
     <template v-if="crew.data.value">
-      <article v-if="view==='staff'" class="art-card ui-panel">
-        <div class="ui-toolbar"><h2>员工 · {{ staffRows.length }}</h2>
-          <ElInput v-model="staffSearch" type="search" clearable class="art-input" aria-label="搜索员工或角色" placeholder="员工姓名 / 角色" autocomplete="off"/>
-          <ElSelect class="art-select" v-model="duty" aria-label="在岗筛选" :empty-values="[null,undefined]"><ElOption value="" label="全部在岗状态"/>
-            <ElOption value="ON_DUTY" label="在岗"/><ElOption value="OFF_DUTY" label="下班"/></ElSelect>
-          <ArtButton type="primary" class="ui-btn ui-btn--primary" @click="choose('hire')">新增员工</ArtButton></div>
-        <div v-if="staffRows.length" class="ui-table-wrap"><ArtTable :data="staffRows" row-key="staffId" :columns="[
+      <article v-if="view==='staff'" class="art-card ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+        <ArtTableHeader
+          v-model:table-size="tableSize"
+          v-model:stripe="tableStripe"
+          v-model:border="tableBorder"
+          v-model:fullscreen="tableFullscreen"
+          :title="'员工 · ' + staffRows.length"
+          :loading="crew.state.value==='loading'"
+          @refresh="refresh"
+        >
+          <template #left>
+            <ElInput v-model="staffSearch" type="search" clearable class="art-input" style="width:170px" aria-label="搜索员工或角色" placeholder="员工姓名 / 角色" autocomplete="off"/>
+            <ElSelect class="art-select" style="width:140px" v-model="duty" aria-label="在岗筛选" :empty-values="[null,undefined]"><ElOption value="" label="全部在岗状态"/>
+              <ElOption value="ON_DUTY" label="在岗"/><ElOption value="OFF_DUTY" label="下班"/></ElSelect>
+            <ArtButton type="primary" class="ui-btn ui-btn--primary" @click="choose('hire')">新增员工</ArtButton>
+          </template>
+        </ArtTableHeader>
+        <div v-if="staffRows.length" class="ui-table-wrap"><ArtTable :data="staffRows" row-key="staffId" :size="tableSize" :stripe="tableStripe" :border="tableBorder" :columns="[
             { prop:'name', label:'员工', minWidth:164 },
             { prop:'roleIds', label:'角色', minWidth:164 },
             { prop:'status', label:'雇佣状态', minWidth:96 },
@@ -143,9 +160,21 @@ function cancelShift(v:ReturnType<typeof shifts>[number]){
             </template>
           </ArtTable></div><ArtEmpty v-else>暂无可见员工</ArtEmpty>
       </article>
-      <article v-if="view==='roles'" class="art-card ui-panel">
-        <div class="ui-toolbar"><h2>角色</h2><ArtButton class="ui-btn" @click="choose('role')">新增角色</ArtButton></div>
-        <div v-if="crew.data.value.roles.length" class="ui-table-wrap"><ArtTable :data="crew.data.value.roles" row-key="roleId" :columns="[
+      <article v-if="view==='roles'" class="art-card ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+        <ArtTableHeader
+          v-model:table-size="tableSize"
+          v-model:stripe="tableStripe"
+          v-model:border="tableBorder"
+          v-model:fullscreen="tableFullscreen"
+          title="角色"
+          :loading="crew.state.value==='loading'"
+          @refresh="refresh"
+        >
+          <template #left>
+            <ArtButton type="primary" class="ui-btn ui-btn--primary" @click="choose('role')">新增角色</ArtButton>
+          </template>
+        </ArtTableHeader>
+        <div v-if="crew.data.value.roles.length" class="ui-table-wrap"><ArtTable :data="crew.data.value.roles" row-key="roleId" :size="tableSize" :stripe="tableStripe" :border="tableBorder" :columns="[
             { prop:'name', label:'角色', minWidth:164 },
             { prop:'permissions', label:'权限', minWidth:164 },
             { prop:'pushEvents', label:'推送事件', minWidth:164 },
@@ -209,7 +238,17 @@ function cancelShift(v:ReturnType<typeof shifts>[number]){
           </div>
           <span>最近 {{ rota.data.value.length }} 个班次 · 匹配 {{ shiftRows.length }}</span>
         </div>
-        <div v-if="shiftRows.length" class="art-card ui-panel ui-table-wrap"><ArtTable :data="shiftRows" :row-key="line => line.staffId+line.startAt" :columns="[
+        <div v-if="shiftRows.length" class="art-card ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+          <ArtTableHeader
+            v-model:table-size="tableSize"
+            v-model:stripe="tableStripe"
+            v-model:border="tableBorder"
+            v-model:fullscreen="tableFullscreen"
+            title="排班记录"
+            :loading="rota.state.value==='loading'"
+            @refresh="rota.load"
+          />
+          <ArtTable :data="shiftRows" :row-key="line => line.staffId+line.startAt" :size="tableSize" :stripe="tableStripe" :border="tableBorder" :columns="[
             { prop:'name', label:'员工', minWidth:164 },
             { prop:'startAt', label:'开始', minWidth:164 },
             { prop:'endAt', label:'结束', minWidth:164 },

@@ -4,6 +4,7 @@ import ArtButton from '../../components/art/ArtButton.vue'
 import ArtCard from '../../components/art/ArtCard.vue'
 import ArtLoading from '../../components/art/ArtLoading.vue'
 import ArtTable from '../../components/art/ArtTable.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 import LegacyQueue from '../../modules/finance/LegacyQueue.vue'
 import {onMounted,ref,shallowRef} from 'vue'
 import {useAdmin} from '../../core/context.ts'
@@ -16,6 +17,7 @@ import FileCopy from '../../modules/finance/FileCopy.vue'
 import type {InvoiceAttachment} from '../../modules/finance/privateFile.ts'
 
 const {api,can}=useAdmin(),page=ref(1),checked=ref(false),reference=ref(''),reason=ref('')
+const tableSize=ref<'small'|'default'|'large'>('default'),tableStripe=ref(true),tableBorder=ref(false),tableFullscreen=ref(false)
 type Invoice=ReturnType<typeof decodeInvoices>['items'][number]
 const item=shallowRef<Invoice>(),image=shallowRef<InvoiceAttachment|null>(null)
 const queue=useFinanceRead((page:number,signal)=>api.get('/ops/invoices',{query:{page},signal,decode:decodeInvoices}))
@@ -53,14 +55,24 @@ onMounted(refresh)
           :detail="label(item)+'。PDF保留原字节，图片留存为清理元数据后的副本。不会发起开票、变更渠道账本或替代税务验真。'" @done="refresh"/>
       </div>
     </ArtCard>
-    <ArtCard as="section" class="ui-panel">
-      <h2>商家申请</h2>
+    <ArtCard as="section" class="ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+      <ArtTableHeader
+        v-model:table-size="tableSize"
+        v-model:stripe="tableStripe"
+        v-model:border="tableBorder"
+        v-model:fullscreen="tableFullscreen"
+        title="商家申请"
+        :show-add="false"
+        :searchable="false"
+        :loading="queue.loading.value"
+        @refresh="refresh"
+      />
       <ArtLoading v-if="queue.loading.value" />
       <p v-else-if="queue.error.value" class="ui-error" role="alert">{{queue.error.value}}</p>
       <template v-else-if="queue.result.value">
         <ElEmpty v-if="!queue.result.value.items.length" class="ui-empty" :image-size="82"><template #description>本页没有发票申请。</template></ElEmpty>
         <div v-else class="ui-table-wrap">
-          <ArtTable :data="queue.result.value.items" row-key="requestId">
+          <ArtTable :data="queue.result.value.items" row-key="requestId" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
             <ElTableColumn label="申请编号 / 俱乐部" min-width="165">
               <template #default="{ row }">{{row.requestId}} / {{row.clubId}}</template>
             </ElTableColumn>

@@ -3,6 +3,7 @@ import ArtButton from '../../components/art/ArtButton.vue'
 import ArtCard from '../../components/art/ArtCard.vue'
 import ArtLoading from '../../components/art/ArtLoading.vue'
 import ArtTable from '../../components/art/ArtTable.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 import {onBeforeUnmount,ref,shallowRef,watch} from 'vue'
 import {useAdmin} from '../../core/context'
 import {intakeQueueLabel,intakes,timestamp,type Intake} from './contracts'
@@ -11,6 +12,7 @@ import ConfirmAction from '../a1/ConfirmAction.vue'
 const {api,session,can,navigate}=useAdmin()
 const data=shallowRef<ReturnType<typeof intakes>>(),chosen=shallowRef<Intake>(),details=shallowRef<ReturnType<typeof review>>()
 const page=ref(1),busy=ref(false),error=ref(''),notice=ref(''),reason=ref(''),preview=ref('')
+const tableSize=ref<'small'|'default'|'large'>('default'),tableStripe=ref(true),tableBorder=ref(false),tableFullscreen=ref(false)
 const action=shallowRef<Action>()
 let ctrl:AbortController|undefined,timer:ReturnType<typeof setTimeout>|undefined
 function clear(){
@@ -119,8 +121,19 @@ function saved(status:string,club?:string){
       @click="decide('FINAL')">{{details.transferClub?'终审并变更归属':'终审并创建俱乐部'}}</ArtButton>
   </ArtCard>
   <ElEmpty v-if="data&&!data.items.length" class="ui-empty" :image-size="82"><template #description>没有当前页的入驻记录。</template></ElEmpty>
-  <div v-if="data?.items.length" class="ui-table-wrap">
-    <ArtTable :data="data.items" row-key="applicationId">
+  <div v-if="data?.items.length" class="art-table-card" :class="{ 'art-table-fullscreen': tableFullscreen }">
+    <ArtTableHeader
+      v-model:table-size="tableSize"
+      v-model:stripe="tableStripe"
+      v-model:border="tableBorder"
+      v-model:fullscreen="tableFullscreen"
+      title="入驻申请队列"
+      :show-add="false"
+      :searchable="false"
+      :loading="busy"
+      @refresh="load()"
+    />
+    <ArtTable :data="data.items" row-key="applicationId" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
       <ElTableColumn label="申请编号" min-width="165">
         <template #default="{ row: r }">{{r.applicationId}}</template>
       </ElTableColumn>

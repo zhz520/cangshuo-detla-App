@@ -2,6 +2,7 @@
 import ArtButton from '../../ui/art/ArtButton.vue'
 import { ElTag } from 'element-plus/es/components/tag/index'
 import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtTableHeader from '../../ui/art/ArtTableHeader.vue'
 import ArtLoading from '../../ui/art/ArtLoading.vue'
 import ArtEmpty from '../../ui/art/ArtEmpty.vue'
 import { ElSelect, ElOption } from 'element-plus/es/components/select/index'
@@ -17,6 +18,10 @@ import LockForm from './LockForm.vue'
 const { remaining, start, stop } = useLockClock()
 const { api, can, session, navigate } = useMerchant()
 const rows = ref<ReturnType<typeof activeLocks>>([])
+const tableSize = ref<'small' | 'default' | 'large'>('default')
+const tableStripe = ref(true)
+const tableBorder = ref(false)
+const tableFullscreen = ref(false)
 const query=ref(''), mode=ref('')
 const visible=computed(()=>rows.value.filter(row=>row.bossShortId.includes(query.value.trim())
   && (!mode.value || (mode.value==='converted' ? row.orders!=='0' : row.orders==='0'))))
@@ -61,8 +66,16 @@ onBeforeUnmount(cancel)
       </div>
     </header>
     <section class="art-card ui-panel"><h2>锁定老板 · 5 小时归因</h2><LockForm @locked="query='';mode='';load()" /></section>
-    <section class="art-card ui-panel">
-      <h2>我当前锁定的老板</h2>
+    <section class="art-card ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+      <ArtTableHeader
+        v-model:table-size="tableSize"
+        v-model:stripe="tableStripe"
+        v-model:border="tableBorder"
+        v-model:fullscreen="tableFullscreen"
+        title="我当前锁定的老板"
+        :loading="busy"
+        @refresh="load"
+      />
       <ArtLoading v-if="busy"/>
       <ElAlert v-else-if="error" class="ui-error" type="error" :closable="false"><template #title>{{ error }}</template></ElAlert>
       <ArtEmpty v-else-if="!rows.length">没有生效中的锁客</ArtEmpty>
@@ -76,7 +89,7 @@ onBeforeUnmount(cancel)
       </div>
       <ArtEmpty v-if="!visible.length">没有符合筛选条件的锁客</ArtEmpty>
       <div v-else class="ui-table-wrap">
-        <ArtTable :data="visible" row-key="id" :columns="[
+        <ArtTable :data="visible" row-key="id" :size="tableSize" :stripe="tableStripe" :border="tableBorder" :columns="[
           { prop:'bossShortId', label:'老板短 ID', minWidth:112 },
           { prop:'remainingSeconds', label:'剩余时间', minWidth:96 },
           { prop:'expireAt', label:'到期时间（上海）', minWidth:164 },

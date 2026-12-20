@@ -8,9 +8,9 @@ import ArtLoading from '../../components/art/ArtLoading.vue'
 import { Refresh } from '@element-plus/icons-vue'
 import ArtStatsCard from '../../components/art/ArtStatsCard.vue'
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { useAdmin } from '../../core/context'
 import { formatCents } from '../../core/decimal'
-import { toast } from '../../ui/toast.ts'
 import { hint, maintenanceDraft, overview, type Action } from './lifecycle'
 import AnalyticsPanel from './AnalyticsPanel.vue'
 import ConfirmAction from './ConfirmAction.vue'
@@ -80,11 +80,11 @@ function confirm() {
       description: (data.enabled ? '将暂停新订单等写入，查单仍可用。' : '维护限制将立即解除。') + '\n公告：' + data.message,
       body: { ...data, revision: board.value.revision }
     }
-  } catch (e) { toast.error(hint(e)) }
+  } catch (e) { ElMessage.error(hint(e)) }
 }
 
 function saved() {
-  toast.success('维护设置已发布')
+  ElMessage.success('维护设置已发布')
   void load()
 }
 </script>

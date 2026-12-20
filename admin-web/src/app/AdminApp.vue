@@ -14,8 +14,8 @@ import ArtPageContent from '../components/art/ArtPageContent.vue'
 import ArtSettingsPanel from '../components/art/ArtSettingsPanel.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch } from 'vue'
 import {
-  ArrowDown, Brush, Close, Moon, Sunny, Operation, Checked, DataBoard, Expand, Fold, Key, Lock, Monitor, Money,
-  Setting, Shop, SwitchButton, TrendCharts, User,
+  ArrowDown, Brush, Close, FullScreen, Moon, Sunny, Operation, Checked, DataBoard, Expand, Fold, Key, Lock, Monitor, Money,
+  Refresh, Setting, Shop, SwitchButton, TrendCharts, User,
 } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { ADMIN_CONTEXT } from '../core/context'
@@ -27,22 +27,128 @@ import ArtWorkTab, { type VisitedTab } from '../components/art/ArtWorkTab.vue'
 import SidebarSubmenu from '../components/art/SidebarSubmenu.vue'
 import BrandMark from './BrandMark.vue'
 
+const UI_PREFS_KEY = 'delta_admin_ui_prefs'
+interface UiPrefs {
+  sidebarCollapsed: boolean
+  compact: boolean
+  dark: boolean
+  palette: string
+  shadow: boolean
+  transition: string
+  showWorkTab: boolean
+  showBreadcrumb: boolean
+  uniqueOpened: boolean
+  tabStyle: 'card' | 'google'
+}
+const DEFAULT_PREFS: UiPrefs = {
+  sidebarCollapsed: false,
+  compact: false,
+  dark: false,
+  palette: 'blue',
+  shadow: false,
+  transition: 'slide-right',
+  showWorkTab: true,
+  showBreadcrumb: true,
+  uniqueOpened: false,
+  tabStyle: 'card',
+}
+function loadUiPrefs(): UiPrefs {
+  try {
+    const raw = localStorage.getItem(UI_PREFS_KEY)
+    if (!raw) return { ...DEFAULT_PREFS }
+    const p = JSON.parse(raw) as Partial<UiPrefs>
+    return {
+      sidebarCollapsed: Boolean(p.sidebarCollapsed),
+      compact: Boolean(p.compact),
+      dark: Boolean(p.dark),
+      palette: p.palette === 'teal' || p.palette === 'violet' ? p.palette : 'blue',
+      shadow: Boolean(p.shadow),
+      transition: p.transition === 'fade' || p.transition === 'none' ? p.transition : 'slide-right',
+      showWorkTab: p.showWorkTab !== false,
+      showBreadcrumb: p.showBreadcrumb !== false,
+      uniqueOpened: Boolean(p.uniqueOpened),
+      tabStyle: p.tabStyle === 'google' ? 'google' : 'card',
+    }
+  } catch {
+    return { ...DEFAULT_PREFS }
+  }
+}
+const savedPrefs = loadUiPrefs()
 const { session, api, restore, login, logout, clear, refreshIdentity, can } = createAdminSession()
 const checkingSession = ref(true)
-const sidebarCollapsed = ref(false)
-const compact = ref(false)
-const dark = ref(false)
-const palette = ref('blue')
+const sidebarCollapsed = ref(savedPrefs.sidebarCollapsed)
+const compact = ref(savedPrefs.compact)
+const dark = ref(savedPrefs.dark)
+const palette = ref(savedPrefs.palette)
 const settings = ref(false)
-const shadow = ref(false)
-const transition = ref('slide-right')
-watch(shadow, value => { document.documentElement.dataset.boxMode = value ? 'shadow-mode' : 'border-mode' })
+const shadow = ref(savedPrefs.shadow)
+const transition = ref(savedPrefs.transition)
+const showWorkTab = ref(savedPrefs.showWorkTab)
+const showBreadcrumb = ref(savedPrefs.showBreadcrumb)
+const uniqueOpened = ref(savedPrefs.uniqueOpened)
+const tabStyle = ref<'card' | 'google'>(savedPrefs.tabStyle)
+const isFullscreen = ref(false)
+const pageReloadSeq = ref(0)
+
+function resetUiPrefs() {
+  sidebarCollapsed.value = DEFAULT_PREFS.sidebarCollapsed
+  compact.value = DEFAULT_PREFS.compact
+  dark.value = DEFAULT_PREFS.dark
+  palette.value = DEFAULT_PREFS.palette
+  shadow.value = DEFAULT_PREFS.shadow
+  transition.value = DEFAULT_PREFS.transition
+  showWorkTab.value = DEFAULT_PREFS.showWorkTab
+  showBreadcrumb.value = DEFAULT_PREFS.showBreadcrumb
+  uniqueOpened.value = DEFAULT_PREFS.uniqueOpened
+  tabStyle.value = DEFAULT_PREFS.tabStyle
+  ElMessage.success('已恢复默认界面设置')
+}
+
+function toggleFullscreen() {
+  if (document.fullscreenElement) {
+    void document.exitFullscreen().catch(() => {})
+  } else {
+    void document.documentElement.requestFullscreen?.().catch(() => {})
+  }
+}
+
+function onFullscreenChange() {
+  isFullscreen.value = Boolean(document.fullscreenElement)
+}
+
+function refreshCurrentPage(id?: AdminRouteId) {
+  if (id && id !== activeRoute.value?.id) {
+    selectTab(id)
+  }
+  pageReloadSeq.value++
+}
+
+watch(shadow, value => { document.documentElement.dataset.boxMode = value ? 'shadow-mode' : 'border-mode' }, { immediate: true })
 watch([dark, palette, compact], () => {
   const root = document.documentElement
   root.classList.toggle('dark', dark.value)
   root.dataset.palette = palette.value
   root.dataset.density = compact.value ? 'compact' : 'normal'
 }, { immediate: true })
+watch([sidebarCollapsed, compact, dark, palette, shadow, transition, showWorkTab, showBreadcrumb, uniqueOpened, tabStyle], () => {
+  try {
+    const payload: UiPrefs = {
+      sidebarCollapsed: sidebarCollapsed.value,
+      compact: compact.value,
+      dark: dark.value,
+      palette: palette.value,
+      shadow: shadow.value,
+      transition: transition.value,
+      showWorkTab: showWorkTab.value,
+      showBreadcrumb: showBreadcrumb.value,
+      uniqueOpened: uniqueOpened.value,
+      tabStyle: tabStyle.value,
+    }
+    localStorage.setItem(UI_PREFS_KEY, JSON.stringify(payload))
+  } catch {
+    // ignore storage errors
+  }
+})
 const mobile = window.matchMedia('(max-width: 900px)')
 const narrow = ref(mobile.matches)
 const drawerOpen = ref(false)
@@ -101,6 +207,16 @@ const activeGroupTitle = computed(() => {
   if (!id) return ''
   const pagePrefix = id.split('.')[0]
   return groups.find(g => g.pages.includes(pagePrefix as never))?.title ?? ''
+})
+
+const breadcrumbSiblings = computed(() => {
+  const group = menuGroups.value.find(g => g.title === activeGroupTitle.value)
+  if (!group) return []
+  return group.items.map(r => ({
+    id: r.id,
+    label: r.navLabel ?? r.title,
+    active: r.id === activeMenuId.value,
+  }))
 })
 
 const home = computed(() => permittedRoutes.value.find(r => r.id === 'a1.dashboard')
@@ -181,9 +297,30 @@ function closeTab(id: AdminRouteId) {
   }
 }
 
-function closeOtherTabs() {
-  const cur = locationState.value?.id
+function closeLeftTabs(targetId?: AdminRouteId) {
+  const anchor = targetId ?? locationState.value?.id
+  const idx = anchor ? visitedTabs.value.findIndex(t => t.id === anchor) : -1
+  if (idx <= 0) return
+  visitedTabs.value = visitedTabs.value.filter((t, i) => t.affix || i >= idx)
+  if (locationState.value?.id && !visitedTabs.value.some(t => t.id === locationState.value?.id)) {
+    if (anchor) selectTab(anchor, true)
+  }
+}
+
+function closeRightTabs(targetId?: AdminRouteId) {
+  const anchor = targetId ?? locationState.value?.id
+  const idx = anchor ? visitedTabs.value.findIndex(t => t.id === anchor) : -1
+  if (idx < 0 || idx >= visitedTabs.value.length - 1) return
+  visitedTabs.value = visitedTabs.value.filter((t, i) => t.affix || i <= idx)
+  if (locationState.value?.id && !visitedTabs.value.some(t => t.id === locationState.value?.id)) {
+    if (anchor) selectTab(anchor, true)
+  }
+}
+
+function closeOtherTabs(targetId?: AdminRouteId) {
+  const cur = targetId ?? locationState.value?.id
   visitedTabs.value = visitedTabs.value.filter(t => t.affix || t.id === cur)
+  if (cur && locationState.value?.id !== cur) selectTab(cur, true)
 }
 
 function closeAllTabs() {
@@ -325,6 +462,7 @@ onMounted(async () => {
   mobile.addEventListener('change', onWidth)
   window.addEventListener('hashchange', syncFromHash)
   document.addEventListener('visibilitychange', onVisibility)
+  document.addEventListener('fullscreenchange', onFullscreenChange)
   try {
     await restore()
   } finally {
@@ -340,6 +478,7 @@ onBeforeUnmount(() => {
   mobile.removeEventListener('change', onWidth)
   window.removeEventListener('hashchange', syncFromHash)
   document.removeEventListener('visibilitychange', onVisibility)
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
   if (timer) clearInterval(timer)
 })
 </script>
@@ -396,7 +535,7 @@ onBeforeUnmount(() => {
           :collapse="collapsed"
           :default-openeds="[activeGroupTitle]"
           :collapse-transition="false"
-          :unique-opened="false"
+          :unique-opened="uniqueOpened"
           @select="(idx: string) => navigate(idx as AdminRouteId)"
         >
           <SidebarSubmenu :list="menuGroups" />
@@ -411,9 +550,16 @@ onBeforeUnmount(() => {
             :aria-expanded="narrow ? drawerOpen : !collapsed" @click="toggleSidebar">
             <el-icon :size="20"><Expand v-if="collapsed || narrow" /><Fold v-else /></el-icon>
           </ArtAction>
-          <ArtBreadcrumb :items="[activeGroupTitle, activeRoute?.navLabel ?? activeRoute?.title ?? '经营大盘'].filter(Boolean)" />
+          <ArtIconButton :icon="Refresh" aria-label="刷新当前页" title="刷新当前页" @click="refreshCurrentPage()" />
+          <ArtBreadcrumb
+            v-if="showBreadcrumb"
+            :items="[activeGroupTitle, activeRoute?.navLabel ?? activeRoute?.title ?? '经营大盘'].filter(Boolean)"
+            :siblings="breadcrumbSiblings"
+            @select="navigate"
+          />
         </template>
           <ArtGlobalSearch :key="session.epoch" :groups="menuGroups" @select="navigate" />
+          <ArtIconButton :icon="FullScreen" :aria-pressed="isFullscreen" :aria-label="isFullscreen ? '退出全屏' : '全屏显示'" :title="isFullscreen ? '退出全屏' : '全屏显示'" @click="toggleFullscreen" />
           <ArtIconButton :icon="Operation" :aria-pressed="compact" aria-label="紧凑密度" title="紧凑密度" @click="compact = !compact" />
           <ArtIconButton :icon="dark ? Sunny : Moon" :aria-pressed="dark" aria-label="暗色主题" title="暗色主题" @click="dark = !dark" />
           <ArtIconButton :icon="Brush" title="界面设置" aria-label="界面设置" @click="settings = true" />
@@ -440,27 +586,43 @@ onBeforeUnmount(() => {
       </ArtHeaderBar>
 
       <ArtWorkTab
+        v-if="showWorkTab"
         :tabs="visitedTabs"
         :active-id="activeRoute?.id"
+        :tab-style="tabStyle"
         @select="selectTab"
+        @refresh="refreshCurrentPage"
         @close="closeTab"
+        @close-left="closeLeftTabs"
+        @close-right="closeRightTabs"
         @close-others="closeOtherTabs"
         @close-all="closeAllTabs"
       />
 
       <ArtPageContent ref="content" :transition="transition"
-        :page-key="[session.epoch, activeRoute?.id, activeView ? 'ready' : 'pending'].join('-')">
+        :page-key="[session.epoch, activeRoute?.id, pageReloadSeq, activeView ? 'ready' : 'pending'].join('-')">
         <ElEmpty v-if="!activeRoute" description="当前账号没有可访问的页面" />
         <div v-else-if="loadError" class="ui-error" role="alert">
           页面加载失败 <ArtButton @click="retry++">重试</ArtButton>
         </div>
         <ArtLoading v-else-if="!activeView" />
-        <component v-else :is="activeView" />
+        <component v-else :is="activeView" :key="pageReloadSeq" />
       </ArtPageContent>
     </div>
 
-    <ArtSettingsPanel v-model="settings" v-model:compact="compact" v-model:dark="dark"
-      v-model:palette="palette" v-model:shadow="shadow" v-model:transition="transition" />
+    <ArtSettingsPanel
+      v-model="settings"
+      v-model:compact="compact"
+      v-model:dark="dark"
+      v-model:palette="palette"
+      v-model:shadow="shadow"
+      v-model:transition="transition"
+      v-model:show-work-tab="showWorkTab"
+      v-model:show-breadcrumb="showBreadcrumb"
+      v-model:unique-opened="uniqueOpened"
+      v-model:tab-style="tabStyle"
+      @reset="resetUiPrefs"
+    />
 
     <!-- Change Password Dialog -->
     <ArtDialog v-model="rotating" :close-on-click-modal="false" :close-on-press-escape="!pwSaving" :show-close="!pwSaving" title="修改登录密码" width="420px" destroy-on-close>

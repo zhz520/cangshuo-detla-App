@@ -4,6 +4,7 @@ import ArtCard from '../../components/art/ArtCard.vue'
 import ArtForm from '../../components/art/ArtForm.vue'
 import ArtLoading from '../../components/art/ArtLoading.vue'
 import ArtTable from '../../components/art/ArtTable.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 import {onMounted,ref,computed} from 'vue'
 import {words,obj} from './contracts.ts'
 import {restrictionChoice,restrictionDraft,type RestrictionChoice,type RestrictionScope} from '../../features/compliance/restrictions.ts'
@@ -25,6 +26,7 @@ function blacklist(v:unknown){
 }
 const dictionary=ref<ReturnType<typeof words>>(),choices=ref<ReturnType<typeof blacklist>['records']>([])
 const cursor=ref(''),more=ref(false)
+const tableSize=ref<'small'|'default'|'large'>('default'),tableStripe=ref(true),tableBorder=ref(false),tableFullscreen=ref(false)
 const query=ref(''),input=ref(''),editing=ref('')
 const shortId=ref(''),scope=ref<RestrictionScope>('PERSON'),reason=ref('FRAUD'),selected=ref<RestrictionChoice|null>(null)
 const terms=computed(()=>dictionary.value?.active?.terms??[])
@@ -89,8 +91,18 @@ function restrict(){
         </ArtTable>
       </div>
     </ArtCard>
-    <ArtCard as="section" v-if="dictionary" class="ui-panel">
-      <h2>跨店黑名单</h2>
+    <ArtCard as="section" v-if="dictionary" class="ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+      <ArtTableHeader
+        v-model:table-size="tableSize"
+        v-model:stripe="tableStripe"
+        v-model:border="tableBorder"
+        v-model:fullscreen="tableFullscreen"
+        title="跨店黑名单"
+        :show-add="false"
+        :searchable="false"
+        :loading="busy"
+        @refresh="refresh()"
+      />
       <p>按已实名主体或唯一有效的推送设备登记匹配。未验证或匹配多台设备时拒绝变更。规则持续至人工解封，不回传实名或设备原始标识。</p>
       <ArtForm v-if="write" class="ui-toolbar" @submit.prevent="restrict">
         <ElInput class="art-field" v-model.trim="shortId" type="text" required autocomplete="off" maxlength="8" pattern="[0-9]{7,8}" placeholder="确认用户短号" aria-label="用户短号" />
@@ -105,7 +117,7 @@ function restrict(){
       </ArtForm>
       <ElEmpty v-if="!choices.length" class="ui-empty" :image-size="82"><template #description>暂无跨店限制记录</template></ElEmpty>
       <div v-else class="ui-table-wrap">
-        <ArtTable :data="choices" row-key="target">
+        <ArtTable :data="choices" row-key="target" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
           <ElTableColumn label="脱敏编号" min-width="165">
             <template #default="{ row: c }">{{c.target.slice(6)}}</template>
           </ElTableColumn>

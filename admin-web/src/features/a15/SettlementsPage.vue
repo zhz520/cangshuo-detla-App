@@ -4,6 +4,7 @@ import ArtButton from '../../components/art/ArtButton.vue'
 import ArtCard from '../../components/art/ArtCard.vue'
 import ArtLoading from '../../components/art/ArtLoading.vue'
 import ArtTable from '../../components/art/ArtTable.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 import {computed,ref,shallowRef,watch} from 'vue'
 import {useAdmin} from '../../core/context.ts'
 import {adminId,cents,formatCents} from '../../core/decimal.ts'
@@ -38,6 +39,7 @@ const {page,data,busy,error,go,load}=useRead('A15.read','/ops/settlements',x=>({
   months:settlement(x).months,claims:pageOf(object(x).claims,recordOf),periodExecutor:periodExecutor(object(x).periodExecutor)
 }))
 const current=shallowRef<ReturnType<typeof recordOf>>()
+const tableSize=ref<'small'|'default'|'large'>('default'),tableStripe=ref(true),tableBorder=ref(false),tableFullscreen=ref(false)
 const checked=ref(false),tax=ref('0'),reason=ref(''),transfer=ref(''),taxRef=ref('')
 const image=shallowRef<ReceiptImage|null>(null)
 function select(r?:ReturnType<typeof recordOf>){
@@ -148,12 +150,23 @@ const kind=(k:string)=>({BANK_INVOICE:'对公发票',WITHHOLD:'自然人代扣',
         <p v-else-if="data?.periodExecutor==='ISOLATED_FIXTURE'">当前没有可继续处理的独立初审记录。</p>
       </template>
     </ArtCard>
-    <ArtCard as="section" class="ui-panel">
-      <h2>结算申请</h2><ArtLoading v-if="busy" /><p v-else-if="error" class="ui-error">{{error}}</p>
+    <ArtCard as="section" class="ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+      <ArtTableHeader
+        v-model:table-size="tableSize"
+        v-model:stripe="tableStripe"
+        v-model:border="tableBorder"
+        v-model:fullscreen="tableFullscreen"
+        title="结算申请"
+        :show-add="false"
+        :searchable="false"
+        :loading="busy"
+        @refresh="refresh"
+      />
+      <ArtLoading v-if="busy" /><p v-else-if="error" class="ui-error">{{error}}</p>
       <template v-if="data">
         <ElEmpty v-if="!data.claims.items.length" class="ui-empty" :image-size="82"><template #description>本页无申请。</template></ElEmpty>
         <div v-else class="ui-table-wrap">
-          <ArtTable :data="data.claims.items" row-key="requestId">
+          <ArtTable :data="data.claims.items" row-key="requestId" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
             <ElTableColumn label="工单 / 账期" min-width="165">
               <template #default="{ row: r }">{{r.requestId}} · {{r.period??'未归期'}}</template>
             </ElTableColumn>

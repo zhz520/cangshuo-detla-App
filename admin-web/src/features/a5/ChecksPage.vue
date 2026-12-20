@@ -2,12 +2,15 @@
 import ArtCard from '../../components/art/ArtCard.vue'
 import ArtLoading from '../../components/art/ArtLoading.vue'
 import ArtTable from '../../components/art/ArtTable.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
+import {ref} from 'vue'
 import {useAdmin} from '../../core/context.ts'
 import {decodeChecks,money,type Outcome} from '../a4/contracts.ts'
 import {useFinanceRead} from '../a4/useFinance.ts'
 import FinanceAction from '../../modules/finance/FinanceAction.vue'
 import Filters from './Filters.vue'
 const {api}=useAdmin()
+const tableSize=ref<'small'|'default'|'large'>('default'),tableStripe=ref(true),tableBorder=ref(false),tableFullscreen=ref(false)
 type Scope={clubId:string;date?:string}
 const names=['渠道日账单','分账授权','抵扣金链与预留','原路退款与额度','分账退款取整','支付契约','一期禁止预存','达人钱包','客服与推广账务']
 const status:Record<Outcome,string>={PASS:'通过',FAIL:'有异常',NOT_VERIFIABLE:'不可核验'}
@@ -42,11 +45,21 @@ const report=useFinanceRead((filter:Scope,signal)=>api.get('/ops/checks',{query:
           <div><dt>推广可用</dt><dd>{{money(report.result.value.audit.promoAvailableCents)}}</dd></div>
         </dl>
       </ArtCard>
-      <ArtCard as="section" class="ui-panel" aria-label="巡检逐项记录">
-        <h2>逐项巡检</h2>
+      <ArtCard as="section" class="ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }" aria-label="巡检逐项记录">
+        <ArtTableHeader
+          v-model:table-size="tableSize"
+          v-model:stripe="tableStripe"
+          v-model:border="tableBorder"
+          v-model:fullscreen="tableFullscreen"
+          title="逐项巡检"
+          :show-add="false"
+          :searchable="false"
+          :loading="report.loading.value"
+          @refresh="report.load({clubId:report.result.value!.clubId,date:report.result.value!.businessDay})"
+        />
         <ElEmpty v-if="!report.result.value.audit.checks.length" class="ui-empty" :image-size="82"><template #description>没有可核验的检查明细。</template></ElEmpty>
         <div v-else class="ui-table-wrap">
-          <ArtTable :data="report.result.value.audit.checks">
+          <ArtTable :data="report.result.value.audit.checks" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
             <ElTableColumn label="检查项" min-width="138">
               <template #default="{ row }">{{row.checkNo}} · {{names[row.checkNo-1]}}</template>
             </ElTableColumn>

@@ -2,6 +2,7 @@
 import ArtDateField from '../../ui/art/ArtDateField.vue'
 import ArtButton from '../../ui/art/ArtButton.vue'
 import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtTableHeader from '../../ui/art/ArtTableHeader.vue'
 import ArtLoading from '../../ui/art/ArtLoading.vue'
 import ArtEmpty from '../../ui/art/ArtEmpty.vue'
 import ArtSearchBar from '../../ui/art/ArtSearchBar.vue'
@@ -21,6 +22,10 @@ function localDate() {
 const from = ref(localDate())
 const to = ref(localDate())
 const rate = ref('0')
+const tableSize = ref<'small' | 'default' | 'large'>('default')
+const tableStripe = ref(true)
+const tableBorder = ref(false)
+const tableFullscreen = ref(false)
 const busy = ref(false)
 const exporting = ref(false)
 const error = ref('')
@@ -141,16 +146,26 @@ onBeforeUnmount(cancel)
     </ArtSearchBar>
     <ElAlert v-if="error" class="ui-error" type="error" :closable="false"><template #title>{{ error }}</template></ElAlert>
     <ArtLoading v-if="busy"/>
-    <section v-if="data && applied" class="art-card ui-panel">
-      <div class="ui-toolbar">
-        <span>{{ applied.from }} 至 {{ applied.to }}（上海）</span>
-        <span>提成按 {{ formatReportCents(String(applied.commissionBps)) }}% 估算，非应付款</span>
-        <ArtButton v-if="canExport" class="ui-btn" :disabled="exporting" @click="download" :loading="exporting">导出 CSV</ArtButton>
-      </div>
+    <section v-if="data && applied" class="art-card ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+      <ArtTableHeader
+        v-model:table-size="tableSize"
+        v-model:stripe="tableStripe"
+        v-model:border="tableBorder"
+        v-model:fullscreen="tableFullscreen"
+        title="业绩明细"
+        :loading="busy"
+        @refresh="search"
+      >
+        <template #left>
+          <span>{{ applied.from }} 至 {{ applied.to }}（上海）</span>
+          <span>提成按 {{ formatReportCents(String(applied.commissionBps)) }}% 估算，非应付款</span>
+          <ArtButton v-if="canExport" class="ui-btn" :disabled="exporting" @click="download" :loading="exporting">导出 CSV</ArtButton>
+        </template>
+      </ArtTableHeader>
       <ElAlert v-if="exportError" class="ui-error" type="error" :closable="false"><template #title>{{ exportError }}</template></ElAlert>
       <ArtEmpty v-if="!data.items.length">所选日期没有客服业绩</ArtEmpty>
       <div v-else class="ui-table-wrap">
-        <ArtTable :data="data.items" row-key="id" :columns="[
+        <ArtTable :data="data.items" row-key="id" :size="tableSize" :stripe="tableStripe" :border="tableBorder" :columns="[
           { prop:'name', label:'客服', minWidth:164 },
           { prop:'netCents', label:'净业绩', minWidth:96, align:'right' },
           { prop:'orders', label:'支付单', minWidth:96 },

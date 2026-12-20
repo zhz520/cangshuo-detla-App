@@ -31,6 +31,9 @@ interface UserDetail {
 
 const optionalColumns = ['手机号', '实名', '加店', '在线', '三方登录', '注册时间']
 const tableSize = ref<'default'|'small'|'large'>('default')
+const tableStripe = ref(true)
+const tableBorder = ref(false)
+const tableFullscreen = ref(false)
 const visible = ref([...optionalColumns])
 const { api, session, can, navigate } = useAdmin()
 const superAdmin = computed(() => session.value?.roles.includes('SUPER_ADMIN') === true)
@@ -230,9 +233,10 @@ onBeforeUnmount(() => { ctrl?.abort(); detailCtrl?.abort(); clearForm() })
       </template>
     </ArtSearchBar>
 
-    <ArtCard as="div" class="art-table-card">
+    <ArtCard as="div" class="art-table-card" :class="{ 'art-table-fullscreen': tableFullscreen }">
       <ArtTableHeader
         v-model:table-size="tableSize" v-model:visible="visible" :optional-columns="optionalColumns"
+        v-model:stripe="tableStripe" v-model:border="tableBorder" v-model:fullscreen="tableFullscreen"
         title="用户列表"
         :error="listError"
         @clear-selection="table?.clearSelection()"
@@ -256,7 +260,7 @@ onBeforeUnmount(() => { ctrl?.abort(); detailCtrl?.abort(); clearForm() })
         </template>
       </ArtTableHeader>
 
-      <ArtTable ref="table" :size="tableSize" :loading="loading" :data="items" stripe max-height="max(320px, 64dvh)"
+      <ArtTable ref="table" :size="tableSize" :loading="loading" :data="items" :stripe="tableStripe" :border="tableBorder" max-height="max(320px, 64dvh)"
         :empty-text="listError ? '列表不可用' : '暂无匹配记录'"
         @selection-change="(v: UserRow[]) => picked = v">
         <el-table-column v-if="superAdmin" type="selection" width="46" :selectable="(r: UserRow) => r.status !== 'DELETED'" />

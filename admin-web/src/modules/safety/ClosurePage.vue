@@ -3,6 +3,7 @@ import ArtButton from '../../components/art/ArtButton.vue'
 import ArtCard from '../../components/art/ArtCard.vue'
 import ArtLoading from '../../components/art/ArtLoading.vue'
 import ArtTable from '../../components/art/ArtTable.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 import {ref,onMounted} from 'vue'
 import {adminId} from '../../core/decimal.ts'
 import {obj} from './contracts.ts'
@@ -35,6 +36,7 @@ function check(v:unknown){
     blockers:x.blockers.map((y:string)=>reasons[y]??'其他受保护事项')}
 }
 const cursor=ref('0'),rows=ref<ReturnType<typeof queue>>([]),detail=ref<ReturnType<typeof check>>(),typed=ref('')
+const tableSize=ref<'small'|'default'|'large'>('default'),tableStripe=ref(true),tableBorder=ref(false),tableFullscreen=ref(false)
 function refresh(after=cursor.value){
   detail.value=undefined;typed.value=''
   return load(()=>read('/ops/publishing/closures',queue,{after}),data=>{cursor.value=after;rows.value=data})
@@ -77,10 +79,20 @@ function decide(action:'APPROVE'|'REJECT'|'EXECUTE'){
         </template>
       </div>
     </ArtCard>
-    <ArtCard as="section" class="ui-panel">
-      <h2>待办工单</h2>
+    <ArtCard as="section" class="ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+      <ArtTableHeader
+        v-model:table-size="tableSize"
+        v-model:stripe="tableStripe"
+        v-model:border="tableBorder"
+        v-model:fullscreen="tableFullscreen"
+        title="待办工单"
+        :show-add="false"
+        :searchable="false"
+        :loading="busy"
+        @refresh="refresh()"
+      />
       <div v-if="rows.length" class="ui-table-wrap">
-        <ArtTable :data="rows" row-key="id">
+        <ArtTable :data="rows" row-key="id" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
           <ElTableColumn label="工单号" min-width="138">
             <template #default="{ row }">{{row.id}}</template>
           </ElTableColumn>

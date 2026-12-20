@@ -3,6 +3,7 @@ import ArtButton from '../../components/art/ArtButton.vue'
 import ArtCard from '../../components/art/ArtCard.vue'
 import ArtSearchBar from '../../components/art/ArtSearchBar.vue'
 import ArtTable from '../../components/art/ArtTable.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Check, Refresh } from '@element-plus/icons-vue'
@@ -17,6 +18,10 @@ interface ShortcutSlot {
 
 const { api, session, can } = useAdmin()
 const superAdmin = computed(() => session.value?.roles.includes('SUPER_ADMIN') === true && can('A10.write'))
+const tableSize = ref<'default' | 'small' | 'large'>('default')
+const tableStripe = ref(false)
+const tableBorder = ref(true)
+const tableFullscreen = ref(false)
 const loading = ref(false)
 const saving = ref(false)
 const clubs = shallowRef<ClubOpt[]>([])
@@ -160,8 +165,19 @@ onBeforeUnmount(() => { ctrl?.abort(); lookup?.abort() })
       </ol>
       <el-empty v-else description="未启用入口" :image-size="48" />
     </ArtCard>
-    <ArtCard as="div" class="art-table-card">
-      <ArtTable :loading="loading" :data="slots" border>
+    <ArtCard as="div" class="art-table-card" :class="{ 'art-table-fullscreen': tableFullscreen }">
+      <ArtTableHeader
+        v-model:table-size="tableSize"
+        v-model:stripe="tableStripe"
+        v-model:border="tableBorder"
+        v-model:fullscreen="tableFullscreen"
+        title="五宫格配置"
+        :show-add="false"
+        :searchable="false"
+        :loading="loading"
+        @refresh="load()"
+      />
+      <ArtTable :loading="loading" :data="slots" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
         <el-table-column prop="slotNo" label="槽位" width="70" align="center" />
         <el-table-column label="显示名称" min-width="140">
           <template #default="{ row }">

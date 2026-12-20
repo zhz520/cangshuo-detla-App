@@ -371,6 +371,18 @@ dialog { color: var(--ink); background: var(--surface); border-color: var(--line
 .art-field.el-input { width: 186px; }
 label > .art-field.el-textarea, .ui-form-grid .art-field, .ui-grid .art-field, .art-secure-dialog label > .art-field,
 .ui-drawer-body :is(.art-choice, .art-field), .art-table .art-field { width: 100%; }
+.art-table-card.art-table-fullscreen,
+.ui-panel.art-table-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: auto;
+  background: var(--surface);
+  padding: var(--space);
+}
 .art-form :is(.el-input, .el-select, .el-textarea) { font-size: 13px; }
 @media(max-width:700px) {
   .art-field.el-input, .art-choice { width: 100%; }

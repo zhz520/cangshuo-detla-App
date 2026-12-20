@@ -4,6 +4,7 @@ import ArtButton from '../../components/art/ArtButton.vue'
 import ArtCard from '../../components/art/ArtCard.vue'
 import ArtLoading from '../../components/art/ArtLoading.vue'
 import ArtTable from '../../components/art/ArtTable.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 import LegacyQueue from '../../modules/finance/LegacyQueue.vue'
 import {computed,ref,shallowRef} from 'vue'
 import {useAdmin} from '../../core/context.ts'
@@ -18,6 +19,7 @@ function level(v:unknown){
   return {...readLevel(v),revision:adminId(d.revision),minimum:cursor(d.minimum),rankOrder:cursor(d.rankOrder)}
 }
 const {page,data,busy,error,go,load}=useRead('A13.read','/ops/levels',v=>pageOf(v,level))
+const tableSize=ref<'small'|'default'|'large'>('default'),tableStripe=ref(true),tableBorder=ref(false),tableFullscreen=ref(false)
 const editing=shallowRef<{id:string;revision:string}>(),code=ref(''),name=ref(''),rate=ref(''),months=ref('12')
 const life=ref(false),minimum=ref('0'),rank=ref('0')
 function edit(item?:ReturnType<typeof level>){
@@ -60,13 +62,24 @@ function refresh(){editing.value=undefined;void load()}
           :detail="name+' · '+rate+' 基点 · '+(life?'终身':months+' 个月')+'。适用中的期限只可延长，不回收。'"/>
         <ArtButton native-type="button" class="ui-btn" @click="editing=undefined">取消</ArtButton></div>
     </ArtCard>
-    <ArtCard as="section" class="ui-panel">
-      <h2>等级列表</h2>
+    <ArtCard as="section" class="ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+      <ArtTableHeader
+        v-model:table-size="tableSize"
+        v-model:stripe="tableStripe"
+        v-model:border="tableBorder"
+        v-model:fullscreen="tableFullscreen"
+        title="等级列表"
+        :show-add="can('A13.write')"
+        :searchable="false"
+        :loading="busy"
+        @add="edit()"
+        @refresh="refresh"
+      />
       <ArtLoading v-if="busy" /><p v-else-if="error" role="alert" class="ui-error">{{error}}</p>
       <template v-else-if="data">
         <ElEmpty v-if="!data.items.length" class="ui-empty" :image-size="82"><template #description>没有已配置等级。</template></ElEmpty>
         <div v-else class="ui-table-wrap">
-          <ArtTable :data="data.items" row-key="levelId">
+          <ArtTable :data="data.items" row-key="levelId" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
             <ElTableColumn label="名称 / 代码" min-width="165">
               <template #default="{ row: r }">{{r.name}} / {{r.code}}</template>
             </ElTableColumn>

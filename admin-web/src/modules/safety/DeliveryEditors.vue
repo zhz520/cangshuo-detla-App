@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import ArtField from '../../components/art/ArtField.vue'
 import ArtButton from '../../components/art/ArtButton.vue'
+import ArtDrawer from '../../components/art/ArtDrawer.vue'
 import ArtForm from '../../components/art/ArtForm.vue'
-import UiDrawer from '../../ui/UiDrawer.vue'
 import { platforms } from './contracts'
 import { patchCanActivate, releaseCanActivate } from '../manage/drafts'
 import type { patchDraft, releaseDraft } from './deliveryDraft'
@@ -17,7 +17,7 @@ const showPatchForm = defineModel<boolean>('showPatchForm', { required: true })
 const emit = defineEmits<{ constrainRelease: []; constrainPatch: []; saveRelease: []; savePatch: [] }>()
 </script>
 <template>
-    <UiDrawer :open="showRelForm" :title="relForm.releaseId ? '编辑版本包' : '新增版本包'" @close="showRelForm = false">
+    <ArtDrawer v-model="showRelForm" :title="relForm.releaseId ? '编辑版本包' : '新增版本包'" size="500px" destroy-on-close>
       <ArtForm id="rel-form" class="dv-form" @submit.prevent="emit('saveRelease')">
         <label>平台<ElSelect v-model="relForm.clientType" class="art-choice" @change="emit('constrainRelease')" :teleported="false"><ElOption v-for="(n, k) in platforms" :key="k" :value="k" :label="(n)" /></ElSelect></label>
         <label>更新类型<ElSelect v-model="relForm.updateMode" class="art-choice" @change="emit('constrainRelease')" :teleported="false"><ElOption value="OPTIONAL" label="普通更新" /><ElOption value="MANDATORY" label="强制更新（草稿）" /></ElSelect></label>
@@ -35,9 +35,9 @@ const emit = defineEmits<{ constrainRelease: []; constrainPatch: []; saveRelease
         <ArtButton native-type="button" class="ui-btn" :disabled="busy" @click="showRelForm = false">取消</ArtButton>
         <ArtButton type="primary" native-type="submit" form="rel-form" class="ui-btn ui-btn--primary" :disabled="busy">保存</ArtButton>
       </template>
-    </UiDrawer>
+    </ArtDrawer>
 
-    <UiDrawer :open="showPatchForm" :title="patchForm.patchId ? '编辑热更新' : '新增热更新'" @close="showPatchForm = false">
+    <ArtDrawer v-model="showPatchForm" :title="patchForm.patchId ? '编辑热更新' : '新增热更新'" size="500px" destroy-on-close>
       <ArtForm id="patch-form" class="dv-form" @submit.prevent="emit('savePatch')">
         <label>平台<ElSelect v-model="patchForm.clientType" class="art-choice" @change="emit('constrainPatch')" :teleported="false"><ElOption v-for="(n, k) in platforms" :key="k" :value="k" :label="(n)" /></ElSelect></label>
         <label>层级<ElSelect v-model="patchForm.patchKind" class="art-choice" @change="emit('constrainPatch')" :teleported="false"><ElOption value="CONFIG" label="L1 远程配置" /><ElOption value="NATIVE_PATCH" label="L2 原生补丁（草稿）" /></ElSelect></label>
@@ -58,7 +58,7 @@ const emit = defineEmits<{ constrainRelease: []; constrainPatch: []; saveRelease
         <ArtButton native-type="button" class="ui-btn" :disabled="busy" @click="showPatchForm = false">取消</ArtButton>
         <ArtButton type="primary" native-type="submit" form="patch-form" class="ui-btn ui-btn--primary" :disabled="busy">保存</ArtButton>
       </template>
-    </UiDrawer>
+    </ArtDrawer>
 </template>
 <style scoped>
 .dv-form{display:grid;gap:14px}

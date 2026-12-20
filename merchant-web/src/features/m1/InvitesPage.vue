@@ -5,6 +5,7 @@ import 'element-plus/es/components/progress/style/css.mjs'
 import ArtButton from '../../ui/art/ArtButton.vue'
 import { ElCheckbox } from 'element-plus/es/components/checkbox/index'
 import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtTableHeader from '../../ui/art/ArtTableHeader.vue'
 import ArtLoading from '../../ui/art/ArtLoading.vue'
 import ArtEmpty from '../../ui/art/ArtEmpty.vue'
 import ArtForm from '../../ui/art/ArtForm.vue'
@@ -22,6 +23,10 @@ type Invite = ReturnType<typeof invites>[number]
 const { api, session, can } = useMerchant()
 const state = useRead(signal => api.get(endpoints.invites, { decode: invites, signal }), () => can('catalog.read') && !session.value?.official)
 const action = useAction()
+const tableSize = ref<'small' | 'default' | 'large'>('default')
+const tableStripe = ref(true)
+const tableBorder = ref(false)
+const tableFullscreen = ref(false)
 const search = ref(''), purpose = ref(''), source = ref(''), usableOnly = ref(false)
 const codes = computed(() => state.value.value ?? [])
 const canMeasure = computed(() => !session.value?.official && can('orders.read') && can('catalog.read'))
@@ -136,8 +141,16 @@ async function copy(value: string) {
             </template>
           </ArtTable></div>
       </section>
-      <div class="art-card ui-panel">
-        <header class="ui-toolbar"><h2>本店邀请码</h2><ArtButton class="ui-btn" :disabled="state.busy.value" @click="state.refresh">刷新</ArtButton></header>
+      <div class="art-card ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+        <ArtTableHeader
+          v-model:table-size="tableSize"
+          v-model:stripe="tableStripe"
+          v-model:border="tableBorder"
+          v-model:fullscreen="tableFullscreen"
+          title="本店邀请码"
+          :loading="state.busy.value"
+          @refresh="state.refresh"
+        />
         <div class="ui-toolbar invite-filter">
           <ElInput class="art-input" v-model="search" type="search" clearable placeholder="查找邀请码" aria-label="查找邀请码" maxlength="32" autocomplete="off"/>
           <ElSelect v-model="purpose" class="art-select" aria-label="用途" :empty-values="[null,undefined]">
@@ -152,7 +165,7 @@ async function copy(value: string) {
         <p v-if="state.value.value && !state.busy.value" class="ui-caption" role="status">匹配 {{ filtered.length }} / {{ codes.length }} 个邀请码</p>
         <ArtLoading v-if="state.busy.value"/>
         <ElAlert v-else-if="state.error.value" class="ui-error" type="error" :closable="false"><template #title>{{ state.error.value }}</template></ElAlert>
-        <div v-else-if="filtered.length" class="ui-table-wrap"><ArtTable :data="filtered" row-key="codeId" :columns="[
+        <div v-else-if="filtered.length" class="ui-table-wrap"><ArtTable :data="filtered" row-key="codeId" :size="tableSize" :stripe="tableStripe" :border="tableBorder" :columns="[
             { prop:'code', label:'邀请码', minWidth:96 },
             { prop:'target', label:'用途 / 渠道', minWidth:126 },
             { prop:'joined', label:'已加入 / 上限', minWidth:140 },

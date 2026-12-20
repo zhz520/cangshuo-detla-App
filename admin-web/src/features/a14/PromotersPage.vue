@@ -3,6 +3,7 @@ import ArtButton from '../../components/art/ArtButton.vue'
 import ArtCard from '../../components/art/ArtCard.vue'
 import ArtLoading from '../../components/art/ArtLoading.vue'
 import ArtTable from '../../components/art/ArtTable.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 import LegacyQueue from '../../modules/finance/LegacyQueue.vue'
 import {computed,ref,shallowRef} from 'vue'
 import {useAdmin} from '../../core/context.ts'
@@ -18,6 +19,7 @@ function partner(value:unknown){
     live:row.codeLive===true||row.codeLive===1||row.codeLive==='1'}
 }
 const {page,data,busy,error,go,load}=useRead('A14.read','/ops/promoters',v=>pageOf(v,partner))
+const tableSize=ref<'small'|'default'|'large'>('default'),tableStripe=ref(true),tableBorder=ref(false),tableFullscreen=ref(false)
 const selected=shallowRef<ReturnType<typeof partner>>()
 const level=ref(''),share=ref(''),lifetime=ref<'inherit'|'yes'|'no'>('inherit'),code=ref(''),reason=ref('')
 function edit(r:ReturnType<typeof partner>){
@@ -64,13 +66,23 @@ function refresh(){selected.value=undefined;void load()}
         </div>
       </template>
     </ArtCard>
-    <ArtCard as="section" class="ui-panel">
-      <h2>推广员名单</h2>
+    <ArtCard as="section" class="ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+      <ArtTableHeader
+        v-model:table-size="tableSize"
+        v-model:stripe="tableStripe"
+        v-model:border="tableBorder"
+        v-model:fullscreen="tableFullscreen"
+        title="推广员名单"
+        :show-add="false"
+        :searchable="false"
+        :loading="busy"
+        @refresh="refresh"
+      />
       <ArtLoading v-if="busy" /><p v-else-if="error" role="alert" class="ui-error">{{error}}</p>
       <template v-else-if="data">
         <ElEmpty v-if="!data.items.length" class="ui-empty" :image-size="82"><template #description>暂无推广申请。</template></ElEmpty>
         <div v-else class="ui-table-wrap">
-          <ArtTable :data="data.items" row-key="promoterId">
+          <ArtTable :data="data.items" row-key="promoterId" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
             <ElTableColumn label="推广员 / 类型" min-width="138">
               <template #default="{ row: r }">{{r.promoterId}} / {{r.entityType}}</template>
             </ElTableColumn>

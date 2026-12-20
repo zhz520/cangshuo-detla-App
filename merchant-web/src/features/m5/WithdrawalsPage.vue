@@ -3,6 +3,7 @@ import ArtFilePicker from '../../ui/art/ArtFilePicker.vue'
 import ArtButton from '../../ui/art/ArtButton.vue'
 import { ElCheckbox } from 'element-plus/es/components/checkbox/index'
 import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtTableHeader from '../../ui/art/ArtTableHeader.vue'
 import ArtEmpty from '../../ui/art/ArtEmpty.vue'
 import ArtForm from '../../ui/art/ArtForm.vue'
 import { ElSelect, ElOption } from 'element-plus/es/components/select/index'
@@ -20,6 +21,10 @@ const merchant=useMerchant()
 const allowed=()=>merchant.can('withdraw.approve')
 const queue=usePanel(signal=>merchant.api.get('/withdraws',{decode:withdrawals,signal}))
 const action=useAction()
+const tableSize=ref<'small'|'default'|'large'>('default')
+const tableStripe=ref(true)
+const tableBorder=ref(false)
+const tableFullscreen=ref(false)
 const keyword=ref(''),state=ref(''),method=ref('')
 const visible=computed(()=>queue.data.value?.filter(item=>
   (!state.value||item.status===state.value)&&(!method.value||item.method===method.value)&&
@@ -93,18 +98,27 @@ const titles:Record<Intent,string>={auto:'提交渠道提现',claim:'认领凭�
     <header class="art-card-header ui-page-head"><h1>达人提现</h1><ArtButton class="ui-btn" @click="refresh">刷新</ArtButton></header>
     <ActionFeedback v-if="!row" v-bind="{error:action.error.value,note:action.note.value,canRetry:action.canRetry.value}" @retry="action.retry" @clear="action.clear"/>
     <PanelFeedback :state="queue.state.value" :error="queue.error.value" @reload="refresh"/>
-    <article v-if="queue.data.value?.length" class="art-card ui-panel">
-      <div class="ui-toolbar">
-        <ElInput class="art-input" type="search" clearable v-model="keyword" maxlength="19" inputmode="numeric" autocomplete="off" placeholder="提现编号 / 达人 ID" aria-label="按提现编号或达人 ID 搜索"/>
-        <ElSelect class="art-select" v-model="state" aria-label="提现状态" :empty-values="[null,undefined]"><ElOption value="" label="全部状态"/>
-          <ElOption v-for="s in new Set(queue.data.value.map(v=>v.status))" :key="s" :value="s" :label="label(s)"/></ElSelect>
-        <ElSelect class="art-select" v-model="method" aria-label="提现方式" :empty-values="[null,undefined]"><ElOption value="" label="全部方式"/>
-          <ElOption v-for="m in new Set(queue.data.value.map(v=>v.method))" :key="m" :value="m" :label="label(m)"/></ElSelect>
-        <ArtButton text class="ui-btn ui-btn--quiet" @click="state='';method='';keyword=''">重置</ArtButton>
-        <span>匹配 {{ visible.length }} / {{ queue.data.value.length }}</span>
-      </div>
+    <article v-if="queue.data.value?.length" class="art-card ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+      <ArtTableHeader
+        v-model:table-size="tableSize"
+        v-model:stripe="tableStripe"
+        v-model:border="tableBorder"
+        v-model:fullscreen="tableFullscreen"
+        :title="'提现记录 (' + visible.length + ' / ' + queue.data.value.length + ')'"
+        :loading="queue.state.value==='loading'"
+        @refresh="refresh"
+      >
+        <template #left>
+          <ElInput class="art-input" style="width:170px" type="search" clearable v-model="keyword" maxlength="19" inputmode="numeric" autocomplete="off" placeholder="提现编号 / 达人 ID" aria-label="按提现编号或达人 ID 搜索"/>
+          <ElSelect class="art-select" style="width:130px" v-model="state" aria-label="提现状态" :empty-values="[null,undefined]"><ElOption value="" label="全部状态"/>
+            <ElOption v-for="s in new Set(queue.data.value.map(v=>v.status))" :key="s" :value="s" :label="label(s)"/></ElSelect>
+          <ElSelect class="art-select" style="width:130px" v-model="method" aria-label="提现方式" :empty-values="[null,undefined]"><ElOption value="" label="全部方式"/>
+            <ElOption v-for="m in new Set(queue.data.value.map(v=>v.method))" :key="m" :value="m" :label="label(m)"/></ElSelect>
+          <ArtButton text class="ui-btn ui-btn--quiet" @click="state='';method='';keyword=''">重置</ArtButton>
+        </template>
+      </ArtTableHeader>
       <ArtEmpty v-if="!visible.length">没有符合条件的提现记录</ArtEmpty>
-      <div v-else class="ui-table-wrap"><ArtTable :data="visible" row-key="withdrawId" :columns="[
+      <div v-else class="ui-table-wrap"><ArtTable :data="visible" row-key="withdrawId" :size="tableSize" :stripe="tableStripe" :border="tableBorder" :columns="[
           { prop:'withdrawId', label:'提现编号', minWidth:96 },
           { prop:'playerId', label:'达人 ID', minWidth:98 },
           { prop:'amountCents', label:'申请金额', minWidth:96, align:'right' },

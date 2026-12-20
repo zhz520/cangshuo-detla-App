@@ -5,6 +5,7 @@ import ArtCard from '../../components/art/ArtCard.vue'
 import ArtForm from '../../components/art/ArtForm.vue'
 import ArtLoading from '../../components/art/ArtLoading.vue'
 import ArtTable from '../../components/art/ArtTable.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 import {ref,watch,onBeforeUnmount} from 'vue'
 import {useAdmin} from '../../core/context.ts'
 import {adminId} from '../../core/decimal.ts'
@@ -15,6 +16,7 @@ import ConfirmAction from './ConfirmAction.vue'
 const {session}=useAdmin()
 const {write,error,notice,busy,confirm,prepare,load,read,commit}=useDesk('A7')
 const club=ref(''),kind=ref<'STORE'|'CARD'>('STORE'),after=ref('0')
+const tableSize=ref<'small'|'default'|'large'>('default'),tableStripe=ref(true),tableBorder=ref(false),tableFullscreen=ref(false)
 const stages:Record<string,string>={WAIT_SCAN:'待安全扫描',WAIT_OWNER:'待店主审核',PUBLISHED:'已发布',UPLOAD:'已上传',DISPLAY:'商业展示中'}
 function contentType(x:unknown){
   if(x!=='audio/wav'&&x!=='image/png'&&x!=='image/jpeg')throw new TypeError()
@@ -107,11 +109,21 @@ function review(allow:boolean){
         <ArtButton type="danger" plain class="ui-btn ui-btn--danger" :disabled="busy" @click="review(false)">驳回下架</ArtButton>
       </div>
     </ArtCard>
-    <ArtCard as="section" v-if="inventory" class="ui-panel">
-      <h2>俱乐部 {{inventory.clubId}}</h2>
+    <ArtCard as="section" v-if="inventory" class="ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+      <ArtTableHeader
+        v-model:table-size="tableSize"
+        v-model:stripe="tableStripe"
+        v-model:border="tableBorder"
+        v-model:fullscreen="tableFullscreen"
+        :title="'俱乐部 ' + inventory.clubId"
+        :show-add="false"
+        :searchable="false"
+        :loading="busy"
+        @refresh="refresh()"
+      />
       <ElEmpty class="ui-empty" v-if="!inventory.items.length" :image-size="82"><template #description>本页没有可复核的素材</template></ElEmpty>
       <div v-else class="ui-table-wrap">
-        <ArtTable :data="inventory.items" :row-key="(e: any) => e.id+':'+e.revision">
+        <ArtTable :data="inventory.items" :row-key="(e: any) => e.id+':'+e.revision" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
           <ElTableColumn label="素材编号" min-width="165">
             <template #default="{ row: e }">{{e.id}}</template>
           </ElTableColumn>

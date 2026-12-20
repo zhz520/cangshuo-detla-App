@@ -5,7 +5,9 @@ import { ElRadioGroup, ElRadio } from 'element-plus/es/components/radio/index'
 import ArtButton from '../../ui/art/ArtButton.vue'
 import { ElCheckbox, ElCheckboxGroup } from 'element-plus/es/components/checkbox/index'
 import { ElTag } from 'element-plus/es/components/tag/index'
+import { ElTabs, ElTabPane } from 'element-plus/es/components/tabs/index'
 import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtTableHeader from '../../ui/art/ArtTableHeader.vue'
 import ArtLoading from '../../ui/art/ArtLoading.vue'
 import ArtEmpty from '../../ui/art/ArtEmpty.vue'
 import ArtForm from '../../ui/art/ArtForm.vue'
@@ -96,6 +98,16 @@ const headers=[
 ] as const
 const tabAllowed=(tab:string)=>tab==='m2.replacements'?can('orders.manage'):
     tab==='m2.reviews'?can('orders.read')&&can('orders.manage'):can('orders.read')
+const allowedTabs=computed(()=>headers.filter(p=>tabAllowed(p[0])))
+const activeTab=computed({
+    get:()=>allowedTabs.value.some(p=>p[0]===view.value)?view.value:'m2.orders',
+    set:(val:string)=>{if(!writing.value&&!pending.value&&val!==view.value)navigate(val as typeof headers[number][0])},
+})
+const showSearch=ref(true)
+const tableSize=ref<'small'|'default'|'large'>('default')
+const tableStripe=ref(true)
+const tableBorder=ref(false)
+const tableFullscreen=ref(false)
 const titles:Record<string,string>={'m2.detail':'订单详情','m2.proxy':'人工代客建单'}
 const currentTitle=computed(()=>titles[view.value]??headers.find(p=>p[0]===view.value)?.[1]??'订单与售后')
 const listMode=computed(()=>can('orders.read')&&['m2.orders','m2.queue','m2.active'].includes(view.value))
@@ -346,17 +358,16 @@ function confirmProxy() {
     </header>
     <ArtEmpty v-if="!session || session.official">体验空间不提供此业务</ArtEmpty>
     <template v-else>
-        <nav class="ui-toolbar" aria-label="订单与售后">
-            <ArtButton v-for="[tab,name] in headers.filter(p=>tabAllowed(p[0]))" :key="tab" class="ui-btn"
-                :aria-current="view===tab?'page':undefined" :disabled="writing || !!pending" @click="navigate(tab)">{{ name }}</ArtButton>
-        </nav>
+        <ElTabs v-model="activeTab" :before-leave="() => !(writing || !!pending)">
+            <ElTabPane v-for="[tab,name] in allowedTabs" :key="tab" :name="tab" :label="name" />
+        </ElTabs>
         <p v-if="notice" class="ui-status" role="status">{{ notice }}</p>
         <ElAlert v-if="readError" class="ui-error" type="error" :closable="false"><template #title>{{ readError }} <ArtButton class="ui-btn" @click="readPage()">重试</ArtButton></template></ElAlert>
         <ElAlert v-if="warning && !action && !pending" class="ui-error" type="error" :closable="false"><template #title>{{ warning }}</template></ElAlert>
         <ArtLoading v-if="busy"/>
         <ArtEmpty v-if="view==='m2.orders' && !can('orders.read')">无权查看订单列表</ArtEmpty>
         <template v-if="listMode">
-            <ArtSearchBar class="art-card ui-panel search-orders" @submit.prevent="reloadNow" :items="[
+            <ArtSearchBar v-if="showSearch" class="art-card ui-panel search-orders" @submit.prevent="reloadNow" :items="[
                 { key:'orderNo', label:'订单编号' },
                 { key:'productId', label:'商品 ID' },
                 { key:'playerId', label:'达人 ID' },
@@ -384,8 +395,20 @@ function confirmProxy() {
                     <small v-if="changed">筛选条件尚未应用</small>
                 </div>
             </ArtSearchBar>
-            <div v-if="rows?.items.length" class="ui-table-wrap">
-                <ArtTable class="order-table" :data="rows.items" row-key="orderId" :columns="[
+            <div v-if="rows?.items.length" class="art-card ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+                <ArtTableHeader
+                    v-model:table-size="tableSize"
+                    v-model:stripe="tableStripe"
+                    v-model:border="tableBorder"
+                    v-model:fullscreen="tableFullscreen"
+                    :title="currentTitle"
+                    :searchable="true"
+                    :show-search="showSearch"
+                    :loading="busy"
+                    @toggle-search="showSearch = !showSearch"
+                    @refresh="readPage"
+                />
+                <ArtTable class="order-table" :data="rows.items" row-key="orderId" :loading="busy" :size="tableSize" :stripe="tableStripe" :border="tableBorder" :columns="[
                   { prop:'orderId', label:'订单 / 创建时间（上海）', minWidth:218 },
                   { prop:'title', label:'商品规格', minWidth:164 },
                   { prop:'status', label:'履约', minWidth:96 },

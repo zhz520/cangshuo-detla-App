@@ -4,6 +4,7 @@ import ArtButton from '../../components/art/ArtButton.vue'
 import ArtCard from '../../components/art/ArtCard.vue'
 import ArtLoading from '../../components/art/ArtLoading.vue'
 import ArtTable from '../../components/art/ArtTable.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 import LegacyQueue from '../../modules/finance/LegacyQueue.vue'
 import {computed,onMounted,ref} from 'vue'
 import {useAdmin} from '../../core/context.ts'
@@ -14,6 +15,7 @@ import FinanceAction from '../../modules/finance/FinanceAction.vue'
 
 const {api,can}=useAdmin()
 const feePage=ref(1)
+const tableSize=ref<'small'|'default'|'large'>('default'),tableStripe=ref(true),tableBorder=ref(false),tableFullscreen=ref(false)
 const loans=useFinanceRead((page:number,signal)=>api.get('/ops/fees',{decode:decodeFees,query:{page},signal}))
 const edit=ref<{id:string;name:string;prior:number|null;global:number}|null>(null)
 const desired=ref(''),inherited=ref(false)
@@ -48,8 +50,18 @@ onMounted(refresh)
         <ArtButton class="ui-btn" native-type="button" @click="edit=null">取消</ArtButton>
       </div>
     </ArtCard>
-    <ArtCard as="section" class="ui-panel" aria-label="当前费率与巡检盘点">
-      <h2>现有费率与历史巡检</h2>
+    <ArtCard as="section" class="ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }" aria-label="当前费率与巡检盘点">
+      <ArtTableHeader
+        v-model:table-size="tableSize"
+        v-model:stripe="tableStripe"
+        v-model:border="tableBorder"
+        v-model:fullscreen="tableFullscreen"
+        title="现有费率与历史巡检"
+        :show-add="false"
+        :searchable="false"
+        :loading="loans.loading.value"
+        @refresh="refresh"
+      />
       <ArtLoading v-if="loans.loading.value" />
       <p v-else-if="loans.error.value" class="ui-error" role="alert">{{loans.error.value}}</p>
       <template v-else-if="loans.result.value">
@@ -59,7 +71,7 @@ onMounted(refresh)
         <p>以下是配置和历史记录，不代表当前已获分账授权。立即巡检只依据最新可信回执；未接入渠道时不返回授权成功。</p>
         <ElEmpty v-if="!loans.result.value.items.length" class="ui-empty" :image-size="82"><template #description>本页没有俱乐部记录。</template></ElEmpty>
         <div v-else class="ui-table-wrap">
-          <ArtTable :data="loans.result.value.items" row-key="clubId">
+          <ArtTable :data="loans.result.value.items" row-key="clubId" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
             <ElTableColumn label="俱乐部" min-width="165">
               <template #default="{ row }">{{row.clubName}} · #{{row.clubId}}</template>
             </ElTableColumn>

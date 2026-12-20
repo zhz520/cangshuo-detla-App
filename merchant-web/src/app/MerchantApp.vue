@@ -35,6 +35,7 @@ const reveal=ref(false)
 const routeAuthorized=computed(()=>!!record.value&&allowed(record.value.access,session.value))
 const route=computed(()=>routeAuthorized.value?routeTarget.value:null)
 const renderError=shallowRef('')
+const pageReloadSeq=ref(0)
 let interaction=0
 const asyncViews = new Map<MerchantRouteId,ReturnType<typeof defineAsyncComponent>>()
 const pageView=computed(()=>{
@@ -157,7 +158,7 @@ onUnmounted(()=>{
       </div>
     </div>
   </div>
-  <WorkspaceFrame v-else :key="session.epoch" :current="route?.id" :actor="session" @navigate="navigate">
+  <WorkspaceFrame v-else :key="session.epoch" :current="route?.id" :actor="session" @navigate="navigate" @refresh="pageReloadSeq++">
     <template #account>
       <ElSelect v-if="clubs.length > 1" class="club-select" aria-label="切换门店" :model-value="session.clubId" :disabled="changing" @change="chooseClub">
         <ElOption v-for="club in clubs" :key="club.clubId" :value="club.clubId" :label="club.clubName"/>
@@ -166,9 +167,11 @@ onUnmounted(()=>{
       <span class="merchant-user" :title="session.name">{{ session.name }}</span>
       <ArtButton link class="logout" @click="signOut">退出</ArtButton>
     </template>
-    <div v-if="error" class="ui-error" role="alert">{{ error }}</div>
-    <div v-if="renderError" class="ui-error" role="alert">{{ renderError }}</div>
-    <ArtPageContent v-else-if="pageView && route" :view="pageView" :page-key="session.epoch + ':' + route.id + ':' + hash"/>
-    <ArtEmpty v-else>{{ hash && hash !== '#/' ? (record ? '无权打开此页面' : '页面不存在') : '当前没有可访问的页面' }}</ArtEmpty>
+    <template #default="{ transition }">
+      <div v-if="error" class="ui-error" role="alert">{{ error }}</div>
+      <div v-if="renderError" class="ui-error" role="alert">{{ renderError }}</div>
+      <ArtPageContent v-else-if="pageView && route" :view="pageView" :transition="transition" :page-key="session.epoch + ':' + route.id + ':' + pageReloadSeq + ':' + hash"/>
+      <ArtEmpty v-else>{{ hash && hash !== '#/' ? (record ? '无权打开此页面' : '页面不存在') : '当前没有可访问的页面' }}</ArtEmpty>
+    </template>
   </WorkspaceFrame>
 </template>

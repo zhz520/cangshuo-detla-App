@@ -1,18 +1,17 @@
 <script setup lang="ts">
-import ArtAction from '../../components/art/ArtAction.vue'
 import ArtCheck from '../../components/art/ArtCheck.vue'
 import ArtButton from '../../components/art/ArtButton.vue'
 import ArtCard from '../../components/art/ArtCard.vue'
+import ArtDialog from '../../components/art/ArtDialog.vue'
 import ArtLoading from '../../components/art/ArtLoading.vue'
-import ArtSearchBar from '../../components/art/ArtSearchBar.vue'
 import ArtTable from '../../components/art/ArtTable.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
+import { ElMessage } from 'element-plus'
 import { useAdmin } from '../../core/context.ts'
 import { readableError } from '../../core/api.ts'
 import DeliveryEditors from './DeliveryEditors.vue'
 import { patchDraft, releaseDraft } from './deliveryDraft'
-import UiModal from '../../ui/UiModal.vue'
-import { toast } from '../../ui/toast.ts'
 import { defaultL1Config, patchCanActivate, patchDraftData, releaseCanActivate } from '../manage/drafts.ts'
 import { domains, health, platforms, type Platform } from './contracts.ts'
 import { useDesk } from './useDesk.ts'
@@ -34,11 +33,19 @@ const superAdmin = computed(() => session.value?.roles.includes('SUPER_ADMIN') =
 const { write, error: deskError, notice: deskNotice, busy: deskBusy, confirm, prepare, read, load: deskLoad, commit } = useDesk('A10')
 
 const tab = ref<'releases' | 'patches' | 'domains'>('releases')
+const tableSize = ref<'small' | 'default' | 'large'>('default')
+const tableStripe = ref(true)
+const tableBorder = ref(false)
+const tableFullscreen = ref(false)
 const busy = ref(false), error = ref('')
 const releases = shallowRef<ReleaseRow[]>([]), patches = shallowRef<PatchRow[]>([])
 const display = ref<ReturnType<typeof domains>>(), addHost = ref('')
 const pickedRel = ref<string[]>([]), pickedPatch = ref<string[]>([])
 const confirmBox = ref<{ title: string; message: string; danger?: boolean; run: () => Promise<void> } | null>(null)
+const confirmOpen = computed({
+  get: () => Boolean(confirmBox.value),
+  set: (v: boolean) => { if (!v && !busy.value) confirmBox.value = null },
+})
 
 const relForm = reactive(releaseDraft())
 const patchForm = reactive(patchDraft())
@@ -98,9 +105,9 @@ async function saveRelease() {
       rolloutBps: relForm.updateMode === 'MANDATORY' ? 10000 : relForm.rolloutBps,
     }
     await api.prepareWrite('POST', '/ops/manage/releases/save', { body, decode: v => v }).run()
-    showRelForm.value = false; toast.success('版本包已保存')
+    showRelForm.value = false; ElMessage.success('版本包已保存')
     await loadAll()
-  } catch (e) { toast.error(readableError(e)) }
+  } catch (e) { ElMessage.error(readableError(e)) }
   finally { busy.value = false }
 }
 
@@ -116,7 +123,7 @@ function askBatchReleases(action: 'ACTIVATE' | 'DISABLE' | 'DELETE', ids = picke
       const res = await api.prepareWrite('POST', '/ops/manage/releases/batch', {
         body: { releaseIds: ids, action }, decode: v => v as { affected: number | string },
       }).run()
-      toast.success(`已处理 ${res.affected} 条版本记录`)
+      ElMessage.success(`已处理 ${res.affected} 条版本记录`)
       await loadAll()
     },
   }
@@ -155,9 +162,9 @@ async function savePatch() {
       },
       decode: v => v,
     }).run()
-    showPatchForm.value = false; toast.success('热更新已保存')
+    showPatchForm.value = false; ElMessage.success('热更新已保存')
     await loadAll()
-  } catch (e) { toast.error(e instanceof SyntaxError ? 'L1 配置须为合法 JSON（仅支持 homeAnnouncement / showPromoBanner）' : readableError(e)) }
+  } catch (e) { ElMessage.error(e instanceof SyntaxError ? 'L1 配置须为合法 JSON（仅支持 homeAnnouncement / showPromoBanner）' : readableError(e)) }
   finally { busy.value = false }
 }
 
@@ -173,7 +180,7 @@ function askBatchPatches(action: 'ACTIVATE' | 'DISABLE' | 'DELETE', ids = picked
       const res = await api.prepareWrite('POST', '/ops/manage/patches/batch', {
         body: { patchIds: ids, action }, decode: v => v as { affected: number | string },
       }).run()
-      toast.success(`已处理 ${res.affected} 条热更新记录`)
+      ElMessage.success(`已处理 ${res.affected} 条热更新记录`)
       await loadAll()
     },
   }
@@ -184,7 +191,7 @@ async function runConfirm() {
   const work = confirmBox.value.run
   busy.value = true
   try { await work(); confirmBox.value = null }
-  catch (e) { toast.error(readableError(e)) }
+  catch (e) { ElMessage.error(readableError(e)) }
   finally { busy.value = false }
 }
 
@@ -209,31 +216,42 @@ onMounted(loadAll)
     <header class="ui-page-head">
       <h1>更新与热修复</h1>
       <div class="ui-toolbar">
-        <div class="ui-segmented" role="group">
-          <ArtAction :aria-pressed="tab === 'releases'" @click="tab = 'releases'">普通 / 强制更新</ArtAction>
-          <ArtAction :aria-pressed="tab === 'patches'" @click="tab = 'patches'">热更新 / 热修复</ArtAction>
-          <ArtAction :aria-pressed="tab === 'domains'" @click="tab = 'domains'">分享域名</ArtAction>
-        </div>
         <ArtButton class="ui-btn" :disabled="busy || deskBusy" @click="loadAll">刷新</ArtButton>
       </div>
     </header>
+    <ElTabs v-model="tab">
+      <ElTabPane name="releases" label="普通 / 强制更新" />
+      <ElTabPane name="patches" label="热更新 / 热修复" />
+      <ElTabPane name="domains" label="分享域名" />
+    </ElTabs>
 
     <ArtLoading v-if="busy || deskBusy" />
     <p v-if="error || deskError" role="alert" class="ui-error">{{ error || deskError }}</p>
     <p v-if="deskNotice" role="status" class="ui-status">{{ deskNotice }}</p>
 
     <template v-if="tab === 'releases'">
-      <ArtSearchBar v-if="superAdmin" class="ui-filter-bar">
-        <ArtButton type="primary" class="ui-btn ui-btn--primary" @click="editRelease()">+ 新增版本包</ArtButton>
-        <div v-if="pickedRel.length" class="ui-toolbar">
-          <ElTag disable-transitions class="ui-badge ui-badge--accent">已选 {{ pickedRel.length }}</ElTag>
-          <ArtButton class="ui-btn" :disabled="busy" @click="askBatchReleases('DISABLE')">批量停用</ArtButton>
-          <ArtButton type="danger" plain class="ui-btn ui-btn--danger" :disabled="busy" @click="askBatchReleases('DELETE')">批量删除</ArtButton>
-        </div>
-      </ArtSearchBar>
-
-      <div v-if="releases.length" class="ui-table-wrap">
-        <ArtTable :data="releases" row-key="releaseId">
+      <div class="art-table-card" :class="{ 'art-table-fullscreen': tableFullscreen }">
+        <ArtTableHeader
+          v-model:table-size="tableSize"
+          v-model:stripe="tableStripe"
+          v-model:border="tableBorder"
+          v-model:fullscreen="tableFullscreen"
+          title="安装包版本"
+          :show-add="superAdmin"
+          :show-delete="superAdmin"
+          :searchable="false"
+          :selected-count="pickedRel.length"
+          :loading="busy"
+          @add="editRelease()"
+          @delete="askBatchReleases('DELETE')"
+          @clear-selection="pickedRel = []"
+          @refresh="loadAll"
+        >
+          <template #left>
+            <ArtButton v-if="superAdmin && pickedRel.length" size="small" :disabled="busy" @click="askBatchReleases('DISABLE')">批量停用</ArtButton>
+          </template>
+        </ArtTableHeader>
+        <ArtTable v-if="releases.length" :data="releases" row-key="releaseId" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
           <ElTableColumn v-if="superAdmin" width="48">
             <template #default="{ row: r }"><ArtCheck><input type="checkbox" :checked="pickedRel.includes(r.releaseId)" @change="toggleRel(r.releaseId)" :aria-label="'选择版本 ' + r.versionName" /></ArtCheck></template>
           </ElTableColumn>
@@ -264,22 +282,33 @@ onMounted(loadAll)
             </template>
           </ElTableColumn>
         </ArtTable>
+        <ElEmpty v-else-if="!busy" class="ui-empty" :image-size="82"><template #description>暂无版本包记录</template></ElEmpty>
       </div>
-      <ElEmpty v-else-if="!busy" class="ui-empty" :image-size="82"><template #description>暂无版本包记录</template></ElEmpty>
     </template>
 
     <template v-else-if="tab === 'patches'">
-      <ArtSearchBar v-if="superAdmin" class="ui-filter-bar">
-        <ArtButton type="primary" class="ui-btn ui-btn--primary" @click="editPatch()">+ 新增热更新</ArtButton>
-        <div v-if="pickedPatch.length" class="ui-toolbar">
-          <ElTag disable-transitions class="ui-badge ui-badge--accent">已选 {{ pickedPatch.length }}</ElTag>
-          <ArtButton class="ui-btn" :disabled="busy" @click="askBatchPatches('DISABLE')">批量停用</ArtButton>
-          <ArtButton type="danger" plain class="ui-btn ui-btn--danger" :disabled="busy" @click="askBatchPatches('DELETE')">批量删除</ArtButton>
-        </div>
-      </ArtSearchBar>
-
-      <div v-if="patches.length" class="ui-table-wrap">
-        <ArtTable :data="patches" row-key="patchId">
+      <div class="art-table-card" :class="{ 'art-table-fullscreen': tableFullscreen }">
+        <ArtTableHeader
+          v-model:table-size="tableSize"
+          v-model:stripe="tableStripe"
+          v-model:border="tableBorder"
+          v-model:fullscreen="tableFullscreen"
+          title="热更新 / 热修复"
+          :show-add="superAdmin"
+          :show-delete="superAdmin"
+          :searchable="false"
+          :selected-count="pickedPatch.length"
+          :loading="busy"
+          @add="editPatch()"
+          @delete="askBatchPatches('DELETE')"
+          @clear-selection="pickedPatch = []"
+          @refresh="loadAll"
+        >
+          <template #left>
+            <ArtButton v-if="superAdmin && pickedPatch.length" size="small" :disabled="busy" @click="askBatchPatches('DISABLE')">批量停用</ArtButton>
+          </template>
+        </ArtTableHeader>
+        <ArtTable v-if="patches.length" :data="patches" row-key="patchId" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
           <ElTableColumn v-if="superAdmin" width="48">
             <template #default="{ row: p }"><ArtCheck><input type="checkbox" :checked="pickedPatch.includes(p.patchId)" @change="togglePatch(p.patchId)" :aria-label="'选择补丁 ' + p.patchVersion" /></ArtCheck></template>
           </ElTableColumn>
@@ -310,8 +339,8 @@ onMounted(loadAll)
             </template>
           </ElTableColumn>
         </ArtTable>
+        <ElEmpty v-else-if="!busy" class="ui-empty" :image-size="82"><template #description>暂无热更新记录</template></ElEmpty>
       </div>
-      <ElEmpty v-else-if="!busy" class="ui-empty" :image-size="82"><template #description>暂无热更新记录</template></ElEmpty>
     </template>
 
     <ArtCard as="section" v-else-if="display" class="ui-panel">
@@ -350,15 +379,21 @@ onMounted(loadAll)
       :busy="busy" :rel-form="relForm" :patch-form="patchForm"
       @constrain-release="constrainRelease" @constrain-patch="constrainPatch"
       @save-release="saveRelease" @save-patch="savePatch" />
-    <UiModal
-      :open="!!confirmBox"
+    <ArtDialog
+      v-model="confirmOpen"
       :title="confirmBox?.title ?? ''"
-      :message="confirmBox?.message ?? ''"
-      :danger="confirmBox?.danger"
-      :busy="busy"
-      @cancel="confirmBox = null"
-      @confirm="runConfirm"
-    />
+      width="420px"
+      :close-on-click-modal="false"
+      :close-on-press-escape="!busy"
+      :show-close="!busy"
+      destroy-on-close
+    >
+      <p style="margin: 0; line-height: 1.6">{{ confirmBox?.message }}</p>
+      <template #footer>
+        <ArtButton :disabled="busy" @click="confirmBox = null">取消</ArtButton>
+        <ArtButton :type="confirmBox?.danger ? 'danger' : 'primary'" :loading="busy" @click="runConfirm">确认</ArtButton>
+      </template>
+    </ArtDialog>
     <ConfirmAction v-if="confirm" :label="confirm.label" @cancel="confirm = null" @confirm="commit($event, loadAll)" />
   </main>
 </template>

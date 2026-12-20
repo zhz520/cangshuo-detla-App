@@ -2,6 +2,7 @@
 import ArtDateField from '../../ui/art/ArtDateField.vue'
 import ArtButton from '../../ui/art/ArtButton.vue'
 import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtTableHeader from '../../ui/art/ArtTableHeader.vue'
 import ArtLoading from '../../ui/art/ArtLoading.vue'
 import ArtEmpty from '../../ui/art/ArtEmpty.vue'
 import ArtSearchBar from '../../ui/art/ArtSearchBar.vue'
@@ -15,6 +16,10 @@ import { useRead } from './useM1.ts'
 const { api, session, can, leaseBlob, releaseBlob } = useMerchant()
 const initial = finishedDays()
 const from = ref(initial.from), to = ref(initial.to), applied = ref(initial), offset = ref(0)
+const tableSize = ref<'small' | 'default' | 'large'>('default')
+const tableStripe = ref(true)
+const tableBorder = ref(false)
+const tableFullscreen = ref(false)
 const error = ref(''), exporting = ref(false), exportError = ref('')
 let exportController: AbortController | undefined
 let exportUrl: string | undefined
@@ -118,9 +123,17 @@ const reasonNames: Record<string, string> = { COMPLAINT: '投诉', PLAYER_REQUES
           </div>
           <p>老客指周期开始前已有实付订单的支付用户；队列退款按这些订单截至查询时的成功退款计。</p>
         </article>
-        <article class="art-card ui-panel">
-          <h2>毛利日报</h2>
-          <div v-if="state.value.value.daily.length" class="ui-table-wrap"><ArtTable :data="state.value.value.daily" row-key="date" :columns="[
+        <article class="art-card ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+          <ArtTableHeader
+            v-model:table-size="tableSize"
+            v-model:stripe="tableStripe"
+            v-model:border="tableBorder"
+            v-model:fullscreen="tableFullscreen"
+            title="毛利日报"
+            :loading="state.busy.value"
+            @refresh="state.refresh"
+          />
+          <div v-if="state.value.value.daily.length" class="ui-table-wrap"><ArtTable :data="state.value.value.daily" row-key="date" :size="tableSize" :stripe="tableStripe" :border="tableBorder" :columns="[
               { prop:'date', label:'事件日', minWidth:125 },
               { prop:'paidOrders', label:'实付订单', minWidth:96 },
               { prop:'paidCents', label:'实付', minWidth:96, align:'right' },

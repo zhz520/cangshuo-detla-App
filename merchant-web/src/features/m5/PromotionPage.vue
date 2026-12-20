@@ -4,6 +4,7 @@ import ArtFilePicker from '../../ui/art/ArtFilePicker.vue'
 import ArtButton from '../../ui/art/ArtButton.vue'
 import { ElCheckbox } from 'element-plus/es/components/checkbox/index'
 import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtTableHeader from '../../ui/art/ArtTableHeader.vue'
 import ArtEmpty from '../../ui/art/ArtEmpty.vue'
 import ArtForm from '../../ui/art/ArtForm.vue'
 import { ElSelect, ElOption } from 'element-plus/es/components/select/index'
@@ -19,6 +20,10 @@ const merchant=useMerchant()
 const owner=computed(()=>!!merchant.session.value?.owner&&!merchant.session.value.official&&merchant.can('promo.manage'))
 const dashboard=usePanel(signal=>merchant.api.get('/promoter/dashboard',{decode:promotion,signal}))
 const action=useAction()
+const tableSize=ref<'small'|'default'|'large'>('default')
+const tableStripe=ref(true)
+const tableBorder=ref(false)
+const tableFullscreen=ref(false)
 const codeInput=ref(''), codeMode=ref<'apply'|'bind'>('apply')
 const source=ref(''), value=ref(''), kind=ref<'rebate'|'invoice'>('rebate'), acknowledged=ref(false)
 const invoiceMediaId=ref<string|null>(null), doc=ref<File|null>(null)
@@ -95,9 +100,17 @@ function postRebate(){
         <h2>{{dashboard.data.value.levelName}}</h2>
         <p>推广码 <strong>{{dashboard.data.value.code}}</strong> · {{dashboard.data.value.shareBps}} bps · {{dashboard.data.value.lifetime?'终身归属':'按绑定期限'}}</p>
       </article>
-      <article class="art-card ui-panel">
-        <h2>一级推广归属</h2>
-        <div v-if="dashboard.data.value.clubs.length" class="ui-table-wrap"><ArtTable :data="dashboard.data.value.clubs" row-key="sourceClubId" :columns="[
+      <article class="art-card ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+        <ArtTableHeader
+          v-model:table-size="tableSize"
+          v-model:stripe="tableStripe"
+          v-model:border="tableBorder"
+          v-model:fullscreen="tableFullscreen"
+          title="一级推广归属"
+          :loading="dashboard.state.value==='loading'"
+          @refresh="refresh"
+        />
+        <div v-if="dashboard.data.value.clubs.length" class="ui-table-wrap"><ArtTable :data="dashboard.data.value.clubs" row-key="sourceClubId" :size="tableSize" :stripe="tableStripe" :border="tableBorder" :columns="[
             { prop:'name', label:'归属门店', minWidth:164 },
             { prop:'lifetime', label:'有效期', minWidth:96 },
             { prop:'earnedCents', label:'累计净额', minWidth:96, align:'right' },

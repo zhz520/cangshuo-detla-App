@@ -2,7 +2,9 @@
 import ArtDateField from '../../ui/art/ArtDateField.vue'
 import ArtButton from '../../ui/art/ArtButton.vue'
 import { ElCheckbox } from 'element-plus/es/components/checkbox/index'
+import { ElTabs, ElTabPane } from 'element-plus/es/components/tabs/index'
 import ArtTable from '../../ui/art/ArtTable.vue'
+import ArtTableHeader from '../../ui/art/ArtTableHeader.vue'
 import ArtLoading from '../../ui/art/ArtLoading.vue'
 import ArtEmpty from '../../ui/art/ArtEmpty.vue'
 import ArtForm from '../../ui/art/ArtForm.vue'
@@ -33,6 +35,10 @@ const entries=computed(()=>f.data.value?.ledger.filter(l=>!ledgerKind.value || l
 const shares=computed(()=>f.data.value?.splits.filter(s=>
   (!splitState.value || s.status===splitState.value) && s.orderId.includes(orderId.value.trim()))??[])
 const tab=ref<'ledger'|'changes'|'recovery'|'invoices'>('ledger')
+const tableSize=ref<'small'|'default'|'large'>('default')
+const tableStripe=ref(true)
+const tableBorder=ref(false)
+const tableFullscreen=ref(false)
 const kind=ref<'SUBJECT'|'SETTLEMENT'|'AUTHORIZATION'>('AUTHORIZATION')
 const suspension=ref(false), period=ref('')
 function refresh(){
@@ -66,12 +72,12 @@ function search(){
 <template>
   <section class="ui-page">
     <header class="art-card-header ui-page-head"><h1>收款与账务</h1><ArtButton class="ui-btn" @click="refresh">刷新</ArtButton></header>
-    <nav class="ui-toolbar" aria-label="财务视图">
-      <ArtButton class="ui-btn" :aria-pressed="tab==='ledger'" @click="tab='ledger';refresh()">抵扣金与分账</ArtButton>
-      <ArtButton v-if="canOwner" class="ui-btn" :aria-pressed="tab==='changes'" @click="tab='changes';refresh()">支付变更工单</ArtButton>
-      <ArtButton class="ui-btn" :aria-pressed="tab==='recovery'" @click="tab='recovery';refresh()">达人追偿</ArtButton>
-      <ArtButton v-if="session?.official===false" class="ui-btn" :aria-pressed="tab==='invoices'" @click="tab='invoices';refresh()">月度开票</ArtButton>
-    </nav>
+    <ElTabs :model-value="tab" @tab-change="(name) => { tab = name as 'ledger'|'changes'|'recovery'|'invoices'; refresh() }">
+      <ElTabPane name="ledger" label="抵扣金与分账" />
+      <ElTabPane v-if="canOwner" name="changes" label="支付变更工单" />
+      <ElTabPane name="recovery" label="达人追偿" />
+      <ElTabPane v-if="session?.official===false" name="invoices" label="月度开票" />
+    </ElTabs>
     <ActionFeedback v-bind="{error:action.error.value,note:action.note.value,canRetry:action.canRetry.value}" @retry="action.retry" @clear="action.clear"/>
     <template v-if="tab==='ledger'">
       <article class="art-card ui-panel">
@@ -89,12 +95,22 @@ function search(){
           <article class="art-card ui-panel"><h2>可用抵扣金</h2><strong>{{centsText(f.data.value.account.availableCents)}}</strong></article>
           <article class="art-card ui-panel"><h2>预留抵扣金</h2><strong>{{centsText(f.data.value.account.reservedCents)}}</strong></article>
         </div>
-        <article class="art-card ui-panel">
-          <div class="ui-toolbar"><h2>抵扣金流水（最近 100 条）</h2>
-            <ElSelect class="art-select" v-model="ledgerKind" aria-label="流水类型" :empty-values="[null,undefined]"><ElOption value="" label="全部类型"/>
-              <ElOption v-for="k in new Set(f.data.value.ledger.map(row=>row.kind))" :key="k" :value="k" :label="label(k)"/></ElSelect>
-          </div>
-          <div v-if="entries.length" class="ui-table-wrap"><ArtTable :data="entries" row-key="seq" :columns="[
+        <article class="art-card ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+          <ArtTableHeader
+            v-model:table-size="tableSize"
+            v-model:stripe="tableStripe"
+            v-model:border="tableBorder"
+            v-model:fullscreen="tableFullscreen"
+            title="抵扣金流水（最近 100 条）"
+            :loading="f.state.value==='loading'"
+            @refresh="f.load"
+          >
+            <template #left>
+              <ElSelect class="art-select" style="width:150px" v-model="ledgerKind" aria-label="流水类型" :empty-values="[null,undefined]"><ElOption value="" label="全部类型"/>
+                <ElOption v-for="k in new Set(f.data.value.ledger.map(row=>row.kind))" :key="k" :value="k" :label="label(k)"/></ElSelect>
+            </template>
+          </ArtTableHeader>
+          <div v-if="entries.length" class="ui-table-wrap"><ArtTable :data="entries" row-key="seq" :size="tableSize" :stripe="tableStripe" :border="tableBorder" :columns="[
               { prop:'seq', label:'流水序号', minWidth:96 },
               { prop:'kind', label:'类型', minWidth:96 },
               { prop:'deltaCents', label:'可用变动', minWidth:96, align:'right' },
@@ -116,7 +132,7 @@ function search(){
             <ElSelect class="art-select" v-model="splitState" aria-label="分账状态" :empty-values="[null,undefined]"><ElOption value="" label="全部状态"/>
               <ElOption v-for="s in new Set(f.data.value.splits.map(row=>row.status))" :key="s" :value="s" :label="label(s)"/></ElSelect>
           </div>
-          <div v-if="shares.length" class="ui-table-wrap"><ArtTable :data="shares" row-key="orderId" :columns="[
+          <div v-if="shares.length" class="ui-table-wrap"><ArtTable :data="shares" row-key="orderId" :size="tableSize" :stripe="tableStripe" :border="tableBorder" :columns="[
               { prop:'orderId', label:'订单', minWidth:96 },
               { prop:'maskedMerchant', label:'收款主体', minWidth:96 },
               { prop:'status', label:'状态', minWidth:96 },
@@ -145,8 +161,17 @@ function search(){
         <ArtButton native-type="submit" class="ui-btn" :disabled="!action.beforeSubmit(canOwner)" :loading="action.busy.value">提交平台</ArtButton>
       </ArtForm>
       <PanelFeedback :state="c.state.value" :error="c.error.value" @reload="c.load"/>
-      <article v-if="c.data.value" class="art-card ui-panel">
-        <h2>工单记录</h2><div v-if="c.data.value.items.length" class="ui-table-wrap"><ArtTable :data="c.data.value.items" row-key="requestId" :columns="[
+      <article v-if="c.data.value" class="art-card ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+        <ArtTableHeader
+          v-model:table-size="tableSize"
+          v-model:stripe="tableStripe"
+          v-model:border="tableBorder"
+          v-model:fullscreen="tableFullscreen"
+          title="工单记录"
+          :loading="c.state.value==='loading'"
+          @refresh="c.load"
+        />
+        <div v-if="c.data.value.items.length" class="ui-table-wrap"><ArtTable :data="c.data.value.items" row-key="requestId" :size="tableSize" :stripe="tableStripe" :border="tableBorder" :columns="[
             { prop:'requestId', label:'工单', minWidth:96 },
             { prop:'category', label:'类型', minWidth:96 },
             { prop:'reasonCode', label:'原因', minWidth:96 },
@@ -170,8 +195,17 @@ function search(){
         <label>达人 ID <ElInput class="art-input" v-model.trim="player" inputmode="numeric" maxlength="19"/></label><ArtButton native-type="submit" class="ui-btn">查询</ArtButton>
       </ArtSearchBar>
       <PanelFeedback :state="r.state.value" :error="r.error.value" @reload="r.load"/>
-      <article v-if="r.data.value" class="art-card ui-panel">
-        <h2>追偿账本</h2><div v-if="r.data.value.items.length" class="ui-table-wrap"><ArtTable :data="r.data.value.items" row-key="postingId" :columns="[
+      <article v-if="r.data.value" class="art-card ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+        <ArtTableHeader
+          v-model:table-size="tableSize"
+          v-model:stripe="tableStripe"
+          v-model:border="tableBorder"
+          v-model:fullscreen="tableFullscreen"
+          title="追偿账本"
+          :loading="r.state.value==='loading'"
+          @refresh="r.load"
+        />
+        <div v-if="r.data.value.items.length" class="ui-table-wrap"><ArtTable :data="r.data.value.items" row-key="postingId" :size="tableSize" :stripe="tableStripe" :border="tableBorder" :columns="[
             { prop:'postingId', label:'流水', minWidth:96 },
             { prop:'orderId', label:'订单', minWidth:96 },
             { prop:'name', label:'达人', minWidth:164 },
@@ -198,8 +232,17 @@ function search(){
         <ArtButton native-type="submit" class="ui-btn" :disabled="!action.beforeSubmit(canOwner)" :loading="action.busy.value">申请开票</ArtButton>
       </ArtForm>
       <PanelFeedback :state="i.state.value" :error="i.error.value" @reload="i.load"/>
-      <article v-if="i.data.value" class="art-card ui-panel"><h2>月度申请</h2>
-        <div v-if="i.data.value.items.length" class="ui-table-wrap"><ArtTable :data="i.data.value.items" row-key="requestId" :columns="[
+      <article v-if="i.data.value" class="art-card ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }">
+        <ArtTableHeader
+          v-model:table-size="tableSize"
+          v-model:stripe="tableStripe"
+          v-model:border="tableBorder"
+          v-model:fullscreen="tableFullscreen"
+          title="月度申请"
+          :loading="i.state.value==='loading'"
+          @refresh="i.load"
+        />
+        <div v-if="i.data.value.items.length" class="ui-table-wrap"><ArtTable :data="i.data.value.items" row-key="requestId" :size="tableSize" :stripe="tableStripe" :border="tableBorder" :columns="[
             { prop:'requestId', label:'编号', minWidth:96 },
             { prop:'period', label:'账期', minWidth:96 },
             { prop:'grossCents', label:'总计', minWidth:96, align:'right' },

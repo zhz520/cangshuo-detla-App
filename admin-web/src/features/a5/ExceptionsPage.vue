@@ -2,6 +2,7 @@
 import ArtCard from '../../components/art/ArtCard.vue'
 import ArtLoading from '../../components/art/ArtLoading.vue'
 import ArtTable from '../../components/art/ArtTable.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 import {ref,shallowRef} from 'vue'
 import {useAdmin} from '../../core/context.ts'
 import {decodeExceptions,money} from '../a4/contracts.ts'
@@ -11,6 +12,7 @@ import Tickets from '../../modules/finance/Tickets.vue'
 import Filters from './Filters.vue'
 const {api}=useAdmin()
 const subject=shallowRef<{clubId:string}>(),current=ref(1)
+const tableSize=ref<'small'|'default'|'large'>('default'),tableStripe=ref(true),tableBorder=ref(false),tableFullscreen=ref(false)
 const desk=useFinanceRead((query:{clubId:string;page:number},signal)=>api.get('/ops/exceptions',{query,signal,decode:value=>{
   const data=decodeExceptions(value)
   if(data.cases.page!==query.page || data.alerts.page!==query.page) throw new TypeError()
@@ -28,12 +30,22 @@ function clear(){subject.value=undefined;desk.clear()}
     <ArtLoading v-if="desk.loading.value" />
     <p v-else-if="desk.error.value" class="ui-error" role="alert">{{desk.error.value}}</p>
     <template v-else-if="desk.result.value">
-      <ArtCard as="section" class="ui-panel" aria-label="差错与冲正">
-        <h2>差错记录 · 俱乐部 #{{subject?.clubId}}</h2>
+      <ArtCard as="section" class="ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }" aria-label="差错与冲正">
+        <ArtTableHeader
+          v-model:table-size="tableSize"
+          v-model:stripe="tableStripe"
+          v-model:border="tableBorder"
+          v-model:fullscreen="tableFullscreen"
+          :title="'差错记录 · 俱乐部 #' + (subject?.clubId ?? '')"
+          :show-add="false"
+          :searchable="false"
+          :loading="desk.loading.value"
+          @refresh="load(current)"
+        />
         <p>仅限渠道金额与业务金额一致且控制分录错误的原单。</p>
         <ElEmpty v-if="!desk.result.value.cases.items.length" class="ui-empty" :image-size="82"><template #description>本页没有已登记差错，不表示全部已对平。</template></ElEmpty>
         <div v-else class="ui-table-wrap">
-          <ArtTable :data="desk.result.value.cases.items" row-key="actionId">
+          <ArtTable :data="desk.result.value.cases.items" row-key="actionId" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
             <ElTableColumn label="原动作 / 账日" min-width="138">
               <template #default="{ row }">{{row.actionId}} / {{row.businessDay}}</template>
             </ElTableColumn>

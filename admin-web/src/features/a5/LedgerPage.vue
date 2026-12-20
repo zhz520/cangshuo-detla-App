@@ -2,6 +2,7 @@
 import ArtCard from '../../components/art/ArtCard.vue'
 import ArtLoading from '../../components/art/ArtLoading.vue'
 import ArtTable from '../../components/art/ArtTable.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 import {ref,shallowRef} from 'vue'
 import {useAdmin} from '../../core/context.ts'
 import {decodeLedger,money} from '../a4/contracts.ts'
@@ -12,6 +13,7 @@ import Filters from './Filters.vue'
 const {api}=useAdmin()
 type Scope={clubId:string;date?:string}
 const scope=shallowRef<Scope>(),current=ref(1)
+const tableSize=ref<'small'|'default'|'large'>('default'),tableStripe=ref(true),tableBorder=ref(false),tableFullscreen=ref(false)
 const ledger=useFinanceRead((query:Scope&{page:number},signal)=>api.get('/ops/ledger',{query,signal,decode:value=>{
   const data=decodeLedger(value)
   if(data.postings.page!==query.page||data.rebates.page!==query.page||query.date&&data.businessDay!==query.date) throw new TypeError()
@@ -35,11 +37,22 @@ function clear(){scope.value=undefined;ledger.clear()}
     <template v-else-if="ledger.result.value">
       <p class="ui-status">俱乐部 #{{scope?.clubId}} · {{ledger.result.value.businessDay}} · 金额按分存储，以下显示为人民币元。</p>
       <LedgerSummary v-if="scope" :key="scope.clubId+ledger.result.value.businessDay" :club-id="scope.clubId" :date="ledger.result.value.businessDay"/>
-      <ArtCard as="section" class="ui-panel" aria-label="财务分录">
-        <h2>财务分录</h2><p>金额正负表示增减，不代表借贷方向。</p>
+      <ArtCard as="section" class="ui-panel" :class="{ 'art-table-fullscreen': tableFullscreen }" aria-label="财务分录">
+        <ArtTableHeader
+          v-model:table-size="tableSize"
+          v-model:stripe="tableStripe"
+          v-model:border="tableBorder"
+          v-model:fullscreen="tableFullscreen"
+          title="财务分录"
+          :show-add="false"
+          :searchable="false"
+          :loading="ledger.loading.value"
+          @refresh="load(current)"
+        />
+        <p>金额正负表示增减，不代表借贷方向。</p>
         <ElEmpty v-if="!ledger.result.value.postings.items.length" class="ui-empty" :image-size="82"><template #description>本页没有财务分录。</template></ElEmpty>
         <div v-else class="ui-table-wrap">
-          <ArtTable :data="ledger.result.value.postings.items">
+          <ArtTable :data="ledger.result.value.postings.items" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
             <ElTableColumn label="动作编号 / 序号" min-width="165">
               <template #default="{ row }">{{row.actionId}} / {{row.seq}}</template>
             </ElTableColumn>

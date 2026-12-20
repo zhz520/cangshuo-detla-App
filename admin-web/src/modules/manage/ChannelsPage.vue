@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import ArtAction from '../../components/art/ArtAction.vue'
 import ArtCheck from '../../components/art/ArtCheck.vue'
+import ArtDrawer from '../../components/art/ArtDrawer.vue'
 import ArtField from '../../components/art/ArtField.vue'
 import ArtButton from '../../components/art/ArtButton.vue'
 import ArtCard from '../../components/art/ArtCard.vue'
@@ -8,11 +8,11 @@ import ArtForm from '../../components/art/ArtForm.vue'
 import ArtLoading from '../../components/art/ArtLoading.vue'
 import ArtSearchBar from '../../components/art/ArtSearchBar.vue'
 import ArtTable from '../../components/art/ArtTable.vue'
+import ArtTableHeader from '../../components/art/ArtTableHeader.vue'
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { useAdmin } from '../../core/context.ts'
 import { paymentMetadataKeys, readableError } from '../../core/api.ts'
-import UiDrawer from '../../ui/UiDrawer.vue'
-import { toast } from '../../ui/toast.ts'
 import { channelCredentialDraft } from './drafts.ts'
 
 interface ChannelItem {
@@ -33,11 +33,19 @@ interface OAuthStat { provider: string; total: string }
 const { api, session, can } = useAdmin()
 const superAdmin = computed(() => session.value?.roles.includes('SUPER_ADMIN') === true)
 const tab = ref<'config' | 'sms' | 'push'>('config')
+const tableSize = ref<'small' | 'default' | 'large'>('default')
+const tableStripe = ref(true)
+const tableBorder = ref(false)
+const tableFullscreen = ref(false)
 const busy = ref(false), error = ref('')
 const items = shallowRef<ChannelItem[]>([]), smsLogs = shallowRef<SmsLog[]>([]), pushLogs = shallowRef<PushLog[]>([])
 const oauthStats = shallowRef<OAuthStat[]>([]), activePushDevices = ref('0'), accountKeyReady = ref(false)
 const picked = ref<string[]>([])
 const editing = ref<ChannelItem | null>(null)
+const drawerOpen = computed({
+  get: () => Boolean(editing.value),
+  set: (v: boolean) => { if (!v) closeEditor() },
+})
 const form = reactive<{ enabled: boolean; remark: string; config: Record<string, string>; secrets: Record<string, string> }>({
   enabled: false, remark: '', config: {}, secrets: {},
 })
@@ -109,10 +117,10 @@ async function save() {
       },
       decode: v => v,
     }).run()
-    toast.success(`${editing.value.displayName} 配置已保存`)
+    ElMessage.success(`${editing.value.displayName} 配置已保存`)
     closeEditor()
     await load()
-  } catch (e) { toast.error(e instanceof TypeError ? e.message : readableError(e)) }
+  } catch (e) { ElMessage.error(e instanceof TypeError ? e.message : readableError(e)) }
   finally { busy.value = false }
 }
 
@@ -125,10 +133,10 @@ async function batchToggle(enabled: boolean) {
       body: { channelKeys, enabled },
       decode: v => v as { affected: number | string },
     }).run()
-    toast.success(`已${enabled ? '启用' : '停用'} ${res.affected} 个通道`)
+    ElMessage.success(`已${enabled ? '启用' : '停用'} ${res.affected} 个通道`)
     picked.value = []
     await load()
-  } catch (e) { toast.error(readableError(e)) }
+  } catch (e) { ElMessage.error(readableError(e)) }
   finally { busy.value = false }
 }
 
@@ -145,14 +153,14 @@ onBeforeUnmount(() => ctrl?.abort())
     <header class="ui-page-head">
       <h1>短信与三方接入</h1>
       <div class="ui-toolbar">
-        <div class="ui-segmented" role="group">
-          <ArtAction :aria-pressed="tab === 'config'" @click="tab = 'config'">通道配置</ArtAction>
-          <ArtAction :aria-pressed="tab === 'sms'" @click="tab = 'sms'">短信记录 ({{ smsLogs.length }})</ArtAction>
-          <ArtAction :aria-pressed="tab === 'push'" @click="tab = 'push'">推送记录 ({{ pushLogs.length }})</ArtAction>
-        </div>
         <ArtButton class="ui-btn" :disabled="busy" @click="load">刷新</ArtButton>
       </div>
     </header>
+    <ElTabs v-model="tab">
+      <ElTabPane name="config" label="通道配置" />
+      <ElTabPane name="sms" :label="'短信记录 (' + smsLogs.length + ')'" />
+      <ElTabPane name="push" :label="'推送记录 (' + pushLogs.length + ')'" />
+    </ElTabs>
 
     <ArtLoading v-if="busy" />
     <p v-if="error" class="ui-error" role="alert">{{ error }}</p>
@@ -192,8 +200,19 @@ onBeforeUnmount(() => ctrl?.abort())
       </div>
     </template>
 
-    <div v-else-if="tab === 'sms'" class="ui-table-wrap">
-      <ArtTable v-if="smsLogs.length" :data="smsLogs" row-key="issueId">
+    <div v-else-if="tab === 'sms'" class="art-table-card" :class="{ 'art-table-fullscreen': tableFullscreen }">
+      <ArtTableHeader
+        v-model:table-size="tableSize"
+        v-model:stripe="tableStripe"
+        v-model:border="tableBorder"
+        v-model:fullscreen="tableFullscreen"
+        title="短信发送记录"
+        :show-add="false"
+        :searchable="false"
+        :loading="busy"
+        @refresh="load"
+      />
+      <ArtTable v-if="smsLogs.length" :data="smsLogs" row-key="issueId" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
         <ElTableColumn label="流水号" min-width="165">
           <template #default="{ row: s }"><code>{{ s.issueId }}</code></template>
         </ElTableColumn>
@@ -216,8 +235,19 @@ onBeforeUnmount(() => ctrl?.abort())
       <ElEmpty v-else class="ui-empty" :image-size="82"><template #description>暂无短信发送记录</template></ElEmpty>
     </div>
 
-    <div v-else class="ui-table-wrap">
-      <ArtTable v-if="pushLogs.length" :data="pushLogs" row-key="deliveryId">
+    <div v-else class="art-table-card" :class="{ 'art-table-fullscreen': tableFullscreen }">
+      <ArtTableHeader
+        v-model:table-size="tableSize"
+        v-model:stripe="tableStripe"
+        v-model:border="tableBorder"
+        v-model:fullscreen="tableFullscreen"
+        title="推送投递记录"
+        :show-add="false"
+        :searchable="false"
+        :loading="busy"
+        @refresh="load"
+      />
+      <ArtTable v-if="pushLogs.length" :data="pushLogs" row-key="deliveryId" :size="tableSize" :stripe="tableStripe" :border="tableBorder">
         <ElTableColumn label="投递 ID" min-width="138">
           <template #default="{ row: p }">{{ p.deliveryId }}</template>
         </ElTableColumn>
@@ -240,7 +270,7 @@ onBeforeUnmount(() => ctrl?.abort())
       <ElEmpty v-else class="ui-empty" :image-size="82"><template #description>暂无推送投递记录</template></ElEmpty>
     </div>
 
-    <UiDrawer :open="!!editing" :title="editing ? '配置 · ' + editing.displayName : ''" @close="closeEditor">
+    <ArtDrawer v-model="drawerOpen" :title="editing ? '配置 · ' + editing.displayName : ''" size="480px" destroy-on-close>
       <ArtForm v-if="editing" id="ch-form" class="ch-form" @submit.prevent="save">
         <ElSwitch v-if="editing.channelKey !== 'PAY_WECHAT_ISV'" class="ch-switch"
           v-model="form.enabled" active-text="启用配置" />
@@ -261,7 +291,7 @@ onBeforeUnmount(() => ctrl?.abort())
         <ArtButton native-type="button" class="ui-btn" :disabled="busy" @click="closeEditor">取消</ArtButton>
         <ArtButton type="primary" :loading="busy" native-type="submit" form="ch-form" class="ui-btn ui-btn--primary" :disabled="busy">{{ '保存' }}</ArtButton>
       </template>
-    </UiDrawer>
+    </ArtDrawer>
   </section>
 </template>
 

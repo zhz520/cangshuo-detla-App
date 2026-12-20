@@ -23,12 +23,9 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,38 +50,50 @@ import cn.zhanxingge.club.core.designsystem.StarLoading
 import cn.zhanxingge.club.core.designsystem.components.AppImageCache
 import cn.zhanxingge.club.core.designsystem.components.GridListMorphToggle
 import cn.zhanxingge.club.core.designsystem.components.LocalTabActive
+import cn.zhanxingge.club.core.designsystem.components.OnDemandRefreshBox
 import cn.zhanxingge.club.core.designsystem.theme.AppColors
 import cn.zhanxingge.club.core.model.ServiceItem
 import cn.zhanxingge.club.core.model.ServiceSortMode
 import cn.zhanxingge.club.core.model.toYuan
 
-// 手势只反馈下拉进度。每个可见内容区共用一枚无触摸拦截的加载环，不替换列表或固定操作。
-@OptIn(ExperimentalMaterial3Api::class)
+// Shared rhythm for the storefront, talent directory, inbox and account.
+internal object StoreLayout {
+    val inset = 16.dp
+    val gap = 12.dp
+    val thumbnail = 96.dp
+    val corner = RoundedCornerShape(12.dp)
+    val title = TextStyle(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
+    val meta = TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
+    val price = TextStyle(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)
+}
+
+// 只有手势触发的请求才拉开刷新头。首屏加载和后台轮询不能推走已有内容。
 @Composable
 internal fun StoreRefreshBox(
     refreshing: Boolean,
     onRefresh: () -> Unit,
     modifier: Modifier,
-    loadingAt: Alignment = Alignment.Center,
+    loadingAt: Alignment?,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val pull = rememberPullToRefreshState()
-    PullToRefreshBox(
-        isRefreshing = refreshing,
-        onRefresh = onRefresh,
-        state = pull,
-        modifier = modifier.fillMaxWidth(),
-        indicator = {
-            if (!refreshing && pull.distanceFraction > 0f) {
-                Box(Modifier.align(Alignment.TopCenter)
-                    .fillMaxWidth(pull.distanceFraction.coerceAtMost(1f))
-                    .height(2.dp).background(AppColors.Gold))
+    val active = LocalTabActive.current
+    var pulled by remember { mutableStateOf(false) }
+    LaunchedEffect(active, refreshing, pulled) {
+        if (pulled && (!active || !refreshing)) pulled = false
+    }
+    OnDemandRefreshBox(
+        isRefreshing = active && pulled && refreshing,
+        onRefresh = {
+            if (active && !refreshing && !pulled) {
+                pulled = true
+                onRefresh()
             }
-        }
+        },
+        modifier = modifier.fillMaxWidth()
     ) {
         content()
-        if (refreshing && LocalTabActive.current) {
-            StarLoading(Modifier.align(loadingAt).padding(vertical = 8.dp))
+        if (active && refreshing && !pulled && loadingAt != null) {
+            StarLoading(Modifier.align(loadingAt).padding(vertical = StoreLayout.gap))
         }
     }
 }
@@ -132,7 +141,7 @@ internal fun StoreTabs(labels: List<String>, selected: String, onSelect: (String
             val checked = label == selected
             Box(
                 Modifier.selectable(checked, role = Role.Tab) { if (!checked) onSelect(label) }
-                    .heightIn(min = 46.dp).padding(horizontal = 10.dp),
+                    .heightIn(min = 48.dp).padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(label, fontSize = 16.sp, maxLines = 1,
@@ -179,7 +188,7 @@ internal fun StoreFilters(
                 else -> it
             }
         }
-        GridListMorphToggle(grid, onGrid, Modifier.size(44.dp).semantics {
+        GridListMorphToggle(grid, onGrid, Modifier.size(48.dp).semantics {
             contentDescription = if (grid) "切换到列表" else "切换到双列"
         })
     }
@@ -192,8 +201,8 @@ private fun <T> FilterMenu(
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box(modifier) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button) { expanded = true }
-            .padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { expanded = true }
+            .padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (value == default) title else label(value), fontSize = 14.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                 color = if (value == default) AppColors.InkSecondary else AppColors.InkPrimary,
@@ -271,7 +280,7 @@ internal fun LazyListScope.storeProductRows(
     savedIds: Set<String>,
     grid: Boolean,
     motion: Modifier,
-    inset: Dp = 16.dp,
+    inset: Dp = StoreLayout.inset,
     open: (ServiceItem) -> Unit
 ) {
     val columns = if (grid) 2 else 1
@@ -281,29 +290,29 @@ internal fun LazyListScope.storeProductRows(
         contentType = { columns }
     ) { row ->
         if (grid) {
-            Row(motion.fillMaxWidth().padding(horizontal = inset, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(motion.fillMaxWidth().padding(horizontal = inset, vertical = StoreLayout.gap),
+                horizontalArrangement = Arrangement.spacedBy(StoreLayout.gap)) {
                 repeat(2) { column ->
                     val item = products.getOrNull(row * 2 + column)
                     if (item == null) Spacer(Modifier.weight(1f))
                     else Column(Modifier.weight(1f).clickable { open(item) }) {
-                        if (item.imageUrl.isNotBlank()) StoreArtwork(item.imageUrl,
-                            Modifier.fillMaxWidth().aspectRatio(1.26f).clip(RoundedCornerShape(14.dp)))
+                        StoreArtwork(item.imageUrl,
+                            Modifier.fillMaxWidth().aspectRatio(1.26f).clip(StoreLayout.corner))
                         ProductSummary(item, item.id in savedIds, compact = true)
                     }
                 }
             }
         } else {
             val item = products[row]
-            Row(motion.fillMaxWidth().clickable { open(item) }.padding(horizontal = inset, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (item.imageUrl.isNotBlank()) StoreArtwork(item.imageUrl,
-                    Modifier.size(100.dp).clip(RoundedCornerShape(14.dp)))
+            Row(motion.fillMaxWidth().clickable { open(item) }.padding(horizontal = inset, vertical = StoreLayout.gap),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(StoreLayout.gap)) {
+                StoreArtwork(item.imageUrl,
+                    Modifier.size(StoreLayout.thumbnail).clip(StoreLayout.corner))
                 Column(Modifier.weight(1f)) {
                     ProductSummary(item, item.id in savedIds, compact = false)
                 }
             }
-            if (row < products.lastIndex) HorizontalDivider(Modifier.padding(horizontal = inset),
+            if (row < products.lastIndex) HorizontalDivider(Modifier.padding(start = inset + StoreLayout.thumbnail + StoreLayout.gap, end = inset),
                 thickness = 0.5.dp, color = AppColors.DividerSubtle)
         }
     }
@@ -311,27 +320,27 @@ internal fun LazyListScope.storeProductRows(
 
 @Composable
 private fun ProductSummary(item: ServiceItem, saved: Boolean, compact: Boolean) {
-    Text(item.title, fontSize = if (compact) 15.sp else 17.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary,
-        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = if (compact) 8.dp else 0.dp))
+    Text(item.title, style = StoreLayout.title, color = AppColors.InkPrimary,
+        maxLines = 2, overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(top = if (compact) 8.dp else 0.dp))
     val meta = listOf(item.platform, item.game).filter { it.isNotBlank() && it != item.title }.distinct()
     if (saved || meta.isNotEmpty()) Row(
-        Modifier.fillMaxWidth().padding(top = 5.dp),
+        Modifier.fillMaxWidth().padding(top = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically
     ) {
         if (saved) Text("已收藏", color = AppColors.InkPrimary, fontSize = 11.sp,
             modifier = Modifier.background(AppColors.Gold.copy(alpha = 0.26f), RoundedCornerShape(5.dp))
                 .padding(horizontal = 5.dp, vertical = 1.dp))
-        if (meta.isNotEmpty()) Text(meta.joinToString(" · "), fontSize = 13.sp,
+        if (meta.isNotEmpty()) Text(meta.joinToString(" · "), style = StoreLayout.meta,
             color = AppColors.InkSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     if (!compact && item.desc.isNotBlank() && item.desc != item.title) {
-        Text(item.desc, color = AppColors.InkMuted, fontSize = 13.sp, maxLines = 1,
+        Text(item.desc, color = AppColors.InkMuted, style = StoreLayout.meta, maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
     }
-    Row(Modifier.fillMaxWidth().padding(top = 7.dp), verticalAlignment = Alignment.CenterVertically,
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("¥${item.price.toYuan()}", color = AppColors.InkPrimary, fontSize = 18.sp,
-            fontWeight = FontWeight.Bold, maxLines = 1)
+        Text("¥${item.price.toYuan()}", color = AppColors.InkPrimary, style = StoreLayout.price, maxLines = 1)
         if (item.salesCount > 0) Text("已售 ${item.salesCount}", color = AppColors.InkMuted,
             fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }

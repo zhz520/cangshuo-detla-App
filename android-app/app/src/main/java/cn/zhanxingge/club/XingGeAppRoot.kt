@@ -1087,8 +1087,12 @@ private fun StoreBottomBar(activePlayerTab: String, unread: String?, navigateTo:
             Triple(AppRoutes.T4, "消息", NavTabIconKind.MESSAGE),
             Triple(AppRoutes.T5, "我的", NavTabIconKind.MINE)
         ).forEach { (route, label, kind) ->
-            NavigationItem(route == activePlayerTab, { navigateTo(route) }, label, if (route == AppRoutes.T4) unread else null) { active ->
-                StarNavIcon(kind, active, size = AppIconSizes.NavTab, darkMode = AppColors.darkMode)
+            var taps by remember(route) { mutableIntStateOf(0) }
+            NavigationItem(route == activePlayerTab, {
+                taps++
+                if (route != activePlayerTab) navigateTo(route)
+            }, label, if (route == AppRoutes.T4) unread else null) { active ->
+                StarNavIcon(kind, active, trigger = taps, size = AppIconSizes.NavTab, darkMode = AppColors.darkMode)
             }
         }
     }

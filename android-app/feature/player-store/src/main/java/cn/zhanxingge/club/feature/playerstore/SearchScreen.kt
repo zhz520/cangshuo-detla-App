@@ -135,12 +135,13 @@ fun SearchScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -
                     }
                     ensureActive()
                     if (!current()) return@LaunchedEffect
-                    products = (products + result.products.map { item ->
+                    val batch = result.products.map { item ->
                         ServiceItem(item.str("productId"), item.str("game"), item.str("platform"), item.str("title"),
                             item.str("description"), item.num("priceCents"), ImageKey.AVATAR_DOODLE,
                             platform = item.str("platform"), imageUrl = item.str("imageUrl"))
-                    }).distinctBy { it.id }
-                    players = (players + result.players).distinctBy { it.str("playerId") }
+                    }
+                    products = (if (page == 1) batch else products + batch).distinctBy { it.id }
+                    players = (if (page == 1) result.players else players + result.players).distinctBy { it.str("playerId") }
                     morePlayers = result.morePlayers
                     moreProducts = result.moreProducts
                 } catch (cancel: CancellationException) {
@@ -215,7 +216,12 @@ fun SearchScreen(store: AppLiveStore, onBack: () -> Unit, onNavigate: (String) -
             }
             StoreRefreshBox(
                 refreshing = loading || opening,
-                onRefresh = { revision++ },
+                onRefresh = {
+                    // Keep the current results and scroll position under the pull header.
+                    loading = true
+                    page = 1
+                    retry++
+                },
                 modifier = Modifier.weight(1f),
                 loadingAt = if (opening) Alignment.Center else if (page > 1) Alignment.BottomCenter else Alignment.Center
             ) {

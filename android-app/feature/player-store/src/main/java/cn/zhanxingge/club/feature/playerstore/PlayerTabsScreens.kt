@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,16 +64,16 @@ private fun StoreHeader(
     onTitle: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit
 ) {
-    Row(Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 58.dp).padding(start = 16.dp, end = 6.dp),
+    Row(Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 56.dp).padding(start = StoreLayout.inset, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f)
             .then(if (onTitle == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onTitle))
             .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             if (logoUrl.isNotBlank()) {
-                StoreArtwork(logoUrl, Modifier.size(30.dp).clip(CircleShape))
+                StoreArtwork(logoUrl, Modifier.size(28.dp).clip(CircleShape))
                 Spacer(Modifier.width(8.dp))
             }
-            Text(title, fontSize = 21.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary,
+            Text(title, fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             if (onTitle != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null,
                 Modifier.size(20.dp), tint = AppColors.InkMuted)
@@ -87,7 +88,7 @@ private fun SearchButton(store: AppLiveStore, onNavigate: (String) -> Unit, play
         Modifier.size(48.dp).clickable(role = Role.Button) {
             store.beginSearch(players)
             onNavigate(AppRoutes.P10)
-        }.padding(11.dp), tint = AppColors.InkPrimary)
+        }.padding(12.dp), tint = AppColors.InkPrimary)
 }
 
 @Composable
@@ -166,8 +167,10 @@ private fun StoreCatalog(
             .distinctBy { it.id }.take(4).map { it.slide() }.toList()
         if (configured.isEmpty() && featured.size < 2) emptyList() else configured + featured
     } else remember(products, store.showT2Recommendations) {
-        if (!store.showT2Recommendations) emptyList()
-        else products.asSequence().filter { it.imageUrl.isNotBlank() }.take(4).map { it.slide() }.toList()
+        // Don't repeat the first search result as a recommendation.
+        if (!store.showT2Recommendations || products.size < 2) emptyList()
+        else products.asSequence().filter { it.hot && it.imageUrl.isNotBlank() }
+            .take(4).map { it.slide() }.toList()
     }
 
     Column(Modifier.fillMaxSize().background(AppColors.BgCanvas)) {
@@ -193,7 +196,7 @@ private fun StoreCatalog(
             StoreTabs(store.categories, game, ::changeCategory)
         }
         StoreRefreshBox(store.catalogLoading || openingPromotion, { store.refresh() }, Modifier.weight(1f),
-            loadingAt = if (openingPromotion || services.isEmpty()) Alignment.Center else Alignment.TopCenter) {
+            loadingAt = if (openingPromotion || services.isEmpty()) Alignment.Center else null) {
             LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
                 item(key = "storeHighlights") {
                     Column {
@@ -274,12 +277,12 @@ private fun StoreCarousel(slides: List<StoreSlide>, list: LazyListState, onOpen:
             }
         }
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+    Column(Modifier.fillMaxWidth().padding(horizontal = StoreLayout.inset, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         HorizontalPager(
             state = pager,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 164.dp)
-                .aspectRatio(2.65f).clip(RoundedCornerShape(16.dp)),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp, max = 144.dp)
+                .aspectRatio(2.8f).clip(StoreLayout.corner),
             pageSpacing = 12.dp,
             userScrollEnabled = looping
         ) { page ->
@@ -290,16 +293,16 @@ private fun StoreCarousel(slides: List<StoreSlide>, list: LazyListState, onOpen:
                 StoreArtwork(slide.imageUrl, Modifier.fillMaxSize().then(action), slide.title, size = 960)
             } else {
                 Row(Modifier.fillMaxSize().then(action), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    StoreArtwork(slide.imageUrl, Modifier.fillMaxHeight().aspectRatio(1.08f)
-                        .clip(RoundedCornerShape(16.dp)))
+                    horizontalArrangement = Arrangement.spacedBy(StoreLayout.gap)) {
+                    StoreArtwork(slide.imageUrl, Modifier.size(StoreLayout.thumbnail)
+                        .clip(StoreLayout.corner))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         val meta = listOf(product.platform, product.game).filter(String::isNotBlank).distinct()
-                        if (meta.isNotEmpty()) Text(meta.joinToString(" · "), fontSize = 13.sp, color = AppColors.InkMuted,
+                        if (meta.isNotEmpty()) Text(meta.joinToString(" · "), style = StoreLayout.meta, color = AppColors.InkMuted,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(slide.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary,
+                        Text(slide.title, style = StoreLayout.title, color = AppColors.InkPrimary,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text("¥${product.price.toYuan()}", fontWeight = FontWeight.Bold, color = AppColors.InkPrimary, fontSize = 18.sp)
+                        Text("¥${product.price.toYuan()}", style = StoreLayout.price, color = AppColors.InkPrimary)
                     }
                 }
             }
@@ -320,7 +323,7 @@ private fun StoreCarousel(slides: List<StoreSlide>, list: LazyListState, onOpen:
 @Composable
 private fun StoreShortcuts(store: AppLiveStore, onNavigate: (String) -> Unit, openProduct: (String) -> Unit) {
     if (store.homeShortcuts.isEmpty()) return
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = StoreLayout.inset)) {
         store.homeShortcuts.take(5).forEach { item ->
             val icon = when (item.iconKey.uppercase()) {
                 "ORDER" -> Client3DIconType.ORDER
@@ -332,28 +335,20 @@ private fun StoreShortcuts(store: AppLiveStore, onNavigate: (String) -> Unit, op
                 "NOTICE" -> Client3DIconType.BELL
                 else -> Client3DIconType.PRICE
             }
-            Column(
-                Modifier.weight(1f).clickable(role = Role.Button) {
-                    when (item.actionType) {
-                        "PRICE_SHEET" -> onNavigate(AppRoutes.P09)
-                        "CATEGORY" -> onNavigate(AppRoutes.T2)
-                        "RANKING" -> onNavigate(AppRoutes.P24)
-                        "PRESALE_CS" -> { store.chatTarget = ChatTarget.Presale; onNavigate(AppRoutes.P22) }
-                        "AFTERSALE_CS" -> { store.chatTarget = ChatTarget.Aftersale; onNavigate(AppRoutes.P22) }
-                        "TALENTS" -> onNavigate(AppRoutes.T3)
-                        "INVITE" -> onNavigate(AppRoutes.P05)
-                        "NOTICE" -> onNavigate(AppRoutes.P23)
-                        "CLUB_HOME" -> onNavigate(AppRoutes.P07)
-                        "PRODUCT" -> openProduct(item.actionTarget)
-                        else -> Unit
-                    }
-                }.padding(vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Client3DIcon(icon, AppIconSizes.Shortcut)
-                Text(item.title, fontSize = 12.sp, color = AppColors.InkSecondary,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            StoreShortcut(icon, item.title) {
+                when (item.actionType) {
+                    "PRICE_SHEET" -> onNavigate(AppRoutes.P09)
+                    "CATEGORY" -> onNavigate(AppRoutes.T2)
+                    "RANKING" -> onNavigate(AppRoutes.P24)
+                    "PRESALE_CS" -> { store.chatTarget = ChatTarget.Presale; onNavigate(AppRoutes.P22) }
+                    "AFTERSALE_CS" -> { store.chatTarget = ChatTarget.Aftersale; onNavigate(AppRoutes.P22) }
+                    "TALENTS" -> onNavigate(AppRoutes.T3)
+                    "INVITE" -> onNavigate(AppRoutes.P05)
+                    "NOTICE" -> onNavigate(AppRoutes.P23)
+                    "CLUB_HOME" -> onNavigate(AppRoutes.P07)
+                    "PRODUCT" -> openProduct(item.actionTarget)
+                    else -> Unit
+                }
             }
         }
     }
@@ -376,7 +371,7 @@ private fun HomeNotice(store: AppLiveStore, list: LazyListState, onNavigate: (St
     Row(Modifier.fillMaxWidth().clickable {
         store.currentAnnouncementId = notice.id
         onNavigate(AppRoutes.P23_DETAIL)
-    }.heightIn(min = 42.dp).padding(horizontal = 16.dp),
+    }.heightIn(min = 48.dp).padding(horizontal = StoreLayout.inset),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(Icons.Rounded.Campaign, "公告", Modifier.size(18.dp), tint = AppColors.InkPrimary)
         Crossfade(notice.title, modifier = Modifier.weight(1f), animationSpec = tween(300), label = "notice") {
@@ -439,7 +434,7 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, preparedR
                     store.favorites()
                 },
                 modifier = Modifier.weight(1f),
-                loadingAt = if (list.isEmpty()) Alignment.Center else Alignment.TopCenter
+                loadingAt = if (list.isEmpty()) Alignment.Center else null
             ) {
                 LazyColumn(
                     state = feedState,
@@ -483,7 +478,8 @@ fun TalentTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit, preparedR
                             HorizontalDivider(
                                 thickness = 0.5.dp,
                                 color = AppColors.DividerSubtle,
-                                modifier = Modifier.padding(start = 114.dp, end = 16.dp)
+                                modifier = Modifier.padding(start = StoreLayout.inset + StoreLayout.thumbnail + StoreLayout.gap,
+                                    end = StoreLayout.inset)
                             )
                         }
                     }
@@ -518,10 +514,10 @@ private fun TalentFeedRow(
     onAssign: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(modifier.fillMaxWidth().clickable(onClick = onOpenProfile).padding(horizontal = 16.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Box(Modifier.size(84.dp).clip(RoundedCornerShape(16.dp))) {
-            if (t.avatarUrl.isBlank()) NicknameAvatar(t.name, 84.dp)
+    Row(modifier.fillMaxWidth().clickable(onClick = onOpenProfile).padding(horizontal = StoreLayout.inset, vertical = StoreLayout.gap),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(StoreLayout.gap)) {
+        Box(Modifier.size(StoreLayout.thumbnail).clip(StoreLayout.corner)) {
+            if (t.avatarUrl.isBlank()) NicknameAvatar(t.name, StoreLayout.thumbnail)
             else StoreArtwork(t.avatarUrl, Modifier.fillMaxSize(), t.name)
             if (t.voiceSec > 0 && t.voiceUrl.isNotBlank()) {
                 Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(min = 30.dp)
@@ -534,31 +530,33 @@ private fun TalentFeedRow(
                 }
             }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(t.name, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary,
+                    Text(t.name, style = StoreLayout.title, color = AppColors.InkPrimary,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (t.verified) TwitterBlueVerifiedBadge(size = 15.dp)
                 }
                 Text(if (t.assignable) "在线可约" else t.status, fontSize = 12.sp,
                     color = if (t.assignable) AppColors.EmeraldText else AppColors.InkMuted)
             }
-            val meta = listOf(t.badgeTier, t.tier, t.specialty).filter(String::isNotBlank).distinct()
-            if (meta.isNotEmpty()) Text(meta.joinToString(" · "), fontSize = 13.sp, color = AppColors.InkSecondary,
+            val meta = listOf(t.badgeTier, t.tier, t.specialty)
+                .filter { it.isNotBlank() && it !in t.bio }.distinct()
+            if (meta.isNotEmpty()) Text(meta.joinToString(" · "), style = StoreLayout.meta, color = AppColors.InkSecondary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (t.bio.isNotBlank()) Text(t.bio, fontSize = 13.sp, color = AppColors.InkMuted,
+            if (t.bio.isNotBlank()) Text(t.bio, style = StoreLayout.meta, color = AppColors.InkMuted,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val orders = t.orders.let { if (it.isBlank() || it.endsWith("单")) it else "${it}单" }
                 Text(listOf(t.designationLabel, orders).filter(String::isNotBlank).joinToString(" · "),
-                    fontSize = 12.sp, color = AppColors.InkSecondary, modifier = Modifier.weight(1f))
+                    fontSize = 12.sp, color = AppColors.InkSecondary, modifier = Modifier.weight(1f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 HeartParticleBurstButton(liked = liked, iconSize = 20.dp, onToggle = onToggleLike)
                 if (t.assignable) Text("指定", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AppColors.Gold,
-                    modifier = Modifier.clip(CircleShape).background(AppColors.ObsidianOnDark)
-                        .clickable(role = Role.Button, onClick = onAssign).padding(horizontal = 15.dp, vertical = 7.dp))
+                    lineHeight = 18.sp, modifier = Modifier.clip(CircleShape).background(AppColors.ObsidianOnDark)
+                        .clickable(role = Role.Button, onClick = onAssign).padding(horizontal = 14.dp, vertical = 7.dp))
             }
         }
     }
@@ -600,32 +598,32 @@ fun MessageTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
         }
         if (signedIn) {
             StoreSearchField(query, { query = it.take(64) }, "搜会话、消息或订单号",
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                modifier = Modifier.fillMaxWidth().padding(horizontal = StoreLayout.inset))
             StoreTabs(listOf("全部", "未读", "订单群", "客服", "私聊"), tab) { tab = it }
         }
         StoreRefreshBox(
             refreshing = signedIn && store.inboxLoading,
             onRefresh = { if (signedIn) store.inbox() else store.refreshCatalog() },
             modifier = Modifier.weight(1f),
-            loadingAt = if (chats.isEmpty()) Alignment.Center else Alignment.TopCenter
+            loadingAt = if (chats.isEmpty()) Alignment.Center else null
         ) {
             LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
                 if (term.isEmpty() && tab == "全部") item(key = "msg_official") {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-                        MessageShortcut(Client3DIconType.MSG_CS, "售前客服",
+                    Row(Modifier.fillMaxWidth().padding(horizontal = StoreLayout.inset)) {
+                        StoreShortcut(Client3DIconType.MSG_CS, "售前客服",
                             chats.any { it.channel == "PRESALE" && !it.closed && it.unreadCount > 0 }) {
                             store.chatTarget = ChatTarget.Presale
                             onNavigate(AppRoutes.P22)
                         }
-                        MessageShortcut(Client3DIconType.MSG_GUARD, "售后客服",
+                        StoreShortcut(Client3DIconType.MSG_GUARD, "售后客服",
                             chats.any { it.channel == "AFTERSALE" && !it.closed && it.unreadCount > 0 }) {
                             store.chatTarget = ChatTarget.Aftersale
                             onNavigate(AppRoutes.P22)
                         }
-                        MessageShortcut(Client3DIconType.MSG_NOTICE, "公告", false) { onNavigate(AppRoutes.P23) }
+                        StoreShortcut(Client3DIconType.MSG_NOTICE, "公告", false) { onNavigate(AppRoutes.P23) }
                     }
                     HorizontalDivider(thickness = 0.5.dp, color = AppColors.DividerSubtle,
-                        modifier = Modifier.padding(horizontal = 16.dp))
+                        modifier = Modifier.padding(horizontal = StoreLayout.inset))
                 }
 
                 if (!signedIn) item {
@@ -649,7 +647,7 @@ fun MessageTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                         Row(motion.fillMaxWidth().clickable {
                             store.chatTarget = ChatTarget.Existing(c.id.toLong(), c.name)
                             onNavigate(AppRoutes.P22)
-                        }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
+                        }.padding(horizontal = StoreLayout.inset, vertical = StoreLayout.gap), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             when (c.channel) {
                                 "PRESALE" -> Client3DIcon(Client3DIconType.MSG_CS, 44.dp)
@@ -658,9 +656,9 @@ fun MessageTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                                 else -> if (c.avatarUrl.isBlank()) NicknameAvatar(c.name, 44.dp, Modifier.clip(CircleShape))
                                 else StoreArtwork(c.avatarUrl, Modifier.size(44.dp).clip(CircleShape), c.name)
                             }
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(c.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = AppColors.InkPrimary,
+                                    Text(c.name, style = StoreLayout.title, color = AppColors.InkPrimary,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                     Text(c.time, fontSize = 12.sp, color = AppColors.InkMuted)
                                 }
@@ -671,7 +669,7 @@ fun MessageTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                                         c.channel == "ORDER" && c.orderId.isNotBlank() -> "订单 ${c.orderId.takeLast(6)} · "
                                         else -> ""
                                     }
-                                    Text(prefix + c.preview.ifBlank { "暂无消息" }, fontSize = 14.sp,
+                                    Text(prefix + c.preview.ifBlank { "暂无消息" }, style = StoreLayout.meta,
                                         color = if (c.unreadCount > 0) AppColors.InkPrimary else AppColors.InkMuted,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp))
                                     if (c.unreadCount > 0) Text(if (c.unreadCount > 99) "99+" else c.unreadCount.toString(),
@@ -689,20 +687,32 @@ fun MessageTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
 }
 
 @Composable
-private fun RowScope.MessageShortcut(
+private fun RowScope.StoreShortcut(
     icon: Client3DIconType,
     title: String,
-    unread: Boolean,
+    unread: Boolean = false,
+    count: Int = 0,
     onClick: () -> Unit
 ) {
-    Column(Modifier.weight(1f).clickable(role = Role.Button, onClick = onClick).padding(vertical = 14.dp),
+    Column(
+        modifier = Modifier.weight(1f).clickable(role = Role.Button, onClick = onClick).padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box {
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
             Client3DIcon(icon, AppIconSizes.Shortcut)
-            if (unread) Box(Modifier.align(Alignment.TopEnd).size(8.dp).background(AppColors.Crimson, CircleShape))
+            if (count > 0) {
+                Text(if (count > 99) "99+" else count.toString(), color = Color.White,
+                    fontSize = 10.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-2).dp)
+                        .background(AppColors.Crimson, IosShapes.Pill).padding(horizontal = 4.dp))
+            } else if (unread) {
+                Box(Modifier.align(Alignment.TopEnd).size(8.dp).background(AppColors.Crimson, CircleShape))
+            }
         }
-        Text(title, fontSize = 13.sp, color = AppColors.InkPrimary)
+        Text(title, fontSize = 12.sp, lineHeight = 17.sp, color = AppColors.InkSecondary,
+            fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 2,
+            overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -746,7 +756,7 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
             refreshing = refreshing,
             onRefresh = { store.refresh() },
             modifier = Modifier.weight(1f),
-            loadingAt = Alignment.TopCenter
+            loadingAt = if (store.userProfile.shortId.isEmpty()) Alignment.Center else null
         ) {
             Column(
                 modifier = Modifier
@@ -758,29 +768,19 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onNavigate(AppRoutes.P26) }
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = StoreLayout.inset, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(StoreLayout.gap)
                 ) {
                     if (u.avatarUrl.isBlank()) NicknameAvatar(u.nick.ifBlank { "用户" }, 64.dp, Modifier.clip(CircleShape))
                     else StoreArtwork(u.avatarUrl, Modifier.size(64.dp).clip(CircleShape), "个人头像")
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(if (store.api.signedIn) u.nick else "点击登录", fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                            Text(if (store.api.signedIn) u.nick else "点击登录", fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold,
                                 color = AppColors.InkPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
                             if(store.level>0) NobleInlineRibbonBadge(level = store.level, text = "Lv.${store.level}")
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            PrettyIdBadge(store)
-                            Text(
-                                store.clubProfile.name,
-                                modifier = Modifier.clickable { onNavigate(AppRoutes.P07) },
-                                fontSize = 12.sp,
-                                color = AppColors.InkMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        PrettyIdBadge(store)
                     }
                     if (store.api.signedIn) Text("个人主页 ›", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = AppColors.InkMuted)
                 }
@@ -817,25 +817,26 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                 if (store.api.signedIn) NobleVipBannerCard(
                     currentLevel = store.level,
                     currentExp = store.points,
-                    nextLevelExp = store.nextLevel.coerceAtLeast(1),
+                    title = store.memberTitle,
+                    nextLevelExp = store.nextLevel,
                     modifier = Modifier
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = StoreLayout.inset),
                     onClick = { onNavigate(AppRoutes.P25_VIP) }
                 )
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(StoreLayout.inset))
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
+                        .padding(horizontal = StoreLayout.inset)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("我的订单", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary)
+                        Text("我的订单", style = StoreLayout.title, color = AppColors.InkPrimary)
                         Text(
                             "全部订单 ›",
                             fontSize = 12.sp,
@@ -848,8 +849,8 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                                 .padding(horizontal = 4.dp, vertical = 2.dp)
                         )
                     }
-                    Spacer(Modifier.height(14.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Spacer(Modifier.height(4.dp))
+                    Row(modifier = Modifier.fillMaxWidth()) {
                         listOf(
                             Triple(Client3DIconType.ORD_PAY, "待支付", "待支付"),
                             Triple(Client3DIconType.ORD_RUN, "进行中", "进行中"),
@@ -857,28 +858,10 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                             Triple(Client3DIconType.ORD_RATE, "已完成", "已完成"),
                             Triple(Client3DIconType.ORD_REFUND, "售后", "售后")
                         ).forEach { (ico, lbl, tab) ->
-                            val count = store.orders.count { it.inTab(tab) }
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable {
-                                        store.p17Tab = tab
-                                        onNavigate(AppRoutes.P17)
-                                    }
-                                    .padding(vertical = 5.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Box(modifier = Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-                                    Client3DIcon(ico, AppIconSizes.Shortcut)
-                                    if (count > 0 && tab != "已完成") {
-                                        Text(if (count > 99) "99+" else count.toString(),
-                                            color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.align(Alignment.TopEnd)
-                                                .background(AppColors.Crimson, IosShapes.Pill).padding(horizontal = 5.dp))
-                                    }
-                                }
-                                Spacer(Modifier.height(5.dp))
-                                Text(lbl, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = AppColors.InkSecondary)
+                            val count = if (tab == "已完成") 0 else store.orders.count { it.inTab(tab) }
+                            StoreShortcut(ico, lbl, count = count) {
+                                store.p17Tab = tab
+                                onNavigate(AppRoutes.P17)
                             }
                         }
                     }
@@ -909,17 +892,26 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                 HorizontalDivider(
                     thickness = 0.5.dp,
                     color = AppColors.DividerSubtle,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
+                    modifier = Modifier.padding(horizontal = StoreLayout.inset, vertical = StoreLayout.gap)
                 )
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
+                        .padding(horizontal = StoreLayout.inset)
                 ) {
-                    Text("常用工具", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = AppColors.InkPrimary)
-                    Spacer(Modifier.height(14.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 36.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(StoreLayout.gap)) {
+                        Text("常用工具", style = StoreLayout.title, color = AppColors.InkPrimary)
+                        if (store.clubProfile.name.isNotBlank()) {
+                            Text(store.clubProfile.name + " ›", fontSize = 12.sp, color = AppColors.InkMuted,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End,
+                                modifier = Modifier.weight(1f).clickable(role = Role.Button) { onNavigate(AppRoutes.P07) }
+                                    .padding(vertical = 8.dp))
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth()) {
                         listOf(
                             Triple(Client3DIconType.GAME_CARD, "游戏名片", AppRoutes.P26_GAME),
                             Triple(Client3DIconType.RANK, "排行榜", AppRoutes.P24),
@@ -928,21 +920,9 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                             if (store.allows(AccountRole.TALENT)) Triple(Client3DIconType.ORDER, "达人工作台", AppRoutes.W1)
                             else Triple(Client3DIconType.ORDER, "达人入驻", AppRoutes.W0)
                         ).forEach { (ico, lbl, dest) ->
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable {
-                                        if (lbl == "在线客服") store.chatTarget = ChatTarget.Presale
-                                        onNavigate(dest)
-                                    }
-                                    .padding(vertical = 5.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Box(modifier = Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-                                    Client3DIcon(ico, AppIconSizes.Shortcut)
-                                }
-                                Spacer(Modifier.height(5.dp))
-                                Text(lbl, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = AppColors.InkSecondary)
+                            StoreShortcut(ico, lbl) {
+                                if (dest == AppRoutes.P22) store.chatTarget = ChatTarget.Presale
+                                onNavigate(dest)
                             }
                         }
                     }
@@ -951,13 +931,13 @@ fun MineTabScreen(store: AppLiveStore, onNavigate: (String) -> Unit) {
                 HorizontalDivider(
                     thickness = 0.5.dp,
                     color = AppColors.DividerSubtle,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                    modifier = Modifier.padding(horizontal = StoreLayout.inset, vertical = StoreLayout.gap)
                 )
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
+                        .padding(horizontal = StoreLayout.inset)
                 ) {
                     SettingRowItem(
                         title = "价目表",
@@ -1007,7 +987,7 @@ fun GameCardsScreen(store: AppLiveStore, onBack: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = StoreLayout.inset, vertical = StoreLayout.gap),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Column {
@@ -1038,7 +1018,7 @@ fun GameCardsScreen(store: AppLiveStore, onBack: () -> Unit) {
                 UnderlineTextField(gameId, { gameId = it.take(64) }, "游戏 ID")
                 Spacer(Modifier.height(10.dp))
                 UnderlineTextField(gRank, { gRank = it }, "当前段位（如：超凡 2 / 百星王者）")
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(StoreLayout.inset))
                 PrimaryButton("保存到我的主页", pill = true, onClick = {
                     if (listOf(gName,gArea,gRank,gameId).any { it.isBlank() }) {
                         store.showToast("请补全游戏名片", ToastTone.WARN)

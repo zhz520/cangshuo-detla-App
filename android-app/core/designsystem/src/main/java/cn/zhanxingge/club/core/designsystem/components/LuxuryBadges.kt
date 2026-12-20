@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -1350,15 +1351,14 @@ private data class QuadTitleSpec(
 
 @Composable
 fun NobleVipBannerCard(
-    currentLevel: Int = 3,
-    currentExp: Int = 2400,
-    nextLevelExp: Int = 3000,
+    currentLevel: Int,
+    title: String,
+    currentExp: Int,
+    nextLevelExp: Int?,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val tier = remember(currentLevel) { nobleTierForLevel(currentLevel) }
-    val nextTier = remember(currentLevel) { nobleTierForLevel((currentLevel + 1).coerceAtMost(7)) }
-    val progress = (currentExp.toFloat() / nextLevelExp.toFloat()).coerceIn(0f, 1f)
+    val progress = nextLevelExp?.let { (currentExp.toFloat() / it).coerceIn(0f, 1f) }
     val isDark = AppColors.darkMode
 
     val stripShape = IosRoundedShape(14.dp)
@@ -1375,37 +1375,25 @@ fun NobleVipBannerCard(
             .fillMaxWidth()
             .clip(stripShape)
             .background(bgBrush)
-            .tactileClickable(shape = stripShape, pressedScale = 0.98f, onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         NobleCrestEmblem(level = currentLevel.coerceAtLeast(1), size = 40.dp, animated = currentLevel > 0)
         Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = if (currentLevel <= 0) "普通会员" else "Lv.${tier.level} ${tier.title}贵族",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = titleCol
-                )
-                Text(
-                    text = if (currentLevel <= 0) "消费累积成长值解锁等级" else "全场 ${tier.discountLabel}",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = subCol,
-                    maxLines = 1
-                )
-            }
             Text(
-                text = if (currentLevel < 7) "成长值 $currentExp/$nextLevelExp · 差 ${nextLevelExp - currentExp} 升 ${nextTier.title}"
-                else "已加冕至尊帝皇 · 全服至高礼遇",
-                fontSize = 11.sp,
-                color = subCol.copy(alpha = 0.85f),
-                maxLines = 1,
-                modifier = Modifier.padding(top = 3.dp)
+                text = if (currentLevel <= 0) title.ifBlank { "普通会员" } else "Lv.$currentLevel $title".trim(),
+                fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold,
+                color = titleCol, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
-            Box(
+            Text(
+                text = if (nextLevelExp == null) "成长值 $currentExp" else "成长值 $currentExp / $nextLevelExp",
+                fontSize = 13.sp, lineHeight = 18.sp, color = subCol,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+            if (progress != null) Box(
                 modifier = Modifier
                     .padding(top = 7.dp)
                     .fillMaxWidth(0.9f)

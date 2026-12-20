@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -47,7 +48,7 @@ import kotlin.math.sin
  */
 object AppIconSizes {
     val TopBar: Dp = 22.dp
-    val NavTab: Dp = 24.dp
+    val NavTab: Dp = 26.dp
     val Shortcut: Dp = 28.dp
     val RowLeading: Dp = 24.dp
     val Inline: Dp = 16.dp
@@ -1237,16 +1238,50 @@ private fun dotBounceOffset(p: Float, delay: Float): Float {
     return sin(local * PI).toFloat()
 }
 
-// Tab icons switch instantly; only the selected glyph receives a yellow fill.
+// Only the tapped icon animates. The player pages swap immediately.
 enum class NavTabIconKind { HOME, CATEGORY, TALENT, MESSAGE, MINE }
 
 @Composable
 fun StarNavIcon(
     kind: NavTabIconKind,
     active: Boolean,
+    trigger: Int,
     size: Dp = 26.dp,
     darkMode: Boolean = false
 ) {
+    val offsetYAnim = remember { Animatable(0f) }
+    val fillAnim = remember { Animatable(if (active) 1f else 0f) }
+    val sparkAnim = remember { Animatable(if (active) 1f else 0f) }
+    // Only a tap (including a repeat tap) should replay the glyph. Restoring a page is not a tap.
+    val played = remember { mutableIntStateOf(trigger) }
+    LaunchedEffect(active, trigger) {
+        val tapped = played.intValue != trigger
+        played.intValue = trigger
+        if (active && !tapped) {
+            offsetYAnim.snapTo(0f)
+            fillAnim.snapTo(1f)
+            sparkAnim.snapTo(1f)
+        } else if (active) {
+            // 纯内部 SVG 矢量路径动画（自下而上渐变填充 + 内部元素绘制/波浪/星芒，零整体放大变形）
+            fillAnim.snapTo(0f)
+            sparkAnim.snapTo(0f)
+            coroutineScope {
+                launch { fillAnim.animateTo(1f, tween(210, easing = CubicBezierEasing(0.18f, 0.9f, 0.25f, 1f))) }
+                launch { offsetYAnim.animateTo(-1.4f, tween(110, easing = CubicBezierEasing(0.2f, 0.9f, 0.3f, 1f))) }
+            }
+            coroutineScope {
+                launch { sparkAnim.animateTo(1f, tween(260, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))) }
+                launch { offsetYAnim.animateTo(0f, tween(160, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))) }
+            }
+        } else {
+            coroutineScope {
+                launch { fillAnim.animateTo(0f, tween(140)) }
+                launch { sparkAnim.snapTo(0f) }
+                launch { offsetYAnim.animateTo(0f, tween(120)) }
+            }
+        }
+    }
+
     val activeStroke = if (darkMode) Color(0xFFFFD548) else Color(0xFF171821)
     val inactiveStroke = if (darkMode) Color(0xFF9EA6B6) else Color(0xFF777982)
     val fillTint = if (darkMode) Color(0xFF514627) else Color(0xFFFFD548)
@@ -1254,6 +1289,9 @@ fun StarNavIcon(
     Spacer(
         modifier = Modifier
             .requiredSize(size)
+            .graphicsLayer {
+                translationY = offsetYAnim.value * density
+            }
             .drawWithCache {
                 val s = minOf(this.size.width, this.size.height)
                 fun u(v: Float) = s * (v / 32f)
@@ -1295,37 +1333,114 @@ fun StarNavIcon(
                     cubicTo(u(11.6f), u(20.2f), u(13.6f), u(19f), u(16f), u(19f))
                     cubicTo(u(18.4f), u(19f), u(20.4f), u(20.2f), u(21.5f), u(23.5f))
                 }
+                val miniSpark = Path().apply {
+                    val cx = u(26.2f); val cy = u(7.2f); val r = u(3.3f)
+                    moveTo(cx, cy - r)
+                    quadraticTo(cx + r * 0.2f, cy - r * 0.2f, cx + r, cy)
+                    quadraticTo(cx + r * 0.2f, cy + r * 0.2f, cx, cy + r)
+                    quadraticTo(cx - r * 0.2f, cy + r * 0.2f, cx - r, cy)
+                    quadraticTo(cx - r * 0.2f, cy - r * 0.2f, cx, cy - r)
+                    close()
+                }
+
                 onDrawBehind {
-                    val ink = if (active) activeStroke else inactiveStroke
-                    fun glyph(path: Path) {
-                        if (active) drawPath(path, fillTint)
-                        drawPath(path, ink, style = strokeStyle)
-                    }
+                    val f = fillAnim.value.coerceIn(0f, 1f)
+                    val stColor = if (active) activeStroke else inactiveStroke
+                    val fillCol = fillTint.copy(alpha = f)
+
                     when (kind) {
                         NavTabIconKind.HOME -> {
-                            glyph(homePath)
-                            drawLine(ink, Offset(u(13f), u(20.5f)), Offset(u(19f), u(20.5f)),
-                                strokeWidth = u(2.3f), cap = StrokeCap.Round)
-                        }
-                        NavTabIconKind.CATEGORY -> {
-                            val r = CornerRadius(u(3.2f))
-                            val tile = Size(u(9.6f), u(9.6f))
-                            repeat(4) { i ->
-                                val pos = Offset(u(5.2f + (i % 2) * 12), u(5.2f + (i / 2) * 12))
-                                if (active) drawRoundRect(fillTint, pos, tile, r)
-                                drawRoundRect(ink, pos, tile, r, style = strokeStyle)
+                            val sp = sparkAnim.value.coerceIn(0f, 1f)
+                            val lift = if (active) -sin(sp * PI).toFloat() * u(1.8f) else 0f
+                            translate(top = lift) {
+                                if (f > 0.01f) {
+                                    clipRect(top = u(27.5f) - u(22f) * f) {
+                                        drawPath(homePath, color = fillCol)
+                                    }
+                                }
+                                drawPath(homePath, color = stColor, style = strokeStyle)
+                                val doorHalf = u(2.8f) * (if (active) (0.35f + 0.65f * f) else 1f)
+                                drawLine(
+                                    color = stColor,
+                                    start = Offset(u(16f) - doorHalf, u(20.5f)),
+                                    end = Offset(u(16f) + doorHalf, u(20.5f)),
+                                    strokeWidth = u(2.3f),
+                                    cap = StrokeCap.Round
+                                )
                             }
                         }
-                        NavTabIconKind.TALENT -> glyph(star4Path)
-                        NavTabIconKind.MESSAGE -> {
-                            glyph(msgPath)
-                            repeat(3) { drawCircle(ink, u(1.4f), Offset(u(11.6f + it * 4.4f), u(14.8f))) }
+
+                        NavTabIconKind.CATEGORY -> {
+                            val sp = sparkAnim.value.coerceIn(0f, 1f)
+                            val spinDeg = if (active) (1f - sp) * -90f else 0f
+                            val spread = if (active) sin(sp * PI).toFloat() * u(1.2f) else 0f
+                            val r = CornerRadius(u(3.2f))
+                            val sz = Size(u(9.6f), u(9.6f))
+                            val offsets = listOf(
+                                Offset(u(5.2f) - spread, u(5.2f) - spread),
+                                Offset(u(17.2f) + spread, u(5.2f) - spread),
+                                Offset(u(5.2f) - spread, u(17.2f) + spread),
+                                Offset(u(17.2f) + spread, u(17.2f) + spread)
+                            )
+                            rotate(spinDeg, pivot = Offset(u(16f), u(16f))) {
+                                offsets.forEachIndexed { i, off ->
+                                    if (f > 0.01f && (i == 0 || i == 3)) {
+                                        drawRoundRect(fillCol, off, sz, r)
+                                    } else if (f > 0.01f) {
+                                        drawRoundRect(fillTint.copy(alpha = f * 0.45f), off, sz, r)
+                                    }
+                                    drawRoundRect(stColor, off, sz, r, style = thinStroke)
+                                }
+                            }
                         }
+
+                        NavTabIconKind.TALENT -> {
+                            val sp = sparkAnim.value.coerceIn(0f, 1f)
+                            val rotDeg = if (active) (1f - sp) * 45f else 0f
+                            rotate(rotDeg, pivot = Offset(u(16f), u(16f))) {
+                                if (f > 0.01f) {
+                                    drawPath(star4Path, color = fillCol)
+                                }
+                                drawPath(star4Path, color = stColor, style = strokeStyle)
+                            }
+                            if (active && sp > 0.05f) {
+                                drawPath(miniSpark, color = stColor.copy(alpha = sp))
+                                translate(left = -u(20.4f), top = u(18.2f)) {
+                                    scale(0.72f, Offset(u(26.2f), u(7.2f))) {
+                                        drawPath(miniSpark, color = stColor.copy(alpha = sp * 0.85f))
+                                    }
+                                }
+                            }
+                        }
+
+                        NavTabIconKind.MESSAGE -> {
+                            val sp = sparkAnim.value.coerceIn(0f, 1f)
+                            val wag = if (active) sin(sp * PI * 2.0).toFloat() * 7f * (1f - sp * 0.4f) else 0f
+                            rotate(wag, pivot = Offset(u(8f), u(24f))) {
+                                if (f > 0.01f) drawPath(msgPath, color = fillCol)
+                                drawPath(msgPath, color = stColor, style = strokeStyle)
+                                val d1 = if (active) dotBounceOffset(sp, 0f) * u(2.4f) else 0f
+                                val d2 = if (active) dotBounceOffset(sp, 0.22f) * u(2.4f) else 0f
+                                val d3 = if (active) dotBounceOffset(sp, 0.44f) * u(2.4f) else 0f
+                                drawCircle(stColor, u(1.45f), Offset(u(11.6f), u(14.8f) - d1))
+                                drawCircle(stColor, u(1.45f), Offset(u(16f), u(14.8f) - d2))
+                                drawCircle(stColor, u(1.45f), Offset(u(20.4f), u(14.8f) - d3))
+                            }
+                        }
+
                         NavTabIconKind.MINE -> {
-                            if (active) drawCircle(fillTint, u(11f))
-                            drawCircle(ink, u(11f), style = strokeStyle)
-                            drawCircle(ink, u(3.2f), Offset(u(16f), u(12.6f)), style = thinStroke)
-                            drawPath(mineArc, ink, style = thinStroke)
+                            val sp = sparkAnim.value.coerceIn(0f, 1f)
+                            val nod = if (active) -sin(sp * PI).toFloat() * u(1.8f) else 0f
+                            if (f > 0.01f) {
+                                clipRect(top = u(27f) - u(22f) * f) {
+                                    drawCircle(fillCol, u(11f), Offset(u(16f), u(16f)))
+                                }
+                            }
+                            drawCircle(stColor, u(11f), Offset(u(16f), u(16f)), style = strokeStyle)
+                            drawCircle(stColor, u(3.2f), Offset(u(16f), u(12.6f) + nod), style = thinStroke)
+                            clipRect(right = if (active) u(10.5f) + u(12f) * sp.coerceAtLeast(f) else u(32f)) {
+                                drawPath(mineArc, color = stColor, style = thinStroke)
+                            }
                         }
                     }
                 }

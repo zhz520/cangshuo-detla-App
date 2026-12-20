@@ -66,7 +66,7 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     var themeFlipOriginY by mutableDoubleStateOf(-1.0)
     var themeFlipSeq by mutableIntStateOf(0)
     var homeGridMode by mutableStateOf(false)
-    var t2GridMode by mutableStateOf(true)
+    var t2GridMode by mutableStateOf(false)
     var p09GridMode by mutableStateOf(false)
     var p10GridMode by mutableStateOf(false)
     var clubProfile by mutableStateOf(ClubProfile())
@@ -287,7 +287,11 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
     val simulation = "官方体验模拟单，不产生真实扣款"
     var level by mutableIntStateOf(0)
     var points by mutableIntStateOf(0)
-    var nextLevel by mutableIntStateOf(0)
+    val nextLevel: Int?
+        get() = tiers.filter { it.num("level") > level }.minByOrNull { it.num("level") }
+            ?.num("requiredExp")?.toInt()?.takeIf { it > 0 }
+    val memberTitle: String
+        get() = tiers.firstOrNull { it.num("level") == level.toLong() }?.str("title").orEmpty()
     var tiers by mutableStateOf<List<JsonObject>>(emptyList())
     var company by mutableStateOf("")
     var credit by mutableStateOf("")
@@ -671,7 +675,6 @@ class AppLiveStore(private val context: Context, val api: ClubApi, private val s
             birthday=p.str("birthday"),city=p.str("city"),bio=p.str("signature"),hideWealth=p.flag("wealthStealth"),
             avatarUrl=p.str("avatarUrl"),backgroundUrl=p.str("backgroundUrl"))
         points=p.num("points").toInt(); level=p.num("level").toInt(); tiers=p.rows("tiers")
-        nextLevel=tiers.firstOrNull { it.num("level")>level }?.num("requiredExp")?.toInt() ?: points.coerceAtLeast(1)
         showProfileGameCards=p.flag("showGames")
         read(API+"game-cards") { rows->userGames.replaceAllWith(rows.rows().map {
             GameCard(it.str("game"),it.str("region").ifBlank { it.str("nickname") },it.str("tier"),showProfileGameCards)

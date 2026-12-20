@@ -1,5 +1,23 @@
 # Club 服务部署与更新
 
+## 双 PC 后台 Art Design Pro 交互升级｜2026-12-20 07:37:38 UTC
+
+仅发布平台总控（`https://admin.idcgov.cn`）与商家工作台（`https://merchant.idcgov.cn`）静态站点，源码提交 `99340ee2d1f6e71170e4722b55551b8fa69510dc`（基线 `ecee228`）。后端 JAR、数据库 V057、Nginx 配置、SSL 证书及主站均未改动、未重启服务；无新迁移、无 OTA 或强更。
+
+- 发布前备份 `/www/backup/club-deploy/20261220T073737Z-web-99340ee`，含原双站完整静态目录与 `SHA256SUMS`（校验通过，摘要 `432f5c903443d6b06708127e4b852b4a62d0304115d94e5093e80b3429da8515`）。两站按站点原子交换静态目录并保留旧指纹 `assets/` 资源，权限 `root:root`（目录 `0755` / 文件 `0644`），未修改账号、权限或业务数据。
+- 公网 HTTPS 验收通过：双站入口 HTML 及首屏入口 JS/CSS 逐字节 SHA-256 与本次构建产物完全一致；匿名受保护接口拒绝、跨站接口返回 404；主站 `bootstrap` 与 `club/home` 正常返回 200；源站 `nginx -t` 通过，`cangshuo-club-api` 与 `certbot.timer` 均 `active`。离线验证：`admin-web` 单测 `84/84` + `typecheck` + `build`，`merchant-web` 单测 `55/55` + `typecheck` + `build`。
+- 回退边界：若仅静态站异常，直接从 `/www/backup/club-deploy/20261220T073737Z-web-99340ee` 原子回切对应站点目录，保留新旧指纹 `assets/` 资源，不重启后端、不触碰数据库或 Nginx 配置。
+
+| 制品 / 回执 | SHA-256 |
+| --- | --- |
+| 平台 Web 归档（91 文件） | `73c73a02380fd584b6e9371b0567c7f593b75eb7f60a183c40ddf2075df7e88b` |
+| 平台入口 `index.html`（公网实测一致） | `fd786c4a05a55cec24dcb6014c4a65885f1718d381eb0a1ea1360b0a8c6c889b` |
+| 平台站上线后完整清单（459 文件） | `988f9e6919f959b67fd5b325db0143888352dc016a0582de8faddffd133c2d3e` |
+| 商家 Web 归档（57 文件） | `1123463c7cb159ea1cb74191a6b1602255598c99baae8420898448791d16bd3a` |
+| 商家入口 `index.html`（公网实测一致） | `559938ac29250a572d0417438815fd7f2fa29cdd0e22ce4046f4ae64b5bf81fe` |
+| 商家站上线后完整清单（252 文件） | `4ad5d2bd0bec4011dc3f8df19f8b6ae500aa5409aaaa7efbefb78711b57aec25` |
+| 切换前双站备份 `SHA256SUMS` | `432f5c903443d6b06708127e4b852b4a62d0304115d94e5093e80b3429da8515` |
+
 ## 星黄体验版｜2026-12-20 04:49:32 UTC
 
 当前生产源码 `ecee228`（基线 `0bd614d`），已上线 Java 后端、平台总控和商家工作台。V057 不变；无新迁移、无 Nginx 配置修改、无 OTA 或强更。Android 1.0.0 仍为内测包。
